@@ -1,0 +1,13 @@
+# Specialized local Interpreters with Decision models
+
+Understanding is split across small, swappable local **Interpreters** rather than running one general-purpose LLM over every **Item**: Clipstral embeds images and bounded video **Segments** for visual retrieval, local OCR and speech-to-text extract exact words (covering Clipstral's out-of-scope OCR limitation), and an open-weight multimodal **Decision model** (such as Clef, API-compatible with Jev) handles fast `yes/no`, `choice`, and `score` triage in a single pass. A generative LLM is invoked only selectively when an actual prose summary is needed.
+
+## Considered Options
+
+- **Single multimodal LLM for tagging, OCR, and summarization:** Rejected because autoregressive generation over thousands of screenshots, docs, and video **Segments** is slow, expensive, and prone to schema drift compared to calibrated **Decisions** from a **Decision model**.
+- **Clipstral alone without OCR/transcripts:** Rejected because Mistral explicitly lists OCR-heavy content as out of scope for Clipstral and short clips up to ~1 minute require segmenting longer recordings.
+
+## Consequences
+
+- **Decision models** do not generate prose; summarization workflows must use **Decisions** as a filter/gate to choose which **Items** or message lists warrant a separate summarization step.
+- Each **Interpreter** writes versioned **Interpretations** independently into the **Catalog**, so models can be swapped or upgraded without re-running unrelated **Interpreters**.

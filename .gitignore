@@ -1,0 +1,26 @@
+# OS & editor
+.DS_Store
+.vscode/
+.idea/
+
+# Secrets & local runtime state (keep .scratch/ tracked for local markdown issues)
+.env
+.env.*
+!.env.example
+data/
+.cache/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.lance/
+
+# Python / JS / Rust build artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+node_modules/
+dist/
+target/
