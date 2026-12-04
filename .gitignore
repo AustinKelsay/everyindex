@@ -2,6 +2,7 @@
 .DS_Store
 .vscode/
 .idea/
+.worktrees/
 
 # Secrets & local runtime state (keep .scratch/ tracked for local markdown issues)
 .env

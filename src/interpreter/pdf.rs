@@ -1,0 +1,53 @@
+use crate::interpreter::{InterpreterError, PdfInterpreter};
+use std::path::Path;
+use std::process::Command;
+
+pub struct PdftotextInterpreter;
+
+impl PdftotextInterpreter {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for PdftotextInterpreter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PdfInterpreter for PdftotextInterpreter {
+    fn name(&self) -> &str {
+        "pdftotext"
+    }
+
+    fn version(&self) -> &str {
+        "poppler-cli"
+    }
+
+    fn extract_text(&self, path: &Path) -> Result<String, InterpreterError> {
+        let output = Command::new("pdftotext")
+            .arg("-nopgbrk")
+            .arg(path)
+            .arg("-")
+            .output()
+            .map_err(|err| InterpreterError::PdfExtraction {
+                path: path.display().to_string(),
+                message: format!("failed to invoke pdftotext: {err}"),
+            })?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(InterpreterError::PdfExtraction {
+                path: path.display().to_string(),
+                message: if stderr.is_empty() {
+                    format!("pdftotext exited with status {}", output.status)
+                } else {
+                    stderr
+                },
+            });
+        }
+
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}

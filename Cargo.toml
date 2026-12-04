@@ -1,0 +1,29 @@
+[package]
+name = "organize-everything"
+version = "0.1.0"
+edition = "2024"
+description = "Local, private, agent-first Catalog and Action interface"
+
+[lib]
+name = "organize_everything"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oe"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive", "env"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sqlite-vec = "0.1.6"
+thiserror = "2.0"
+walkdir = "2.5"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1.2"
+
+[dev-dependencies]
+tempfile = "3.19"
