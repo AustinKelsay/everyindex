@@ -1,10 +1,10 @@
 # 07: First external cloud Source Connector
 
-**What to build:** Implement the first external cloud **Connector** (iCloud Drive/Photos or Google Drive/Photos, as decided in open question `03`), indexing cloud **Items** in place into the local **Catalog** without hoarding local copies and supporting reversible **Actions** both within the cloud **Source** and between the cloud **Source** and the local Mac.
+**What to build:** Implement the first external cloud **Connector** for Apple (**iCloud Drive & Apple Photos** natively on macOS per ADR 0009, respecting evicted cloud-only placeholders so libraries are never bulk-downloaded), followed by **Google Drive** via local `rclone` behind the exact same **Connector** trait—supporting unified `search`/`peek` and reversible cross-**Source** **Actions** through the **Action journal**.
 
-**Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 05: Action plans, Approval policy, and Action journal undo (and `.scratch/open-questions/issues/03-cloud-connector-strategy-rclone-vs-native.md`).
+**Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 05: Action plans, Approval policy, and Action journal undo.
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 - [ ] External cloud **Source** enumerates **Items** and streams lightweight previews/bytes to local **Interpreters** without retaining full local duplicates after indexing
 - [ ] Unified `search` returns **Matches** seamlessly across both local Mac and cloud **Sources** with clear **Source** locators

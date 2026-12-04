@@ -1,10 +1,10 @@
 # 06: MCP Agent interface and explicit Privacy boundary
 
-**What to build:** Expose the full **Catalog** (`search`, `peek`, `triage`) and **Action** (`propose`, `status`, `undo`) surface as a local MCP server alongside the CLI, with an explicit **Privacy boundary** setup prompt and caller warning reminding the **Owner** that data stays local unless connected to a non-private cloud LLM.
+**What to build:** Expose the full **Catalog** (`search`, `peek`, `triage`) and **Action** (`propose_plan`, `execute_plan`, `action_status`, `undo`) surface from the Rust core as a standard MCP server (using MCP `readOnlyHint` / non-destructive write annotations so calling harnesses handle normal approvals) alongside the CLI, with an explicit **Privacy boundary** setup prompt reminding the **Owner** that data stays local unless connected to a non-private cloud LLM.
 
 **Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 05: Action plans, Approval policy, and Action journal undo.
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 - [ ] MCP server exposes `search`, `peek`, `triage`, `propose_action_plan`, `action_status`, and `undo_action` with strict bounded payload sizes matching ADR 0004
 - [ ] Setup and MCP connection commands print a clear **Privacy boundary** warning encouraging local or privacy-preserving cloud providers and explaining what leaves the machine if a non-private cloud LLM is attached

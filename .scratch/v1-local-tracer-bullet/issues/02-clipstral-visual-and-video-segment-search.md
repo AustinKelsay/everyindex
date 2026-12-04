@@ -1,10 +1,10 @@
 # 02: Clipstral visual and video Segment search
 
-**What to build:** Add the local Clipstral **Interpreter** to embed images and bounded video **Segments** (split from longer screen recordings and video clips with keyframe extraction) into the **Catalog**, enabling natural-language visual search, image-to-image similarity search, and single-keyframe `peek` at exact video timestamps.
+**What to build:** Add the local Clipstral **Interpreter** behind a narrow disposable Python (`uv` + `mlx-vlm`) helper running `notnotsamuel/mistral-multimodal-embed-1B-MLX` to embed images and bounded video **Segments** (16-frame sampling via `ffmpeg`, 1,024-dim vectors in `sqlite-vec`), enabling hybrid RRF natural-language visual search, image-to-image similarity search, and single-keyframe `peek` at exact video timestamps.
 
-**Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text (and `.scratch/open-questions/issues/02-clipstral-and-clef-local-mlx-benchmark.md`).
+**Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text.
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 - [ ] Videos and screen recordings are sliced into bounded **Segments** (within Clipstral's ~1-minute window) with `(start_ms, end_ms)` timestamps recorded in the **Catalog**
 - [ ] Natural-language visual queries retrieve matching images and specific video **Segments** alongside lexical hits in unified `search`

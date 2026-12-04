@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 02: Clipstral visual and video Segment search.
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 - [ ] Audio files and video **Items** with audio tracks produce local transcripts aligned to **Segment** time ranges without sending audio off-host
 - [ ] Silent screen recordings (no audio track or no speech) complete cleanly without error or bogus transcript noise

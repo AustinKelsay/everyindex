@@ -1,7 +1,7 @@
 # 05: Local Catalog storage and hybrid vector/lexical engine
 
 Type: research
-Status: open
+Status: resolved
 Blocked by: None
 
 ## Question
@@ -19,3 +19,10 @@ Primary candidates:
 - **DuckDB** (embedded analytics + FTS + VSS)
 
 Deliverable: Recommend one **Catalog** engine with concrete trade-offs to inform ticket `01` and unblock v1 ticket `01`.
+
+## Answer
+
+Use **SQLite + FTS5 + `sqlite-vec`** as the single-file local **Catalog** engine.
+
+- Fits ADR 0002 (stores only locators, text/transcripts, 1,024-dim Clipstral vectors, versioned **Decisions**, sync state, and the transactional **Action journal**—no raw media blobs).
+- Zero background database server, trivial local backups, fast hybrid BM25 + SIMD vector search well past hundreds of thousands of **Items**/**Segments** on Apple Silicon, and easy to swap out just the vector layer later if scale ever requires ANN indexing.

@@ -1,7 +1,7 @@
 # 01: Runtime stack and local model hosting boundary
 
 Type: grilling
-Status: open
+Status: resolved
 Blocked by: 02, 05
 
 ## Question
@@ -14,3 +14,11 @@ Key options to weigh:
 - **TypeScript (`bun`/`node`) MCP/CLI + Python MLX/Clef sidecar** (fast MCP ergonomics, two runtimes to maintain).
 
 Deliverable: Pick one stack, record an ADR in `docs/adr/`, and unblock v1 ticket `01`.
+
+## Answer
+
+Selected **Option B: Rust core + tiny disposable Python helper strictly for Clipstral** (recorded in ADR 0007).
+
+- **Rust core:** CLI, MCP server, SQLite + FTS5 + `sqlite-vec` **Catalog**, **Connectors**, Ollama `/v1/systemone` client for Clef, **Action plans**, **Approval policy**, and **Action journal** undo.
+- **Disposable Python helper:** A minimal local `uv`/`mlx-vlm` helper invoked strictly for Clipstral image/video **Segment** embeddings (`notnotsamuel/mistral-multimodal-embed-1B-MLX`), designed to be deleted once Ollama or Rust (`candle`/`mlx-rs`) ships native Clipstral support.
+- **Local OCR:** Built-in macOS Apple Vision (callable natively from Rust/Swift without needing Python).

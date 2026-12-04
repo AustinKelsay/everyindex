@@ -1,6 +1,6 @@
 # Spec: Local Multimodal Catalog & Agent Action Interface (v1)
 
-**Status:** needs-info (core behavioral contract defined; blocked on runtime stack, storage engine, and approval UX decisions tracked in `.scratch/open-questions/map.md`)
+**Status:** ready-for-agent (all six v1 open questions resolved in `.scratch/open-questions/map.md` and ADRs `0001`–`0009`)
 
 ## Problem Statement
 
@@ -35,7 +35,8 @@ Build `organize-everything` as a local, private, agent-first engine on macOS tha
 
 ## Implementation Decisions
 
-- **Four-layer separation:** Keep strict boundaries between **Connectors** (source I/O), **Interpreters** (local extraction/embedding/decision engines), the **Catalog** (hybrid lexical + vector + **Decision** index), and **Actions** (plan staging, **Approval policy** evaluation, execution, and **Action journal** undo).
+- **Runtime & Catalog stack (ADRs 0007–0008):** Build the core engine (CLI, MCP server, **Connectors**, **Catalog**, Ollama Clef client, **Action journal**) in Rust backed by a single-file **SQLite + FTS5 + `sqlite-vec`** **Catalog**. Isolate Clipstral (`notnotsamuel/mistral-multimodal-embed-1B-MLX`) behind a narrow, disposable Python (`uv` + `mlx-vlm`) helper; use native macOS Apple Vision for local OCR; call local Ollama (`/v1/systemone`, `clef-flash` default) for Clef **Decisions**.
+- **Four-layer separation:** Keep strict boundaries between **Connectors** (source I/O: local folders, native macOS Apple iCloud/Photos first, local `rclone` for Google Drive & other clouds next per ADR 0009), **Interpreters** (local extraction/embedding/decision engines), the **Catalog** (hybrid lexical + vector + **Decision** index using RRF), and **Actions** (plan staging, standard MCP approval annotations + optional **Approval policy** auto rules, execution, and **Action journal** undo).
 - **Connector contract:** Every **Connector** exposes uniform operations to list/watch **Items**, resolve native locators, stream temporary bytes or previews for **Interpreters** without hoarding copies, and execute reversible move/rename/copy-and-archive mutations with pre-flight locator checks.
 - **Versioned Interpreter pipeline:** Each **Interpreter** declares supported media types, a model/version identifier, and writes typed **Interpretations** independently into the **Catalog** so models (e.g. Clipstral, OCR, speech-to-text, Clef) can be upgraded or re-run selectively without re-indexing other signals.
 - **Video segmentation:** Longer videos and screen recordings are sliced into bounded **Segments** (targeting Clipstral's ~1-minute training envelope, e.g. 15–60 second windows with keyframe extraction) so visual embeddings, OCR keyframes, and speech transcripts align on shared `(item_id, start_ms, end_ms)` coordinates.
@@ -61,4 +62,5 @@ Build `organize-everything` as a local, private, agent-first engine on macOS tha
 
 ## Further Notes
 
-Before starting ticket `01`, resolve the high-impact open architectural questions charted in `.scratch/open-questions/map.md` (runtime language/stack, verifying Clipstral MLX + Clef locally on Apple Silicon Mac, **Catalog** storage engine, approval/undo UX, and first external cloud **Connector** strategy).
+- **Dogfood target:** Validate end-to-end against `~/Desktop/Screens` (~147 items) and `~/Downloads` (~307 items) for exact screenshot/PDF OCR search, visual screen-recording **Segment** retrieval, and Clef clutter triage into an undoable **Action plan**.
+- All v1 blocking open questions in `.scratch/open-questions/map.md` are resolved; slice `01` is on the frontier and ready to implement.

@@ -1,10 +1,10 @@
 # 05: Action plans, Approval policy, and Action journal undo
 
-**What to build:** Give **Agents** safe, reversible hands over local **Items**: propose an **Action plan** (rename, move, archive), evaluate it against the **Owner**'s configurable **Approval policy**, execute approved **Actions** with pre-flight conflict checks, log before/after locators in an append-only **Action journal**, and support quick undo of a single **Action** or an entire **Action plan**.
+**What to build:** Give **Agents** safe, reversible hands over local **Items**: propose a previewable **Action plan** (rename, move, archive—never permanent delete), apply optional **Approval policy** config rules while relying on standard MCP/CLI harness approval UX (no custom out-of-band approval daemon), execute approved **Actions** with pre-flight conflict checks, log before/after locators in the SQLite **Action journal**, and support one-step `oe undo`.
 
-**Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 04: Clef Decision model triage and filtering (and `.scratch/open-questions/issues/04-approval-ux-and-undo-ergonomics.md`).
+**Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 04: Clef Decision model triage and filtering.
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 - [ ] Proposing an **Action plan** produces a reviewable preview of every planned rename/move/archive without touching disk
 - [ ] Default **Approval policy** requires explicit **Owner** confirmation before execution; configurable rules can opt specific low-risk or high-confidence **Decision**-backed **Actions** into auto-approval
