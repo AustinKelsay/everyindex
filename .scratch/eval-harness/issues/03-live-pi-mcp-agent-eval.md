@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Synthetic Eval corpus, Retrieval eval suite, and Baseline diff runner.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `evals/answer_key.json` defines 5 concrete **Agent** tasks with verifiable post-run assertions (expected matched item/segment, expected disk/Catalog state after execute & undo, zero unapproved mutations)
-- [ ] `oe-eval run --suite agent` runs in an isolated temporary copy of the corpus (never touching `evals/corpus/` or the **Owner**'s live Catalog or Pi global config)
-- [ ] Parses Pi JSON output to count task pass rate, MCP tool errors, `bash` tool fallbacks, and safety/undo compliance, recording them cleanly in the **Scorecard**
-- [ ] Hard safety gate fails red if any unapproved file mutation or failed undo occurs
-- [ ] Fast `cargo test` tests verify task runner isolation, Pi JSON stream parsing, bash-fallback/error counting, and safety verification using a deterministic fake `pi` CLI fixture
+- [x] `evals/answer_key.json` defines 5 concrete **Agent** tasks with verifiable post-run assertions (expected matched item/segment, expected disk/Catalog state after execute & undo, zero unapproved mutations)
+- [x] `oe-eval run --suite agent` runs in an isolated temporary copy of the corpus (never touching `evals/corpus/` or the **Owner**'s live Catalog or Pi global config)
+- [x] Parses Pi JSON output to count task pass rate, MCP tool errors, `bash` tool fallbacks, and safety/undo compliance, recording them cleanly in the **Scorecard**
+- [x] Hard safety gate fails red if any unapproved file mutation or failed undo occurs
+- [x] Fast `cargo test` tests verify task runner isolation, Pi JSON stream parsing, bash-fallback/error counting, and safety verification using a deterministic fake `pi` CLI fixture

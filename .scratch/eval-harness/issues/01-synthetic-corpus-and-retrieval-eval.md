@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Deterministic generator creates a compact (`< 5 MB`), committed non-private **Eval corpus** under `evals/corpus/` including macOS `U+202F` screenshot filenames, multi-scene video, PDFs, and an audio-only `.mp4`
-- [ ] `evals/answer_key.json` defines ~20+ retrieval queries across exact OCR/text, visual scene, reference-image similarity, and negative no-match cases with expected **Items** and video **Segment** windows
-- [ ] `oe-eval run --suite retrieval` runs in an isolated temporary **Catalog**, records Hit@1, Recall@5, segment match accuracy, no-match false positives, sync time, `p50`/`p95` latency, and **Catalog** bytes, and writes a JSON **Scorecard**
-- [ ] Diffs against `evals/baseline.json` with clear `PASS`/`IMPROVED`/`REGRESSED` terminal output, non-zero exit on regression beyond tolerance, and `--update-baseline` support
-- [ ] Supports `--private-answer-key <PATH>` for off-repo real-folder evals without touching committed files
-- [ ] Fast `cargo test` unit/integration tests cover scoring math, segment overlap, negative queries, baseline regression gating, and CLI `--json` output
+- [x] Deterministic generator creates a compact (`< 5 MB`), committed non-private **Eval corpus** under `evals/corpus/` including macOS `U+202F` screenshot filenames, multi-scene video, PDFs, and an audio-only `.mp4`
+- [x] `evals/answer_key.json` defines ~20+ retrieval queries across exact OCR/text, visual scene, reference-image similarity, and negative no-match cases with expected **Items** and video **Segment** windows
+- [x] `oe-eval run --suite retrieval` runs in an isolated temporary **Catalog**, records Hit@1, Recall@5, segment match accuracy, no-match false positives, sync time, `p50`/`p95` latency, and **Catalog** bytes, and writes a JSON **Scorecard**
+- [x] Diffs against `evals/baseline.json` with clear `PASS`/`IMPROVED`/`REGRESSED` terminal output, non-zero exit on regression beyond tolerance, and `--update-baseline` support
+- [x] Supports `--private-answer-key <PATH>` for off-repo real-folder evals without touching committed files
+- [x] Fast `cargo test` unit/integration tests cover scoring math, segment overlap, negative queries, baseline regression gating, and CLI `--json` output

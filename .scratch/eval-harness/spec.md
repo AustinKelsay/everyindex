@@ -1,6 +1,6 @@
 # Spec: Real-Model Eval & Regression Harness (`oe-eval`)
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem Statement
 

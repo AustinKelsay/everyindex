@@ -4,9 +4,9 @@
 
 **Blocked by:** 01: Synthetic Eval corpus, Retrieval eval suite, and Baseline diff runner.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `evals/answer_key.json` includes labeled clutter-vs-keeper (`noul`) and category (`choice`) expectations over synthetic **Eval corpus** **Items**
-- [ ] `oe-eval run --suite clef` evaluates every labeled **Item** via `OllamaClefInterpreter` (or injected stub in tests) and records clutter recall, keeper false-positive rate at `confidence >= 0.85`, category accuracy, and latency in the **Scorecard**
-- [ ] Hard regression gate fails red (non-zero exit) if keeper false positives exceed the configured ceiling or regress above **Baseline**
-- [ ] Fast `cargo test` integration tests verify scoring, keeper-safety failure gating, and **Baseline** diffing using deterministic stub `DecisionInterpreter`s
+- [x] `evals/answer_key.json` includes labeled clutter-vs-keeper (`noul`) and category (`choice`) expectations over synthetic **Eval corpus** **Items**
+- [x] `oe-eval run --suite clef` evaluates every labeled **Item** via `OllamaClefInterpreter` (or injected stub in tests) and records clutter recall, keeper false-positive rate at `confidence >= 0.85`, category accuracy, and latency in the **Scorecard**
+- [x] Hard regression gate fails red (non-zero exit) if keeper false positives exceed the configured ceiling or regress above **Baseline**
+- [x] Fast `cargo test` integration tests verify scoring, keeper-safety failure gating, and **Baseline** diffing using deterministic stub `DecisionInterpreter`s

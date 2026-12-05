@@ -4,9 +4,9 @@
 
 **Blocked by:** 01: Synthetic Eval corpus, Retrieval eval suite, and Baseline diff runner; 02: Clef Decision calibration & keeper-safety eval suite; 03: Live Pi MCP Agent smoothness and safety eval suite.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `oe-eval compare <A> <B>` prints a clean, plain-English side-by-side delta table (and supports `--json`) covering retrieval, Clef, agent smoothness, and latency/size metrics
-- [ ] `evals/README.md` documents how to run evals, run A/B comparisons, update `evals/baseline.json`, and configure an off-repo private **Answer key**
-- [ ] Fast `cargo test` verifies `oe-eval compare` delta calculations and `--json` output
-- [ ] Real `evals/baseline.json` is captured on this Apple Silicon against real Apple Vision OCR, real Clipstral MLX, and real Ollama `clef-flash` and committed cleanly
+- [x] `oe-eval compare <A> <B>` prints a clean, plain-English side-by-side delta table (and supports `--json`) covering retrieval, Clef, agent smoothness, and latency/size metrics
+- [x] `evals/README.md` documents how to run evals, run A/B comparisons, update `evals/baseline.json`, and configure an off-repo private **Answer key**
+- [x] Fast `cargo test` verifies `oe-eval compare` delta calculations and `--json` output
+- [x] Real `evals/baseline.json` is captured on this Apple Silicon against real Apple Vision OCR, real Clipstral MLX, and real Ollama `clef-flash` and committed cleanly
