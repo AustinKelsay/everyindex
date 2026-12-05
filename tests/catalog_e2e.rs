@@ -428,3 +428,131 @@ fn peek_returns_bounded_text_and_ocr_excerpts_with_metadata_and_pagination() {
         .unwrap_err();
     assert!(matches!(err, CatalogError::ItemNotFound(_)));
 }
+
+struct VersionedOcr {
+    version: String,
+    text: String,
+    calls: Arc<AtomicUsize>,
+}
+
+impl OcrInterpreter for VersionedOcr {
+    fn name(&self) -> &str {
+        "versioned_ocr"
+    }
+
+    fn version(&self) -> &str {
+        &self.version
+    }
+
+    fn extract_text(&self, _path: &Path) -> Result<String, InterpreterError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.text.clone())
+    }
+}
+
+struct VersionedPdf {
+    version: String,
+    text: String,
+    calls: Arc<AtomicUsize>,
+}
+
+impl organize_everything::interpreter::PdfInterpreter for VersionedPdf {
+    fn name(&self) -> &str {
+        "versioned_pdf"
+    }
+
+    fn version(&self) -> &str {
+        &self.version
+    }
+
+    fn extract_text(&self, _path: &Path) -> Result<String, InterpreterError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.text.clone())
+    }
+}
+
+#[test]
+fn upgraded_ocr_or_pdf_interpreter_selectively_backfills_only_that_interpreter() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Docs");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    std::fs::write(source_dir.join("note.md"), "Unchanged plain text note").unwrap();
+    std::fs::write(source_dir.join("doc.pdf"), make_minimal_pdf("Initial PDF bytes")).unwrap();
+    std::fs::write(source_dir.join("snap.png"), b"\x89PNG\r\n\x1a\nfakeimg").unwrap();
+
+    let ocr_v1_calls = Arc::new(AtomicUsize::new(0));
+    let pdf_v1_calls = Arc::new(AtomicUsize::new(0));
+    let suite_v1 = InterpreterSuite::new(
+        Box::new(VersionedOcr {
+            version: "1".to_string(),
+            text: "OCR_TOKEN_V1".to_string(),
+            calls: Arc::clone(&ocr_v1_calls),
+        }),
+        Box::new(VersionedPdf {
+            version: "1".to_string(),
+            text: "PDF_TOKEN_V1".to_string(),
+            calls: Arc::clone(&pdf_v1_calls),
+        }),
+    );
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&source_dir, Some("docs"))
+        .unwrap();
+    let r1 = catalog.sync_source("docs", &suite_v1).unwrap();
+    assert_eq!(r1.indexed, 3);
+    assert_eq!(ocr_v1_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(pdf_v1_calls.load(Ordering::SeqCst), 1);
+
+    // Upgrade ONLY OCR to v2 (PDF remains v1). Unchanged PDF must NOT re-run!
+    let ocr_v2_calls = Arc::new(AtomicUsize::new(0));
+    let pdf_v1_again_calls = Arc::new(AtomicUsize::new(0));
+    let suite_ocr_v2 = InterpreterSuite::new(
+        Box::new(VersionedOcr {
+            version: "2".to_string(),
+            text: "OCR_TOKEN_V2".to_string(),
+            calls: Arc::clone(&ocr_v2_calls),
+        }),
+        Box::new(VersionedPdf {
+            version: "1".to_string(),
+            text: "PDF_TOKEN_V1".to_string(),
+            calls: Arc::clone(&pdf_v1_again_calls),
+        }),
+    );
+
+    let r2 = catalog.sync_source("docs", &suite_ocr_v2).unwrap();
+    assert_eq!(r2.updated, 1, "only PNG should update when OCR upgrades: {r2:?}");
+    assert_eq!(r2.skipped, 2);
+    assert_eq!(ocr_v2_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(pdf_v1_again_calls.load(Ordering::SeqCst), 0);
+    assert!(catalog.search(&SearchQuery::new("OCR_TOKEN_V1")).unwrap().is_empty());
+    assert_eq!(catalog.search(&SearchQuery::new("OCR_TOKEN_V2")).unwrap().len(), 1);
+    assert_eq!(catalog.search(&SearchQuery::new("PDF_TOKEN_V1")).unwrap().len(), 1);
+
+    // Upgrade ONLY PDF to v2 (OCR remains v2). Unchanged PNG must NOT re-run!
+    let ocr_v2_again_calls = Arc::new(AtomicUsize::new(0));
+    let pdf_v2_calls = Arc::new(AtomicUsize::new(0));
+    let suite_pdf_v2 = InterpreterSuite::new(
+        Box::new(VersionedOcr {
+            version: "2".to_string(),
+            text: "OCR_TOKEN_V2".to_string(),
+            calls: Arc::clone(&ocr_v2_again_calls),
+        }),
+        Box::new(VersionedPdf {
+            version: "2".to_string(),
+            text: "PDF_TOKEN_V2".to_string(),
+            calls: Arc::clone(&pdf_v2_calls),
+        }),
+    );
+
+    let r3 = catalog.sync_source("docs", &suite_pdf_v2).unwrap();
+    assert_eq!(r3.updated, 1, "only PDF should update when PDF upgrades: {r3:?}");
+    assert_eq!(r3.skipped, 2);
+    assert_eq!(pdf_v2_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(ocr_v2_again_calls.load(Ordering::SeqCst), 0);
+    assert!(catalog.search(&SearchQuery::new("PDF_TOKEN_V1")).unwrap().is_empty());
+    assert_eq!(catalog.search(&SearchQuery::new("PDF_TOKEN_V2")).unwrap().len(), 1);
+    assert_eq!(catalog.search(&SearchQuery::new("OCR_TOKEN_V2")).unwrap().len(), 1);
+}

@@ -1073,3 +1073,245 @@ fn cross_source_move_updates_source_membership_and_legacy_schema_migrates_idempo
     assert_eq!(back_in_inbox.len(), 1);
     assert_eq!(back_in_inbox[0].relative_path, "tax_receipt.txt");
 }
+
+#[test]
+fn action_journal_is_strictly_append_only_and_never_updates_or_deletes_rows_on_undo() {
+    use rusqlite::Connection;
+
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Inbox");
+    let archive_dir = tmp.path().join("Archive");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    let doc_path = source_dir.join("ledger.txt");
+    std::fs::write(&doc_path, "Append-only ledger invariant").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&source_dir, Some("inbox"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    // Enforce append-only invariant directly in SQLite: any UPDATE or DELETE on action_journal aborts.
+    {
+        let raw_conn = Connection::open(&catalog_path).unwrap();
+        raw_conn
+            .execute_batch(
+                r#"
+                CREATE TRIGGER forbid_action_journal_update
+                BEFORE UPDATE ON action_journal
+                BEGIN
+                    SELECT RAISE(ABORT, 'action_journal is strictly append-only (UPDATE forbidden)');
+                END;
+                CREATE TRIGGER forbid_action_journal_delete
+                BEFORE DELETE ON action_journal
+                BEGIN
+                    SELECT RAISE(ABORT, 'action_journal is strictly append-only (DELETE forbidden)');
+                END;
+                "#,
+            )
+            .unwrap();
+    }
+
+    let plan = propose_action_plan(
+        &catalog,
+        &[ProposedAction::archive(&doc_path, &archive_dir).unwrap()],
+        &ApprovalPolicy::confirm_all(),
+        Some("Append-only journal test"),
+    )
+    .unwrap();
+    let exec = execute_plan(&mut catalog, &plan.id, true).unwrap();
+    assert_eq!(exec.executed_count, 1);
+    let orig_journal_id = exec.journal_entries[0].id;
+
+    // Undo MUST succeed without executing any UPDATE or DELETE on action_journal!
+    let undone = undo_last_plan(&mut catalog).unwrap();
+    assert_eq!(undone.restored_count, 1);
+    let rev_entry = &undone.restored[0];
+    assert_eq!(rev_entry.reverses_journal_id, Some(orig_journal_id));
+    assert_eq!(rev_entry.status, "reversal");
+
+    // Raw stored executed row was never mutated (reversed stays 0, undone_at_ms stays NULL).
+    let raw_conn = Connection::open(&catalog_path).unwrap();
+    let (raw_reversed, raw_undone_at): (i64, Option<i64>) = raw_conn
+        .query_row(
+            "SELECT reversed, undone_at_ms FROM action_journal WHERE id = ?1",
+            [orig_journal_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(raw_reversed, 0, "original journal row must never be updated");
+    assert_eq!(
+        raw_undone_at, None,
+        "original journal row undone_at_ms must never be updated"
+    );
+
+    // Public read API dynamically derives reversed=true and undone_at_ms from the reversal row.
+    let entries = list_action_journal(&catalog, Some(&plan.id)).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].reversed);
+    assert_eq!(entries[0].undone_at_ms, Some(rev_entry.executed_at_ms));
+    assert!(!entries[1].reversed);
+    assert_eq!(entries[1].reverses_journal_id, Some(orig_journal_id));
+
+    // Attempting to undo the already-reversed entry again must be rejected cleanly.
+    let err = undo_action(&mut catalog, orig_journal_id)
+        .expect_err("already-reversed entry must not undo twice");
+    assert!(matches!(err, ActionError::AlreadyReversed(id) if id == orig_journal_id));
+    let err_last = undo_last_plan(&mut catalog).expect_err("no un-reversed plans remain");
+    assert!(matches!(err_last, ActionError::NothingToUndo));
+}
+
+#[test]
+fn reversible_tag_action_stages_executes_surfaces_in_peek_journals_and_undoes_cleanly_including_cli() {
+    use serde_json::Value;
+    use std::process::Command;
+
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Inbox");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    let doc_path = source_dir.join("invoice_2026.md");
+    std::fs::write(&doc_path, "2026 consulting invoice for Acme").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&source_dir, Some("inbox"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let plan = propose_action_plan(
+        &catalog,
+        &[
+            ProposedAction::tag(&doc_path, "taxes-2026").unwrap(),
+            ProposedAction::tag(&doc_path, "priority").unwrap(),
+        ],
+        &ApprovalPolicy::confirm_all(),
+        Some("Tag invoice for tax season"),
+    )
+    .unwrap();
+    assert_eq!(plan.status, PlanStatus::Staged);
+    assert_eq!(plan.actions.len(), 2);
+    assert_eq!(plan.actions[0].kind, ActionKind::Tag);
+
+    // Staging must not persist any tags yet.
+    let peek_before = catalog
+        .peek(&PeekRequest::metadata_only(doc_path.to_str().unwrap()))
+        .unwrap();
+    assert!(peek_before.tags.is_empty());
+
+    // Executing persists both tags and appends journal entries.
+    let exec = execute_plan(&mut catalog, &plan.id, true).unwrap();
+    assert_eq!(exec.status, PlanStatus::Executed);
+    assert_eq!(exec.executed_count, 2);
+
+    let peek_after = catalog
+        .peek(&PeekRequest::metadata_only(doc_path.to_str().unwrap()))
+        .unwrap();
+    assert_eq!(peek_after.tags, vec!["priority", "taxes-2026"]);
+
+    // Undo single tag action removes only that tag.
+    undo_action(&mut catalog, exec.journal_entries[0].id).unwrap();
+    let peek_mid = catalog
+        .peek(&PeekRequest::metadata_only(doc_path.to_str().unwrap()))
+        .unwrap();
+    assert_eq!(peek_mid.tags, vec!["priority"]);
+    assert_eq!(
+        get_action_plan(&catalog, &plan.id).unwrap().status,
+        PlanStatus::PartiallyUndone
+    );
+
+    // Undo remaining tag action in the plan removes all tags cleanly.
+    undo_plan(&mut catalog, &plan.id).unwrap();
+    let peek_undone = catalog
+        .peek(&PeekRequest::metadata_only(doc_path.to_str().unwrap()))
+        .unwrap();
+    assert!(peek_undone.tags.is_empty());
+    assert_eq!(
+        get_action_plan(&catalog, &plan.id).unwrap().status,
+        PlanStatus::Undone
+    );
+
+    // CLI round-trip: `oe plan propose --tag <LOCATOR> <TAG>` -> execute --yes -> peek -> undo.
+    let oe = || Command::new(env!("CARGO_BIN_EXE_oe"));
+    let propose_out = oe()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "plan",
+            "propose",
+            "--tag",
+            doc_path.to_str().unwrap(),
+            "cli-reviewed",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        propose_out.status.success(),
+        "cli propose --tag failed: {}",
+        String::from_utf8_lossy(&propose_out.stderr)
+    );
+    let cli_plan: Value = serde_json::from_slice(&propose_out.stdout).unwrap();
+    let cli_plan_id = cli_plan["id"].as_str().unwrap();
+    assert_eq!(cli_plan["actions"][0]["kind"], "tag");
+
+    let exec_out = oe()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "plan",
+            "execute",
+            cli_plan_id,
+            "--yes",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(exec_out.status.success());
+
+    let peek_out = oe()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "peek",
+            doc_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(peek_out.status.success());
+    let peek_json: Value = serde_json::from_slice(&peek_out.stdout).unwrap();
+    assert_eq!(peek_json["tags"], serde_json::json!(["cli-reviewed"]));
+
+    let undo_out = oe()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "undo",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(undo_out.status.success());
+
+    let peek_after_undo = oe()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "peek",
+            doc_path.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let peek_after_json: Value = serde_json::from_slice(&peek_after_undo.stdout).unwrap();
+    assert!(
+        peek_after_json
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    );
+}

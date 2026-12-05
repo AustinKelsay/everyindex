@@ -595,3 +595,224 @@ fn peek_on_video_segment_returns_bounded_representative_keyframe_and_timestamp_l
     assert_eq!(metadata_only.segment.as_ref().unwrap().id, seg_id);
     assert!(metadata_only.keyframe.is_none());
 }
+
+struct ColorScreenOcr {
+    version: String,
+    blue_text: String,
+    green_text: String,
+    calls: Arc<AtomicUsize>,
+}
+
+impl OcrInterpreter for ColorScreenOcr {
+    fn name(&self) -> &str {
+        "color_screen_ocr"
+    }
+
+    fn version(&self) -> &str {
+        &self.version
+    }
+
+    fn extract_text(&self, path: &Path) -> Result<String, InterpreterError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let rgb = average_rgb(path);
+        if rgb[0] >= rgb[1] && rgb[0] >= rgb[2] {
+            // Red segment has no on-screen text -> empty string must be gracefully ignored.
+            Ok(String::new())
+        } else if rgb[2] >= rgb[0] && rgb[2] >= rgb[1] {
+            Ok(self.blue_text.clone())
+        } else {
+            Ok(self.green_text.clone())
+        }
+    }
+}
+
+struct StaticSpeechStub {
+    calls: Arc<AtomicUsize>,
+}
+
+impl organize_everything::interpreter::SpeechInterpreter for StaticSpeechStub {
+    fn name(&self) -> &str {
+        "stub_speech"
+    }
+
+    fn version(&self) -> &str {
+        "1"
+    }
+
+    fn transcribe_audio(
+        &self,
+        _audio_path: &Path,
+    ) -> Result<Vec<organize_everything::interpreter::TranscriptSpan>, InterpreterError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![organize_everything::interpreter::TranscriptSpan {
+            start_ms: 2_200,
+            end_ms: 3_600,
+            text: "spoken explanation during blue screen".to_string(),
+        }])
+    }
+}
+
+#[test]
+fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_transcripts() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Recordings");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    // 6-second 3-scene video WITH an audio track (0-2s red, 2-4s blue, 4-6s green).
+    let video_path = source_dir.join("screen_demo.mp4");
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=160x120:r=8:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x120:r=8:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=green:s=160x120:r=8:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=6",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-map",
+            "3:a",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&video_path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg failed to generate video with audio");
+
+    let ocr_v1_calls = Arc::new(AtomicUsize::new(0));
+    let speech_calls = Arc::new(AtomicUsize::new(0));
+    let suite_v1 = InterpreterSuite::new(
+        Box::new(ColorScreenOcr {
+            version: "1".to_string(),
+            blue_text: "TERMINAL_ERROR_9091 deployment aborted".to_string(),
+            green_text: "DEPLOYMENT_HEALTHY_200".to_string(),
+            calls: Arc::clone(&ocr_v1_calls),
+        }),
+        Box::new(PdftotextInterpreter::new()),
+    )
+    .with_speech(Box::new(StaticSpeechStub {
+        calls: Arc::clone(&speech_calls),
+    }))
+    .with_video_segment_window_ms(2_000);
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&source_dir, Some("recordings"))
+        .unwrap();
+    let report = catalog.sync_source("recordings", &suite_v1).unwrap();
+    assert_eq!(report.indexed, 1);
+    assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+    assert_eq!(ocr_v1_calls.load(Ordering::SeqCst), 3, "expected 1 OCR call per segment");
+    assert_eq!(speech_calls.load(Ordering::SeqCst), 1);
+
+    // 1. On-screen OCR text resolves to exact (item_id, start_ms, end_ms) Segment coordinates!
+    let err_matches = catalog.search(&SearchQuery::new("TERMINAL_ERROR_9091")).unwrap();
+    assert_eq!(err_matches.len(), 1, "matches: {err_matches:?}");
+    assert_eq!(err_matches[0].media_kind, ItemMediaKind::Video);
+    assert_eq!(err_matches[0].interpretation_kind, "ocr");
+    assert_eq!(err_matches[0].segment_index, Some(1));
+    assert_eq!(err_matches[0].start_ms, Some(2_000));
+    assert_eq!(err_matches[0].end_ms, Some(4_000));
+    assert!(err_matches[0].locator.ends_with("#2000-4000"));
+
+    let ok_matches = catalog.search(&SearchQuery::new("DEPLOYMENT_HEALTHY_200")).unwrap();
+    assert_eq!(ok_matches.len(), 1);
+    assert_eq!(ok_matches[0].segment_index, Some(2));
+    assert_eq!(ok_matches[0].start_ms, Some(4_000));
+    assert_eq!(ok_matches[0].end_ms, Some(6_000));
+
+    // 2. Empty OCR on segment 0 (red) produces zero OCR rows (gracefully ignored).
+    let raw_locator = std::fs::canonicalize(&video_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let seg0_ocr_peek = catalog
+        .peek(&PeekRequest::metadata_only(format!("{raw_locator}#0-2000")).with_ocr())
+        .unwrap();
+    assert!(
+        seg0_ocr_peek.excerpts.is_empty(),
+        "empty OCR segment should have zero OCR excerpts: {:?}",
+        seg0_ocr_peek.excerpts
+    );
+
+    // 3. Spoken transcript on segment 1 coexists cleanly with segment OCR!
+    let speech_hits = catalog
+        .search(&SearchQuery::new("spoken explanation"))
+        .unwrap();
+    assert_eq!(speech_hits.len(), 1);
+    assert_eq!(speech_hits[0].interpretation_kind, "transcript");
+    assert_eq!(speech_hits[0].segment_index, Some(1));
+
+    // 4. Upgrading ONLY OCR to v2 selectively backfills video segment OCR WITHOUT re-running speech
+    //    and WITHOUT wiping existing segment transcript rows!
+    let ocr_v2_calls = Arc::new(AtomicUsize::new(0));
+    let suite_v2 = InterpreterSuite::new(
+        Box::new(ColorScreenOcr {
+            version: "2".to_string(),
+            blue_text: "TERMINAL_ERROR_9092_UPGRADED".to_string(),
+            green_text: "DEPLOYMENT_HEALTHY_200_V2".to_string(),
+            calls: Arc::clone(&ocr_v2_calls),
+        }),
+        Box::new(PdftotextInterpreter::new()),
+    )
+    .with_speech(Box::new(StaticSpeechStub {
+        calls: Arc::clone(&speech_calls),
+    }))
+    .with_video_segment_window_ms(2_000);
+
+    let r2 = catalog.sync_source("recordings", &suite_v2).unwrap();
+    assert_eq!(r2.updated, 1, "upgraded OCR should selectively update video: {r2:?}");
+    assert_eq!(ocr_v2_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        speech_calls.load(Ordering::SeqCst),
+        1,
+        "speech interpreter must NOT be re-run when only OCR version upgraded"
+    );
+
+    // New OCR text is searchable, old OCR text is gone, AND transcript is still intact!
+    assert!(catalog.search(&SearchQuery::new("TERMINAL_ERROR_9091")).unwrap().is_empty());
+    let upgraded_hits = catalog
+        .search(&SearchQuery::new("TERMINAL_ERROR_9092_UPGRADED"))
+        .unwrap();
+    assert_eq!(upgraded_hits.len(), 1);
+    assert_eq!(upgraded_hits[0].segment_index, Some(1));
+
+    let seg1_peek = catalog
+        .peek(
+            &PeekRequest::metadata_only(format!("{raw_locator}#2000-4000"))
+                .with_ocr()
+                .with_transcript(),
+        )
+        .unwrap();
+    assert_eq!(seg1_peek.excerpts.len(), 1);
+    assert_eq!(seg1_peek.excerpts[0].kind, "ocr");
+    assert!(seg1_peek.excerpts[0].text.contains("TERMINAL_ERROR_9092_UPGRADED"));
+    assert!(
+        seg1_peek
+            .transcript
+            .as_ref()
+            .is_some_and(|t| t.text.contains("spoken explanation")),
+        "existing segment transcript must survive OCR upgrade: {seg1_peek:?}"
+    );
+}

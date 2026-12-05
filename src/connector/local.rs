@@ -1,5 +1,5 @@
 use crate::connector::{
-    Connector, ConnectorError, FileSnapshot, ItemMediaKind, MaterializedItem, ScannedItem,
+    Connector, ConnectorError, ItemSnapshot, ItemMediaKind, MaterializedItem, ScannedItem,
     SourceKind,
 };
 use sha2::{Digest, Sha256};
@@ -58,7 +58,7 @@ impl LocalFolderConnector {
         std::fs::symlink_metadata(path).is_ok()
     }
 
-    pub fn inspect_item(path: &Path) -> Result<FileSnapshot, ConnectorError> {
+    pub fn inspect_item(path: &Path) -> Result<ItemSnapshot, ConnectorError> {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(m) => m,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -80,7 +80,7 @@ impl LocalFolderConnector {
             .map(|d| d.as_nanos() as i64)
             .unwrap_or(0);
         let content_hash = Self::hash_file(path)?;
-        Ok(FileSnapshot {
+        Ok(ItemSnapshot {
             size_bytes,
             modified_ns,
             content_hash,
@@ -89,7 +89,7 @@ impl LocalFolderConnector {
 
     /// Safely move a file in place, creating missing parent directories and falling back
     /// to copy-sync-rename-unlink if `rename` returns EXDEV across filesystems.
-    pub fn move_item(from: &Path, to: &Path) -> Result<FileSnapshot, ConnectorError> {
+    pub fn move_item(from: &Path, to: &Path) -> Result<ItemSnapshot, ConnectorError> {
         if !Self::path_exists(from) {
             return Err(ConnectorError::SourceMissing(from.display().to_string()));
         }
@@ -256,7 +256,7 @@ impl Connector for LocalFolderConnector {
         }
     }
 
-    fn inspect(&self, locator: &str) -> Result<FileSnapshot, ConnectorError> {
+    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
         Self::inspect_item(Path::new(locator))
     }
 
@@ -268,7 +268,7 @@ impl Connector for LocalFolderConnector {
         &self,
         from_locator: &str,
         to_locator: &str,
-    ) -> Result<FileSnapshot, ConnectorError> {
+    ) -> Result<ItemSnapshot, ConnectorError> {
         Self::move_item(Path::new(from_locator), Path::new(to_locator))
     }
 }

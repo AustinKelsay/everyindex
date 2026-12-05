@@ -1,6 +1,6 @@
 //! Action plans, Approval policy, safe execution, and append-only Action journal undo (ADR 0005).
 //!
-//! Only reversible Actions (`Move`, `Rename`, `Archive`) are permitted at the Action boundary.
+//! Only reversible Actions (`Move`, `Rename`, `Archive`, `Export`, `Tag`) are permitted at the Action boundary.
 //! Permanent deletion is explicitly rejected.
 
 pub mod policy;
@@ -9,7 +9,7 @@ pub use policy::{ApprovalMode, ApprovalPolicy, AutoApproveRule, DecisionRequirem
 
 use crate::catalog::{Catalog, CatalogError, ItemLocatorUpdate, now_epoch_ms};
 use crate::connector::{
-    Connector, ConnectorError, FileSnapshot, IcloudDriveConnector, ItemStatus,
+    Connector, ConnectorError, ItemSnapshot, IcloudDriveConnector, ItemStatus,
     LocalFolderConnector, PHOTOS_SCHEME, RCLONE_SCHEME, RcloneConnector, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
@@ -26,7 +26,7 @@ static PLAN_SEQ: AtomicU64 = AtomicU64::new(1);
 pub enum ActionError {
     #[error("permanent deletion is forbidden at the Action boundary (ADR 0005): '{0}'")]
     PermanentDeleteForbidden(String),
-    #[error("unknown action kind: '{0}' (allowed: move, rename, archive, export)")]
+    #[error("unknown action kind: '{0}' (allowed: move, rename, archive, export, tag)")]
     UnknownActionKind(String),
     #[error("invalid action: {0}")]
     InvalidAction(String),
@@ -68,6 +68,8 @@ pub enum ActionError {
 
 pub type Result<T> = std::result::Result<T, ActionError>;
 
+pub const TAG_SCHEME: &str = "tag:";
+
 /// Strictly reversible Action kinds permitted by ADR 0005.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -76,6 +78,7 @@ pub enum ActionKind {
     Rename,
     Archive,
     Export,
+    Tag,
 }
 
 impl ActionKind {
@@ -85,6 +88,7 @@ impl ActionKind {
             ActionKind::Rename => "rename",
             ActionKind::Archive => "archive",
             ActionKind::Export => "export",
+            ActionKind::Tag => "tag",
         }
     }
 
@@ -95,6 +99,7 @@ impl ActionKind {
             "rename" => Ok(ActionKind::Rename),
             "archive" => Ok(ActionKind::Archive),
             "export" | "copy_out" => Ok(ActionKind::Export),
+            "tag" => Ok(ActionKind::Tag),
             "delete"
             | "del"
             | "remove"
@@ -225,6 +230,21 @@ impl ProposedAction {
         }
     }
 
+    pub fn tag(before: impl AsRef<Path>, tag: &str) -> Result<Self> {
+        let trimmed = tag.trim().strip_prefix(TAG_SCHEME).unwrap_or(tag.trim()).trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+            return Err(ActionError::InvalidAction(format!(
+                "tag '{tag}' must be a non-empty printable tag name"
+            )));
+        }
+        Ok(Self {
+            kind: ActionKind::Tag,
+            before_locator: before.as_ref().to_string_lossy().into_owned(),
+            after_locator: format!("{TAG_SCHEME}{trimmed}"),
+            reason: None,
+        })
+    }
+
     pub fn rename(before: impl AsRef<Path>, new_name: &str) -> Result<Self> {
         let trimmed = new_name.trim();
         if trimmed.is_empty()
@@ -317,6 +337,8 @@ struct RawActionInput {
     #[serde(default, alias = "destination_dir", alias = "dest")]
     archive_dir: Option<String>,
     #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
     reason: Option<String>,
 }
 
@@ -407,6 +429,19 @@ impl ActionPlanInput {
                     })?;
                     ProposedAction::export(&item.before_locator, &after)
                 }
+                ActionKind::Tag => {
+                    let tag_name = item
+                        .tag
+                        .as_deref()
+                        .or(item.after_locator.as_deref())
+                        .ok_or_else(|| {
+                            ActionError::InvalidAction(
+                                "tag action requires 'tag' (or 'after_locator' as 'tag:<name>')"
+                                    .to_string(),
+                            )
+                        })?;
+                    ProposedAction::tag(&item.before_locator, tag_name)?
+                }
             };
             if let Some(reason) = item.reason {
                 action = action.with_reason(reason);
@@ -457,11 +492,23 @@ pub struct ActionPlan {
 }
 
 pub(crate) fn is_uri_locator(locator: &str) -> bool {
-    locator.starts_with("rclone://") || locator.starts_with(PHOTOS_SCHEME)
+    locator.starts_with("rclone://")
+        || locator.starts_with(PHOTOS_SCHEME)
+        || locator.starts_with(TAG_SCHEME)
+}
+
+pub fn parse_tag_locator(locator: &str) -> Option<&str> {
+    locator
+        .strip_prefix(TAG_SCHEME)
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
 }
 
 pub(crate) fn normalize_locator(raw: &str) -> String {
     let trimmed = raw.trim();
+    if let Some(tag) = parse_tag_locator(trimmed) {
+        return format!("{TAG_SCHEME}{tag}");
+    }
     if let Some(rest) = trimmed.strip_prefix("rclone://") {
         let mut parts = Vec::new();
         for seg in rest.split('/') {
@@ -606,6 +653,35 @@ pub fn propose_action_plan(
             .lookup_item_for_action(&proposed.before_locator)?
             .or_else(|| catalog.lookup_item_for_action(&before_str).ok().flatten())
             .ok_or_else(|| ActionError::ItemNotFound(proposed.before_locator.clone()))?;
+
+        if proposed.kind == ActionKind::Tag {
+            let tag = parse_tag_locator(&proposed.after_locator).ok_or_else(|| {
+                ActionError::InvalidAction(format!(
+                    "tag action {idx} has invalid tag locator '{}'",
+                    proposed.after_locator
+                ))
+            })?;
+            let after_str = format!("{TAG_SCHEME}{tag}");
+            let decisions = catalog.load_item_decisions(item.id)?;
+            let (approval_status, matched_rule) =
+                policy.evaluate_action(proposed.kind, &item.source_name, &after_str, &decisions);
+            staged_items.push(ActionPlanItem {
+                action_index: idx,
+                kind: proposed.kind,
+                item_id: item.id,
+                source_id: item.source_id,
+                source_name: item.source_name,
+                before_locator: item.locator,
+                after_locator: after_str,
+                expected_size_bytes: item.size_bytes,
+                expected_modified_ns: item.modified_ns,
+                expected_content_hash: item.content_hash,
+                approval_status,
+                matched_rule,
+                reason: proposed.reason.clone(),
+            });
+            continue;
+        }
 
         if item.source_kind == SourceKind::IcloudDrive
             && IcloudDriveConnector::is_cloud_only_path(Path::new(&item.locator))
@@ -980,24 +1056,69 @@ pub fn execute_plan(
     let now_ms = now_epoch_ms();
     let mut journal_entries = Vec::with_capacity(plan.actions.len());
 
-    // Execute Actions via Connectors, update Catalog items + FTS5, and append to action_journal.
-    let mut moved_snapshots = Vec::with_capacity(plan.actions.len());
-    for action in &plan.actions {
+    // Execute each Action via its Connector (or local Catalog for Tag) and IMMEDIATELY commit
+    // its Catalog update + action_journal row atomically so a mid-plan failure never leaves an unjournaled change.
+    for (action, (target_source_id, target_rel)) in plan.actions.iter().zip(target_meta.iter()) {
+        if action.kind == ActionKind::Tag {
+            let tag = parse_tag_locator(&action.after_locator).ok_or_else(|| {
+                ActionError::InvalidAction(format!(
+                    "invalid tag locator '{}' in action plan '{}'",
+                    action.after_locator, plan.id
+                ))
+            })?;
+            let tx = catalog.conn_mut().transaction()?;
+            Catalog::add_item_tag_in_tx(&tx, action.item_id, tag, now_ms)?;
+            tx.execute(
+                "INSERT INTO action_journal (
+                     plan_id, action_kind, item_id, source_id, before_locator, after_locator,
+                     size_bytes, content_hash, status, reversed, reverses_journal_id, executed_at_ms, undone_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'executed', 0, NULL, ?9, NULL)",
+                params![
+                    plan.id,
+                    action.kind.as_str(),
+                    action.item_id,
+                    action.source_id,
+                    action.before_locator,
+                    action.after_locator,
+                    action.expected_size_bytes as i64,
+                    action.expected_content_hash,
+                    now_ms
+                ],
+            )?;
+            let journal_id = tx.last_insert_rowid();
+            tx.commit()?;
+
+            journal_entries.push(ActionJournalEntry {
+                id: journal_id,
+                plan_id: Some(plan.id.clone()),
+                action_kind: action.kind.as_str().to_string(),
+                item_id: Some(action.item_id),
+                source_id: Some(action.source_id),
+                before_locator: action.before_locator.clone(),
+                after_locator: action.after_locator.clone(),
+                size_bytes: Some(action.expected_size_bytes),
+                content_hash: Some(action.expected_content_hash.clone()),
+                status: "executed".to_string(),
+                reversed: false,
+                reverses_journal_id: None,
+                executed_at_ms: now_ms,
+                undone_at_ms: None,
+            });
+            continue;
+        }
+
         let snap = if action.kind == ActionKind::Export {
-            execute_export_action(catalog, action.item_id, &action.before_locator, &action.after_locator)?
+            execute_export_action(
+                catalog,
+                action.item_id,
+                &action.before_locator,
+                &action.after_locator,
+            )?
         } else {
             execute_move_locator(catalog, &action.before_locator, &action.after_locator)?
         };
-        moved_snapshots.push(snap);
-    }
 
-    let tx = catalog.conn_mut().transaction()?;
-    for ((action, (target_source_id, target_rel)), snap) in plan
-        .actions
-        .iter()
-        .zip(target_meta.iter())
-        .zip(moved_snapshots.iter())
-    {
+        let tx = catalog.conn_mut().transaction()?;
         if action.kind != ActionKind::Export {
             Catalog::update_item_locator_in_tx(
                 &tx,
@@ -1032,6 +1153,8 @@ pub fn execute_plan(
             ],
         )?;
         let journal_id = tx.last_insert_rowid();
+        tx.commit()?;
+
         journal_entries.push(ActionJournalEntry {
             id: journal_id,
             plan_id: Some(plan.id.clone()),
@@ -1050,7 +1173,7 @@ pub fn execute_plan(
         });
     }
 
-    tx.execute(
+    catalog.conn().execute(
         "UPDATE action_plans
          SET status = ?1, executed_at_ms = ?2, approved_by_owner = ?3
          WHERE id = ?4",
@@ -1061,7 +1184,6 @@ pub fn execute_plan(
             plan.id
         ],
     )?;
-    tx.commit()?;
 
     Ok(ExecutionReport {
         plan_id: plan.id,
@@ -1073,6 +1195,28 @@ pub fn execute_plan(
     })
 }
 
+const JOURNAL_SELECT_SQL: &str = "
+    SELECT
+        j.id, j.plan_id, j.action_kind, j.item_id, j.source_id, j.before_locator, j.after_locator,
+        j.size_bytes, j.content_hash, j.status,
+        CASE
+            WHEN j.reversed != 0 OR EXISTS (
+                SELECT 1 FROM action_journal rev
+                WHERE rev.reverses_journal_id = j.id AND rev.status = 'reversal'
+            ) THEN 1
+            ELSE 0
+        END AS derived_reversed,
+        j.reverses_journal_id,
+        j.executed_at_ms,
+        COALESCE(
+            (SELECT rev.executed_at_ms FROM action_journal rev
+             WHERE rev.reverses_journal_id = j.id AND rev.status = 'reversal'
+             ORDER BY rev.id ASC LIMIT 1),
+            j.undone_at_ms
+        ) AS derived_undone_at_ms
+    FROM action_journal j
+";
+
 /// List entries from the append-only Action journal (all entries or filtered to a single plan).
 pub fn list_action_journal(
     catalog: &Catalog,
@@ -1081,26 +1225,15 @@ pub fn list_action_journal(
     let conn = catalog.conn();
     let mut entries = Vec::new();
     if let Some(pid) = plan_id {
-        let mut stmt = conn.prepare(
-            "SELECT id, plan_id, action_kind, item_id, source_id, before_locator, after_locator,
-                    size_bytes, content_hash, status, reversed, reverses_journal_id,
-                    executed_at_ms, undone_at_ms
-             FROM action_journal
-             WHERE plan_id = ?1
-             ORDER BY id ASC",
-        )?;
+        let sql = format!("{JOURNAL_SELECT_SQL} WHERE j.plan_id = ?1 ORDER BY j.id ASC");
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![pid], row_to_journal_entry)?;
         for row in rows {
             entries.push(row?);
         }
     } else {
-        let mut stmt = conn.prepare(
-            "SELECT id, plan_id, action_kind, item_id, source_id, before_locator, after_locator,
-                    size_bytes, content_hash, status, reversed, reverses_journal_id,
-                    executed_at_ms, undone_at_ms
-             FROM action_journal
-             ORDER BY id ASC",
-        )?;
+        let sql = format!("{JOURNAL_SELECT_SQL} ORDER BY j.id ASC");
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], row_to_journal_entry)?;
         for row in rows {
             entries.push(row?);
@@ -1114,10 +1247,16 @@ pub fn undo_last_plan(catalog: &mut Catalog) -> Result<UndoReport> {
     let latest_plan_id: Option<String> = catalog
         .conn()
         .query_row(
-            "SELECT plan_id
-             FROM action_journal
-             WHERE status = 'executed' AND reversed = 0 AND plan_id IS NOT NULL
-             ORDER BY executed_at_ms DESC, id DESC
+            "SELECT j.plan_id
+             FROM action_journal j
+             WHERE j.status = 'executed'
+               AND j.reversed = 0
+               AND j.plan_id IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM action_journal rev
+                   WHERE rev.reverses_journal_id = j.id AND rev.status = 'reversal'
+               )
+             ORDER BY j.executed_at_ms DESC, j.id DESC
              LIMIT 1",
             [],
             |row| row.get(0),
@@ -1136,14 +1275,18 @@ pub fn undo_plan(catalog: &mut Catalog, plan_id: &str) -> Result<UndoReport> {
     let _ = get_action_plan(catalog, plan_id)?;
 
     let entries = {
-        let mut stmt = catalog.conn().prepare(
-            "SELECT id, plan_id, action_kind, item_id, source_id, before_locator, after_locator,
-                    size_bytes, content_hash, status, reversed, reverses_journal_id,
-                    executed_at_ms, undone_at_ms
-             FROM action_journal
-             WHERE plan_id = ?1 AND status = 'executed' AND reversed = 0
-             ORDER BY id DESC",
-        )?;
+        let sql = format!(
+            "{JOURNAL_SELECT_SQL}
+             WHERE j.plan_id = ?1
+               AND j.status = 'executed'
+               AND j.reversed = 0
+               AND NOT EXISTS (
+                   SELECT 1 FROM action_journal rev
+                   WHERE rev.reverses_journal_id = j.id AND rev.status = 'reversal'
+               )
+             ORDER BY j.id DESC"
+        );
+        let mut stmt = catalog.conn().prepare(&sql)?;
         let rows = stmt.query_map(params![plan_id], row_to_journal_entry)?;
         let mut out = Vec::new();
         for row in rows {
@@ -1161,17 +1304,10 @@ pub fn undo_plan(catalog: &mut Catalog, plan_id: &str) -> Result<UndoReport> {
 
 /// Undo a single executed Action journal entry by its ID.
 pub fn undo_action(catalog: &mut Catalog, journal_id: i64) -> Result<UndoReport> {
+    let sql = format!("{JOURNAL_SELECT_SQL} WHERE j.id = ?1");
     let entry: Option<ActionJournalEntry> = catalog
         .conn()
-        .query_row(
-            "SELECT id, plan_id, action_kind, item_id, source_id, before_locator, after_locator,
-                    size_bytes, content_hash, status, reversed, reverses_journal_id,
-                    executed_at_ms, undone_at_ms
-             FROM action_journal
-             WHERE id = ?1",
-            params![journal_id],
-            row_to_journal_entry,
-        )
+        .query_row(&sql, params![journal_id], row_to_journal_entry)
         .optional()?;
 
     let Some(entry) = entry else {
@@ -1196,6 +1332,45 @@ fn undo_entries(
     let mut restored_targets: HashSet<String> = HashSet::new();
 
     for entry in entries {
+        if entry.action_kind == ActionKind::Tag.as_str() {
+            let Some(tag) = parse_tag_locator(&entry.after_locator) else {
+                conflicts.push(UndoConflict {
+                    journal_id: entry.id,
+                    original_locator: entry.before_locator.clone(),
+                    current_locator: entry.after_locator.clone(),
+                    reason: "invalid tag locator in journal entry".to_string(),
+                });
+                continue;
+            };
+            let item_id = match entry.item_id {
+                Some(id) if catalog.lookup_item_by_id(id)?.is_some() => Some(id),
+                _ => catalog
+                    .lookup_item_for_action(&entry.before_locator)?
+                    .map(|r| r.id),
+            };
+            match item_id {
+                None => {
+                    conflicts.push(UndoConflict {
+                        journal_id: entry.id,
+                        original_locator: entry.before_locator.clone(),
+                        current_locator: entry.after_locator.clone(),
+                        reason: "tagged Item no longer exists in Catalog".to_string(),
+                    });
+                }
+                Some(id) => {
+                    if !catalog.item_has_tag(id, tag)? {
+                        conflicts.push(UndoConflict {
+                            journal_id: entry.id,
+                            original_locator: entry.before_locator.clone(),
+                            current_locator: entry.after_locator.clone(),
+                            reason: format!("tag '{tag}' is no longer present on Item #{id}"),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
         if entry.action_kind == ActionKind::Export.as_str() {
             let exported_path = Path::new(&entry.after_locator);
             match LocalFolderConnector::inspect_item(exported_path) {
@@ -1229,6 +1404,19 @@ fn undo_entries(
                     }
                 }
             }
+            continue;
+        }
+
+        if !entry.after_locator.starts_with(RCLONE_SCHEME)
+            && IcloudDriveConnector::is_cloud_only_path(Path::new(&entry.after_locator))
+        {
+            conflicts.push(UndoConflict {
+                journal_id: entry.id,
+                original_locator: entry.before_locator.clone(),
+                current_locator: entry.after_locator.clone(),
+                reason: "current Item is an evicted cloud-only iCloud placeholder; refusing to move without download"
+                    .to_string(),
+            });
             continue;
         }
 
@@ -1288,8 +1476,73 @@ fn undo_entries(
     }
 
     let now_ms = now_epoch_ms();
-    let mut restored_snapshots = Vec::with_capacity(entries.len());
-    for entry in entries {
+    let mut reversal_entries = Vec::with_capacity(entries.len());
+
+    // Reverse each entry via its Connector and IMMEDIATELY commit its Catalog update +
+    // append-only reversal journal row + plan status update atomically.
+    for (entry, (resolved_item_id, target_source_id, target_rel)) in
+        entries.iter().zip(restore_meta.iter())
+    {
+        if entry.action_kind == ActionKind::Tag.as_str() {
+            let tag = parse_tag_locator(&entry.after_locator).ok_or_else(|| {
+                ActionError::InvalidAction(format!(
+                    "invalid tag locator '{}' in journal entry #{}",
+                    entry.after_locator, entry.id
+                ))
+            })?;
+            let item_id = match resolved_item_id {
+                Some(id) => *id,
+                None => catalog
+                    .lookup_item_for_action(&entry.before_locator)?
+                    .map(|r| r.id)
+                    .ok_or_else(|| ActionError::ItemNotFound(entry.before_locator.clone()))?,
+            };
+            let tx = catalog.conn_mut().transaction()?;
+            Catalog::remove_item_tag_in_tx(&tx, item_id, tag)?;
+            let undo_kind = format!("undo_{}", entry.action_kind);
+            tx.execute(
+                "INSERT INTO action_journal (
+                     plan_id, action_kind, item_id, source_id, before_locator, after_locator,
+                     size_bytes, content_hash, status, reversed, reverses_journal_id, executed_at_ms, undone_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'reversal', 0, ?9, ?10, NULL)",
+                params![
+                    entry.plan_id,
+                    undo_kind,
+                    Some(item_id),
+                    *target_source_id,
+                    entry.after_locator,
+                    entry.before_locator,
+                    entry.size_bytes.map(|s| s as i64),
+                    entry.content_hash,
+                    entry.id,
+                    now_ms
+                ],
+            )?;
+            let rev_id = tx.last_insert_rowid();
+            if let Some(ref pid) = entry.plan_id {
+                refresh_plan_status_in_tx(&tx, pid)?;
+            }
+            tx.commit()?;
+
+            reversal_entries.push(ActionJournalEntry {
+                id: rev_id,
+                plan_id: entry.plan_id.clone(),
+                action_kind: undo_kind,
+                item_id: Some(item_id),
+                source_id: Some(*target_source_id),
+                before_locator: entry.after_locator.clone(),
+                after_locator: entry.before_locator.clone(),
+                size_bytes: entry.size_bytes,
+                content_hash: entry.content_hash.clone(),
+                status: "reversal".to_string(),
+                reversed: false,
+                reverses_journal_id: Some(entry.id),
+                executed_at_ms: now_ms,
+                undone_at_ms: None,
+            });
+            continue;
+        }
+
         let snap = if entry.action_kind == ActionKind::Export.as_str() {
             let exported_path = Path::new(&entry.after_locator);
             let snap = LocalFolderConnector::inspect_item(exported_path)?;
@@ -1298,18 +1551,8 @@ fn undo_entries(
         } else {
             execute_move_locator(catalog, &entry.after_locator, &entry.before_locator)?
         };
-        restored_snapshots.push(snap);
-    }
 
-    let tx = catalog.conn_mut().transaction()?;
-    let mut reversal_entries = Vec::with_capacity(entries.len());
-    let mut affected_plans: HashSet<String> = HashSet::new();
-
-    for ((entry, (resolved_item_id, target_source_id, target_rel)), snap) in entries
-        .iter()
-        .zip(restore_meta.iter())
-        .zip(restored_snapshots.iter())
-    {
+        let tx = catalog.conn_mut().transaction()?;
         if entry.action_kind != ActionKind::Export.as_str()
             && let Some(item_id) = resolved_item_id
         {
@@ -1328,14 +1571,8 @@ fn undo_entries(
             )?;
         }
 
-        // Mark original executed row as reversed (never delete rows from action_journal).
-        tx.execute(
-            "UPDATE action_journal
-             SET reversed = 1, undone_at_ms = ?1
-             WHERE id = ?2",
-            params![now_ms, entry.id],
-        )?;
-
+        // Strictly append-only: NEVER UPDATE or DELETE existing rows in action_journal.
+        // Reversal state is derived dynamically from the appended `status = 'reversal'` row.
         let undo_kind = format!("undo_{}", entry.action_kind);
         tx.execute(
             "INSERT INTO action_journal (
@@ -1356,6 +1593,13 @@ fn undo_entries(
             ],
         )?;
         let rev_id = tx.last_insert_rowid();
+
+        if let Some(ref pid) = entry.plan_id {
+            refresh_plan_status_in_tx(&tx, pid)?;
+        }
+
+        tx.commit()?;
+
         reversal_entries.push(ActionJournalEntry {
             id: rev_id,
             plan_id: entry.plan_id.clone(),
@@ -1372,40 +1616,44 @@ fn undo_entries(
             executed_at_ms: now_ms,
             undone_at_ms: None,
         });
-
-        if let Some(ref pid) = entry.plan_id {
-            affected_plans.insert(pid.clone());
-        }
     }
-
-    for pid in affected_plans {
-        let (total_executed, reversed_count): (i64, i64) = tx.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN reversed = 1 THEN 1 ELSE 0 END), 0)
-             FROM action_journal
-             WHERE plan_id = ?1 AND status = 'executed'",
-            params![pid],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let new_status = if total_executed > 0 && reversed_count >= total_executed {
-            PlanStatus::Undone
-        } else if reversed_count > 0 {
-            PlanStatus::PartiallyUndone
-        } else {
-            PlanStatus::Executed
-        };
-        tx.execute(
-            "UPDATE action_plans SET status = ?1 WHERE id = ?2",
-            params![new_status.as_str(), pid],
-        )?;
-    }
-
-    tx.commit()?;
 
     Ok(UndoReport {
         plan_id,
         restored_count: reversal_entries.len(),
         restored: reversal_entries,
     })
+}
+
+fn refresh_plan_status_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    plan_id: &str,
+) -> rusqlite::Result<()> {
+    let (total_executed, reversed_count): (i64, i64) = tx.query_row(
+        "SELECT
+             COUNT(*),
+             COALESCE(SUM(CASE
+                 WHEN j.reversed != 0 OR EXISTS (
+                     SELECT 1 FROM action_journal rev
+                     WHERE rev.reverses_journal_id = j.id AND rev.status = 'reversal'
+                 ) THEN 1 ELSE 0 END), 0)
+         FROM action_journal j
+         WHERE j.plan_id = ?1 AND j.status = 'executed'",
+        params![plan_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let new_status = if total_executed > 0 && reversed_count >= total_executed {
+        PlanStatus::Undone
+    } else if reversed_count > 0 {
+        PlanStatus::PartiallyUndone
+    } else {
+        PlanStatus::Executed
+    };
+    tx.execute(
+        "UPDATE action_plans SET status = ?1 WHERE id = ?2",
+        params![new_status.as_str(), plan_id],
+    )?;
+    Ok(())
 }
 
 fn row_to_journal_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionJournalEntry> {
@@ -1433,8 +1681,72 @@ fn verify_plan_preflight(catalog: &Catalog, plan: &ActionPlan) -> Result<()> {
     let mut conflicts = Vec::new();
     let mut seen_sources: HashSet<String> = HashSet::with_capacity(plan.actions.len());
     let mut seen_targets: HashSet<String> = HashSet::with_capacity(plan.actions.len());
+    let mut seen_item_tags: HashSet<(i64, String)> = HashSet::new();
 
     for action in &plan.actions {
+        if action.kind == ActionKind::Tag {
+            let Some(tag) = parse_tag_locator(&action.after_locator) else {
+                conflicts.push(PreflightConflict {
+                    action_index: action.action_index,
+                    before_locator: action.before_locator.clone(),
+                    after_locator: action.after_locator.clone(),
+                    reason: "invalid tag locator".to_string(),
+                });
+                continue;
+            };
+            if !seen_item_tags.insert((action.item_id, tag.to_string())) {
+                conflicts.push(PreflightConflict {
+                    action_index: action.action_index,
+                    before_locator: action.before_locator.clone(),
+                    after_locator: action.after_locator.clone(),
+                    reason: format!(
+                        "duplicate tag '{tag}' on the same Item in the same Action plan"
+                    ),
+                });
+            }
+            match catalog.lookup_item_by_id(action.item_id)? {
+                None => {
+                    conflicts.push(PreflightConflict {
+                        action_index: action.action_index,
+                        before_locator: action.before_locator.clone(),
+                        after_locator: action.after_locator.clone(),
+                        reason: "source Item no longer exists in the Catalog".to_string(),
+                    });
+                }
+                Some(record) => {
+                    if record.status != ItemStatus::Active {
+                        conflicts.push(PreflightConflict {
+                            action_index: action.action_index,
+                            before_locator: action.before_locator.clone(),
+                            after_locator: action.after_locator.clone(),
+                            reason: format!(
+                                "source Item is '{}' in Catalog (expected 'active'); re-sync before executing",
+                                record.status
+                            ),
+                        });
+                    } else if record.locator != action.before_locator {
+                        conflicts.push(PreflightConflict {
+                            action_index: action.action_index,
+                            before_locator: action.before_locator.clone(),
+                            after_locator: action.after_locator.clone(),
+                            reason: format!(
+                                "source Item locator changed in Catalog to '{}'",
+                                record.locator
+                            ),
+                        });
+                    } else if catalog.item_has_tag(action.item_id, tag)? {
+                        conflicts.push(PreflightConflict {
+                            action_index: action.action_index,
+                            before_locator: action.before_locator.clone(),
+                            after_locator: action.after_locator.clone(),
+                            reason: format!("Item already has tag '{tag}'"),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
         if !seen_sources.insert(action.before_locator.clone()) {
             conflicts.push(PreflightConflict {
                 action_index: action.action_index,
@@ -1563,7 +1875,7 @@ fn inspect_source_item(
     catalog: &Catalog,
     item_id: i64,
     locator: &str,
-) -> std::result::Result<FileSnapshot, ConnectorError> {
+) -> std::result::Result<ItemSnapshot, ConnectorError> {
     if let Ok(Some(source)) = catalog.load_source_for_item(item_id)
         && let Ok(connector) = catalog.connector_for_source(&source)
     {
@@ -1591,9 +1903,24 @@ fn execute_move_locator(
     catalog: &Catalog,
     from_locator: &str,
     to_locator: &str,
-) -> Result<FileSnapshot> {
+) -> Result<ItemSnapshot> {
+    if from_locator.starts_with(PHOTOS_SCHEME) || to_locator.starts_with(PHOTOS_SCHEME) {
+        return Err(ActionError::Connector(ConnectorError::UnsupportedMutation(
+            format!(
+                "Apple Photos libraries are read-only; refusing move '{from_locator}' -> '{to_locator}'"
+            ),
+        )));
+    }
+
     let from_is_rclone = from_locator.starts_with(RCLONE_SCHEME);
     let to_is_rclone = to_locator.starts_with(RCLONE_SCHEME);
+
+    if !from_is_rclone && IcloudDriveConnector::is_cloud_only_path(Path::new(from_locator)) {
+        return Err(ActionError::Connector(ConnectorError::CloudOnlyItem(
+            from_locator.to_string(),
+        )));
+    }
+
     match (from_is_rclone, to_is_rclone) {
         (true, true) => {
             let rclone = rclone_connector_for_locator(catalog, from_locator)?;
@@ -1614,7 +1941,17 @@ fn execute_move_locator(
                 .map_err(ActionError::Connector)
         }
         (false, false) => {
-            LocalFolderConnector::move_item(Path::new(from_locator), Path::new(to_locator))
+            if let Some(source) = catalog.find_matching_source_for_locator(from_locator)? {
+                let connector = catalog.connector_for_source(&source)?;
+                return connector
+                    .move_within(from_locator, to_locator)
+                    .map_err(ActionError::Connector);
+            }
+            let local_root = Path::new(from_locator)
+                .parent()
+                .unwrap_or_else(|| Path::new("."));
+            LocalFolderConnector::new(local_root)
+                .move_within(from_locator, to_locator)
                 .map_err(ActionError::Connector)
         }
     }
@@ -1625,7 +1962,7 @@ fn execute_export_action(
     item_id: i64,
     before_locator: &str,
     after_locator: &str,
-) -> Result<FileSnapshot> {
+) -> Result<ItemSnapshot> {
     let dest = Path::new(after_locator);
     if LocalFolderConnector::path_exists(dest) {
         return Err(ActionError::Connector(ConnectorError::DestinationExists(

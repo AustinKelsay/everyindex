@@ -101,7 +101,7 @@ fn mcp_initialize_includes_privacy_boundary_and_tools_list_exposes_seven_annotat
     let expected: [(&str, bool, bool); 7] = [
         ("search", true, false),
         ("peek", true, false),
-        ("triage", true, false),
+        ("triage", false, false),
         ("propose_action_plan", true, false),
         ("execute_action_plan", false, false),
         ("action_status", true, false),
@@ -135,6 +135,39 @@ fn mcp_initialize_includes_privacy_boundary_and_tools_list_exposes_seven_annotat
             "local Catalog/Action tool '{name}' should have openWorldHint=false: {ann}"
         );
     }
+
+    // Verify peek schema includes both "metadata" and "ocr" views.
+    let peek_tool = tools.iter().find(|t| t["name"] == "peek").unwrap();
+    let view_enum = peek_tool["inputSchema"]["properties"]["views"]["items"]["enum"]
+        .as_array()
+        .expect("peek views.items.enum must be an array");
+    for required_view in ["metadata", "excerpts", "ocr", "keyframe", "transcript", "decisions"] {
+        assert!(
+            view_enum.iter().any(|v| v == required_view),
+            "peek schema missing view '{required_view}': {view_enum:?}"
+        );
+    }
+
+    // Verify propose_action_plan schema advertises "export" and "tag" alongside move/rename/archive.
+    let propose_tool = tools
+        .iter()
+        .find(|t| t["name"] == "propose_action_plan")
+        .unwrap();
+    let kind_prop = &propose_tool["inputSchema"]["properties"]["actions"]["items"]["properties"]["kind"];
+    let kind_enum = kind_prop["enum"]
+        .as_array()
+        .expect("propose_action_plan action kind schema must include enum");
+    for required_kind in ["move", "rename", "archive", "export", "tag"] {
+        assert!(
+            kind_enum.iter().any(|v| v == required_kind),
+            "propose_action_plan schema missing kind '{required_kind}': {kind_enum:?}"
+        );
+    }
+    assert!(
+        propose_tool["inputSchema"]["properties"]["actions"]["items"]["properties"]["tag"]
+            .is_object(),
+        "propose_action_plan schema should include 'tag' property"
+    );
 }
 
 fn call_tool(server: &mut McpServer, id: i64, name: &str, arguments: Value) -> (Value, bool) {
@@ -1151,4 +1184,202 @@ fn mcp_handles_jsonrpc_errors_cleanly_and_oe_mcp_serve_loads_policy_file() {
 
     drop(stdin);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn mcp_peek_supports_metadata_only_and_ocr_views() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let docs_dir = tmp.path().join("Docs");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    let note_path = docs_dir.join("summary.md");
+    std::fs::write(&note_path, "Full markdown body that must be omitted in metadata-only peek.").unwrap();
+
+    let receipt_src =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
+    let receipt_path = docs_dir.join("receipt.png");
+    std::fs::copy(&receipt_src, &receipt_path).unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&docs_dir, Some("docs"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let note_locator = std::fs::canonicalize(&note_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let receipt_locator = std::fs::canonicalize(&receipt_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    // Attach a stored Decision to summary.md to verify metadata-only view omits decisions too.
+    let note_match = catalog.match_for_locator(&note_locator, 80).unwrap();
+    let dec = DecisionResult::noul("clutter", "1", "clef-flash", 0.91).unwrap();
+    catalog.store_decision(note_match.item_id, None, &dec).unwrap();
+
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
+
+    // 1. Metadata-only peek returns item metadata WITHOUT excerpts, keyframe, transcript, or decisions.
+    let (meta_payload, is_err) = call_tool(
+        &mut server,
+        50,
+        "peek",
+        json!({
+            "locator": note_locator,
+            "views": ["metadata"]
+        }),
+    );
+    assert!(!is_err, "metadata peek failed: {meta_payload}");
+    assert_eq!(meta_payload["locator"], note_locator);
+    assert_eq!(meta_payload["relative_path"], "summary.md");
+    assert_eq!(meta_payload["source_name"], "docs");
+    assert_eq!(meta_payload["media_kind"], "text");
+    assert_eq!(meta_payload["status"], "active");
+    assert!(meta_payload["size_bytes"].as_u64().unwrap() > 0);
+    assert!(
+        meta_payload["excerpts"].as_array().unwrap().is_empty(),
+        "metadata-only peek must return empty excerpts: {meta_payload}"
+    );
+    assert!(meta_payload.get("keyframe").is_none() || meta_payload["keyframe"].is_null());
+    assert!(meta_payload.get("transcript").is_none() || meta_payload["transcript"].is_null());
+    assert!(
+        meta_payload
+            .get("decisions")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "metadata-only peek must omit decisions: {meta_payload}"
+    );
+
+    // 2. OCR view returns OCR excerpts on images and does not leak non-OCR text excerpts.
+    let (ocr_img_payload, is_err) = call_tool(
+        &mut server,
+        51,
+        "peek",
+        json!({
+            "locator": receipt_locator,
+            "views": ["ocr"]
+        }),
+    );
+    assert!(!is_err, "ocr peek on image failed: {ocr_img_payload}");
+    let img_excerpts = ocr_img_payload["excerpts"].as_array().unwrap();
+    assert_eq!(img_excerpts.len(), 1);
+    assert_eq!(img_excerpts[0]["kind"], "ocr");
+    assert!(img_excerpts[0]["text"]
+        .as_str()
+        .unwrap()
+        .to_ascii_uppercase()
+        .contains("INVOICE"));
+
+    let (ocr_note_payload, is_err) = call_tool(
+        &mut server,
+        52,
+        "peek",
+        json!({
+            "locator": note_locator,
+            "views": ["ocr"]
+        }),
+    );
+    assert!(!is_err, "ocr peek on text doc failed: {ocr_note_payload}");
+    assert!(
+        ocr_note_payload["excerpts"].as_array().unwrap().is_empty(),
+        "ocr view should return only OCR interpretations, not plain text: {ocr_note_payload}"
+    );
+}
+
+#[test]
+fn mcp_propose_execute_peek_and_undo_reversible_tag_action() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let docs_dir = tmp.path().join("Docs");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    let note_path = docs_dir.join("tax_doc.md");
+    std::fs::write(&note_path, "2026 deductible software expense").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&docs_dir, Some("docs"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let locator = std::fs::canonicalize(&note_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
+
+    let (staged, is_err) = call_tool(
+        &mut server,
+        60,
+        "propose_action_plan",
+        json!({
+            "note": "Tag tax doc via MCP",
+            "actions": [
+                {
+                    "kind": "tag",
+                    "before_locator": locator,
+                    "tag": "taxes-2026"
+                }
+            ]
+        }),
+    );
+    assert!(!is_err, "propose tag failed: {staged}");
+    assert_eq!(staged["actions"][0]["kind"], "tag");
+    let plan_id = staged["id"].as_str().unwrap().to_string();
+
+    let (exec, is_err) = call_tool(
+        &mut server,
+        61,
+        "execute_action_plan",
+        json!({
+            "plan_id": plan_id,
+            "approved_by_owner": true
+        }),
+    );
+    assert!(!is_err, "execute tag failed: {exec}");
+    assert_eq!(exec["executed_count"], 1);
+
+    let (peeked, is_err) = call_tool(
+        &mut server,
+        62,
+        "peek",
+        json!({
+            "locator": locator,
+            "views": ["metadata"]
+        }),
+    );
+    assert!(!is_err, "peek metadata failed: {peeked}");
+    assert_eq!(peeked["tags"], json!(["taxes-2026"]));
+
+    let (undone, is_err) = call_tool(
+        &mut server,
+        63,
+        "undo_action",
+        json!({ "plan_id": plan_id }),
+    );
+    assert!(!is_err, "undo tag failed: {undone}");
+    assert_eq!(undone["restored_count"], 1);
+
+    let (peeked_after, is_err) = call_tool(
+        &mut server,
+        64,
+        "peek",
+        json!({
+            "locator": locator,
+            "views": ["metadata"]
+        }),
+    );
+    assert!(!is_err);
+    assert!(
+        peeked_after
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty),
+        "tag should be removed after undo: {peeked_after}"
+    );
 }

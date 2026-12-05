@@ -183,7 +183,7 @@ impl MaterializedItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileSnapshot {
+pub struct ItemSnapshot {
     pub size_bytes: u64,
     pub modified_ns: i64,
     pub content_hash: String,
@@ -217,11 +217,11 @@ pub trait Connector {
     fn kind(&self) -> SourceKind;
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError>;
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
-    fn inspect(&self, locator: &str) -> Result<FileSnapshot, ConnectorError>;
+    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError>;
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError>;
     fn move_within(
         &self,
         from_locator: &str,
         to_locator: &str,
-    ) -> Result<FileSnapshot, ConnectorError>;
+    ) -> Result<ItemSnapshot, ConnectorError>;
 }

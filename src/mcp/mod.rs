@@ -316,13 +316,15 @@ impl McpServer {
             let mut parsed_views = Vec::with_capacity(views.len());
             for v in views {
                 let pv = match v.trim().to_ascii_lowercase().as_str() {
-                    "excerpts" | "ocr" | "text" => PeekView::Excerpts,
+                    "metadata" => PeekView::Metadata,
+                    "excerpts" | "text" => PeekView::Excerpts,
+                    "ocr" => PeekView::Ocr,
                     "keyframe" => PeekView::Keyframe,
                     "transcript" => PeekView::Transcript,
                     "decisions" => PeekView::Decisions,
                     other => {
                         return Err(format!(
-                            "unknown peek view '{other}' (allowed: excerpts, keyframe, transcript, decisions)"
+                            "unknown peek view '{other}' (allowed: metadata, excerpts, ocr, keyframe, transcript, decisions)"
                         ));
                     }
                 };
@@ -379,7 +381,7 @@ impl McpServer {
         .with_schema_version(schema_version);
         q.validate().map_err(|e| e.to_string())?;
 
-        // Default to read-only (`persist = false`) matching the MCP `readOnlyHint: true` contract.
+        // Default to non-persisting (`persist = false`); callers may set `persist: true` to store Decisions.
         let persist = input.persist.unwrap_or(false);
         let mut opts = TriageOptions::default().with_persist(persist);
         if let Some(exp) = input.expected_outcome.or(input.expect) {
@@ -838,10 +840,10 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "array",
                         "items": {
                             "type": "string",
-                            "enum": ["excerpts", "keyframe", "transcript", "decisions"]
+                            "enum": ["metadata", "excerpts", "ocr", "keyframe", "transcript", "decisions"]
                         },
                         "default": ["excerpts"],
-                        "description": "Which bounded views to include."
+                        "description": "Which bounded views to include (`metadata` alone returns only Item/Segment metadata without excerpts, keyframe, transcript, or decisions)."
                     },
                     "max_chars": {
                         "type": "integer",
@@ -983,7 +985,7 @@ pub fn tool_definitions() -> Vec<Value> {
             },
             "annotations": {
                 "title": "Triage with Decision Model",
-                "readOnlyHint": true,
+                "readOnlyHint": false,
                 "destructiveHint": false,
                 "idempotentHint": true,
                 "openWorldHint": false
@@ -991,7 +993,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "propose_action_plan",
-            "description": "Stage a previewable, reversible Action plan (`move`, `rename`, or `archive` — permanent deletion is forbidden) in SQLite without mutating disk, evaluated against the Owner's Approval policy.",
+            "description": "Stage a previewable, reversible Action plan (`move`, `rename`, `archive`, `export`, or `tag` — permanent deletion is forbidden) in SQLite without mutating disk, evaluated against the Owner's Approval policy.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1003,7 +1005,8 @@ pub fn tool_definitions() -> Vec<Value> {
                             "properties": {
                                 "kind": {
                                     "type": "string",
-                                    "description": "Reversible Action kind: `move`, `rename`, or `archive`. Permanent deletion verbs are rejected."
+                                    "enum": ["move", "rename", "archive", "export", "tag"],
+                                    "description": "Reversible Action kind: `move`, `rename`, `archive`, `export`, or `tag`. Permanent deletion verbs are rejected."
                                 },
                                 "before_locator": {
                                     "type": "string",
@@ -1011,7 +1014,7 @@ pub fn tool_definitions() -> Vec<Value> {
                                 },
                                 "after_locator": {
                                     "type": "string",
-                                    "description": "Target locator (for `move`, or explicit path for `rename`/`archive`)."
+                                    "description": "Target locator (for `move`/`export`, or explicit path for `rename`/`archive`)."
                                 },
                                 "new_name": {
                                     "type": "string",
@@ -1020,6 +1023,10 @@ pub fn tool_definitions() -> Vec<Value> {
                                 "archive_dir": {
                                     "type": "string",
                                     "description": "Destination archive directory (for `archive`)."
+                                },
+                                "tag": {
+                                    "type": "string",
+                                    "description": "Tag name to attach reversibly to the Item (for `tag`)."
                                 },
                                 "reason": {
                                     "type": "string",

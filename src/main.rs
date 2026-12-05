@@ -256,7 +256,7 @@ enum Commands {
         #[arg(long)]
         no_persist: bool,
     },
-    /// Stage, inspect, and execute reversible Action plans (move, rename, archive — never delete)
+    /// Stage, inspect, and execute reversible Action plans (move, rename, archive, export, tag — never delete)
     Plan {
         #[command(subcommand)]
         command: PlanCommands,
@@ -327,6 +327,14 @@ enum PlanCommands {
             action = ArgAction::Append
         )]
         exports: Vec<String>,
+        /// Propose attaching a reversible tag to an Item in the Catalog (`--tag <LOCATOR> <TAG>`); repeatable
+        #[arg(
+            long = "tag",
+            num_args = 2,
+            value_names = ["LOCATOR", "TAG"],
+            action = ArgAction::Append
+        )]
+        tags: Vec<String>,
         /// Destination directory for `--archive` Actions
         #[arg(long = "dest", value_name = "DIR")]
         dest: Option<String>,
@@ -818,6 +826,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     result.status,
                     result.size_bytes
                 );
+                if !result.tags.is_empty() {
+                    println!("tags: {}", result.tags.join(", "));
+                }
                 if let Some(seg) = &result.segment {
                     println!(
                         "segment: id={} index={} range={}ms..{}ms locator={}",
@@ -974,6 +985,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 renames,
                 archives,
                 exports,
+                tags,
                 dest,
                 policy,
                 note,
@@ -997,6 +1009,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 for [src, dst] in exports.as_chunks::<2>().0 {
                     proposed.push(ProposedAction::export(src, dst));
+                }
+                for [locator, tag] in tags.as_chunks::<2>().0 {
+                    proposed.push(ProposedAction::tag(locator, tag)?);
                 }
                 if !archives.is_empty() {
                     let archive_dir = dest.as_ref().ok_or(

@@ -9,10 +9,10 @@ use crate::connector::{
 use crate::interpreter::{
     AlignedSegmentTranscript, DEFAULT_KEYFRAME_MAX_DIM, DecisionImage, DecisionInput,
     DecisionInterpreter, DecisionQuestion, DecisionResult, Interpretation, InterpretationKind,
-    InterpreterError, InterpreterSuite, MAX_SEGMENT_SAMPLE_FRAMES, SpeechInterpreter,
-    VideoSegmentSpec, VisualEmbeddingInterpreter, align_transcript_to_segments,
-    embedding_to_le_bytes, encode_base64, extract_audio_wav, extract_keyframe_jpeg,
-    l2_normalize_embedding, probe_has_audio_stream, sample_segment_frames,
+    InterpreterError, InterpreterSuite, MAX_KEYFRAME_MAX_DIM, MAX_SEGMENT_SAMPLE_FRAMES,
+    OcrInterpreter, SpeechInterpreter, VideoSegmentSpec, VisualEmbeddingInterpreter,
+    align_transcript_to_segments, embedding_to_le_bytes, encode_base64, extract_audio_wav,
+    extract_keyframe_jpeg, l2_normalize_embedding, probe_has_audio_stream, sample_segment_frames,
     validate_decision_results,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -94,10 +94,15 @@ pub struct SyncReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecisionFilter {
     pub question_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<String>,
 }
 
@@ -116,6 +121,10 @@ impl DecisionFilter {
     pub fn with_outcome(mut self, outcome: impl Into<String>) -> Self {
         self.expected_outcome = Some(outcome.into());
         self
+    }
+
+    pub fn with_expected_outcome(self, outcome: impl Into<String>) -> Self {
+        self.with_outcome(outcome)
     }
 
     pub fn with_min_confidence(mut self, min_confidence: f64) -> Self {
@@ -272,7 +281,9 @@ pub struct Match {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeekView {
+    Metadata,
     Excerpts,
+    Ocr,
     Keyframe,
     Transcript,
     Decisions,
@@ -320,6 +331,21 @@ impl PeekRequest {
             self.views.push(view);
         }
         self
+    }
+
+    pub fn metadata_only(locator: impl Into<String>) -> Self {
+        Self {
+            locator: locator.into(),
+            segment_id: None,
+            max_chars: DEFAULT_PEEK_MAX_CHARS,
+            offset: 0,
+            views: vec![PeekView::Metadata],
+            keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+        }
+    }
+
+    pub fn with_ocr(self) -> Self {
+        self.with_view(PeekView::Ocr)
     }
 
     pub fn with_keyframe(self) -> Self {
@@ -645,6 +671,8 @@ pub struct PeekResult {
     pub transcript: Option<PeekTranscript>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<StoredDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 struct DecisionCandidateRow {
@@ -911,6 +939,60 @@ impl Catalog {
 
     pub(crate) fn load_item_decisions(&self, item_id: i64) -> Result<Vec<StoredDecision>> {
         self.load_stored_decisions(item_id, None)
+    }
+
+    pub(crate) fn item_has_tag(&self, item_id: i64, tag: &str) -> Result<bool> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM item_tags WHERE item_id = ?1 AND tag = ?2",
+            params![item_id, tag],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    pub(crate) fn add_item_tag_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        item_id: i64,
+        tag: &str,
+        now_ms: i64,
+    ) -> rusqlite::Result<()> {
+        tx.execute(
+            "INSERT OR IGNORE INTO item_tags (item_id, tag, created_at_ms)
+             VALUES (?1, ?2, ?3)",
+            params![item_id, tag, now_ms],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn remove_item_tag_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        item_id: i64,
+        tag: &str,
+    ) -> rusqlite::Result<usize> {
+        tx.execute(
+            "DELETE FROM item_tags WHERE item_id = ?1 AND tag = ?2",
+            params![item_id, tag],
+        )
+    }
+
+    fn load_item_tags(&self, item_id: i64) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT tag FROM item_tags WHERE item_id = ?1 ORDER BY tag ASC",
+        )?;
+        let rows = stmt.query_map(params![item_id], |row| row.get::<_, String>(0))?;
+        let mut tags = Vec::new();
+        for row in rows {
+            tags.push(row?);
+        }
+        Ok(tags)
+    }
+
+    pub fn list_item_tags(&self, locator: &str) -> Result<Vec<String>> {
+        let (base_locator, _) = parse_segment_locator(locator);
+        let item_id = self
+            .resolve_item_id(base_locator)?
+            .ok_or_else(|| CatalogError::ItemNotFound(locator.to_string()))?;
+        self.load_item_tags(item_id)
     }
 
     pub(crate) fn find_matching_source_for_locator(&self, locator: &str) -> Result<Option<Source>> {
@@ -1279,10 +1361,10 @@ impl Catalog {
                         scanned.locator, scanned.size_bytes, scanned.modified_ns
                     ))
                 });
-                let metadata_interp = Interpretation {
-                    interpreter_name: "connector_metadata".to_string(),
+                let summary_interp = Interpretation {
+                    interpreter_name: "connector_locator_summary".to_string(),
                     interpreter_version: "1".to_string(),
-                    kind: InterpretationKind::Metadata,
+                    kind: InterpretationKind::LocatorSummary,
                     content: scanned.metadata_note.clone().unwrap_or_else(|| {
                         format!(
                             "cloud_only placeholder (not downloaded locally): {}",
@@ -1331,7 +1413,7 @@ impl Catalog {
                         &tx,
                         existing.id,
                         &scanned.relative_path,
-                        Some(&metadata_interp),
+                        Some(&summary_interp),
                         now,
                     )?;
                     clear_item_embeddings(&tx, existing.id)?;
@@ -1361,7 +1443,7 @@ impl Catalog {
                         &tx,
                         item_id,
                         &scanned.relative_path,
-                        Some(&metadata_interp),
+                        Some(&summary_interp),
                         now,
                     )?;
                     tx.commit()?;
@@ -1460,9 +1542,9 @@ impl Catalog {
                     && let Some(ref note) = scanned.metadata_note
                 {
                     interpretation = Some(Interpretation {
-                        interpreter_name: "connector_metadata".to_string(),
+                        interpreter_name: "connector_locator_summary".to_string(),
                         interpreter_version: "1".to_string(),
-                        kind: InterpretationKind::Metadata,
+                        kind: InterpretationKind::LocatorSummary,
                         content: note.clone(),
                     });
                 }
@@ -1517,6 +1599,22 @@ impl Catalog {
                     }
                 };
 
+                let computed_video_ocr = match compute_video_segment_ocr(
+                    local_path,
+                    scanned.media_kind,
+                    &media_segments,
+                    interpreters.ocr(),
+                ) {
+                    Ok(ocr_entries) => ocr_entries,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+
                 // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
                 drop(materialized);
 
@@ -1557,6 +1655,18 @@ impl Catalog {
                 } else {
                     Vec::new()
                 };
+                if scanned.media_kind == ItemMediaKind::Video {
+                    replace_item_segment_ocr(
+                        &tx,
+                        existing.id,
+                        &scanned.relative_path,
+                        interpreters.ocr().name(),
+                        interpreters.ocr().version(),
+                        &inserted_segments,
+                        &computed_video_ocr,
+                        now,
+                    )?;
+                }
                 if let Some(speech) = interpreters.speech() {
                     replace_item_transcripts(
                         &tx,
@@ -1624,9 +1734,9 @@ impl Catalog {
                     && let Some(ref note) = scanned.metadata_note
                 {
                     interpretation = Some(Interpretation {
-                        interpreter_name: "connector_metadata".to_string(),
+                        interpreter_name: "connector_locator_summary".to_string(),
                         interpreter_version: "1".to_string(),
-                        kind: InterpretationKind::Metadata,
+                        kind: InterpretationKind::LocatorSummary,
                         content: note.clone(),
                     });
                 }
@@ -1681,6 +1791,22 @@ impl Catalog {
                     }
                 };
 
+                let computed_video_ocr = match compute_video_segment_ocr(
+                    local_path,
+                    scanned.media_kind,
+                    &media_segments,
+                    interpreters.ocr(),
+                ) {
+                    Ok(ocr_entries) => ocr_entries,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+
                 // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
                 drop(materialized);
 
@@ -1718,6 +1844,18 @@ impl Catalog {
                 } else {
                     Vec::new()
                 };
+                if scanned.media_kind == ItemMediaKind::Video {
+                    replace_item_segment_ocr(
+                        &tx,
+                        item_id,
+                        &scanned.relative_path,
+                        interpreters.ocr().name(),
+                        interpreters.ocr().version(),
+                        &inserted_segments,
+                        &computed_video_ocr,
+                        now,
+                    )?;
+                }
                 if let Some(speech) = interpreters.speech() {
                     replace_item_transcripts(
                         &tx,
@@ -1764,7 +1902,7 @@ impl Catalog {
         Ok(report)
     }
 
-    /// Runs selective interpreter backfills (visual embeddings and speech transcripts)
+    /// Runs selective interpreter backfills (PDF, OCR, visual embeddings, and speech transcripts)
     /// for an already-indexed, unchanged active Item without re-running unrelated Interpreters.
     fn backfill_unchanged_active_item(
         &mut self,
@@ -1778,6 +1916,22 @@ impl Catalog {
         if scanned.cloud_only {
             return Ok(Some(false));
         }
+        let pdf_res = self.backfill_upgraded_pdf_interpretation(
+            item_id,
+            scanned,
+            connector,
+            interpreters,
+            now_ms,
+            errors,
+        )?;
+        let ocr_res = self.backfill_upgraded_ocr_interpretation(
+            item_id,
+            scanned,
+            connector,
+            interpreters,
+            now_ms,
+            errors,
+        )?;
         let visual_res = self.backfill_missing_visual_embeddings(
             item_id,
             scanned,
@@ -1794,9 +1948,281 @@ impl Catalog {
             now_ms,
             errors,
         )?;
-        match (visual_res, speech_res) {
-            (None, _) | (_, None) => Ok(None),
-            (Some(v), Some(s)) => Ok(Some(v || s)),
+        match (pdf_res, ocr_res, visual_res, speech_res) {
+            (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => Ok(None),
+            (Some(p), Some(o), Some(v), Some(s)) => Ok(Some(p || o || v || s)),
+        }
+    }
+
+    /// Selectively re-runs only the PDF Interpreter when its `(name, version)` differs from what's stored.
+    fn backfill_upgraded_pdf_interpretation(
+        &mut self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        connector: &dyn Connector,
+        interpreters: &InterpreterSuite,
+        now_ms: i64,
+        errors: &mut Vec<SyncItemError>,
+    ) -> Result<Option<bool>> {
+        if scanned.media_kind != ItemMediaKind::Pdf {
+            return Ok(Some(false));
+        }
+        let pdf = interpreters.pdf();
+        let existing_match: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM interpretations
+             WHERE item_id = ?1
+               AND segment_id IS NULL
+               AND kind = 'pdf_text'
+               AND interpreter_name = ?2
+               AND interpreter_version = ?3",
+            params![item_id, pdf.name(), pdf.version()],
+            |row| row.get(0),
+        )?;
+        if existing_match > 0 {
+            return Ok(Some(false));
+        }
+
+        let materialized = match connector.materialize(&scanned.locator) {
+            Ok(m) => m,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+        let content = match pdf.extract_text(materialized.path()) {
+            Ok(text) => text,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+        drop(materialized);
+
+        let interp = Interpretation {
+            interpreter_name: pdf.name().to_string(),
+            interpreter_version: pdf.version().to_string(),
+            kind: InterpretationKind::PdfText,
+            content,
+        };
+        let tx = self.conn.transaction()?;
+        replace_item_interpretation(&tx, item_id, &scanned.relative_path, Some(&interp), now_ms)?;
+        tx.execute(
+            "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+            params![now_ms, item_id],
+        )?;
+        tx.commit()?;
+        Ok(Some(true))
+    }
+
+    /// Selectively re-runs only the OCR Interpreter (on Images and Video Segment keyframes)
+    /// when its `(name, version)` differs from what's stored.
+    fn backfill_upgraded_ocr_interpretation(
+        &mut self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        connector: &dyn Connector,
+        interpreters: &InterpreterSuite,
+        now_ms: i64,
+        errors: &mut Vec<SyncItemError>,
+    ) -> Result<Option<bool>> {
+        let ocr = interpreters.ocr();
+        match scanned.media_kind {
+            ItemMediaKind::Image => {
+                let existing_match: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM interpretations
+                     WHERE item_id = ?1
+                       AND segment_id IS NULL
+                       AND kind = 'ocr'
+                       AND interpreter_name = ?2
+                       AND interpreter_version = ?3",
+                    params![item_id, ocr.name(), ocr.version()],
+                    |row| row.get(0),
+                )?;
+                if existing_match > 0 {
+                    return Ok(Some(false));
+                }
+
+                // If an Apple Photos image had empty OCR and fell back to a connector summary,
+                // avoid re-running OCR unless an older OCR interpretation actually existed.
+                if scanned.metadata_note.is_some() {
+                    let any_ocr: i64 = self.conn.query_row(
+                        "SELECT COUNT(*) FROM interpretations
+                         WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'ocr'",
+                        params![item_id],
+                        |row| row.get(0),
+                    )?;
+                    if any_ocr == 0 {
+                        return Ok(Some(false));
+                    }
+                }
+
+                let materialized = match connector.materialize(&scanned.locator) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        return Ok(None);
+                    }
+                };
+                let content = match ocr.extract_text(materialized.path()) {
+                    Ok(text) => text,
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        return Ok(None);
+                    }
+                };
+                drop(materialized);
+
+                let interp = Interpretation {
+                    interpreter_name: ocr.name().to_string(),
+                    interpreter_version: ocr.version().to_string(),
+                    kind: InterpretationKind::Ocr,
+                    content,
+                };
+                let tx = self.conn.transaction()?;
+                replace_item_interpretation(
+                    &tx,
+                    item_id,
+                    &scanned.relative_path,
+                    Some(&interp),
+                    now_ms,
+                )?;
+                tx.execute(
+                    "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+                    params![now_ms, item_id],
+                )?;
+                tx.commit()?;
+                Ok(Some(true))
+            }
+            ItemMediaKind::Video => {
+                let existing_match: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM interpretations
+                     WHERE item_id = ?1
+                       AND segment_id IS NOT NULL
+                       AND kind = 'ocr'
+                       AND interpreter_name = ?2
+                       AND interpreter_version = ?3",
+                    params![item_id, ocr.name(), ocr.version()],
+                    |row| row.get(0),
+                )?;
+                if existing_match > 0 {
+                    return Ok(Some(false));
+                }
+
+                let existing_any_ocr: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM interpretations
+                     WHERE item_id = ?1
+                       AND segment_id IS NOT NULL
+                       AND kind = 'ocr'",
+                    params![item_id],
+                    |row| row.get(0),
+                )?;
+
+                let materialized = match connector.materialize(&scanned.locator) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        return Ok(None);
+                    }
+                };
+                let local_path = materialized.path();
+
+                let (inserted_segments, segment_specs) = {
+                    let mut stmt = self.conn.prepare(
+                        "SELECT id, segment_index, start_ms, end_ms
+                         FROM segments
+                         WHERE item_id = ?1
+                         ORDER BY segment_index ASC, start_ms ASC",
+                    )?;
+                    let rows: Vec<(i64, VideoSegmentSpec)> = stmt
+                        .query_map(params![item_id], |row| {
+                            Ok((
+                                row.get::<_, i64>(0)?,
+                                VideoSegmentSpec {
+                                    segment_index: row.get::<_, i64>(1)? as usize,
+                                    start_ms: row.get(2)?,
+                                    end_ms: row.get(3)?,
+                                },
+                            ))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    drop(stmt);
+
+                    if rows.is_empty() {
+                        let specs = match interpreters.slice_video(local_path) {
+                            Ok(s) => s,
+                            Err(err) => {
+                                errors.push(SyncItemError {
+                                    locator: scanned.locator.clone(),
+                                    message: err.to_string(),
+                                });
+                                return Ok(None);
+                            }
+                        };
+                        let tx = self.conn.transaction()?;
+                        let inserted = replace_item_segments(&tx, item_id, &specs)?;
+                        tx.commit()?;
+                        (inserted, specs)
+                    } else {
+                        let specs = rows.iter().map(|(_, spec)| *spec).collect();
+                        (rows, specs)
+                    }
+                };
+
+                let computed_ocr = match compute_video_segment_ocr(
+                    local_path,
+                    scanned.media_kind,
+                    &segment_specs,
+                    ocr,
+                ) {
+                    Ok(entries) => entries,
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        return Ok(None);
+                    }
+                };
+                drop(materialized);
+
+                if computed_ocr.is_empty() && existing_any_ocr == 0 {
+                    return Ok(Some(false));
+                }
+
+                let tx = self.conn.transaction()?;
+                replace_item_segment_ocr(
+                    &tx,
+                    item_id,
+                    &scanned.relative_path,
+                    ocr.name(),
+                    ocr.version(),
+                    &inserted_segments,
+                    &computed_ocr,
+                    now_ms,
+                )?;
+                tx.execute(
+                    "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+                    params![now_ms, item_id],
+                )?;
+                tx.commit()?;
+                Ok(Some(true))
+            }
+            ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => Ok(Some(false)),
         }
     }
 
@@ -2688,6 +3114,7 @@ impl Catalog {
             item_row.ok_or_else(|| CatalogError::ItemNotFound(request.locator.clone()))?;
 
         let wants_excerpts = request.views.contains(&PeekView::Excerpts);
+        let wants_ocr = request.views.contains(&PeekView::Ocr);
         let wants_keyframe = request.views.contains(&PeekView::Keyframe);
         let wants_transcript = request.views.contains(&PeekView::Transcript);
         let wants_decisions = request.views.contains(&PeekView::Decisions);
@@ -2729,10 +3156,11 @@ impl Catalog {
             });
         }
 
-        if wants_excerpts {
+        if wants_excerpts || wants_ocr {
             let max_chars = request.max_chars.max(1);
             let seg_filter = resolved_segment.as_ref().map(|s| s.id);
             let skip_unfiltered_segment_transcripts = seg_filter.is_none() && wants_transcript;
+            let ocr_only = wants_ocr && !wants_excerpts;
             let mut stmt = self.conn.prepare(
                 "SELECT interpreter_name, interpreter_version, kind, content, segment_id
                  FROM interpretations
@@ -2751,6 +3179,9 @@ impl Catalog {
 
             for row in rows {
                 let (interpreter_name, interpreter_version, kind, content, segment_id) = row?;
+                if ocr_only && kind != InterpretationKind::Ocr.as_str() {
+                    continue;
+                }
                 if skip_unfiltered_segment_transcripts
                     && segment_id.is_some()
                     && kind == InterpretationKind::Transcript.as_str()
@@ -2885,6 +3316,8 @@ impl Catalog {
             let seg_filter = resolved_segment.as_ref().map(|s| s.id);
             result.decisions = self.load_stored_decisions(result.item_id, seg_filter)?;
         }
+
+        result.tags = self.load_item_tags(result.item_id)?;
 
         Ok(result)
     }
@@ -3473,6 +3906,7 @@ impl Catalog {
                         keyframe: None,
                         transcript: None,
                         decisions: Vec::new(),
+                        tags: Vec::new(),
                     })
                 },
             )
@@ -3631,14 +4065,24 @@ fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
     }
 
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_segments_item
+        "CREATE TABLE IF NOT EXISTS item_tags (
+             item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+             tag TEXT NOT NULL,
+             created_at_ms INTEGER NOT NULL,
+             PRIMARY KEY (item_id, tag)
+         );
+         CREATE INDEX IF NOT EXISTS idx_item_tags_tag
+             ON item_tags(tag);
+         CREATE INDEX IF NOT EXISTS idx_segments_item
              ON segments(item_id, segment_index);
          CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
              ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
          CREATE INDEX IF NOT EXISTS idx_decisions_filter
              ON decisions(question_key, answer, confidence);
          CREATE INDEX IF NOT EXISTS idx_action_journal_plan
-             ON action_journal(plan_id, id);",
+             ON action_journal(plan_id, id);
+         CREATE INDEX IF NOT EXISTS idx_action_journal_reverses
+             ON action_journal(reverses_journal_id);",
     )?;
     Ok(())
 }
@@ -3707,28 +4151,136 @@ fn replace_item_interpretation(
     interpretation: Option<&Interpretation>,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
+    let Some(interp) = interpretation else {
+        return Ok(());
+    };
+    let kind_str = interp.kind.as_str();
     tx.execute(
         "DELETE FROM interpretations_fts
-         WHERE rowid IN (SELECT id FROM interpretations WHERE item_id = ?1)",
+         WHERE rowid IN (
+             SELECT id FROM interpretations
+             WHERE item_id = ?1 AND kind = ?2 AND segment_id IS NULL
+         )",
+        params![item_id, kind_str],
+    )?;
+    tx.execute(
+        "DELETE FROM interpretations
+         WHERE item_id = ?1 AND kind = ?2 AND segment_id IS NULL",
+        params![item_id, kind_str],
+    )?;
+
+    tx.execute(
+        "INSERT INTO interpretations (
+             item_id, segment_id, interpreter_name, interpreter_version,
+             kind, content, created_at_ms
+         ) VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            item_id,
+            interp.interpreter_name,
+            interp.interpreter_version,
+            kind_str,
+            interp.content,
+            now_ms
+        ],
+    )?;
+    let interpretation_id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO interpretations_fts (rowid, content, relative_path)
+         VALUES (?1, ?2, ?3)",
+        params![interpretation_id, interp.content, relative_path],
+    )?;
+
+    Ok(())
+}
+
+struct SegmentOcrText {
+    segment_index: usize,
+    text: String,
+}
+
+fn compute_video_segment_ocr(
+    path: &Path,
+    media_kind: ItemMediaKind,
+    segments: &[VideoSegmentSpec],
+    ocr: &dyn OcrInterpreter,
+) -> std::result::Result<Vec<SegmentOcrText>, InterpreterError> {
+    if media_kind != ItemMediaKind::Video || segments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let temp_dir = tempfile::Builder::new()
+        .prefix("oe-video-ocr-")
+        .tempdir()?;
+    let mut results = Vec::new();
+    for seg in segments {
+        let mid_ms = seg.start_ms + (seg.end_ms - seg.start_ms) / 2;
+        let extracted = extract_keyframe_jpeg(path, mid_ms, MAX_KEYFRAME_MAX_DIM)?;
+        let frame_path = temp_dir
+            .path()
+            .join(format!("segment_{}.jpg", seg.segment_index));
+        std::fs::write(&frame_path, &extracted.bytes)?;
+        let raw_text = ocr.extract_text(&frame_path)?;
+        let _ = std::fs::remove_file(&frame_path);
+        let trimmed = raw_text.trim();
+        if !trimmed.is_empty() {
+            results.push(SegmentOcrText {
+                segment_index: seg.segment_index,
+                text: trimmed.to_string(),
+            });
+        }
+    }
+    drop(temp_dir);
+    Ok(results)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replace_item_segment_ocr(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    relative_path: &str,
+    interpreter_name: &str,
+    interpreter_version: &str,
+    inserted_segments: &[(i64, VideoSegmentSpec)],
+    computed_ocr: &[SegmentOcrText],
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM interpretations_fts
+         WHERE rowid IN (
+             SELECT id FROM interpretations
+             WHERE item_id = ?1 AND kind = 'ocr' AND segment_id IS NOT NULL
+         )",
         params![item_id],
     )?;
     tx.execute(
-        "DELETE FROM interpretations WHERE item_id = ?1",
+        "DELETE FROM interpretations
+         WHERE item_id = ?1 AND kind = 'ocr' AND segment_id IS NOT NULL",
         params![item_id],
     )?;
 
-    if let Some(interp) = interpretation {
+    let segment_id_by_index: HashMap<usize, i64> = inserted_segments
+        .iter()
+        .map(|(seg_id, spec)| (spec.segment_index, *seg_id))
+        .collect();
+
+    for entry in computed_ocr {
+        let Some(&segment_id) = segment_id_by_index.get(&entry.segment_index) else {
+            continue;
+        };
+        if entry.text.trim().is_empty() {
+            continue;
+        }
         tx.execute(
             "INSERT INTO interpretations (
                  item_id, segment_id, interpreter_name, interpreter_version,
                  kind, content, created_at_ms
-             ) VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 item_id,
-                interp.interpreter_name,
-                interp.interpreter_version,
-                interp.kind.as_str(),
-                interp.content,
+                segment_id,
+                interpreter_name,
+                interpreter_version,
+                InterpretationKind::Ocr.as_str(),
+                entry.text,
                 now_ms
             ],
         )?;
@@ -3736,7 +4288,7 @@ fn replace_item_interpretation(
         tx.execute(
             "INSERT INTO interpretations_fts (rowid, content, relative_path)
              VALUES (?1, ?2, ?3)",
-            params![interpretation_id, interp.content, relative_path],
+            params![interpretation_id, entry.text, relative_path],
         )?;
     }
 

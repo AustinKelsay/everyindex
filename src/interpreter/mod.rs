@@ -25,9 +25,9 @@ pub use speech::{
 pub use text::PlainTextInterpreter;
 pub use video::{
     DEFAULT_KEYFRAME_MAX_DIM, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, ExtractedKeyframe,
-    MAX_SEGMENT_SAMPLE_FRAMES, MAX_VIDEO_SEGMENT_WINDOW_MS, SampledFrames, VideoSegmentSpec,
-    clamp_segment_window_ms, encode_base64, extract_keyframe_jpeg, sample_segment_frames,
-    slice_video_segments,
+    MAX_KEYFRAME_MAX_DIM, MAX_SEGMENT_SAMPLE_FRAMES, MAX_VIDEO_SEGMENT_WINDOW_MS, SampledFrames,
+    VideoSegmentSpec, clamp_segment_window_ms, encode_base64, extract_keyframe_jpeg,
+    sample_segment_frames, slice_video_segments,
 };
 pub use visual::{
     CLIPSTRAL_EMBEDDING_DIM, VisualEmbeddingInterpreter, embedding_to_le_bytes,
@@ -47,7 +47,7 @@ pub enum InterpretationKind {
     PdfText,
     Ocr,
     Transcript,
-    Metadata,
+    LocatorSummary,
 }
 
 impl InterpretationKind {
@@ -57,7 +57,7 @@ impl InterpretationKind {
             InterpretationKind::PdfText => "pdf_text",
             InterpretationKind::Ocr => "ocr",
             InterpretationKind::Transcript => "transcript",
-            InterpretationKind::Metadata => "metadata",
+            InterpretationKind::LocatorSummary => "locator_summary",
         }
     }
 }
@@ -139,6 +139,14 @@ impl InterpreterSuite {
         }
     }
 
+    pub fn ocr(&self) -> &dyn OcrInterpreter {
+        self.ocr.as_ref()
+    }
+
+    pub fn pdf(&self) -> &dyn PdfInterpreter {
+        self.pdf.as_ref()
+    }
+
     pub fn with_visual(mut self, visual: Box<dyn VisualEmbeddingInterpreter>) -> Self {
         self.visual = Some(visual);
         self
@@ -206,4 +214,39 @@ impl InterpreterSuite {
             ItemMediaKind::Video | ItemMediaKind::Audio => Ok(None),
         }
     }
+}
+
+/// Splits a shell-like command line string supporting single quotes, double quotes, and backslash escapes.
+pub(crate) fn split_command_line(input: &str) -> std::result::Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '\\' if !in_single => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            c if c.is_whitespace() && !in_single && !in_double => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+
+    if in_single || in_double {
+        return Err(format!("unterminated quote in command: {input}"));
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    Ok(parts)
 }

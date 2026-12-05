@@ -8,7 +8,7 @@
 //! refuses any in-library mutation.
 
 use crate::connector::{
-    Connector, ConnectorError, FileSnapshot, IcloudDriveConnector, ItemMediaKind,
+    Connector, ConnectorError, ItemSnapshot, IcloudDriveConnector, ItemMediaKind,
     LocalFolderConnector, MaterializedItem, ScannedItem, SourceKind,
 };
 use rusqlite::{Connection, OpenFlags};
@@ -26,7 +26,7 @@ pub struct ApplePhotosConnector {
 }
 
 #[derive(Debug, Clone)]
-struct PhotosAssetRow {
+struct PhotosItemRow {
     uuid: String,
     directory: Option<String>,
     filename: Option<String>,
@@ -108,7 +108,7 @@ impl ApplePhotosConnector {
         .map_err(|err| ConnectorError::Database(err.to_string()))
     }
 
-    fn load_assets(&self, uuid_filter: Option<&str>) -> Result<Vec<PhotosAssetRow>, ConnectorError> {
+    fn load_items(&self, uuid_filter: Option<&str>) -> Result<Vec<PhotosItemRow>, ConnectorError> {
         let conn = self.open_readonly_db()?;
         let asset_cols = table_columns(&conn, "ZASSET")?;
         if !asset_cols.contains("ZUUID") {
@@ -196,7 +196,7 @@ impl ApplePhotosConnector {
             .prepare(&sql)
             .map_err(|err| ConnectorError::Database(err.to_string()))?;
 
-        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<PhotosAssetRow> {
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<PhotosItemRow> {
             let uuid: String = row.get(0)?;
             let directory: Option<String> = row.get(1)?;
             let filename: Option<String> = row.get(2)?;
@@ -213,7 +213,7 @@ impl ApplePhotosConnector {
                 .map(core_data_secs_to_unix_ns)
                 .unwrap_or(0);
 
-            Ok(PhotosAssetRow {
+            Ok(PhotosItemRow {
                 uuid,
                 directory,
                 filename,
@@ -249,7 +249,7 @@ impl ApplePhotosConnector {
     /// 2. Lightweight preview/derivative under `resources/derivatives/<bucket>/<uuid>*` or `resources/renders/...`
     ///
     /// Never opens or triggers downloads of `SF_DATALESS` files.
-    fn resolve_local_media_path(&self, asset: &PhotosAssetRow) -> Option<PathBuf> {
+    fn resolve_local_media_path(&self, asset: &PhotosItemRow) -> Option<PathBuf> {
         let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
         let first_bucket = asset
             .uuid
@@ -335,7 +335,7 @@ impl Connector for ApplePhotosConnector {
     }
 
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
-        let assets = self.load_assets(None)?;
+        let assets = self.load_items(None)?;
         let mut items = Vec::with_capacity(assets.len());
 
         for asset in assets {
@@ -366,7 +366,7 @@ impl Connector for ApplePhotosConnector {
                         .unwrap_or(0)
                 };
                 let metadata_note = format!(
-                    "Apple Photos asset: {display_name} (uuid={}, kind={})",
+                    "Apple Photos item: {display_name} (uuid={}, kind={})",
                     asset.uuid, asset.media_kind
                 );
                 items.push(ScannedItem {
@@ -387,7 +387,7 @@ impl Connector for ApplePhotosConnector {
                     asset.uuid, size_bytes, modified_ns
                 ));
                 let metadata_note = format!(
-                    "Apple Photos cloud_only asset (not downloaded locally): {display_name} (uuid={}, kind={})",
+                    "Apple Photos cloud_only item (not downloaded locally): {display_name} (uuid={}, kind={})",
                     asset.uuid, asset.media_kind
                 );
                 items.push(ScannedItem {
@@ -409,7 +409,7 @@ impl Connector for ApplePhotosConnector {
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         let uuid = self.resolve_locator_uuid(locator)?;
-        let assets = self.load_assets(Some(uuid))?;
+        let assets = self.load_items(Some(uuid))?;
         let asset = assets
             .into_iter()
             .next()
@@ -421,9 +421,9 @@ impl Connector for ApplePhotosConnector {
         Ok(MaterializedItem::borrowed(local_path))
     }
 
-    fn inspect(&self, locator: &str) -> Result<FileSnapshot, ConnectorError> {
+    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
         let uuid = self.resolve_locator_uuid(locator)?;
-        let assets = self.load_assets(Some(uuid))?;
+        let assets = self.load_items(Some(uuid))?;
         let asset = assets
             .into_iter()
             .next()
@@ -441,7 +441,7 @@ impl Connector for ApplePhotosConnector {
 
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
         let uuid = self.resolve_locator_uuid(locator)?;
-        let assets = self.load_assets(Some(uuid))?;
+        let assets = self.load_items(Some(uuid))?;
         Ok(!assets.is_empty())
     }
 
@@ -449,7 +449,7 @@ impl Connector for ApplePhotosConnector {
         &self,
         from_locator: &str,
         to_locator: &str,
-    ) -> Result<FileSnapshot, ConnectorError> {
+    ) -> Result<ItemSnapshot, ConnectorError> {
         Err(ConnectorError::UnsupportedMutation(format!(
             "Apple Photos libraries are read-only; refusing in-library mutation '{from_locator}' -> '{to_locator}'. Use an export action to copy out to a local folder instead."
         )))

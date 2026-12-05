@@ -5,7 +5,7 @@
 //! destination prefix, and stored Decision confidence/outcome thresholds.
 
 use crate::action::{ActionApprovalStatus, ActionError, ActionKind, normalize_locator};
-use crate::catalog::StoredDecision;
+use crate::catalog::{DecisionFilter, StoredDecision};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -17,91 +17,9 @@ pub enum ApprovalMode {
     AutoRules,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DecisionRequirement {
-    pub question_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_outcome: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_confidence: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_score: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schema_version: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_id: Option<String>,
-}
-
-impl DecisionRequirement {
-    pub fn new(question_key: impl Into<String>) -> Self {
-        Self {
-            question_key: question_key.into(),
-            expected_outcome: None,
-            min_confidence: None,
-            min_score: None,
-            schema_version: None,
-            model_id: None,
-        }
-    }
-
-    pub fn with_expected_outcome(mut self, outcome: impl Into<String>) -> Self {
-        self.expected_outcome = Some(outcome.into());
-        self
-    }
-
-    pub fn with_min_confidence(mut self, min_confidence: f64) -> Self {
-        self.min_confidence = Some(min_confidence);
-        self
-    }
-
-    pub fn with_min_score(mut self, min_score: f64) -> Self {
-        self.min_score = Some(min_score);
-        self
-    }
-
-    pub fn with_schema_version(mut self, schema_version: impl Into<String>) -> Self {
-        self.schema_version = Some(schema_version.into());
-        self
-    }
-
-    pub fn with_model_id(mut self, model_id: impl Into<String>) -> Self {
-        self.model_id = Some(model_id.into());
-        self
-    }
-
-    pub fn matches(&self, decision: &StoredDecision) -> bool {
-        if decision.question_key != self.question_key {
-            return false;
-        }
-        if let Some(ref expected) = self.expected_outcome
-            && &decision.outcome != expected
-        {
-            return false;
-        }
-        if let Some(min_conf) = self.min_confidence
-            && decision.confidence < min_conf
-        {
-            return false;
-        }
-        if let Some(min_score) = self.min_score {
-            match decision.score {
-                Some(val) if val >= min_score => {}
-                _ => return false,
-            }
-        }
-        if let Some(ref sv) = self.schema_version
-            && &decision.schema_version != sv
-        {
-            return false;
-        }
-        if let Some(ref mid) = self.model_id
-            && &decision.model_id != mid
-        {
-            return false;
-        }
-        true
-    }
-}
+/// Reuses `DecisionFilter` for ApprovalPolicy auto-approve Decision matching
+/// while preserving JSON/TOML policy compatibility.
+pub type DecisionRequirement = DecisionFilter;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutoApproveRule {

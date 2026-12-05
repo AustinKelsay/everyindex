@@ -157,7 +157,11 @@ impl ClipstralSubprocessInterpreter {
         command_line: &str,
         model_id: impl Into<String>,
     ) -> Result<Self, InterpreterError> {
-        let parts = split_command_line(command_line)?;
+        let parts = crate::interpreter::split_command_line(command_line).map_err(|message| {
+            InterpreterError::VisualEmbedding {
+                message: format!("invalid Clipstral command: {message}"),
+            }
+        })?;
         let (program, rest) =
             parts
                 .split_first()
@@ -252,40 +256,4 @@ impl VisualEmbeddingInterpreter for ClipstralSubprocessInterpreter {
         let resp = self.call(&HelperRequest::EmbedVideoFrames { frames: &frames })?;
         self.expect_embedding(resp)
     }
-}
-
-fn split_command_line(input: &str) -> Result<Vec<String>, InterpreterError> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut chars = input.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '\\' if !in_single => {
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                }
-            }
-            c if c.is_whitespace() && !in_single && !in_double => {
-                if !current.is_empty() {
-                    parts.push(std::mem::take(&mut current));
-                }
-            }
-            c => current.push(c),
-        }
-    }
-
-    if in_single || in_double {
-        return Err(InterpreterError::VisualEmbedding {
-            message: format!("unterminated quote in Clipstral command: {input}"),
-        });
-    }
-    if !current.is_empty() {
-        parts.push(current);
-    }
-    Ok(parts)
 }

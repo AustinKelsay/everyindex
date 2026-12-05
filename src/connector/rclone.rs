@@ -1,13 +1,13 @@
 //! Local `rclone` Connector for Google Drive and external cloud Sources (ADR 0009).
 //!
 //! Wraps a local `rclone` binary (`OE_RCLONE_BIN`, default `rclone`) so all cloud
-//! credentials and transfers stay 100% on-host. Uses `rclone lsjson --recursive --files-only`
+//! credentials and transfers stay 100% on-host. Uses `rclone lsjson --recursive --files-only --hash`
 //! for enumeration, streams single items into an auto-cleaned `TempDir` (`MaterializedItem`)
 //! only while running local Interpreters or `peek` (ADR 0002), and executes reversible
 //! within-remote and cross-Source moves via `rclone moveto`.
 
 use crate::connector::{
-    Connector, ConnectorError, FileSnapshot, ItemMediaKind, LocalFolderConnector, MaterializedItem,
+    Connector, ConnectorError, ItemSnapshot, ItemMediaKind, LocalFolderConnector, MaterializedItem,
     ScannedItem, SourceKind,
 };
 use serde::Deserialize;
@@ -174,7 +174,7 @@ impl RcloneConnector {
     }
 
     fn lsjson_single(&self, remote_spec: &str) -> Result<Option<RcloneLsEntry>, ConnectorError> {
-        let output = self.run_rclone(&["lsjson", remote_spec])?;
+        let output = self.run_rclone(&["lsjson", "--hash", remote_spec])?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let lower = stderr.to_ascii_lowercase();
@@ -188,13 +188,13 @@ impl RcloneConnector {
                 return Ok(None);
             }
             return Err(ConnectorError::CommandFailed {
-                command: format!("{} lsjson {remote_spec}", self.binary.display()),
+                command: format!("{} lsjson --hash {remote_spec}", self.binary.display()),
                 message: stderr.trim().to_string(),
             });
         }
         let entries: Vec<RcloneLsEntry> =
             serde_json::from_slice(&output.stdout).map_err(|err| ConnectorError::CommandFailed {
-                command: format!("{} lsjson {remote_spec}", self.binary.display()),
+                command: format!("{} lsjson --hash {remote_spec}", self.binary.display()),
                 message: format!("failed to parse lsjson output: {err}"),
             })?;
         Ok(entries.into_iter().find(|e| !e.is_dir))
@@ -205,7 +205,7 @@ impl RcloneConnector {
         &self,
         from_locator: &str,
         local_dest: &Path,
-    ) -> Result<FileSnapshot, ConnectorError> {
+    ) -> Result<ItemSnapshot, ConnectorError> {
         if LocalFolderConnector::path_exists(local_dest) {
             return Err(ConnectorError::DestinationExists(
                 local_dest.display().to_string(),
@@ -236,7 +236,7 @@ impl RcloneConnector {
         &self,
         local_src: &Path,
         to_locator: &str,
-    ) -> Result<FileSnapshot, ConnectorError> {
+    ) -> Result<ItemSnapshot, ConnectorError> {
         if !LocalFolderConnector::path_exists(local_src) {
             return Err(ConnectorError::SourceMissing(
                 local_src.display().to_string(),
@@ -262,7 +262,7 @@ impl RcloneConnector {
             .ok_or_else(|| ConnectorError::SourceMissing(to_locator.to_string()))?;
         let size_bytes = u64::try_from(entry.size).unwrap_or(local_snap.size_bytes);
         let modified_ns = parse_rfc3339_ns(&entry.mod_time).unwrap_or(local_snap.modified_ns);
-        Ok(FileSnapshot {
+        Ok(ItemSnapshot {
             size_bytes,
             modified_ns,
             content_hash: local_snap.content_hash,
@@ -280,12 +280,17 @@ impl Connector for RcloneConnector {
         let (remote, base_subpath) = Self::split_remote_root(&normalized_root)
             .ok_or_else(|| ConnectorError::InvalidRoot(normalized_root.clone()))?;
 
-        let output =
-            self.run_rclone(&["lsjson", "--recursive", "--files-only", &normalized_root])?;
+        let output = self.run_rclone(&[
+            "lsjson",
+            "--recursive",
+            "--files-only",
+            "--hash",
+            &normalized_root,
+        ])?;
         if !output.status.success() {
             return Err(ConnectorError::CommandFailed {
                 command: format!(
-                    "{} lsjson --recursive --files-only {normalized_root}",
+                    "{} lsjson --recursive --files-only --hash {normalized_root}",
                     self.binary.display()
                 ),
                 message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
@@ -294,7 +299,10 @@ impl Connector for RcloneConnector {
 
         let entries: Vec<RcloneLsEntry> =
             serde_json::from_slice(&output.stdout).map_err(|err| ConnectorError::CommandFailed {
-                command: format!("{} lsjson --recursive --files-only {normalized_root}", self.binary.display()),
+                command: format!(
+                    "{} lsjson --recursive --files-only --hash {normalized_root}",
+                    self.binary.display()
+                ),
                 message: format!("failed to parse lsjson output: {err}"),
             })?;
 
@@ -373,7 +381,7 @@ impl Connector for RcloneConnector {
         Ok(MaterializedItem::temporary(temp_file, temp_dir))
     }
 
-    fn inspect(&self, locator: &str) -> Result<FileSnapshot, ConnectorError> {
+    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
         let remote_spec = Self::locator_to_remote_spec(locator)?;
         let entry = self
             .lsjson_single(&remote_spec)?
@@ -396,7 +404,7 @@ impl Connector for RcloneConnector {
         };
 
         let _ = entry.name;
-        Ok(FileSnapshot {
+        Ok(ItemSnapshot {
             size_bytes,
             modified_ns,
             content_hash,
@@ -412,7 +420,7 @@ impl Connector for RcloneConnector {
         &self,
         from_locator: &str,
         to_locator: &str,
-    ) -> Result<FileSnapshot, ConnectorError> {
+    ) -> Result<ItemSnapshot, ConnectorError> {
         let from_spec = Self::locator_to_remote_spec(from_locator)?;
         let to_spec = Self::locator_to_remote_spec(to_locator)?;
         if self.lsjson_single(&from_spec)?.is_none() {

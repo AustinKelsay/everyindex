@@ -375,6 +375,7 @@ fn write_fake_rclone_script(script_path: &Path, remotes_root: &Path, trace_log: 
     let script = format!(
         r#"#!/usr/bin/env python3
 import datetime
+import hashlib
 import json
 import mimetypes
 import os
@@ -405,11 +406,11 @@ def format_modtime(ts):
     dt = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%f000Z")
 
-def entry_json(full_path, rel_path):
+def entry_json(full_path, rel_path, include_hash=False):
     st = os.stat(full_path)
     is_dir = os.path.isdir(full_path)
     mime = "inode/directory" if is_dir else (mimetypes.guess_type(full_path)[0] or "application/octet-stream")
-    return {{
+    entry = {{
         "Path": rel_path.replace("\\", "/"),
         "Name": os.path.basename(full_path),
         "Size": -1 if is_dir else st.st_size,
@@ -417,16 +418,27 @@ def entry_json(full_path, rel_path):
         "ModTime": format_modtime(st.st_mtime),
         "IsDir": is_dir,
     }}
+    if include_hash and not is_dir:
+        h = hashlib.sha256()
+        with open(full_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        entry["Hashes"] = {{"sha256": h.hexdigest()}}
+    return entry
 
 def cmd_lsjson(args):
+    log_trace({{"cmd": "lsjson", "args": args}})
     recursive = False
     files_only = False
+    include_hash = False
     positional = []
     for a in args:
         if a in ("--recursive", "-R"):
             recursive = True
         elif a == "--files-only":
             files_only = True
+        elif a == "--hash":
+            include_hash = True
         elif a.startswith("-"):
             continue
         else:
@@ -440,7 +452,7 @@ def cmd_lsjson(args):
         sys.exit(3)
     out = []
     if os.path.isfile(target):
-        out.append(entry_json(target, os.path.basename(target)))
+        out.append(entry_json(target, os.path.basename(target), include_hash))
     else:
         if recursive:
             for root, dirs, files in os.walk(target):
@@ -449,16 +461,16 @@ def cmd_lsjson(args):
                 if not files_only:
                     for d in dirs:
                         fp = os.path.join(root, d)
-                        out.append(entry_json(fp, os.path.relpath(fp, target)))
+                        out.append(entry_json(fp, os.path.relpath(fp, target), include_hash))
                 for fn in files:
                     fp = os.path.join(root, fn)
-                    out.append(entry_json(fp, os.path.relpath(fp, target)))
+                    out.append(entry_json(fp, os.path.relpath(fp, target), include_hash))
         else:
             for name in sorted(os.listdir(target)):
                 fp = os.path.join(target, name)
                 if files_only and os.path.isdir(fp):
                     continue
-                out.append(entry_json(fp, name))
+                out.append(entry_json(fp, name, include_hash))
     print(json.dumps(out))
 
 def cmd_copyto(args):
@@ -484,6 +496,9 @@ def cmd_moveto(args):
     if not os.path.isfile(src):
         sys.stderr.write(f"source not found: {{src_spec}}\n")
         sys.exit(3)
+    if os.path.exists(src + ".fail_moveto"):
+        sys.stderr.write(f"simulated transient moveto failure for {{src_spec}}\n")
+        sys.exit(1)
     parent = os.path.dirname(dst)
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -1001,4 +1016,184 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     );
     assert!(!local_dest.exists());
     assert!(remote_note.is_file());
+}
+
+#[test]
+fn mid_plan_rclone_failure_commits_already_moved_item_to_catalog_and_journal_for_undo() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let remotes_root = tmp.path().join("fake_remotes");
+    let gdrive_docs = remotes_root.join("gdrive").join("Documents");
+    let fake_rclone = tmp.path().join("fake_rclone");
+    let trace_log = tmp.path().join("mid_plan_trace.jsonl");
+    std::fs::create_dir_all(&gdrive_docs).unwrap();
+
+    let first_file = gdrive_docs.join("first_ok.md");
+    let second_file = gdrive_docs.join("second_boom.md");
+    std::fs::write(&first_file, "First document succeeds during mid-plan test").unwrap();
+    std::fs::write(&second_file, "Second document fails during mid-plan moveto").unwrap();
+    // Sidecar marker (ignored by scanner) telling fake rclone to fail moveto on second_boom.md.
+    std::fs::write(gdrive_docs.join("second_boom.md.fail_moveto"), b"fail").unwrap();
+
+    write_fake_rclone_script(&fake_rclone, &remotes_root, &trace_log);
+
+    let mut catalog = Catalog::open(&catalog_path)
+        .unwrap()
+        .with_rclone_bin(&fake_rclone);
+    catalog
+        .register_source(SourceKind::Rclone, "gdrive:Documents", Some("gdrive"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let plan = propose_action_plan(
+        &catalog,
+        &[
+            ProposedAction::move_item(
+                "rclone://gdrive/Documents/first_ok.md",
+                "rclone://gdrive/Documents/sorted/first_ok.md",
+            ),
+            ProposedAction::move_item(
+                "rclone://gdrive/Documents/second_boom.md",
+                "rclone://gdrive/Documents/sorted/second_boom.md",
+            ),
+        ],
+        &ApprovalPolicy::confirm_all(),
+        Some("Two-item plan with mid-plan failure"),
+    )
+    .unwrap();
+
+    let err = execute_plan(&mut catalog, &plan.id, true)
+        .expect_err("second action moveto failure must return error");
+    assert!(
+        matches!(err, ActionError::Connector(ConnectorError::CommandFailed { .. })),
+        "expected CommandFailed, got: {err:?}"
+    );
+
+    // First item ALREADY moved on remote — it MUST be recorded in action_journal AND updated in Catalog!
+    assert!(!first_file.exists());
+    assert!(gdrive_docs.join("sorted/first_ok.md").is_file());
+    assert!(second_file.is_file());
+
+    let journal = list_action_journal(&catalog, Some(&plan.id)).unwrap();
+    assert_eq!(
+        journal.len(),
+        1,
+        "already-moved first action must be durably journaled immediately: {journal:?}"
+    );
+    assert_eq!(journal[0].after_locator, "rclone://gdrive/Documents/sorted/first_ok.md");
+
+    let search_hits = catalog
+        .search(&SearchQuery::new("First document succeeds"))
+        .unwrap();
+    assert_eq!(search_hits.len(), 1);
+    assert_eq!(
+        search_hits[0].locator,
+        "rclone://gdrive/Documents/sorted/first_ok.md"
+    );
+
+    // Owner can cleanly undo the already-executed first action via undo_last_plan!
+    let undone = undo_last_plan(&mut catalog).unwrap();
+    assert_eq!(undone.restored_count, 1);
+    assert!(first_file.is_file());
+    assert!(!gdrive_docs.join("sorted/first_ok.md").exists());
+}
+
+#[test]
+fn undo_refuses_evicted_icloud_placeholder_without_touching_it() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let icloud_root = tmp.path().join("CloudDocs");
+    std::fs::create_dir_all(&icloud_root).unwrap();
+
+    let doc_path = icloud_root.join("report.md");
+    std::fs::write(&doc_path, "Quarterly iCloud report").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_source(
+            SourceKind::IcloudDrive,
+            icloud_root.to_str().unwrap(),
+            Some("icloud-docs"),
+        )
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    // Move to a path that later looks like an evicted `.name.icloud` placeholder.
+    let placeholder_dest = icloud_root.join(".report.md.icloud");
+    let plan = propose_action_plan(
+        &catalog,
+        &[ProposedAction::move_item(&doc_path, &placeholder_dest)],
+        &ApprovalPolicy::confirm_all(),
+        Some("Simulate evicted destination before undo"),
+    )
+    .unwrap();
+    execute_plan(&mut catalog, &plan.id, true).unwrap();
+    assert!(placeholder_dest.is_file());
+
+    // Attempting to undo an evicted `.icloud` placeholder MUST refuse cleanly and leave it untouched!
+    let undo_err = undo_last_plan(&mut catalog)
+        .expect_err("undo must refuse to move an evicted iCloud placeholder");
+    assert!(
+        matches!(
+            undo_err,
+            ActionError::UndoConflict { .. }
+                | ActionError::Connector(ConnectorError::CloudOnlyItem(_))
+        ),
+        "expected UndoConflict or CloudOnlyItem, got: {undo_err:?}"
+    );
+    assert!(placeholder_dest.is_file(), "evicted placeholder must remain untouched");
+    assert!(!doc_path.exists());
+}
+
+#[test]
+fn rclone_lsjson_passes_hash_flag_and_inspect_avoids_full_download() {
+    let tmp = TempDir::new().unwrap();
+    let remotes_root = tmp.path().join("fake_remotes");
+    let gdrive_docs = remotes_root.join("gdrive").join("Documents");
+    let fake_rclone = tmp.path().join("fake_rclone");
+    let trace_log = tmp.path().join("lsjson_hash_trace.jsonl");
+    std::fs::create_dir_all(&gdrive_docs).unwrap();
+
+    let remote_file = gdrive_docs.join("spec.md");
+    std::fs::write(&remote_file, "Hash verification without full download").unwrap();
+    write_fake_rclone_script(&fake_rclone, &remotes_root, &trace_log);
+
+    let conn = RcloneConnector::new("gdrive:Documents").with_binary(&fake_rclone);
+    let scanned = conn.scan().unwrap();
+    assert_eq!(scanned.len(), 1);
+    assert!(
+        scanned[0].content_hash_hint.is_some(),
+        "scan() should populate sha256 content_hash_hint when rclone lsjson --hash is passed"
+    );
+
+    let snap = conn
+        .inspect("rclone://gdrive/Documents/spec.md")
+        .unwrap();
+    assert_eq!(
+        Some(snap.content_hash.as_str()),
+        scanned[0].content_hash_hint.as_deref()
+    );
+
+    let traces = read_trace_entries(&trace_log);
+    let lsjson_calls: Vec<&serde_json::Value> = traces
+        .iter()
+        .filter(|e| e["cmd"] == "lsjson")
+        .collect();
+    assert!(
+        lsjson_calls.len() >= 2,
+        "expected lsjson calls for scan + inspect, got: {lsjson_calls:?}"
+    );
+    for call in &lsjson_calls {
+        let args = call["args"].as_array().unwrap();
+        assert!(
+            args.iter().any(|a| a == "--hash"),
+            "every rclone lsjson call must include --hash, got: {args:?}"
+        );
+    }
+
+    let copyto_calls = traces.iter().filter(|e| e["cmd"] == "copyto").count();
+    assert_eq!(
+        copyto_calls, 0,
+        "inspect() must not fall back to full-file copyto download when lsjson --hash returns sha256"
+    );
 }
