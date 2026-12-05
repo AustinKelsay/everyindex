@@ -3,6 +3,7 @@
 pub mod clipstral;
 pub mod ocr;
 pub mod pdf;
+pub mod speech;
 pub mod text;
 pub mod video;
 pub mod visual;
@@ -10,6 +11,11 @@ pub mod visual;
 pub use clipstral::{ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL};
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
+pub use speech::{
+    AlignedSegmentTranscript, CommandSpeechInterpreter, DEFAULT_WHISPER_BIN, ExtractedAudio,
+    SpeechInterpreter, TranscriptSpan, WhisperCliSpeechInterpreter, align_transcript_to_segments,
+    extract_audio_wav, parse_transcript_json, probe_has_audio_stream,
+};
 pub use text::PlainTextInterpreter;
 pub use video::{
     DEFAULT_KEYFRAME_MAX_DIM, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, ExtractedKeyframe,
@@ -34,6 +40,7 @@ pub enum InterpretationKind {
     Text,
     PdfText,
     Ocr,
+    Transcript,
 }
 
 impl InterpretationKind {
@@ -42,6 +49,7 @@ impl InterpretationKind {
             InterpretationKind::Text => "text",
             InterpretationKind::PdfText => "pdf_text",
             InterpretationKind::Ocr => "ocr",
+            InterpretationKind::Transcript => "transcript",
         }
     }
 }
@@ -72,6 +80,8 @@ pub enum InterpreterError {
     VideoProcessing { path: String, message: String },
     #[error("visual embedding failed: {message}")]
     VisualEmbedding { message: String },
+    #[error("speech transcription failed for '{path}': {message}")]
+    SpeechTranscription { path: String, message: String },
 }
 
 pub trait OcrInterpreter: Send + Sync {
@@ -91,6 +101,7 @@ pub struct InterpreterSuite {
     ocr: Box<dyn OcrInterpreter>,
     pdf: Box<dyn PdfInterpreter>,
     visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
+    speech: Option<Box<dyn SpeechInterpreter>>,
     video_segment_window_ms: i64,
 }
 
@@ -108,6 +119,7 @@ impl InterpreterSuite {
             ocr,
             pdf,
             visual: None,
+            speech: None,
             video_segment_window_ms: DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
         }
     }
@@ -119,6 +131,15 @@ impl InterpreterSuite {
 
     pub fn visual(&self) -> Option<&dyn VisualEmbeddingInterpreter> {
         self.visual.as_deref()
+    }
+
+    pub fn with_speech(mut self, speech: Box<dyn SpeechInterpreter>) -> Self {
+        self.speech = Some(speech);
+        self
+    }
+
+    pub fn speech(&self) -> Option<&dyn SpeechInterpreter> {
+        self.speech.as_deref()
     }
 
     pub fn with_video_segment_window_ms(mut self, window_ms: i64) -> Self {

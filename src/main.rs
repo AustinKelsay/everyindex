@@ -4,8 +4,9 @@ use organize_everything::catalog::{
     DEFAULT_SEARCH_LIMIT, PeekRequest, SearchQuery,
 };
 use organize_everything::interpreter::{
-    ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
-    InterpreterSuite, VisualEmbeddingInterpreter,
+    ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLIPSTRAL_MODEL,
+    DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterSuite, SpeechInterpreter,
+    VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -44,6 +45,23 @@ struct Cli {
         default_value = DEFAULT_CLIPSTRAL_MODEL
     )]
     clipstral_model: String,
+
+    /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
+    #[arg(long, global = true, env = "OE_SPEECH_CMD")]
+    speech_cmd: Option<String>,
+
+    /// Path to a local whisper.cpp GGML model file for on-host speech transcription via whisper-cli
+    #[arg(long, global = true, env = "OE_WHISPER_MODEL")]
+    whisper_model: Option<PathBuf>,
+
+    /// Path or executable name for local whisper-cli
+    #[arg(
+        long,
+        global = true,
+        env = "OE_WHISPER_BIN",
+        default_value = DEFAULT_WHISPER_BIN
+    )]
+    whisper_bin: PathBuf,
 
     #[command(subcommand)]
     command: Commands,
@@ -93,6 +111,9 @@ enum Commands {
         /// Extract a bounded representative JPEG keyframe for a video Segment or Image
         #[arg(long)]
         keyframe: bool,
+        /// Return a bounded, paginated speech transcript window for an audio or video Match
+        #[arg(long)]
+        transcript: bool,
         /// Maximum width/height in pixels for extracted keyframes
         #[arg(long, default_value_t = DEFAULT_PEEK_KEYFRAME_MAX_DIM)]
         keyframe_max_dim: u32,
@@ -166,6 +187,21 @@ fn build_visual_interpreter(
     Ok(None)
 }
 
+fn build_speech_interpreter(
+    cli: &Cli,
+) -> Result<Option<Box<dyn SpeechInterpreter>>, Box<dyn std::error::Error>> {
+    if let Some(ref cmd) = cli.speech_cmd {
+        let interp = CommandSpeechInterpreter::from_command_line(cmd)?;
+        return Ok(Some(Box::new(interp)));
+    }
+    if let Some(ref model_path) = cli.whisper_model {
+        let interp =
+            WhisperCliSpeechInterpreter::new(model_path).with_binary(&cli.whisper_bin);
+        return Ok(Some(Box::new(interp)));
+    }
+    Ok(None)
+}
+
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
     let mut catalog = Catalog::open(&catalog_path)?;
@@ -214,6 +250,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(visual) = build_visual_interpreter(&cli)? {
                 interpreters = interpreters.with_visual(visual);
+            }
+            if let Some(speech) = build_speech_interpreter(&cli)? {
+                interpreters = interpreters.with_speech(speech);
             }
 
             let reports = match source {
@@ -290,6 +329,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             locator,
             segment,
             keyframe,
+            transcript,
             keyframe_max_dim,
             max_chars,
             offset,
@@ -303,6 +343,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
             if *keyframe {
                 req = req.with_keyframe();
+            }
+            if *transcript {
+                req = req.with_transcript();
             }
 
             let result = catalog.peek(&req)?;
@@ -329,7 +372,26 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         kf.width, kf.height, kf.mime_type, kf.timestamp_ms, kf.byte_len
                     );
                 }
+                if let Some(tr) = &result.transcript {
+                    let range_suffix = match (tr.start_ms, tr.end_ms) {
+                        (Some(s), Some(e)) => format!(" range={s}ms..{e}ms"),
+                        _ => String::new(),
+                    };
+                    println!(
+                        "--- transcript ({}@{}) [offset={}, total_chars={}, truncated={}{}] ---",
+                        tr.interpreter_name,
+                        tr.interpreter_version,
+                        tr.offset,
+                        tr.total_chars,
+                        tr.truncated,
+                        range_suffix
+                    );
+                    println!("{}", tr.text);
+                }
                 for ex in result.excerpts {
+                    if result.transcript.is_some() && ex.kind == "transcript" {
+                        continue;
+                    }
                     println!(
                         "--- {} ({}@{}) [offset={}, total_chars={}, truncated={}] ---",
                         ex.kind,

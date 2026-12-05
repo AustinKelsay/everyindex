@@ -6,10 +6,11 @@ use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, ItemStatus, LocalFolderConnector, Source, SourceKind,
 };
 use crate::interpreter::{
-    DEFAULT_KEYFRAME_MAX_DIM, Interpretation, InterpreterError, InterpreterSuite,
-    MAX_SEGMENT_SAMPLE_FRAMES, VideoSegmentSpec, VisualEmbeddingInterpreter,
-    embedding_to_le_bytes, encode_base64, extract_keyframe_jpeg, l2_normalize_embedding,
-    sample_segment_frames,
+    AlignedSegmentTranscript, DEFAULT_KEYFRAME_MAX_DIM, Interpretation, InterpretationKind,
+    InterpreterError, InterpreterSuite, MAX_SEGMENT_SAMPLE_FRAMES, SpeechInterpreter,
+    VideoSegmentSpec, VisualEmbeddingInterpreter, align_transcript_to_segments,
+    embedding_to_le_bytes, encode_base64, extract_audio_wav, extract_keyframe_jpeg,
+    l2_normalize_embedding, probe_has_audio_stream, sample_segment_frames,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -165,6 +166,7 @@ pub struct Match {
 pub enum PeekView {
     Excerpts,
     Keyframe,
+    Transcript,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +217,10 @@ impl PeekRequest {
         self.with_view(PeekView::Keyframe)
     }
 
+    pub fn with_transcript(self) -> Self {
+        self.with_view(PeekView::Transcript)
+    }
+
     pub fn with_keyframe_max_dim(mut self, max_dim: u32) -> Self {
         self.keyframe_max_dim = max_dim;
         self
@@ -261,6 +267,20 @@ pub struct PeekExcerpt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekTranscript {
+    pub interpreter_name: String,
+    pub interpreter_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
+    pub text: String,
+    pub offset: usize,
+    pub total_chars: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeekResult {
     pub item_id: i64,
     pub locator: String,
@@ -275,6 +295,8 @@ pub struct PeekResult {
     pub excerpts: Vec<PeekExcerpt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyframe: Option<PeekKeyframe>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<PeekTranscript>,
 }
 
 struct ExistingItem {
@@ -441,7 +463,7 @@ impl Catalog {
                     && existing.size_bytes == scanned.size_bytes
                     && existing.modified_ns == scanned.modified_ns
                 {
-                    if let Some(updated) = self.backfill_missing_visual_embeddings(
+                    if let Some(updated) = self.backfill_unchanged_active_item(
                         existing.id,
                         &scanned,
                         interpreters,
@@ -480,7 +502,7 @@ impl Catalog {
                          WHERE id = ?4",
                         params![scanned.size_bytes as i64, scanned.modified_ns, now, existing.id],
                     )?;
-                    if let Some(updated) = self.backfill_missing_visual_embeddings(
+                    if let Some(updated) = self.backfill_unchanged_active_item(
                         existing.id,
                         &scanned,
                         interpreters,
@@ -509,7 +531,10 @@ impl Catalog {
                     }
                 };
 
-                let video_segments = if scanned.media_kind == ItemMediaKind::Video {
+                let media_segments = if matches!(
+                    scanned.media_kind,
+                    ItemMediaKind::Video | ItemMediaKind::Audio
+                ) {
                     match interpreters.slice_video(Path::new(&scanned.locator)) {
                         Ok(segs) => segs,
                         Err(err) => {
@@ -527,10 +552,26 @@ impl Catalog {
                 let computed_embeddings = match compute_visual_embeddings_for_item(
                     Path::new(&scanned.locator),
                     scanned.media_kind,
-                    &video_segments,
+                    &media_segments,
                     interpreters.visual(),
                 ) {
                     Ok(embs) => embs,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+
+                let computed_transcripts = match compute_transcripts_for_item(
+                    Path::new(&scanned.locator),
+                    scanned.media_kind,
+                    &media_segments,
+                    interpreters.speech(),
+                ) {
+                    Ok(transcripts) => transcripts,
                     Err(err) => {
                         report.errors.push(SyncItemError {
                             locator: scanned.locator,
@@ -569,11 +610,26 @@ impl Catalog {
                     interpretation.as_ref(),
                     now,
                 )?;
-                let inserted_segments = if scanned.media_kind == ItemMediaKind::Video {
-                    replace_item_segments(&tx, existing.id, &video_segments)?
+                let inserted_segments = if matches!(
+                    scanned.media_kind,
+                    ItemMediaKind::Video | ItemMediaKind::Audio
+                ) {
+                    replace_item_segments(&tx, existing.id, &media_segments)?
                 } else {
                     Vec::new()
                 };
+                if let Some(speech) = interpreters.speech() {
+                    replace_item_transcripts(
+                        &tx,
+                        existing.id,
+                        &scanned.relative_path,
+                        speech.name(),
+                        speech.version(),
+                        &inserted_segments,
+                        &computed_transcripts,
+                        now,
+                    )?;
+                }
                 if let Some(visual) = interpreters.visual() {
                     replace_item_embeddings(
                         &tx,
@@ -615,7 +671,10 @@ impl Catalog {
                     }
                 };
 
-                let video_segments = if scanned.media_kind == ItemMediaKind::Video {
+                let media_segments = if matches!(
+                    scanned.media_kind,
+                    ItemMediaKind::Video | ItemMediaKind::Audio
+                ) {
                     match interpreters.slice_video(Path::new(&scanned.locator)) {
                         Ok(segs) => segs,
                         Err(err) => {
@@ -633,10 +692,26 @@ impl Catalog {
                 let computed_embeddings = match compute_visual_embeddings_for_item(
                     Path::new(&scanned.locator),
                     scanned.media_kind,
-                    &video_segments,
+                    &media_segments,
                     interpreters.visual(),
                 ) {
                     Ok(embs) => embs,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+
+                let computed_transcripts = match compute_transcripts_for_item(
+                    Path::new(&scanned.locator),
+                    scanned.media_kind,
+                    &media_segments,
+                    interpreters.speech(),
+                ) {
+                    Ok(transcripts) => transcripts,
                     Err(err) => {
                         report.errors.push(SyncItemError {
                             locator: scanned.locator,
@@ -672,11 +747,26 @@ impl Catalog {
                     interpretation.as_ref(),
                     now,
                 )?;
-                let inserted_segments = if scanned.media_kind == ItemMediaKind::Video {
-                    replace_item_segments(&tx, item_id, &video_segments)?
+                let inserted_segments = if matches!(
+                    scanned.media_kind,
+                    ItemMediaKind::Video | ItemMediaKind::Audio
+                ) {
+                    replace_item_segments(&tx, item_id, &media_segments)?
                 } else {
                     Vec::new()
                 };
+                if let Some(speech) = interpreters.speech() {
+                    replace_item_transcripts(
+                        &tx,
+                        item_id,
+                        &scanned.relative_path,
+                        speech.name(),
+                        speech.version(),
+                        &inserted_segments,
+                        &computed_transcripts,
+                        now,
+                    )?;
+                }
                 if let Some(visual) = interpreters.visual() {
                     replace_item_embeddings(
                         &tx,
@@ -709,6 +799,155 @@ impl Catalog {
         )?;
 
         Ok(report)
+    }
+
+    /// Runs selective interpreter backfills (visual embeddings and speech transcripts)
+    /// for an already-indexed, unchanged active Item without re-running unrelated Interpreters.
+    fn backfill_unchanged_active_item(
+        &mut self,
+        item_id: i64,
+        scanned: &crate::connector::ScannedItem,
+        interpreters: &InterpreterSuite,
+        now_ms: i64,
+        errors: &mut Vec<SyncItemError>,
+    ) -> Result<Option<bool>> {
+        let visual_res =
+            self.backfill_missing_visual_embeddings(item_id, scanned, interpreters, now_ms, errors)?;
+        let speech_res =
+            self.backfill_missing_transcripts(item_id, scanned, interpreters, now_ms, errors)?;
+        match (visual_res, speech_res) {
+            (None, _) | (_, None) => Ok(None),
+            (Some(v), Some(s)) => Ok(Some(v || s)),
+        }
+    }
+
+    /// Backfills speech transcripts for an already-indexed active Audio or Video item
+    /// if a SpeechInterpreter is active and transcripts for its `(name, version)` are absent.
+    /// Returns `Ok(None)` if an error occurred and was recorded in `errors`.
+    fn backfill_missing_transcripts(
+        &mut self,
+        item_id: i64,
+        scanned: &crate::connector::ScannedItem,
+        interpreters: &InterpreterSuite,
+        now_ms: i64,
+        errors: &mut Vec<SyncItemError>,
+    ) -> Result<Option<bool>> {
+        let Some(speech) = interpreters.speech() else {
+            return Ok(Some(false));
+        };
+        if !matches!(
+            scanned.media_kind,
+            ItemMediaKind::Video | ItemMediaKind::Audio
+        ) {
+            return Ok(Some(false));
+        }
+
+        let existing_count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM interpretations
+             WHERE item_id = ?1
+               AND kind = 'transcript'
+               AND interpreter_name = ?2
+               AND interpreter_version = ?3",
+            params![item_id, speech.name(), speech.version()],
+            |row| row.get(0),
+        )?;
+        if existing_count > 0 {
+            return Ok(Some(false));
+        }
+
+        let has_audio = match probe_has_audio_stream(Path::new(&scanned.locator)) {
+            Ok(flag) => flag,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+        if !has_audio {
+            return Ok(Some(false));
+        }
+
+        let (inserted_segments, segment_specs) = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, segment_index, start_ms, end_ms
+                 FROM segments
+                 WHERE item_id = ?1
+                 ORDER BY segment_index ASC, start_ms ASC",
+            )?;
+            let rows: Vec<(i64, VideoSegmentSpec)> = stmt
+                .query_map(params![item_id], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        VideoSegmentSpec {
+                            segment_index: row.get::<_, i64>(1)? as usize,
+                            start_ms: row.get(2)?,
+                            end_ms: row.get(3)?,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(stmt);
+
+            if rows.is_empty() {
+                let specs = match interpreters.slice_video(Path::new(&scanned.locator)) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        return Ok(None);
+                    }
+                };
+                let tx = self.conn.transaction()?;
+                let inserted = replace_item_segments(&tx, item_id, &specs)?;
+                tx.commit()?;
+                (inserted, specs)
+            } else {
+                let specs = rows.iter().map(|(_, spec)| *spec).collect();
+                (rows, specs)
+            }
+        };
+
+        let computed_transcripts = match compute_transcripts_for_item(
+            Path::new(&scanned.locator),
+            scanned.media_kind,
+            &segment_specs,
+            Some(speech),
+        ) {
+            Ok(transcripts) => transcripts,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+
+        if computed_transcripts.is_empty() {
+            return Ok(Some(false));
+        }
+
+        let tx = self.conn.transaction()?;
+        replace_item_transcripts(
+            &tx,
+            item_id,
+            &scanned.relative_path,
+            speech.name(),
+            speech.version(),
+            &inserted_segments,
+            &computed_transcripts,
+            now_ms,
+        )?;
+        tx.execute(
+            "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+            params![now_ms, item_id],
+        )?;
+        tx.commit()?;
+        Ok(Some(true))
     }
 
     /// Backfills visual embeddings for an already-indexed active Image or Video item
@@ -966,7 +1205,7 @@ impl Catalog {
             WHERE interpretations_fts MATCH ?1
               AND items.status = 'active'
               AND (?2 IS NULL OR sources.name = ?2)
-            ORDER BY rank ASC, items.id ASC
+            ORDER BY rank ASC, items.id ASC, COALESCE(interpretations.segment_id, -1) ASC
             LIMIT ?3
         "#;
 
@@ -1219,6 +1458,7 @@ impl Catalog {
 
         let wants_excerpts = request.views.contains(&PeekView::Excerpts);
         let wants_keyframe = request.views.contains(&PeekView::Keyframe);
+        let wants_transcript = request.views.contains(&PeekView::Transcript);
 
         // Resolve Segment if segment_id, locator#start_ms-end_ms, or keyframe on video was requested.
         let resolved_segment = if let Some(seg_id) = request.segment_id {
@@ -1260,8 +1500,9 @@ impl Catalog {
         if wants_excerpts {
             let max_chars = request.max_chars.max(1);
             let seg_filter = resolved_segment.as_ref().map(|s| s.id);
+            let skip_unfiltered_segment_transcripts = seg_filter.is_none() && wants_transcript;
             let mut stmt = self.conn.prepare(
-                "SELECT interpreter_name, interpreter_version, kind, content
+                "SELECT interpreter_name, interpreter_version, kind, content, segment_id
                  FROM interpretations
                  WHERE item_id = ?1
                    AND (?2 IS NULL OR segment_id IS NULL OR segment_id = ?2)
@@ -1272,11 +1513,18 @@ impl Catalog {
                 let interpreter_version: String = row.get(1)?;
                 let kind: String = row.get(2)?;
                 let content: String = row.get(3)?;
-                Ok((interpreter_name, interpreter_version, kind, content))
+                let segment_id: Option<i64> = row.get(4)?;
+                Ok((interpreter_name, interpreter_version, kind, content, segment_id))
             })?;
 
             for row in rows {
-                let (interpreter_name, interpreter_version, kind, content) = row?;
+                let (interpreter_name, interpreter_version, kind, content, segment_id) = row?;
+                if skip_unfiltered_segment_transcripts
+                    && segment_id.is_some()
+                    && kind == InterpretationKind::Transcript.as_str()
+                {
+                    continue;
+                }
                 let total_chars = content.chars().count();
                 let text: String = content
                     .chars()
@@ -1290,6 +1538,81 @@ impl Catalog {
                     interpreter_name,
                     interpreter_version,
                     kind,
+                    text,
+                    offset: request.offset,
+                    total_chars,
+                    truncated,
+                });
+            }
+        }
+
+        if wants_transcript {
+            struct TranscriptRow {
+                interpreter_name: String,
+                interpreter_version: String,
+                content: String,
+                start_ms: Option<i64>,
+                end_ms: Option<i64>,
+            }
+
+            let max_chars = request.max_chars.max(1);
+            let seg_filter = resolved_segment.as_ref().map(|s| s.id);
+            let mut stmt = self.conn.prepare(
+                "SELECT
+                     interpretations.interpreter_name,
+                     interpretations.interpreter_version,
+                     interpretations.content,
+                     segments.start_ms,
+                     segments.end_ms
+                 FROM interpretations
+                 LEFT JOIN segments ON segments.id = interpretations.segment_id
+                 WHERE interpretations.item_id = ?1
+                   AND interpretations.kind = 'transcript'
+                   AND (?2 IS NULL OR interpretations.segment_id = ?2)
+                 ORDER BY COALESCE(segments.segment_index, 0) ASC, interpretations.id ASC",
+            )?;
+            let rows: Vec<TranscriptRow> = stmt
+                .query_map(params![result.item_id, seg_filter], |row| {
+                    Ok(TranscriptRow {
+                        interpreter_name: row.get(0)?,
+                        interpreter_version: row.get(1)?,
+                        content: row.get(2)?,
+                        start_ms: row.get(3)?,
+                        end_ms: row.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            if !rows.is_empty() {
+                let interpreter_name = rows[0].interpreter_name.clone();
+                let interpreter_version = rows[0].interpreter_version.clone();
+                let start_ms = resolved_segment
+                    .as_ref()
+                    .map(|s| s.start_ms)
+                    .or_else(|| rows.iter().filter_map(|r| r.start_ms).min());
+                let end_ms = resolved_segment
+                    .as_ref()
+                    .map(|s| s.end_ms)
+                    .or_else(|| rows.iter().filter_map(|r| r.end_ms).max());
+                let full_text = rows
+                    .into_iter()
+                    .map(|r| r.content)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let total_chars = full_text.chars().count();
+                let text: String = full_text
+                    .chars()
+                    .skip(request.offset)
+                    .take(max_chars)
+                    .collect();
+                let shown_chars = text.chars().count();
+                let truncated = request.offset.saturating_add(shown_chars) < total_chars;
+
+                result.transcript = Some(PeekTranscript {
+                    interpreter_name,
+                    interpreter_version,
+                    start_ms,
+                    end_ms,
                     text,
                     offset: request.offset,
                     total_chars,
@@ -1439,6 +1762,7 @@ impl Catalog {
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,
+                        transcript: None,
                     })
                 },
             )
@@ -1528,6 +1852,15 @@ fn replace_item_segments(
     segments: &[VideoSegmentSpec],
 ) -> rusqlite::Result<Vec<(i64, VideoSegmentSpec)>> {
     tx.execute(
+        "DELETE FROM interpretations_fts
+         WHERE rowid IN (SELECT id FROM interpretations WHERE item_id = ?1 AND segment_id IS NOT NULL)",
+        params![item_id],
+    )?;
+    tx.execute(
+        "DELETE FROM interpretations WHERE item_id = ?1 AND segment_id IS NOT NULL",
+        params![item_id],
+    )?;
+    tx.execute(
         "DELETE FROM vec_embeddings
          WHERE rowid IN (SELECT id FROM embeddings WHERE item_id = ?1 AND segment_id IS NOT NULL)",
         params![item_id],
@@ -1603,6 +1936,89 @@ struct FusedCandidate {
     has_lexical: bool,
     has_visual: bool,
     item: Match,
+}
+
+fn compute_transcripts_for_item(
+    path: &Path,
+    media_kind: ItemMediaKind,
+    segments: &[VideoSegmentSpec],
+    speech: Option<&dyn SpeechInterpreter>,
+) -> std::result::Result<Vec<AlignedSegmentTranscript>, InterpreterError> {
+    let Some(speech) = speech else {
+        return Ok(Vec::new());
+    };
+    if !matches!(media_kind, ItemMediaKind::Video | ItemMediaKind::Audio) || segments.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !probe_has_audio_stream(path)? {
+        return Ok(Vec::new());
+    }
+
+    let extracted = extract_audio_wav(path)?;
+    let spans = speech.transcribe_audio(&extracted.wav_path)?;
+    drop(extracted);
+    Ok(align_transcript_to_segments(&spans, segments))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replace_item_transcripts(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    relative_path: &str,
+    interpreter_name: &str,
+    interpreter_version: &str,
+    inserted_segments: &[(i64, VideoSegmentSpec)],
+    computed_transcripts: &[AlignedSegmentTranscript],
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM interpretations_fts
+         WHERE rowid IN (
+             SELECT id FROM interpretations WHERE item_id = ?1 AND kind = 'transcript'
+         )",
+        params![item_id],
+    )?;
+    tx.execute(
+        "DELETE FROM interpretations WHERE item_id = ?1 AND kind = 'transcript'",
+        params![item_id],
+    )?;
+
+    let segment_id_by_index: HashMap<usize, i64> = inserted_segments
+        .iter()
+        .map(|(seg_id, spec)| (spec.segment_index, *seg_id))
+        .collect();
+
+    for transcript in computed_transcripts {
+        let Some(&segment_id) = segment_id_by_index.get(&transcript.segment_index) else {
+            continue;
+        };
+        if transcript.text.trim().is_empty() {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO interpretations (
+                 item_id, segment_id, interpreter_name, interpreter_version,
+                 kind, content, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                item_id,
+                segment_id,
+                interpreter_name,
+                interpreter_version,
+                InterpretationKind::Transcript.as_str(),
+                transcript.text,
+                now_ms
+            ],
+        )?;
+        let interpretation_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO interpretations_fts (rowid, content, relative_path)
+             VALUES (?1, ?2, ?3)",
+            params![interpretation_id, transcript.text, relative_path],
+        )?;
+    }
+
+    Ok(())
 }
 
 fn compute_visual_embeddings_for_item(
