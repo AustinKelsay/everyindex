@@ -636,6 +636,13 @@ pub(crate) fn diff_clef_scorecards(
         false,
         false,
     );
+    record(
+        "clef.total_elapsed_ms",
+        cur.total_elapsed_ms as f64,
+        base.total_elapsed_ms as f64,
+        false,
+        false,
+    );
 }
 
 /// Appends the plain-English Clef section to the terminal **Scorecard** summary.

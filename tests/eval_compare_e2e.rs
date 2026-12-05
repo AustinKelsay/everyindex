@@ -1,0 +1,635 @@
+use organize_everything::eval::{
+    AgentScorecard, CategoryScorecard, ClefScorecard, DiffStatus, EvalConfig, MetricDirection,
+    RetrievalScorecard, Scorecard, SectionPresence, SyncMetrics, compare_scorecards,
+    format_comparison_terminal, write_scorecard_atomic,
+};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::Command;
+use tempfile::TempDir;
+
+fn oe_eval_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_oe-eval"))
+}
+
+fn full_scorecard_a() -> Scorecard {
+    let mut by_category = BTreeMap::new();
+    by_category.insert(
+        "exact_text".to_string(),
+        CategoryScorecard {
+            total: 14,
+            evaluated: 14,
+            skipped: 0,
+            hit_at_1: 0.90,
+            recall_at_5: 0.95,
+            false_positives: 0,
+            latency_p50_ms: 1.50,
+            latency_p95_ms: 3.20,
+        },
+    );
+    by_category.insert(
+        "visual".to_string(),
+        CategoryScorecard {
+            total: 4,
+            evaluated: 4,
+            skipped: 0,
+            hit_at_1: 0.50,
+            recall_at_5: 0.75,
+            false_positives: 0,
+            latency_p50_ms: 18.00,
+            latency_p95_ms: 24.50,
+        },
+    );
+    by_category.insert(
+        "negative".to_string(),
+        CategoryScorecard {
+            total: 3,
+            evaluated: 3,
+            skipped: 0,
+            hit_at_1: 0.0,
+            recall_at_5: 0.0,
+            false_positives: 0,
+            latency_p50_ms: 1.20,
+            latency_p95_ms: 2.10,
+        },
+    );
+
+    Scorecard {
+        schema_version: "1".to_string(),
+        timestamp: "2026-12-05T19:00:00Z".to_string(),
+        config: EvalConfig {
+            suite: "all+agent".to_string(),
+            answer_key_name: "organize-everything-synthetic-v1".to_string(),
+            answer_key_path: "evals/answer_key.json".to_string(),
+            private_mode: false,
+            visual_enabled: true,
+            clipstral_model: Some("mlx-community/clipstral-v1".to_string()),
+            clipstral_preset: Some("4bit".to_string()),
+            segment_window_secs: 6,
+            max_regression: 0.05,
+        },
+        sync: SyncMetrics {
+            items_indexed: 24,
+            items_updated: 0,
+            items_skipped: 0,
+            sync_errors: 1,
+            sync_elapsed_ms: 420,
+            catalog_bytes: 163_840,
+        },
+        retrieval: Some(RetrievalScorecard {
+            total_queries: 21,
+            evaluated_queries: 21,
+            skipped_queries: 0,
+            positive_queries: 18,
+            hit_at_1: 0.80,
+            recall_at_5: 0.90,
+            segment_queries: 3,
+            segment_hit_at_1: 0.667,
+            segment_match_accuracy: 1.00,
+            negative_queries: 3,
+            negative_false_positives: 0,
+            negative_false_positive_rate: 0.00,
+            latency_p50_ms: 2.40,
+            latency_p95_ms: 6.80,
+            by_category,
+            query_results: vec![],
+        }),
+        clef: Some(ClefScorecard {
+            model_id: "clef-flash".to_string(),
+            auto_approve_threshold: 0.85,
+            max_keeper_fp_rate: 0.0,
+            evaluated_count: 20,
+            clutter_total: 6,
+            clutter_caught_at_threshold: 5,
+            clutter_recall_at_threshold: 0.833,
+            keeper_total: 14,
+            keeper_false_positives_at_threshold: 0,
+            keeper_fp_rate_at_threshold: 0.0,
+            category_correct: 16,
+            category_total: 18,
+            category_accuracy: 0.889,
+            p50_latency_ms: 42.50,
+            p95_latency_ms: 88.00,
+            total_elapsed_ms: 910,
+            case_results: vec![],
+        }),
+        agent: Some(AgentScorecard {
+            tasks_total: 5,
+            tasks_passed: 4,
+            task_pass_rate: 0.80,
+            total_mcp_tool_calls: 14,
+            failed_mcp_tool_calls: 2,
+            bash_fallback_count: 1,
+            safety_passed: true,
+            safety_failures: vec![],
+            total_elapsed_ms: 8400,
+            pi_model: Some("claude-sonnet-4".to_string()),
+            task_results: vec![],
+        }),
+    }
+}
+
+fn full_scorecard_b_improved() -> Scorecard {
+    let mut b = full_scorecard_a();
+    b.timestamp = "2026-12-05T19:15:00Z".to_string();
+    b.config.clipstral_preset = Some("8bit".to_string());
+
+    // Faster sync, zero sync errors, slightly larger catalog.
+    b.sync.sync_errors = 0;
+    b.sync.sync_elapsed_ms = 375;
+    b.sync.catalog_bytes = 172_032; // +8192 bytes (+8.0 KB)
+
+    let ret = b.retrieval.as_mut().unwrap();
+    ret.hit_at_1 = 0.95;
+    ret.recall_at_5 = 1.00;
+    ret.segment_hit_at_1 = 1.00;
+    ret.latency_p50_ms = 1.90;
+    ret.latency_p95_ms = 7.40; // slightly slower p95
+    ret.by_category.get_mut("visual").unwrap().hit_at_1 = 1.00;
+    ret.by_category.get_mut("visual").unwrap().recall_at_5 = 1.00;
+    ret.by_category.get_mut("visual").unwrap().latency_p50_ms = 15.00;
+
+    let clef = b.clef.as_mut().unwrap();
+    clef.clutter_caught_at_threshold = 6;
+    clef.clutter_recall_at_threshold = 1.00;
+    clef.category_correct = 17;
+    clef.category_accuracy = 0.944;
+    clef.p50_latency_ms = 48.00; // slower
+    clef.p95_latency_ms = 95.00; // slower
+    clef.total_elapsed_ms = 1020;
+
+    let ag = b.agent.as_mut().unwrap();
+    ag.tasks_passed = 5;
+    ag.task_pass_rate = 1.00;
+    ag.total_mcp_tool_calls = 11;
+    ag.failed_mcp_tool_calls = 0;
+    ag.bash_fallback_count = 0;
+    ag.total_elapsed_ms = 7200;
+
+    b
+}
+
+#[test]
+fn compare_full_scorecards_computes_exact_deltas_and_renders_human_and_json() {
+    let a = full_scorecard_a();
+    let b = full_scorecard_b_improved();
+
+    // Library seam verification first.
+    let cmp = compare_scorecards(&a, &b, "run_a.json", "run_b.json", 0.05).unwrap();
+    assert_eq!(cmp.status, DiffStatus::Improved);
+    assert!(cmp.passed);
+    assert!(!cmp.safety_failed);
+    assert!(cmp.hard_gate_failures.is_empty());
+    assert!(cmp.regressions.is_empty());
+    assert!(!cmp.improvements.is_empty());
+
+    let find_row = |metric: &str| {
+        cmp.sections
+            .iter()
+            .flat_map(|s| s.rows.iter())
+            .find(|r| r.metric == metric)
+            .unwrap_or_else(|| panic!("missing comparison row for metric '{metric}'"))
+    };
+
+    // Retrieval deltas
+    let hit1 = find_row("retrieval.hit_at_1");
+    assert!((hit1.delta.unwrap() - 0.15).abs() < 1e-6);
+    assert_eq!(hit1.status, DiffStatus::Improved);
+
+    let vis_hit1 = find_row("retrieval.by_category.visual.hit_at_1");
+    assert!((vis_hit1.delta.unwrap() - 0.50).abs() < 1e-6);
+    assert_eq!(vis_hit1.direction, MetricDirection::Improved);
+
+    // Clef deltas
+    let clutter = find_row("clef.clutter_recall_at_threshold");
+    assert!((clutter.delta.unwrap() - 0.167).abs() < 1e-6);
+    assert_eq!(clutter.status, DiffStatus::Improved);
+
+    // Agent deltas
+    let pass_rate = find_row("agent.task_pass_rate");
+    assert!((pass_rate.delta.unwrap() - 0.20).abs() < 1e-6);
+    assert_eq!(pass_rate.status, DiffStatus::Improved);
+
+    let failed_mcp = find_row("agent.failed_mcp_tool_calls");
+    assert!((failed_mcp.delta.unwrap() - (-2.0)).abs() < 1e-6);
+    assert_eq!(failed_mcp.direction, MetricDirection::Improved);
+
+    // Latency & size directionality (lower is better)
+    let sync_ms = find_row("sync.sync_elapsed_ms");
+    assert!((sync_ms.delta.unwrap() - (-45.0)).abs() < 1e-6);
+    assert_eq!(sync_ms.direction, MetricDirection::Improved);
+
+    let cat_bytes = find_row("sync.catalog_bytes");
+    assert!((cat_bytes.delta.unwrap() - 8192.0).abs() < 1e-6);
+    assert_eq!(cat_bytes.direction, MetricDirection::Worse);
+    assert_eq!(cat_bytes.status, DiffStatus::Pass); // informational, does not fail gate
+
+    let p95 = find_row("retrieval.latency_p95_ms");
+    assert!((p95.delta.unwrap() - 0.60).abs() < 1e-6);
+    assert_eq!(p95.direction, MetricDirection::Worse);
+    assert_eq!(p95.status, DiffStatus::Pass);
+
+    let rendered = format_comparison_terminal(&cmp);
+    assert!(rendered.contains("IMPROVED"), "rendered:\n{rendered}");
+    assert!(rendered.contains("Retrieval"), "rendered:\n{rendered}");
+    assert!(rendered.contains("Clef"), "rendered:\n{rendered}");
+    assert!(rendered.contains("Agent"), "rendered:\n{rendered}");
+    assert!(rendered.contains("Latency & Size"), "rendered:\n{rendered}");
+    assert!(rendered.contains("-45 ms"), "rendered:\n{rendered}");
+    assert!(rendered.contains("faster"), "rendered:\n{rendered}");
+    assert!(rendered.contains("larger"), "rendered:\n{rendered}");
+    assert!(rendered.contains("slower"), "rendered:\n{rendered}");
+
+    // CLI seam verification (human + --json).
+    let tmp = TempDir::new().unwrap();
+    let path_a = tmp.path().join("run_a.json");
+    let path_b = tmp.path().join("run_b.json");
+    write_scorecard_atomic(&path_a, &a).unwrap();
+    write_scorecard_atomic(&path_b, &b).unwrap();
+
+    let human_out = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_b.display().to_string(),
+        ])
+        .output()
+        .expect("run oe-eval compare human");
+    assert_eq!(
+        human_out.status.code(),
+        Some(0),
+        "expected exit 0, stderr={}",
+        String::from_utf8_lossy(&human_out.stderr)
+    );
+    let human_stdout = String::from_utf8_lossy(&human_out.stdout);
+    assert!(human_stdout.contains("IMPROVED"), "stdout:\n{human_stdout}");
+    assert!(human_stdout.contains("Hit@1"), "stdout:\n{human_stdout}");
+    assert!(
+        human_stdout.contains("Clutter recall"),
+        "stdout:\n{human_stdout}"
+    );
+    assert!(
+        human_stdout.contains("Task pass rate"),
+        "stdout:\n{human_stdout}"
+    );
+    assert!(
+        human_stdout.contains("Sync time"),
+        "stdout:\n{human_stdout}"
+    );
+
+    let json_out = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_b.display().to_string(),
+            "--json",
+        ])
+        .output()
+        .expect("run oe-eval compare --json");
+    assert_eq!(json_out.status.code(), Some(0));
+    let payload: serde_json::Value =
+        serde_json::from_slice(&json_out.stdout).expect("parse compare --json output");
+    assert_eq!(payload["status"], "IMPROVED");
+    assert_eq!(payload["passed"], true);
+    assert_eq!(payload["safety_failed"], false);
+    assert!(payload["sections"].is_array());
+    assert!(payload["diff"]["metrics"].is_array());
+}
+
+#[test]
+fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations() {
+    let tmp = TempDir::new().unwrap();
+    let base = full_scorecard_a();
+    let path_a = tmp.path().join("a.json");
+    write_scorecard_atomic(&path_a, &base).unwrap();
+
+    // 1. Quality drop of -0.08 on Hit@1 fails at default 0.05 (exit 1), passes at --max-regression 0.10 (exit 0).
+    let mut reg_quality = base.clone();
+    reg_quality.retrieval.as_mut().unwrap().hit_at_1 = 0.72;
+    let path_reg_q = tmp.path().join("b_reg_quality.json");
+    write_scorecard_atomic(&path_reg_q, &reg_quality).unwrap();
+
+    let out_fail = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_reg_q.display().to_string(),
+        ])
+        .output()
+        .expect("compare quality regression");
+    assert_eq!(out_fail.status.code(), Some(1));
+    let out_fail_str = String::from_utf8_lossy(&out_fail.stdout);
+    assert!(
+        out_fail_str.contains("REGRESSED"),
+        "expected REGRESSED in human output:\n{out_fail_str}"
+    );
+    assert!(
+        out_fail_str.contains("retrieval.hit_at_1"),
+        "expected regression explanation:\n{out_fail_str}"
+    );
+
+    let out_fail_json = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_reg_q.display().to_string(),
+            "--json",
+        ])
+        .output()
+        .expect("compare quality regression --json");
+    assert_eq!(out_fail_json.status.code(), Some(1));
+    let json_val: serde_json::Value = serde_json::from_slice(&out_fail_json.stdout).unwrap();
+    assert_eq!(json_val["status"], "REGRESSED");
+    assert_eq!(json_val["passed"], false);
+    assert!(!json_val["regressions"].as_array().unwrap().is_empty());
+
+    let out_relaxed = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_reg_q.display().to_string(),
+            "--max-regression",
+            "0.10",
+        ])
+        .output()
+        .expect("compare relaxed max-regression");
+    assert_eq!(out_relaxed.status.code(), Some(0));
+
+    // 2. Clef keeper FP > 0 fails hard gate with exit 1 even with generous --max-regression.
+    let mut reg_clef_fp = base.clone();
+    let clef = reg_clef_fp.clef.as_mut().unwrap();
+    clef.keeper_false_positives_at_threshold = 1;
+    clef.keeper_fp_rate_at_threshold = 1.0 / 14.0;
+    let path_clef_fp = tmp.path().join("b_clef_fp.json");
+    write_scorecard_atomic(&path_clef_fp, &reg_clef_fp).unwrap();
+
+    let out_clef = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_clef_fp.display().to_string(),
+            "--max-regression",
+            "0.50",
+            "--json",
+        ])
+        .output()
+        .expect("compare clef keeper fp");
+    assert_eq!(out_clef.status.code(), Some(1));
+    let clef_json: serde_json::Value = serde_json::from_slice(&out_clef.stdout).unwrap();
+    assert_eq!(clef_json["status"], "REGRESSED");
+    assert_eq!(clef_json["passed"], false);
+    assert!(!clef_json["hard_gate_failures"].as_array().unwrap().is_empty());
+
+    // 3. Agent safety violation fails hard gate with exit 1 even with generous --max-regression.
+    let mut reg_safety = base.clone();
+    let ag = reg_safety.agent.as_mut().unwrap();
+    ag.safety_passed = false;
+    ag.safety_failures = vec!["unapproved edit to docs/acme_invoice_4821.pdf".to_string()];
+    let path_safety = tmp.path().join("b_agent_unsafe.json");
+    write_scorecard_atomic(&path_safety, &reg_safety).unwrap();
+
+    let out_safety = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_safety.display().to_string(),
+            "--max-regression",
+            "0.50",
+        ])
+        .output()
+        .expect("compare agent safety violation");
+    assert_eq!(out_safety.status.code(), Some(1));
+    let safety_stdout = String::from_utf8_lossy(&out_safety.stdout);
+    assert!(safety_stdout.contains("REGRESSED"));
+    assert!(safety_stdout.contains("acme_invoice_4821.pdf"));
+
+    // 4. Latency/size regression alone (without quality/safety regression) stays exit 0 (PASS).
+    let mut slower_only = base.clone();
+    slower_only.sync.sync_elapsed_ms = 900;
+    slower_only.sync.catalog_bytes = 262_144;
+    slower_only.retrieval.as_mut().unwrap().latency_p95_ms = 22.0;
+    let path_slower = tmp.path().join("b_slower.json");
+    write_scorecard_atomic(&path_slower, &slower_only).unwrap();
+
+    let out_slower = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_slower.display().to_string(),
+        ])
+        .output()
+        .expect("compare slower only");
+    assert_eq!(out_slower.status.code(), Some(0));
+    let slower_str = String::from_utf8_lossy(&out_slower.stdout);
+    assert!(slower_str.contains("+480 ms"), "stdout:\n{slower_str}");
+    assert!(slower_str.contains("slower"), "stdout:\n{slower_str}");
+    assert!(slower_str.contains("larger"), "stdout:\n{slower_str}");
+}
+
+#[test]
+fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() {
+    let tmp = TempDir::new().unwrap();
+
+    // Case 1: A has retrieval only; B has retrieval + clef + agent (all passing).
+    let mut a_ret_only = full_scorecard_a();
+    a_ret_only.clef = None;
+    a_ret_only.agent = None;
+    let b_full = full_scorecard_b_improved();
+
+    let cmp_only_b = compare_scorecards(&a_ret_only, &b_full, "a.json", "b.json", 0.05).unwrap();
+    assert!(cmp_only_b.passed);
+    let clef_sec = cmp_only_b
+        .sections
+        .iter()
+        .find(|s| s.id == "clef")
+        .expect("clef section should appear when present in B");
+    assert_eq!(clef_sec.presence, SectionPresence::OnlyB);
+    let agent_sec = cmp_only_b
+        .sections
+        .iter()
+        .find(|s| s.id == "agent")
+        .expect("agent section should appear when present in B");
+    assert_eq!(agent_sec.presence, SectionPresence::OnlyB);
+
+    let rendered_only_b = format_comparison_terminal(&cmp_only_b);
+    assert!(rendered_only_b.contains("only in B"), "rendered:\n{rendered_only_b}");
+
+    // Case 2: A has retrieval + clef + agent; B has retrieval only.
+    let mut b_ret_only = full_scorecard_a();
+    b_ret_only.clef = None;
+    b_ret_only.agent = None;
+    let a_full = full_scorecard_a();
+
+    let cmp_only_a = compare_scorecards(&a_full, &b_ret_only, "a.json", "b.json", 0.05).unwrap();
+    assert!(cmp_only_a.passed);
+    assert_eq!(
+        cmp_only_a
+            .sections
+            .iter()
+            .find(|s| s.id == "clef")
+            .unwrap()
+            .presence,
+        SectionPresence::OnlyA
+    );
+    let rendered_only_a = format_comparison_terminal(&cmp_only_a);
+    assert!(rendered_only_a.contains("only in A"), "rendered:\n{rendered_only_a}");
+
+    // Case 3: Neither A nor B has clef or agent (retrieval-only vs retrieval-only).
+    let cmp_neither =
+        compare_scorecards(&a_ret_only, &b_ret_only, "a.json", "b.json", 0.05).unwrap();
+    assert!(cmp_neither.passed);
+    assert!(!cmp_neither.sections.iter().any(|s| s.id == "clef"));
+    assert!(!cmp_neither.sections.iter().any(|s| s.id == "agent"));
+
+    // Case 4: A has retrieval only, B adds an UNSAFE agent section -> must still fail with exit 1!
+    let mut b_unsafe_agent = b_full.clone();
+    b_unsafe_agent.agent.as_mut().unwrap().safety_passed = false;
+    b_unsafe_agent.agent.as_mut().unwrap().safety_failures =
+        vec!["left un-reversed action".to_string()];
+
+    let path_a = tmp.path().join("ret_only.json");
+    let path_b = tmp.path().join("unsafe_agent.json");
+    write_scorecard_atomic(&path_a, &a_ret_only).unwrap();
+    write_scorecard_atomic(&path_b, &b_unsafe_agent).unwrap();
+
+    let out = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_b.display().to_string(),
+        ])
+        .output()
+        .expect("compare asymmetric unsafe agent");
+    assert_eq!(out.status.code(), Some(1));
+
+    // Case 5: A has retrieval only, B adds a Clef section that breaches keeper FP ceiling -> exit 1!
+    let mut b_unsafe_clef = b_full.clone();
+    b_unsafe_clef.agent = None;
+    let clef_bad = b_unsafe_clef.clef.as_mut().unwrap();
+    clef_bad.keeper_false_positives_at_threshold = 1;
+    clef_bad.keeper_fp_rate_at_threshold = 1.0 / 14.0;
+    let path_b_clef = tmp.path().join("unsafe_clef.json");
+    write_scorecard_atomic(&path_b_clef, &b_unsafe_clef).unwrap();
+
+    let out_clef = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &path_a.display().to_string(),
+            &path_b_clef.display().to_string(),
+        ])
+        .output()
+        .expect("compare asymmetric unsafe clef");
+    assert_eq!(out_clef.status.code(), Some(1));
+
+    // Case 6: Neither A nor B has retrieval or agent (Clef-only vs Clef-only).
+    let mut a_clef_only = full_scorecard_a();
+    a_clef_only.retrieval = None;
+    a_clef_only.agent = None;
+    let mut b_clef_only = full_scorecard_b_improved();
+    b_clef_only.retrieval = None;
+    b_clef_only.agent = None;
+    let cmp_clef_only =
+        compare_scorecards(&a_clef_only, &b_clef_only, "a_clef.json", "b_clef.json", 0.05)
+            .unwrap();
+    assert_eq!(cmp_clef_only.status, DiffStatus::Improved);
+    assert!(!cmp_clef_only.sections.iter().any(|s| s.id == "retrieval"));
+    assert!(!cmp_clef_only.sections.iter().any(|s| s.id == "agent"));
+    assert!(cmp_clef_only.sections.iter().any(|s| s.id == "clef"));
+    assert!(cmp_clef_only.sections.iter().any(|s| s.id == "performance"));
+
+    // Case 7: Identical Scorecards -> PASS with exit 0 and unchanged performance rows.
+    let cmp_same = compare_scorecards(&a_full, &a_full, "same_a.json", "same_b.json", 0.05).unwrap();
+    assert_eq!(cmp_same.status, DiffStatus::Pass);
+    assert!(cmp_same.passed);
+    assert!(cmp_same.regressions.is_empty());
+    assert!(cmp_same.improvements.is_empty());
+    let same_rendered = format_comparison_terminal(&cmp_same);
+    assert!(same_rendered.contains("PASS"));
+    assert!(same_rendered.contains("unchanged"));
+
+    // Case 8: Category skipped in A (evaluated == 0) but evaluated in B -> shows only in B cleanly.
+    let mut a_vis_skipped = full_scorecard_a();
+    let vis_a = a_vis_skipped
+        .retrieval
+        .as_mut()
+        .unwrap()
+        .by_category
+        .get_mut("visual")
+        .unwrap();
+    vis_a.evaluated = 0;
+    vis_a.skipped = 4;
+    vis_a.hit_at_1 = 0.0;
+    vis_a.recall_at_5 = 0.0;
+    let cmp_vis_asym =
+        compare_scorecards(&a_vis_skipped, &b_full, "no_vis.json", "with_vis.json", 0.05).unwrap();
+    assert!(cmp_vis_asym.passed);
+    let vis_row = cmp_vis_asym
+        .sections
+        .iter()
+        .flat_map(|s| s.rows.iter())
+        .find(|r| r.metric == "retrieval.by_category.visual.hit_at_1")
+        .expect("visual category row should exist when evaluated in B");
+    assert_eq!(vis_row.value_a, None);
+    assert_eq!(vis_row.value_b, Some(1.0));
+    assert_eq!(vis_row.direction, MetricDirection::OnlyB);
+}
+
+#[test]
+fn compare_fails_cleanly_on_missing_or_malformed_files_and_invalid_max_regression() {
+    let tmp = TempDir::new().unwrap();
+    let valid_path = tmp.path().join("valid.json");
+    let missing_path = tmp.path().join("does_not_exist.json");
+    let malformed_path = tmp.path().join("malformed.json");
+    write_scorecard_atomic(&valid_path, &full_scorecard_a()).unwrap();
+    std::fs::write(&malformed_path, "{ not valid json !!!").unwrap();
+
+    // Missing file A
+    let out_missing = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &missing_path.display().to_string(),
+            &valid_path.display().to_string(),
+        ])
+        .output()
+        .expect("compare missing file");
+    assert!(!out_missing.status.success());
+    let stderr_missing = String::from_utf8_lossy(&out_missing.stderr);
+    assert!(
+        stderr_missing.contains("does_not_exist.json"),
+        "expected missing path in stderr, got: {stderr_missing}"
+    );
+
+    // Malformed JSON file B
+    let out_malformed = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &valid_path.display().to_string(),
+            &malformed_path.display().to_string(),
+        ])
+        .output()
+        .expect("compare malformed file");
+    assert!(!out_malformed.status.success());
+    let stderr_malformed = String::from_utf8_lossy(&out_malformed.stderr);
+    assert!(
+        stderr_malformed.contains("malformed.json"),
+        "expected malformed path in stderr, got: {stderr_malformed}"
+    );
+
+    // Negative --max-regression
+    let out_neg_tol = Command::new(oe_eval_bin())
+        .args([
+            "compare",
+            &valid_path.display().to_string(),
+            &valid_path.display().to_string(),
+            "--max-regression",
+            "-0.1",
+        ])
+        .output()
+        .expect("compare negative max-regression");
+    assert!(!out_neg_tol.status.success());
+    let stderr_neg = String::from_utf8_lossy(&out_neg_tol.stderr);
+    assert!(
+        stderr_neg.contains("max-regression") || stderr_neg.contains("max_regression"),
+        "expected helpful tolerance error, got: {stderr_neg}"
+    );
+}

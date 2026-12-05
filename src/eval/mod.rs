@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub mod clef;
+pub mod compare;
 
 pub use agent::{
     AgentEvalOptions, AgentSafetyExpectation, AgentScorecard, AgentSection, AgentTask,
@@ -17,6 +18,10 @@ pub use clef::{
     ClefCase, ClefCaseResult, ClefEvalOptions, ClefScorecard, ClefSection,
     DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD, DEFAULT_MAX_KEEPER_FP_RATE, evaluate_clef_on_catalog,
     run_clef_eval,
+};
+pub use compare::{
+    ComparisonRow, ComparisonSection, MetricDirection, MetricUnit, ScorecardComparison,
+    ScorecardSummary, SectionPresence, compare_scorecards, format_comparison_terminal,
 };
 
 use crate::catalog::{Catalog, Match, SearchQuery};
@@ -47,6 +52,8 @@ pub enum EvalError {
     Action(#[from] crate::action::ActionError),
     #[error("invalid answer key '{path}': {reason}")]
     InvalidAnswerKey { path: String, reason: String },
+    #[error("invalid scorecard '{path}': {reason}")]
+    InvalidScorecard { path: String, reason: String },
     #[error("missing eval corpus path: {0}")]
     MissingCorpusPath(String),
     #[error("invalid eval configuration: {0}")]
@@ -1230,6 +1237,13 @@ pub fn diff_scorecards(
         );
         if cur.segment_queries > 0 && base.segment_queries > 0 {
             record(
+                "retrieval.segment_hit_at_1",
+                cur.segment_hit_at_1,
+                base.segment_hit_at_1,
+                true,
+                false,
+            );
+            record(
                 "retrieval.segment_match_accuracy",
                 cur.segment_match_accuracy,
                 base.segment_match_accuracy,
@@ -1260,6 +1274,46 @@ pub fn diff_scorecards(
             false,
             false,
         );
+
+        for (cat, cur_cat) in &cur.by_category {
+            if cur_cat.evaluated == 0 {
+                continue;
+            }
+            let Some(base_cat) = base.by_category.get(cat).filter(|c| c.evaluated > 0) else {
+                continue;
+            };
+            if cat == "negative" {
+                record(
+                    &format!("retrieval.by_category.{cat}.false_positives"),
+                    cur_cat.false_positives as f64,
+                    base_cat.false_positives as f64,
+                    false,
+                    false,
+                );
+            } else {
+                record(
+                    &format!("retrieval.by_category.{cat}.hit_at_1"),
+                    cur_cat.hit_at_1,
+                    base_cat.hit_at_1,
+                    true,
+                    false,
+                );
+                record(
+                    &format!("retrieval.by_category.{cat}.recall_at_5"),
+                    cur_cat.recall_at_5,
+                    base_cat.recall_at_5,
+                    true,
+                    false,
+                );
+            }
+            record(
+                &format!("retrieval.by_category.{cat}.latency_p50_ms"),
+                cur_cat.latency_p50_ms,
+                base_cat.latency_p50_ms,
+                false,
+                false,
+            );
+        }
     }
 
     clef::diff_clef_scorecards(
@@ -1279,22 +1333,38 @@ pub fn diff_scorecards(
         &mut improvements,
     );
 
-    metrics.push(MetricDiff {
-        metric: "sync.sync_elapsed_ms".to_string(),
-        current: current.sync.sync_elapsed_ms as f64,
-        baseline: baseline.sync.sync_elapsed_ms as f64,
-        delta: current.sync.sync_elapsed_ms as f64 - baseline.sync.sync_elapsed_ms as f64,
-        gated: false,
-        status: DiffStatus::Pass,
-    });
-    metrics.push(MetricDiff {
-        metric: "sync.catalog_bytes".to_string(),
-        current: current.sync.catalog_bytes as f64,
-        baseline: baseline.sync.catalog_bytes as f64,
-        delta: current.sync.catalog_bytes as f64 - baseline.sync.catalog_bytes as f64,
-        gated: false,
-        status: DiffStatus::Pass,
-    });
+    for (metric, cur_v, base_v) in [
+        (
+            "sync.sync_elapsed_ms",
+            current.sync.sync_elapsed_ms as f64,
+            baseline.sync.sync_elapsed_ms as f64,
+        ),
+        (
+            "sync.sync_errors",
+            current.sync.sync_errors as f64,
+            baseline.sync.sync_errors as f64,
+        ),
+        (
+            "sync.catalog_bytes",
+            current.sync.catalog_bytes as f64,
+            baseline.sync.catalog_bytes as f64,
+        ),
+    ] {
+        let delta = cur_v - base_v;
+        let status = if delta < -EPS {
+            DiffStatus::Improved
+        } else {
+            DiffStatus::Pass
+        };
+        metrics.push(MetricDiff {
+            metric: metric.to_string(),
+            current: cur_v,
+            baseline: base_v,
+            delta,
+            gated: false,
+            status,
+        });
+    }
 
     let status = if !regressions.is_empty() {
         DiffStatus::Regressed
@@ -1361,8 +1431,14 @@ pub fn write_scorecard_atomic(path: &Path, scorecard: &Scorecard) -> Result<()> 
 }
 
 pub fn read_scorecard(path: &Path) -> Result<Scorecard> {
-    let raw = std::fs::read_to_string(path)?;
-    let sc: Scorecard = serde_json::from_str(&raw)?;
+    let raw = std::fs::read_to_string(path).map_err(|err| EvalError::InvalidScorecard {
+        path: path.display().to_string(),
+        reason: format!("failed to read file: {err}"),
+    })?;
+    let sc: Scorecard = serde_json::from_str(&raw).map_err(|err| EvalError::InvalidScorecard {
+        path: path.display().to_string(),
+        reason: format!("malformed Scorecard JSON: {err}"),
+    })?;
     Ok(sc)
 }
 

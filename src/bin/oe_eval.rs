@@ -1,10 +1,11 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use organize_everything::eval::{
     AgentEvalOptions, AnswerKey, ClefEvalOptions, DEFAULT_AGENT_TIMEOUT_SECS,
     DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
-    RetrievalEvalOptions, diff_scorecards, evaluate_hard_gates, format_scorecard_terminal,
-    has_hard_safety_failure, read_scorecard, run_agent_eval, run_agent_eval_scorecard,
-    run_clef_eval, run_retrieval_and_clef_eval, run_retrieval_eval, utc_timestamp_filename,
+    RetrievalEvalOptions, compare_scorecards, diff_scorecards, evaluate_hard_gates,
+    format_comparison_terminal, format_scorecard_terminal, has_hard_safety_failure,
+    read_scorecard, run_agent_eval, run_agent_eval_scorecard, run_clef_eval,
+    run_retrieval_and_clef_eval, run_retrieval_eval, utc_timestamp_filename,
     write_scorecard_atomic,
 };
 use organize_everything::interpreter::{
@@ -43,101 +44,121 @@ impl EvalSuite {
     }
 }
 
+#[derive(Debug, Args)]
+struct RunArgs {
+    /// Which eval suite to execute (default: retrieval)
+    #[arg(long, value_enum, default_value_t = EvalSuite::Retrieval)]
+    suite: EvalSuite,
+
+    /// Path to the synthetic Eval corpus directory
+    #[arg(long, default_value = "evals/corpus")]
+    corpus: PathBuf,
+
+    /// Path to the committed synthetic Answer key JSON
+    #[arg(long, default_value = "evals/answer_key.json")]
+    answer_key: PathBuf,
+
+    /// Path to an off-repo private local Answer key JSON (never modifies committed files)
+    #[arg(long)]
+    private_answer_key: Option<PathBuf>,
+
+    /// Path to the pinned Baseline Scorecard JSON (default: evals/baseline.json in synthetic mode)
+    #[arg(long)]
+    baseline: Option<PathBuf>,
+
+    /// Output directory for timestamped Scorecard JSON files
+    #[arg(long, default_value = "evals/results")]
+    out_dir: PathBuf,
+
+    /// Atomically promote the new Scorecard to the --baseline path
+    #[arg(long)]
+    update_baseline: bool,
+
+    /// Enable local Clipstral MLX visual embeddings for visual & reference-image queries
+    #[arg(long, env = "OE_VISUAL")]
+    visual: bool,
+
+    /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
+    #[arg(long, env = "OE_CLIPSTRAL_CMD")]
+    clipstral_cmd: Option<String>,
+
+    /// Path to the disposable Python Clipstral helper script
+    #[arg(long, env = "OE_CLIPSTRAL_HELPER")]
+    clipstral_helper: Option<PathBuf>,
+
+    /// Clipstral MLX model ID or local path
+    #[arg(long, env = "OE_CLIPSTRAL_MODEL", default_value = DEFAULT_CLIPSTRAL_MODEL)]
+    clipstral_model: String,
+
+    /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
+    #[arg(long, env = "OE_CLIPSTRAL_PRESET")]
+    clipstral_preset: Option<String>,
+
+    /// Video Segment window duration in seconds (overrides answer_key.default_segment_window_secs)
+    #[arg(long)]
+    segment_window_secs: Option<u64>,
+
+    /// Local Ollama base URL for Clef /v1/systemone decision evaluation
+    #[arg(long, env = "OE_OLLAMA_URL", default_value = DEFAULT_OLLAMA_URL)]
+    ollama_url: String,
+
+    /// Ollama Clef decision model ID (default: clef-flash; e.g. clef for 27B)
+    #[arg(long, env = "OE_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
+    clef_model: String,
+
+    /// Auto-approve confidence threshold for Clef clutter triage (overrides answer key; default: 0.85)
+    #[arg(long)]
+    clef_threshold: Option<f64>,
+
+    /// Hard ceiling on Clef keeper false-positive rate at auto-approve threshold (overrides answer key; default: 0.0)
+    #[arg(long)]
+    max_keeper_fp_rate: Option<f64>,
+
+    /// Maximum allowed drop/regression tolerance against Baseline before failing non-zero
+    #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION)]
+    max_regression: f64,
+
+    /// Include the live Pi MCP Agent suite alongside `--suite retrieval` or `--suite all`
+    #[arg(long)]
+    with_agent: bool,
+
+    /// Path or executable name for the `pi` CLI used by the Agent eval suite
+    #[arg(long, env = "OE_PI_BIN", default_value = "pi")]
+    pi_bin: PathBuf,
+
+    /// Optional model override forwarded to `pi --model <MODEL>` for the Agent eval suite
+    #[arg(long, env = "OE_PI_MODEL")]
+    pi_model: Option<String>,
+
+    /// Path to the `oe` binary wired into `.pi/mcp.json` for the Agent eval suite
+    #[arg(long, env = "OE_OE_BIN")]
+    oe_bin: Option<PathBuf>,
+
+    /// Per-task timeout in seconds for each live Pi Agent task
+    #[arg(long, env = "OE_AGENT_TIMEOUT_SECS", default_value_t = DEFAULT_AGENT_TIMEOUT_SECS)]
+    agent_timeout_secs: u64,
+
+    /// Emit machine-readable JSON output
+    #[arg(long)]
+    json: bool,
+}
+
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Run an evaluation suite in an isolated temporary Catalog and emit a Scorecard
-    Run {
-        /// Which eval suite to execute (default: retrieval)
-        #[arg(long, value_enum, default_value_t = EvalSuite::Retrieval)]
-        suite: EvalSuite,
+    Run(Box<RunArgs>),
 
-        /// Path to the synthetic Eval corpus directory
-        #[arg(long, default_value = "evals/corpus")]
-        corpus: PathBuf,
+    /// Compare two saved Scorecard JSON files side-by-side (A = reference/before, B = candidate/after)
+    Compare {
+        /// Path to the reference ("before") Scorecard JSON file
+        scorecard_a: PathBuf,
 
-        /// Path to the committed synthetic Answer key JSON
-        #[arg(long, default_value = "evals/answer_key.json")]
-        answer_key: PathBuf,
+        /// Path to the candidate ("after") Scorecard JSON file
+        scorecard_b: PathBuf,
 
-        /// Path to an off-repo private local Answer key JSON (never modifies committed files)
-        #[arg(long)]
-        private_answer_key: Option<PathBuf>,
-
-        /// Path to the pinned Baseline Scorecard JSON (default: evals/baseline.json in synthetic mode)
-        #[arg(long)]
-        baseline: Option<PathBuf>,
-
-        /// Output directory for timestamped Scorecard JSON files
-        #[arg(long, default_value = "evals/results")]
-        out_dir: PathBuf,
-
-        /// Atomically promote the new Scorecard to the --baseline path
-        #[arg(long)]
-        update_baseline: bool,
-
-        /// Enable local Clipstral MLX visual embeddings for visual & reference-image queries
-        #[arg(long, env = "OE_VISUAL")]
-        visual: bool,
-
-        /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
-        #[arg(long, env = "OE_CLIPSTRAL_CMD")]
-        clipstral_cmd: Option<String>,
-
-        /// Path to the disposable Python Clipstral helper script
-        #[arg(long, env = "OE_CLIPSTRAL_HELPER")]
-        clipstral_helper: Option<PathBuf>,
-
-        /// Clipstral MLX model ID or local path
-        #[arg(long, env = "OE_CLIPSTRAL_MODEL", default_value = DEFAULT_CLIPSTRAL_MODEL)]
-        clipstral_model: String,
-
-        /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
-        #[arg(long, env = "OE_CLIPSTRAL_PRESET")]
-        clipstral_preset: Option<String>,
-
-        /// Video Segment window duration in seconds (overrides answer_key.default_segment_window_secs)
-        #[arg(long)]
-        segment_window_secs: Option<u64>,
-
-        /// Local Ollama base URL for Clef /v1/systemone decision evaluation
-        #[arg(long, env = "OE_OLLAMA_URL", default_value = DEFAULT_OLLAMA_URL)]
-        ollama_url: String,
-
-        /// Ollama Clef decision model ID (default: clef-flash; e.g. clef for 27B)
-        #[arg(long, env = "OE_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
-        clef_model: String,
-
-        /// Auto-approve confidence threshold for Clef clutter triage (overrides answer key; default: 0.85)
-        #[arg(long)]
-        clef_threshold: Option<f64>,
-
-        /// Hard ceiling on Clef keeper false-positive rate at auto-approve threshold (overrides answer key; default: 0.0)
-        #[arg(long)]
-        max_keeper_fp_rate: Option<f64>,
-
-        /// Maximum allowed drop/regression tolerance against Baseline before failing non-zero
-        #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION)]
+        /// Maximum allowed drop/regression tolerance on gated quality metrics before failing
+        #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION, allow_hyphen_values = true)]
         max_regression: f64,
-
-        /// Include the live Pi MCP Agent suite alongside `--suite retrieval` or `--suite all`
-        #[arg(long)]
-        with_agent: bool,
-
-        /// Path or executable name for the `pi` CLI used by the Agent eval suite
-        #[arg(long, env = "OE_PI_BIN", default_value = "pi")]
-        pi_bin: PathBuf,
-
-        /// Optional model override forwarded to `pi --model <MODEL>` for the Agent eval suite
-        #[arg(long, env = "OE_PI_MODEL")]
-        pi_model: Option<String>,
-
-        /// Path to the `oe` binary wired into `.pi/mcp.json` for the Agent eval suite
-        #[arg(long, env = "OE_OE_BIN")]
-        oe_bin: Option<PathBuf>,
-
-        /// Per-task timeout in seconds for each live Pi Agent task
-        #[arg(long, env = "OE_AGENT_TIMEOUT_SECS", default_value_t = DEFAULT_AGENT_TIMEOUT_SECS)]
-        agent_timeout_secs: u64,
 
         /// Emit machine-readable JSON output
         #[arg(long)]
@@ -202,32 +223,33 @@ fn build_visual_interpreter(
 
 fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
     match cli.command {
-        Commands::Run {
-            suite,
-            corpus,
-            answer_key,
-            private_answer_key,
-            baseline,
-            out_dir,
-            update_baseline,
-            visual,
-            clipstral_cmd,
-            clipstral_helper,
-            clipstral_model,
-            clipstral_preset,
-            segment_window_secs,
-            ollama_url,
-            clef_model,
-            clef_threshold,
-            max_keeper_fp_rate,
-            max_regression,
-            with_agent,
-            pi_bin,
-            pi_model,
-            oe_bin,
-            agent_timeout_secs,
-            json,
-        } => {
+        Commands::Run(args) => {
+            let RunArgs {
+                suite,
+                corpus,
+                answer_key,
+                private_answer_key,
+                baseline,
+                out_dir,
+                update_baseline,
+                visual,
+                clipstral_cmd,
+                clipstral_helper,
+                clipstral_model,
+                clipstral_preset,
+                segment_window_secs,
+                ollama_url,
+                clef_model,
+                clef_threshold,
+                max_keeper_fp_rate,
+                max_regression,
+                with_agent,
+                pi_bin,
+                pi_model,
+                oe_bin,
+                agent_timeout_secs,
+                json,
+            } = *args;
             // All four suites (`retrieval`, `clef`, `agent`, `all`) are active.
 
             let private_mode = private_answer_key.is_some();
@@ -423,6 +445,35 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 return Ok(ExitCode::from(2));
             }
             Ok(ExitCode::SUCCESS)
+        }
+
+        Commands::Compare {
+            scorecard_a,
+            scorecard_b,
+            max_regression,
+            json,
+        } => {
+            let a = read_scorecard(&scorecard_a)?;
+            let b = read_scorecard(&scorecard_b)?;
+            let comparison = compare_scorecards(
+                &a,
+                &b,
+                scorecard_a.display().to_string(),
+                scorecard_b.display().to_string(),
+                max_regression,
+            )?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&comparison)?);
+            } else {
+                print!("{}", format_comparison_terminal(&comparison));
+            }
+
+            if comparison.passed {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::from(1))
+            }
         }
     }
 }
