@@ -1,0 +1,14 @@
+{
+  "fps": 60,
+  "bpm": 120,
+  "duration": 48.0,
+  "acts": {
+    "chaos": { "start": 0.0, "end": 8.0, "sweepStart": 6.2, "impact": 8.0 },
+    "reveal": { "start": 8.0, "end": 13.0 },
+    "lenses": { "start": 13.0, "end": 21.0, "stepStart": 13.5, "stepDur": 1.5 },
+    "search": { "start": 21.0, "end": 29.0, "typeStart": 21.5, "typeEnd": 23.4, "resultsHit": 23.6, "peekOpen": 25.4 },
+    "actions": { "start": 29.0, "end": 36.0, "approveClick": 32.5, "undoGlow": 34.2 },
+    "privacy": { "start": 36.0, "end": 42.0, "shieldPulse": 37.5, "boundaryShow": 39.2 },
+    "finale": { "start": 42.0, "end": 48.0, "impact": 42.0, "fadeStart": 47.4 }
+  }
+}

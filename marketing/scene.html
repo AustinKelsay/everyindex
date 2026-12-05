@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+<title>Organize Everything — Explainer Film</title>
+<style>
+  @font-face {
+    font-family: 'Space Grotesk';
+    src: url('./assets/SpaceGrotesk.ttf') format('truetype');
+    font-weight: 300 700;
+    font-style: normal;
+    font-display: block;
+  }
+
+  :root {
+    --bg: #060910;
+    --panel: rgba(15, 22, 36, 0.84);
+    --panel-strong: rgba(18, 27, 44, 0.95);
+    --border: rgba(148, 180, 228, 0.16);
+    --text: #f3f7ff;
+    --muted: #98a8c2;
+    --cyan: #5ee7ff;
+    --blue: #4f8dff;
+    --amber: #f8be56;
+    --mint: #4de6a2;
+    --rose: #ff667a;
+    --sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Menlo', monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+
+  #stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: radial-gradient(1200px 760px at 50% 42%, #0e182b 0%, #070b14 62%, #05070c 100%);
+  }
+
+  #bg-grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(120, 165, 230, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(120, 165, 230, 0.045) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(ellipse 80% 75% at 50% 50%, black 45%, transparent 100%);
+  }
+
+  #ambient-canvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    pointer-events: none;
+  }
+
+  .act {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    visibility: hidden;
+    will-change: opacity, transform;
+  }
+
+  .kicker {
+    font-family: var(--mono);
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--cyan);
+  }
+
+  .headline {
+    font-size: 74px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.06;
+    color: var(--text);
+  }
+
+  .subline {
+    font-size: 30px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .accent-cyan { color: var(--cyan); }
+  .accent-amber { color: var(--amber); }
+  .accent-mint { color: var(--mint); }
+  .accent-rose { color: var(--rose); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 22px;
+    border-radius: 999px;
+    background: rgba(94, 231, 255, 0.1);
+    border: 1px solid rgba(94, 231, 255, 0.28);
+    color: var(--cyan);
+    font-size: 22px;
+    font-weight: 500;
+  }
+
+  /* ===== ACT 1: CHAOS ===== */
+  #act1-copy {
+    position: absolute;
+    top: 108px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    z-index: 4;
+  }
+  #act1-sub {
+    margin-top: 20px;
+    font-size: 34px;
+    color: var(--muted);
+  }
+  .silo-col {
+    position: absolute;
+    top: 340px;
+    width: 490px;
+    height: 580px;
+    border-radius: 26px;
+    background: rgba(13, 19, 32, 0.72);
+    border: 1px solid var(--border);
+    padding: 28px;
+    backdrop-filter: blur(10px);
+  }
+  .silo-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 22px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .silo-title { font-size: 26px; font-weight: 700; display: flex; align-items: center; gap: 12px; }
+  .silo-count { font-family: var(--mono); font-size: 16px; color: var(--muted); }
+  .file-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    font-size: 19px;
+  }
+  .file-name { font-family: var(--mono); font-size: 17px; color: #dbe6fa; }
+  .file-tag {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.08);
+    color: var(--muted);
+  }
+  #act1-sweep {
+    position: absolute;
+    top: 280px;
+    bottom: 80px;
+    width: 140px;
+    left: -200px;
+    background: linear-gradient(90deg, transparent, rgba(94, 231, 255, 0.48), rgba(248, 190, 86, 0.35), transparent);
+    filter: blur(8px);
+    z-index: 6;
+    opacity: 0;
+  }
+
+  /* ===== ACT 2: REVEAL ===== */
+  #act2 {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  #brand-icon {
+    width: 204px;
+    height: 204px;
+    border-radius: 46px;
+    background: linear-gradient(145deg, #162238 0%, #0b111e 100%);
+    border: 1.5px solid rgba(94, 231, 255, 0.38);
+    box-shadow: 0 28px 90px rgba(79, 141, 255, 0.28), inset 0 1px 0 rgba(255,255,255,0.16);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 42px;
+  }
+  #brand-title {
+    font-size: 88px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    background: linear-gradient(90deg, #ffffff 0%, #a9ecff 52%, #ffd98e 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  #brand-thesis {
+    margin-top: 24px;
+    font-size: 36px;
+    font-weight: 500;
+    color: #dbe6fa;
+    max-width: 1220px;
+    line-height: 1.32;
+  }
+  #brand-subpill {
+    margin-top: 34px;
+    background: rgba(77, 230, 162, 0.11);
+    border-color: rgba(77, 230, 162, 0.32);
+    color: var(--mint);
+  }
+
+  /* ===== ACT 3: LENSES ===== */
+  #act3-head {
+    position: absolute;
+    top: 86px;
+    left: 120px;
+    right: 120px;
+    text-align: center;
+  }
+  #act3-head .headline { font-size: 64px; margin-top: 12px; }
+  #act3-grid {
+    position: absolute;
+    top: 300px;
+    left: 110px;
+    right: 110px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 28px;
+  }
+  .lens-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    padding: 36px 30px;
+    height: 450px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+  }
+  .lens-card.active {
+    border-color: rgba(94, 231, 255, 0.55);
+    box-shadow: 0 20px 60px rgba(79, 141, 255, 0.2);
+  }
+  .lens-badge {
+    width: 66px;
+    height: 66px;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 22px;
+  }
+  .lens-title { font-size: 31px; font-weight: 700; margin-bottom: 14px; line-height: 1.15; }
+  .lens-desc { font-size: 22px; line-height: 1.45; color: var(--muted); }
+  .lens-foot {
+    padding-top: 18px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    font-family: var(--mono);
+    font-size: 16px;
+    color: var(--cyan);
+  }
+  #act3-footer {
+    position: absolute;
+    bottom: 92px;
+    left: 0;
+    right: 0;
+    text-align: center;
+  }
+
+  /* ===== ACT 4: SEARCH & PEEK ===== */
+  #act4-head {
+    position: absolute;
+    top: 76px;
+    left: 120px;
+    right: 120px;
+    text-align: center;
+  }
+  #act4-head .headline { font-size: 62px; margin-top: 10px; }
+  #search-shell {
+    position: absolute;
+    top: 256px;
+    left: 110px;
+    right: 110px;
+    height: 720px;
+    border-radius: 28px;
+    background: var(--panel-strong);
+    border: 1px solid rgba(94, 231, 255, 0.24);
+    box-shadow: 0 30px 100px rgba(0,0,0,0.55);
+    padding: 34px 40px;
+  }
+  #search-bar {
+    height: 82px;
+    border-radius: 18px;
+    background: rgba(6, 10, 19, 0.9);
+    border: 1.5px solid rgba(94, 231, 255, 0.42);
+    display: flex;
+    align-items: center;
+    padding: 0 26px;
+    gap: 18px;
+  }
+  #search-typed {
+    font-size: 29px;
+    font-weight: 500;
+    color: #ffffff;
+    white-space: pre;
+  }
+  #search-cursor {
+    display: inline-block;
+    width: 3px;
+    height: 34px;
+    background: var(--cyan);
+    vertical-align: middle;
+    margin-left: 2px;
+  }
+  #search-body {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 30px;
+    height: 540px;
+  }
+  .match-row {
+    padding: 22px 24px;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.035);
+    border: 1px solid rgba(255,255,255,0.08);
+    margin-bottom: 16px;
+  }
+  .match-row.selected {
+    background: rgba(94, 231, 255, 0.1);
+    border-color: rgba(94, 231, 255, 0.55);
+  }
+  .match-top { display: flex; justify-content: space-between; align-items: center; }
+  .match-name { font-size: 24px; font-weight: 700; color: #f5f9ff; }
+  .match-score { font-family: var(--mono); font-size: 16px; color: var(--mint); font-weight: 600; }
+  .match-meta { margin-top: 8px; font-family: var(--mono); font-size: 17px; color: var(--muted); }
+  #peek-panel {
+    border-radius: 20px;
+    background: rgba(7, 11, 20, 0.92);
+    border: 1px solid rgba(248, 190, 86, 0.35);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #video-frame {
+    height: 285px;
+    border-radius: 14px;
+    background: linear-gradient(160deg, #10192b 0%, #0a0f1c 100%);
+    border: 1px solid rgba(255,255,255,0.1);
+    padding: 18px 22px;
+    position: relative;
+    overflow: hidden;
+  }
+  .scrub-track {
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.12);
+    margin-top: 16px;
+    position: relative;
+  }
+  .scrub-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--cyan), var(--amber));
+    width: 44%;
+  }
+
+  /* ===== ACT 5: SAFE ACTIONS & UNDO ===== */
+  #act5-head {
+    position: absolute;
+    top: 76px;
+    left: 120px;
+    right: 120px;
+    text-align: center;
+  }
+  #act5-head .headline { font-size: 62px; margin-top: 10px; }
+  #plan-card {
+    position: absolute;
+    top: 266px;
+    left: 240px;
+    right: 240px;
+    border-radius: 28px;
+    background: var(--panel-strong);
+    border: 1px solid var(--border);
+    box-shadow: 0 32px 100px rgba(0,0,0,0.55);
+    padding: 36px 44px;
+  }
+  .plan-row {
+    display: grid;
+    grid-template-columns: 56px 1fr 64px 1fr 220px;
+    align-items: center;
+    padding: 22px 24px;
+    margin-bottom: 16px;
+    border-radius: 16px;
+    background: rgba(255,255,255,0.035);
+    border: 1px solid rgba(255,255,255,0.07);
+    font-size: 22px;
+  }
+  .plan-dest { color: var(--cyan); font-family: var(--mono); font-size: 20px; }
+  .plan-conf {
+    text-align: right;
+    font-family: var(--mono);
+    font-size: 16px;
+    color: var(--amber);
+    font-weight: 600;
+  }
+  #plan-bar {
+    margin-top: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .btn-approve {
+    padding: 18px 36px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #3fd68a, #25b976);
+    color: #05160e;
+    font-size: 24px;
+    font-weight: 700;
+    border: none;
+    box-shadow: 0 12px 34px rgba(63, 214, 138, 0.35);
+  }
+  .btn-undo {
+    padding: 18px 30px;
+    border-radius: 16px;
+    background: rgba(248, 190, 86, 0.12);
+    border: 1.5px solid rgba(248, 190, 86, 0.45);
+    color: var(--amber);
+    font-size: 23px;
+    font-weight: 600;
+    font-family: var(--mono);
+  }
+
+  /* ===== ACT 6: PRIVACY ===== */
+  #act6-head {
+    position: absolute;
+    top: 84px;
+    left: 120px;
+    right: 120px;
+    text-align: center;
+  }
+  #act6-head .headline { font-size: 66px; margin-top: 12px; }
+  #privacy-stage {
+    position: absolute;
+    top: 290px;
+    left: 150px;
+    right: 150px;
+    height: 640px;
+    display: grid;
+    grid-template-columns: 1.35fr 0.65fr;
+    gap: 44px;
+    align-items: stretch;
+  }
+  #local-zone {
+    border-radius: 30px;
+    background: radial-gradient(700px 440px at 50% 35%, rgba(77, 230, 162, 0.14), rgba(10, 17, 28, 0.92));
+    border: 2px solid rgba(77, 230, 162, 0.55);
+    box-shadow: 0 0 80px rgba(77, 230, 162, 0.16);
+    padding: 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .local-chips {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    margin-top: 26px;
+  }
+  .local-chip {
+    padding: 20px 22px;
+    border-radius: 16px;
+    background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(77, 230, 162, 0.24);
+    font-size: 21px;
+    font-weight: 600;
+  }
+  .local-chip span {
+    display: block;
+    margin-top: 6px;
+    font-size: 16px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  #cloud-zone {
+    border-radius: 30px;
+    background: rgba(17, 20, 30, 0.72);
+    border: 2px dashed rgba(248, 190, 86, 0.42);
+    padding: 40px 34px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  /* ===== ACT 7: FINALE ===== */
+  #act7 {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  #finale-pillars {
+    margin-top: 40px;
+    display: flex;
+    gap: 20px;
+  }
+  .pillar {
+    padding: 16px 26px;
+    border-radius: 16px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.12);
+    font-size: 22px;
+    font-weight: 600;
+    color: #e6f0ff;
+  }
+  #finale-cmd {
+    margin-top: 44px;
+    padding: 18px 34px;
+    border-radius: 16px;
+    background: rgba(6, 10, 19, 0.92);
+    border: 1.5px solid rgba(94, 231, 255, 0.42);
+    font-family: var(--mono);
+    font-size: 26px;
+    color: var(--cyan);
+    box-shadow: 0 18px 60px rgba(79, 141, 255, 0.22);
+  }
+
+  #fade-black {
+    position: absolute;
+    inset: 0;
+    background: #000000;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 50;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="bg-grid"></div>
+  <canvas id="ambient-canvas" width="1920" height="1080"></canvas>
+
+  <!-- ACT 1: THE PROBLEM (0-8s) -->
+  <section id="act1" class="act">
+    <div id="act1-copy">
+      <div class="kicker" style="color: var(--amber);">THE EVERYDAY PROBLEM</div>
+      <div class="headline" id="act1-h1" style="margin-top: 14px;">Your digital life is everywhere.</div>
+      <div id="act1-sub">And your AI can’t see any of it.</div>
+    </div>
+
+    <div class="silo-col" id="silo-mac" style="left: 150px;">
+      <div class="silo-head">
+        <div class="silo-title"><span style="color: var(--cyan);">●</span> Your Mac</div>
+        <div class="silo-count">454 messy files</div>
+      </div>
+      <div class="file-chip"><span class="file-name">Screen Recording 11-18.mov</span><span class="file-tag">42 min</span></div>
+      <div class="file-chip"><span class="file-name">Screenshot 2026-10-04.png</span><span class="file-tag">Desktop</span></div>
+      <div class="file-chip"><span class="file-name">invoice_scan_final2.pdf</span><span class="file-tag">Downloads</span></div>
+      <div class="file-chip"><span class="file-name">Screenshot 2026-11-29.png</span><span class="file-tag">Clutter?</span></div>
+      <div class="file-chip"><span class="file-name">meeting_audio_raw.m4a</span><span class="file-tag">18 min</span></div>
+    </div>
+
+    <div class="silo-col" id="silo-apple" style="left: 715px;">
+      <div class="silo-head">
+        <div class="silo-title"><span style="color: var(--mint);">●</span> iCloud &amp; Photos</div>
+        <div class="silo-count">14,200 items</div>
+      </div>
+      <div class="file-chip"><span class="file-name">IMG_4821.HEIC</span><span class="file-tag">Photo</span></div>
+      <div class="file-chip"><span class="file-name">whiteboard_notes.jpg</span><span class="file-tag">Photos</span></div>
+      <div class="file-chip"><span class="file-name">Tax_Receipts_2026.pdf</span><span class="file-tag">iCloud</span></div>
+      <div class="file-chip"><span class="file-name">IMG_5109.MOV</span><span class="file-tag">Video</span></div>
+      <div class="file-chip"><span class="file-name">Trip_Clip_03.mov</span><span class="file-tag">Cloud-only</span></div>
+    </div>
+
+    <div class="silo-col" id="silo-google" style="left: 1280px;">
+      <div class="silo-head">
+        <div class="silo-title"><span style="color: var(--amber);">●</span> Google Drive</div>
+        <div class="silo-count">3,890 docs</div>
+      </div>
+      <div class="file-chip"><span class="file-name">Q4_Canary_Postmortem.pdf</span><span class="file-tag">PDF</span></div>
+      <div class="file-chip"><span class="file-name">Vendor_Receipt_Oct.pdf</span><span class="file-tag">Drive</span></div>
+      <div class="file-chip"><span class="file-name">Design_Deck_v7.pdf</span><span class="file-tag">Shared</span></div>
+      <div class="file-chip"><span class="file-name">Product_Demo_Draft.mp4</span><span class="file-tag">Video</span></div>
+      <div class="file-chip"><span class="file-name">Notes_Unsorted.md</span><span class="file-tag">Archive</span></div>
+    </div>
+
+    <div id="act1-sweep"></div>
+  </section>
+
+  <!-- ACT 2: THE REVEAL (8-13s) -->
+  <section id="act2" class="act">
+    <div id="brand-icon">
+      <svg width="118" height="118" viewBox="0 0 120 120" fill="none">
+        <rect x="14" y="14" width="92" height="92" rx="22" stroke="rgba(94,231,255,0.32)" stroke-width="2.5"/>
+        <path d="M22 60C34 38 47 30 60 30C73 30 86 38 98 60C86 82 73 90 60 90C47 90 34 82 22 60Z" stroke="#5ee7ff" stroke-width="5" fill="rgba(94,231,255,0.08)"/>
+        <circle cx="60" cy="60" r="16" fill="#f8be56"/>
+        <circle cx="60" cy="60" r="7" fill="#060910"/>
+      </svg>
+    </div>
+    <div id="brand-title">ORGANIZE EVERYTHING</div>
+    <div id="brand-thesis">Give your AI <span class="accent-cyan">eyes</span> and <span class="accent-amber">hands</span> across your Mac, iCloud, and Google.</div>
+    <div class="pill" id="brand-subpill">Nothing gets copied. Your files stay right where they live.</div>
+  </section>
+
+  <!-- ACT 3: FOUR LOCAL LENSES (13-21s) -->
+  <section id="act3" class="act">
+    <div id="act3-head">
+      <div class="kicker">HOW IT UNDERSTANDS EVERYTHING</div>
+      <div class="headline">Not just filenames. What’s <span class="accent-cyan">actually inside</span>.</div>
+    </div>
+
+    <div id="act3-grid">
+      <div class="lens-card" id="lens-0">
+        <div>
+          <div class="lens-badge" style="background: rgba(94,231,255,0.14); color: var(--cyan);">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          </div>
+          <div class="lens-title">Reads every word</div>
+          <div class="lens-desc">Extracts exact text inside PDFs, documents, screenshots, and video frames.</div>
+        </div>
+        <div class="lens-foot">Built-in Apple Vision OCR</div>
+      </div>
+
+      <div class="lens-card" id="lens-1">
+        <div>
+          <div class="lens-badge" style="background: rgba(248,190,86,0.14); color: var(--amber);">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor"/></svg>
+          </div>
+          <div class="lens-title">Sees photos &amp; video</div>
+          <div class="lens-desc">Understands what’s visible in images and screen recordings—even without tags.</div>
+        </div>
+        <div class="lens-foot">Local Clipstral Vision</div>
+      </div>
+
+      <div class="lens-card" id="lens-2">
+        <div>
+          <div class="lens-badge" style="background: rgba(77,230,162,0.14); color: var(--mint);">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+          </div>
+          <div class="lens-title">Hears spoken words</div>
+          <div class="lens-desc">Transcribes audio and recordings locally so you can search what was said aloud.</div>
+        </div>
+        <div class="lens-foot">Local Speech-to-Text</div>
+      </div>
+
+      <div class="lens-card" id="lens-3">
+        <div>
+          <div class="lens-badge" style="background: rgba(79,141,255,0.18); color: #8cb6ff;">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+          </div>
+          <div class="lens-title">Sorts in milliseconds</div>
+          <div class="lens-desc">Fast yes/no and bucket scoring separates clutter from keepers with confidence.</div>
+        </div>
+        <div class="lens-foot">Local Clef Decision Model</div>
+      </div>
+    </div>
+
+    <div id="act3-footer">
+      <div class="pill">One tiny local Card Catalog on your Mac — zero duplicate files</div>
+    </div>
+  </section>
+
+  <!-- ACT 4: SEARCH & PEEK (21-29s) -->
+  <section id="act4" class="act">
+    <div id="act4-head">
+      <div class="kicker">SEARCH, THEN PEEK</div>
+      <div class="headline">Ask by what you remember. Jump to the <span class="accent-amber">exact second</span>.</div>
+    </div>
+
+    <div id="search-shell">
+      <div id="search-bar">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#5ee7ff" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <div id="search-typed"></div><span id="search-cursor"></span>
+      </div>
+
+      <div id="search-body">
+        <div id="match-list">
+          <div style="font-family: var(--mono); font-size: 15px; color: var(--muted); margin-bottom: 14px; letter-spacing: 0.08em;">COMPACT MATCHES — NEVER FLOODS YOUR AI</div>
+          <div class="match-row selected" id="m-0">
+            <div class="match-top">
+              <div class="match-name">deploy-debug-11-18.mov</div>
+              <div class="match-score">96% match</div>
+            </div>
+            <div class="match-meta">Your Mac • Video segment 04:12 – 04:42 • Visual + Speech</div>
+          </div>
+          <div class="match-row" id="m-1">
+            <div class="match-top">
+              <div class="match-name">Screenshot 2026-11-18.png</div>
+              <div class="match-score">89% match</div>
+            </div>
+            <div class="match-meta">iCloud Drive • On-screen text: “Canary check failed (503)”</div>
+          </div>
+          <div class="match-row" id="m-2">
+            <div class="match-top">
+              <div class="match-name">Q4_Canary_Postmortem.pdf</div>
+              <div class="match-score">84% match</div>
+            </div>
+            <div class="match-meta">Google Drive • Page 2 excerpt • Document text</div>
+          </div>
+        </div>
+
+        <div id="peek-panel">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+              <span style="font-family:var(--mono); font-size:15px; color:var(--amber); letter-spacing:0.1em;">PEEK • KEYFRAME @ 04:27</span>
+              <span style="font-family:var(--mono); font-size:14px; color:var(--muted);">No giant video dumped</span>
+            </div>
+            <div id="video-frame">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                <span style="font-family:var(--mono); font-size:14px; color:#8ba0c4;">PRODUCTION DASHBOARD — CANARY</span>
+                <span style="font-family:var(--mono); font-size:14px; padding:4px 10px; border-radius:8px; background:rgba(255,102,122,0.2); color:var(--rose); font-weight:700;">FAILED • 503</span>
+              </div>
+              <svg width="100%" height="150" viewBox="0 0 600 150" fill="none">
+                <line x1="0" y1="35" x2="600" y2="35" stroke="rgba(255,255,255,0.06)"/>
+                <line x1="0" y1="85" x2="600" y2="85" stroke="rgba(255,255,255,0.06)"/>
+                <line x1="0" y1="130" x2="600" y2="130" stroke="rgba(255,255,255,0.06)"/>
+                <polyline points="10,105 90,98 170,102 250,96 320,99 370,28 450,24 580,30" stroke="#ff667a" stroke-width="4" fill="none"/>
+                <circle cx="370" cy="28" r="8" fill="#ff667a"/>
+                <text x="386" y="54" fill="#ff9aa8" font-family="ui-monospace, monospace" font-size="14">Error spike detected</text>
+              </svg>
+              <div class="scrub-track"><div class="scrub-fill"></div></div>
+            </div>
+          </div>
+          <div style="margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: rgba(255,255,255,0.04); font-size: 19px; color: #dbe6fa; line-height: 1.45;">
+            <span style="color: var(--mint); font-family: var(--mono); font-size: 15px;">TRANSCRIPT 04:24</span><br/>
+            “Looks like the canary failed right here after the deploy...”
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ACT 5: SAFE ACTIONS & UNDO (29-36s) -->
+  <section id="act5" class="act">
+    <div id="act5-head">
+      <div class="kicker" style="color: var(--mint);">SAFE, REVERSIBLE HANDS</div>
+      <div class="headline">Tidy up hundreds of files. <span class="accent-mint">Undo anything in one step.</span></div>
+    </div>
+
+    <div id="plan-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px;">
+        <div style="font-size:28px; font-weight:700;">Proposed Cleanup Plan <span style="color:var(--muted); font-weight:400; font-size:22px;">• 48 items ready</span></div>
+        <div class="pill" style="background:rgba(255,102,122,0.12); border-color:rgba(255,102,122,0.34); color:#ff9aa8; font-size:18px; padding:8px 18px;">Never permanently deletes</div>
+      </div>
+
+      <div class="plan-row" id="p-0">
+        <div style="color:var(--mint); font-size:26px;">✓</div>
+        <div><strong>38 debug screenshots</strong></div>
+        <div style="color:var(--muted); text-align:center;">→</div>
+        <div class="plan-dest">Screens/Archive/</div>
+        <div class="plan-conf">Clef: 96% clutter</div>
+      </div>
+      <div class="plan-row" id="p-1">
+        <div style="color:var(--mint); font-size:26px;">✓</div>
+        <div><strong>6 PDF receipts</strong></div>
+        <div style="color:var(--muted); text-align:center;">→</div>
+        <div class="plan-dest">Documents/Receipts/</div>
+        <div class="plan-conf">Clef: 94% receipt</div>
+      </div>
+      <div class="plan-row" id="p-2">
+        <div style="color:var(--mint); font-size:26px;">✓</div>
+        <div><strong>4 project recordings</strong></div>
+        <div style="color:var(--muted); text-align:center;">→</div>
+        <div class="plan-dest">Projects/Demos/</div>
+        <div class="plan-conf">Tag + Move</div>
+      </div>
+
+      <div id="plan-bar">
+        <div style="display:flex; align-items:center; gap:20px;">
+          <div class="btn-approve" id="approve-btn">Approve &amp; Run Plan</div>
+          <div id="approve-status" style="font-size:22px; color:var(--mint); opacity:0; font-weight:600;">✓ 48 files organized — logged to Undo Journal</div>
+        </div>
+        <div class="btn-undo" id="undo-btn">↺ oe undo</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ACT 6: PRIVACY (36-42s) -->
+  <section id="act6" class="act">
+    <div id="act6-head">
+      <div class="kicker" style="color: var(--mint);">PRIVATE BY DESIGN</div>
+      <div class="headline">Your personal files stay <span class="accent-mint">on your Mac</span>.</div>
+    </div>
+
+    <div id="privacy-stage">
+      <div id="local-zone">
+        <div>
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <div style="font-size:32px; font-weight:700; color:var(--mint);">100% Local on Apple Silicon</div>
+            <div style="font-family:var(--mono); font-size:16px; color:var(--mint); padding:6px 14px; border-radius:999px; background:rgba(77,230,162,0.14);">NO CLOUD UPLOADS</div>
+          </div>
+          <p style="margin-top:14px; font-size:23px; color:#d0def5; line-height:1.45;">
+            Every photo, receipt, and screen recording is understood right on your machine. Nothing gets shipped to third-party indexing servers.
+          </p>
+          <div class="local-chips">
+            <div class="local-chip">Single-file Card Catalog<span>Locators &amp; summaries only</span></div>
+            <div class="local-chip">Clipstral + Apple Vision<span>Vision &amp; OCR on-device</span></div>
+            <div class="local-chip">Local Clef + Whisper<span>Triage &amp; speech on-device</span></div>
+            <div class="local-chip">Append-only Undo Journal<span>Full reversible history</span></div>
+          </div>
+        </div>
+        <div style="font-family:var(--mono); font-size:18px; color:var(--mint);">Works privately with local AI agents out of the box.</div>
+      </div>
+
+      <div id="cloud-zone">
+        <div>
+          <div class="kicker" style="color:var(--amber);">EXPLICIT PRIVACY BOUNDARY</div>
+          <div style="font-size:30px; font-weight:700; margin-top:14px; line-height:1.2;">Clear about what leaves your Mac.</div>
+          <p style="margin-top:18px; font-size:22px; color:var(--muted); line-height:1.5;">
+            Data only leaves your machine if <strong style="color:var(--text);">you</strong> plug in a non-private cloud LLM as your AI agent.
+          </p>
+        </div>
+        <div style="padding:20px; border-radius:16px; background:rgba(248,190,86,0.1); border:1px solid rgba(248,190,86,0.3); font-size:20px; color:#ffe3a8; line-height:1.4;">
+          Prefer local models or trusted private cloud providers—and we remind you clearly at setup.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ACT 7: FINALE (42-48s) -->
+  <section id="act7" class="act">
+    <div id="finale-icon" style="width:146px; height:146px; border-radius:34px; background:linear-gradient(145deg,#162238,#0b111e); border:1.5px solid rgba(94,231,255,0.42); box-shadow:0 24px 80px rgba(79,141,255,0.3); display:flex; align-items:center; justify-content:center; margin-bottom:32px;">
+      <svg width="86" height="86" viewBox="0 0 120 120" fill="none">
+        <rect x="14" y="14" width="92" height="92" rx="22" stroke="rgba(94,231,255,0.34)" stroke-width="2.5"/>
+        <path d="M22 60C34 38 47 30 60 30C73 30 86 38 98 60C86 82 73 90 60 90C47 90 34 82 22 60Z" stroke="#5ee7ff" stroke-width="5" fill="rgba(94,231,255,0.1)"/>
+        <circle cx="60" cy="60" r="16" fill="#f8be56"/>
+        <circle cx="60" cy="60" r="7" fill="#060910"/>
+      </svg>
+    </div>
+    <div style="font-size:80px; font-weight:700; letter-spacing:0.09em; background:linear-gradient(90deg,#ffffff 0%,#a9ecff 52%,#ffd98e 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">ORGANIZE EVERYTHING</div>
+    <div style="margin-top:18px; font-size:32px; color:#d2dff5;">One local brain. Eyes and hands for your AI—across Mac, iCloud, and Google.</div>
+    <div id="finale-pillars">
+      <div class="pillar"><span class="accent-cyan">●</span> Search Everything</div>
+      <div class="pillar"><span class="accent-amber">●</span> Peek Without Bloat</div>
+      <div class="pillar"><span class="accent-mint">●</span> Organize With Undo</div>
+      <div class="pillar"><span style="color:#8cb6ff;">●</span> Private on Mac</div>
+    </div>
+    <div id="finale-cmd">$ oe mcp setup</div>
+  </section>
+
+  <div id="fade-black"></div>
+</div>
+
+<script>
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const easeOut = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const easeOutExpo = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+const canvas = document.getElementById('ambient-canvas');
+const ctx = canvas.getContext('2d');
+
+// Deterministic star/particle field
+const particles = Array.from({ length: 75 }, (_, i) => {
+  const s = (n) => Math.abs(Math.sin(i * 127.1 + n * 311.7));
+  return {
+    x: s(1) * 1920,
+    y: s(2) * 1080,
+    r: 1.2 + s(3) * 2.4,
+    vx: (s(4) - 0.5) * 22,
+    vy: -8 - s(5) * 18,
+    hue: i % 3 === 0 ? '94,231,255' : i % 3 === 1 ? '248,190,86' : '77,230,162',
+    alpha: 0.14 + s(6) * 0.34,
+  };
+});
+
+function drawAmbient(t) {
+  ctx.clearRect(0, 0, 1920, 1080);
+  // Subtle shifting glow orb
+  const gx = 960 + Math.sin(t * 0.35) * 280;
+  const gy = 460 + Math.cos(t * 0.28) * 120;
+  const isPrivacy = t >= 36 && t < 42;
+  const grad = ctx.createRadialGradient(gx, gy, 40, gx, gy, 620);
+  grad.addColorStop(0, isPrivacy ? 'rgba(77, 230, 162, 0.14)' : 'rgba(79, 141, 255, 0.13)');
+  grad.addColorStop(1, 'rgba(6, 9, 16, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1920, 1080);
+
+  for (const p of particles) {
+    const px = ((p.x + p.vx * t) % 1920 + 1920) % 1920;
+    const py = ((p.y + p.vy * t) % 1080 + 1080) % 1080;
+    ctx.beginPath();
+    ctx.arc(px, py, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${p.hue}, ${p.alpha})`;
+    ctx.fill();
+  }
+}
+
+function setAct(id, t, start, end, fadeIn = 0.4, fadeOut = 0.35) {
+  const el = document.getElementById(id);
+  if (t < start - 0.05 || t > end + 0.05) {
+    el.style.opacity = '0';
+    el.style.visibility = 'hidden';
+    return 0;
+  }
+  const aIn = easeOut(invLerp(start, start + fadeIn, t));
+  const aOut = 1 - easeOut(invLerp(end - fadeOut, end, t));
+  const alpha = clamp(Math.min(aIn, aOut));
+  el.style.visibility = alpha > 0.001 ? 'visible' : 'hidden';
+  el.style.opacity = alpha.toFixed(4);
+  return alpha;
+}
+
+const fullQuery = 'Find the screen recording where the dashboard broke';
+
+window.renderAt = function(t) {
+  drawAmbient(t);
+
+  // ACT 1: 0.0 - 8.0s
+  if (setAct('act1', t, 0.0, 8.0, 0.45, 0.25) > 0) {
+    const p1 = easeOut(invLerp(0.15, 1.1, t));
+    document.getElementById('act1-copy').style.transform = `translateY(${(1 - p1) * 28}px)`;
+    const pSub = easeOut(invLerp(1.6, 2.5, t));
+    document.getElementById('act1-sub').style.opacity = pSub.toFixed(3);
+
+    ['silo-mac', 'silo-apple', 'silo-google'].forEach((sid, idx) => {
+      const el = document.getElementById(sid);
+      const appear = easeOut(invLerp(0.6 + idx * 0.45, 1.5 + idx * 0.45, t));
+      const drift = Math.sin(t * 1.4 + idx * 2.1) * 6;
+      const pull = easeOut(invLerp(6.4, 7.85, t));
+      const towardCenter = (1 - idx) * 44 * pull;
+      el.style.opacity = (appear * (1 - pull * 0.35)).toFixed(3);
+      el.style.transform = `translate(${towardCenter}px, ${(1 - appear) * 44 + drift}px) scale(${1 - pull * 0.04})`;
+    });
+
+    const sweep = invLerp(6.2, 7.9, t);
+    const swEl = document.getElementById('act1-sweep');
+    swEl.style.opacity = sweep > 0 && sweep < 1 ? Math.sin(sweep * Math.PI).toFixed(3) : '0';
+    swEl.style.left = `${-180 + sweep * 2280}px`;
+  }
+
+  // ACT 2: 8.0 - 13.0s
+  if (setAct('act2', t, 8.0, 13.0, 0.28, 0.35) > 0) {
+    const p = easeOutExpo(invLerp(8.0, 9.1, t));
+    document.getElementById('brand-icon').style.transform = `scale(${0.72 + 0.28 * p})`;
+    document.getElementById('brand-title').style.transform = `translateY(${(1 - p) * 26}px)`;
+    const p2 = easeOut(invLerp(8.7, 9.8, t));
+    document.getElementById('brand-thesis').style.opacity = p2.toFixed(3);
+    document.getElementById('brand-thesis').style.transform = `translateY(${(1 - p2) * 20}px)`;
+    const p3 = easeOut(invLerp(9.8, 10.7, t));
+    document.getElementById('brand-subpill').style.opacity = p3.toFixed(3);
+    document.getElementById('brand-subpill').style.transform = `translateY(${(1 - p3) * 16}px)`;
+  }
+
+  // ACT 3: 13.0 - 21.0s
+  if (setAct('act3', t, 13.0, 21.0, 0.35, 0.35) > 0) {
+    for (let i = 0; i < 4; i++) {
+      const el = document.getElementById(`lens-${i}`);
+      const tStart = 13.5 + i * 1.5;
+      const p = easeOut(invLerp(tStart, tStart + 0.65, t));
+      el.style.opacity = (0.15 + 0.85 * p).toFixed(3);
+      el.style.transform = `translateY(${(1 - p) * 34}px)`;
+      const isLit = t >= tStart && t < tStart + 1.55 || t >= 19.3;
+      el.classList.toggle('active', isLit);
+    }
+    const pf = easeOut(invLerp(19.0, 19.8, t));
+    document.getElementById('act3-footer').style.opacity = pf.toFixed(3);
+  }
+
+  // ACT 4: 21.0 - 29.0s
+  if (setAct('act4', t, 21.0, 29.0, 0.35, 0.35) > 0) {
+    const typeP = invLerp(21.5, 23.4, t);
+    const chars = Math.floor(typeP * fullQuery.length);
+    document.getElementById('search-typed').textContent = fullQuery.slice(0, chars);
+    document.getElementById('search-cursor').style.opacity = Math.floor(t * 2.5) % 2 === 0 ? '1' : '0.15';
+
+    for (let i = 0; i < 3; i++) {
+      const m = document.getElementById(`m-${i}`);
+      const mp = easeOut(invLerp(23.6 + i * 0.25, 24.15 + i * 0.25, t));
+      m.style.opacity = mp.toFixed(3);
+      m.style.transform = `translateX(${(1 - mp) * -28}px)`;
+    }
+
+    const peekP = easeOutExpo(invLerp(25.4, 26.25, t));
+    const peekEl = document.getElementById('peek-panel');
+    peekEl.style.opacity = peekP.toFixed(3);
+    peekEl.style.transform = `translateX(${(1 - peekP) * 44}px) scale(${0.96 + 0.04 * peekP})`;
+  }
+
+  // ACT 5: 29.0 - 36.0s
+  if (setAct('act5', t, 29.0, 36.0, 0.35, 0.35) > 0) {
+    for (let i = 0; i < 3; i++) {
+      const row = document.getElementById(`p-${i}`);
+      const rp = easeOut(invLerp(29.4 + i * 0.38, 30.0 + i * 0.38, t));
+      row.style.opacity = rp.toFixed(3);
+      row.style.transform = `translateY(${(1 - rp) * 24}px)`;
+    }
+    const clicked = t >= 32.5;
+    const clickPulse = clicked ? Math.exp(-(t - 32.5) * 6) : 0;
+    const appBtn = document.getElementById('approve-btn');
+    appBtn.style.transform = `scale(${1 - clickPulse * 0.08})`;
+    appBtn.textContent = clicked ? '✓ Plan Approved' : 'Approve & Run Plan';
+
+    const stP = easeOut(invLerp(32.55, 33.2, t));
+    document.getElementById('approve-status').style.opacity = stP.toFixed(3);
+
+    const undoP = easeOut(invLerp(34.2, 34.8, t));
+    const undoBtn = document.getElementById('undo-btn');
+    undoBtn.style.boxShadow = undoP > 0 ? `0 0 ${34 * undoP}px rgba(248, 190, 86, ${0.55 * undoP})` : 'none';
+    undoBtn.style.transform = `scale(${1 + Math.sin(undoP * Math.PI) * 0.06})`;
+  }
+
+  // ACT 6: 36.0 - 42.0s
+  if (setAct('act6', t, 36.0, 42.0, 0.4, 0.35) > 0) {
+    const lp = easeOut(invLerp(36.3, 37.3, t));
+    const lz = document.getElementById('local-zone');
+    lz.style.opacity = lp.toFixed(3);
+    lz.style.transform = `translateX(${(1 - lp) * -32}px)`;
+
+    const cp = easeOut(invLerp(38.6, 39.6, t));
+    const cz = document.getElementById('cloud-zone');
+    cz.style.opacity = cp.toFixed(3);
+    cz.style.transform = `translateX(${(1 - cp) * 32}px)`;
+  }
+
+  // ACT 7: 42.0 - 48.0s
+  if (setAct('act7', t, 42.0, 48.0, 0.3, 0.1) > 0) {
+    const p = easeOutExpo(invLerp(42.0, 43.2, t));
+    document.getElementById('act7').style.transform = `scale(${0.94 + 0.06 * p})`;
+    const pc = easeOut(invLerp(43.2, 44.2, t));
+    document.getElementById('finale-cmd').style.opacity = pc.toFixed(3);
+    document.getElementById('finale-cmd').style.transform = `translateY(${(1 - pc) * 18}px)`;
+  }
+
+  // Final fade to black (47.3 - 48.0s)
+  document.getElementById('fade-black').style.opacity = invLerp(47.3, 48.0, t).toFixed(4);
+};
+
+window.__sceneReady = true;
+window.renderAt(0);
+</script>
+</body>
+</html>

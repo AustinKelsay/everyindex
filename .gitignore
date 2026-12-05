@@ -16,7 +16,8 @@ data/
 *.db
 *.lance/
 
-# Python / JS / Rust build artifacts
+# Python / JS / Rust build artifacts & rendered marketing binaries
+marketing/out/
 __pycache__/
 *.py[cod]
 .venv/
