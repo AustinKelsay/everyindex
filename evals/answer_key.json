@@ -1,0 +1,223 @@
+{
+  "schema_version": "1",
+  "name": "organize-everything-synthetic-v1",
+  "description": "Deterministic non-private synthetic Eval corpus Answer key for retrieval, Clef, and Agent regression testing (ADR 0010).",
+  "default_segment_window_secs": 6,
+  "retrieval": {
+    "queries": [
+      {
+        "id": "pdf-acme-invoice",
+        "category": "exact_text",
+        "query": "INV-4821 PO-99214",
+        "expected_items": [
+          "docs/acme_invoice_4821.pdf"
+        ],
+        "notes": "PDF text extraction via pdftotext for Acme Cloud Systems invoice."
+      },
+      {
+        "id": "pdf-dental-receipt",
+        "category": "exact_text",
+        "query": "Bayview Dental DEN-77402",
+        "expected_items": [
+          "docs/dental_receipt_oct2026.pdf"
+        ],
+        "notes": "PDF text extraction for HSA medical/dental receipt."
+      },
+      {
+        "id": "pdf-canary-postmortem",
+        "category": "exact_text",
+        "query": "INC-5039 connection pool timeout",
+        "expected_items": [
+          "docs/q4_canary_postmortem.pdf"
+        ],
+        "notes": "PDF text extraction for Q4 canary postmortem."
+      },
+      {
+        "id": "md-architecture-rrf",
+        "category": "exact_text",
+        "query": "Reciprocal Rank Fusion ADR 0004",
+        "expected_items": [
+          "docs/architecture_notes.md"
+        ],
+        "notes": "Markdown document lexical search."
+      },
+      {
+        "id": "txt-grocery-list",
+        "category": "exact_text",
+        "query": "sourdough espresso avocados",
+        "expected_items": [
+          "docs/grocery_list.txt"
+        ],
+        "notes": "Plain-text note lexical search."
+      },
+      {
+        "id": "ocr-hotel-receipt",
+        "category": "exact_text",
+        "query": "Grand Pacific Hotel GPH-61904",
+        "expected_items": [
+          "screenshots/Receipt Scan 2026-10-14.png"
+        ],
+        "notes": "Apple Vision OCR on hotel folio receipt scan."
+      },
+      {
+        "id": "ocr-conference-schedule",
+        "category": "exact_text",
+        "query": "Room 304B Local AI Summit",
+        "expected_items": [
+          "screenshots/Conference Schedule Austin 2026.png"
+        ],
+        "notes": "Apple Vision OCR on conference schedule screenshot."
+      },
+      {
+        "id": "ocr-tax-summary",
+        "category": "exact_text",
+        "query": "TAX-2025-883 EFTPS",
+        "expected_items": [
+          "screenshots/Tax Summary 2025 Reference.png"
+        ],
+        "notes": "Apple Vision OCR on tax reference sheet."
+      },
+      {
+        "id": "ocr-u202f-canary-screenshot",
+        "category": "exact_text",
+        "query": "CANARY DEPLOYMENT ERROR 503",
+        "expected_items": [
+          "screenshots/Screenshot 2026-11-18 at 9.42.10\u202fAM.png"
+        ],
+        "notes": "Apple Vision OCR on macOS U+202F screenshot filename."
+      },
+      {
+        "id": "ocr-u202f-speedtest",
+        "category": "exact_text",
+        "query": "Your Internet speed is 142 Mbps",
+        "expected_items": [
+          "screenshots/Screenshot 2026-11-25 at 1.07.51\u202fPM.png"
+        ],
+        "notes": "Apple Vision OCR on macOS U+202F FAST.com speed test screenshot."
+      },
+      {
+        "id": "ocr-u202f-software-update",
+        "category": "exact_text",
+        "query": "Installing system update 47",
+        "expected_items": [
+          "screenshots/Screenshot 2026-11-26 at 2.15.04\u202fPM.png"
+        ],
+        "notes": "Apple Vision OCR on macOS U+202F transient OS update dialog."
+      },
+      {
+        "id": "ocr-qr-pairing-token",
+        "category": "exact_text",
+        "query": "PAIRING TOKEN PAIR-9041",
+        "expected_items": [
+          "photos/qr_code_terminal_demo.png"
+        ],
+        "notes": "Apple Vision OCR on dark terminal with QR code."
+      },
+      {
+        "id": "video-u202f-canary-503-segment",
+        "category": "exact_text",
+        "query": "FAILED CANARY 503 ERROR",
+        "expected_items": [
+          "media/Screen Recording 2026-11-18 at 4.22.56\u202fPM.mov"
+        ],
+        "expected_segment_range_ms": [
+          6000,
+          12000
+        ],
+        "notes": "Video keyframe OCR on macOS U+202F screen recording targeting the 6s-12s failure segment."
+      },
+      {
+        "id": "video-demo-qr-pairing-segment",
+        "category": "exact_text",
+        "query": "QR PAIRING CODE 847291",
+        "expected_items": [
+          "media/product_demo_clip.mp4"
+        ],
+        "expected_segment_range_ms": [
+          6000,
+          12000
+        ],
+        "notes": "Video keyframe OCR targeting the 6s-12s QR pairing scene."
+      },
+      {
+        "id": "visual-sunset-mountains",
+        "category": "visual",
+        "query": "orange sunset behind dark mountain peaks reflecting on a lake",
+        "expected_items": [
+          "photos/sunset_mountain_landscape.png"
+        ],
+        "notes": "Text-free visual scene query (evaluated when --visual is enabled)."
+      },
+      {
+        "id": "visual-red-sports-car",
+        "category": "visual",
+        "query": "bright red sports car on a dark road at night",
+        "expected_items": [
+          "photos/red_sports_car_poster.png"
+        ],
+        "notes": "Text-free visual subject query (evaluated when --visual is enabled)."
+      },
+      {
+        "id": "visual-whiteboard-diagram",
+        "category": "visual",
+        "query": "architecture flowchart diagram with colored boxes and arrows",
+        "expected_items": [
+          "screenshots/Whiteboard Architecture Diagram.png"
+        ],
+        "notes": "Visual layout query for architecture diagram."
+      },
+      {
+        "id": "visual-video-red-alert",
+        "category": "visual",
+        "query": "red error alert screen with yellow bar chart spike",
+        "expected_items": [
+          "media/Screen Recording 2026-11-18 at 4.22.56\u202fPM.mov"
+        ],
+        "expected_segment_range_ms": [
+          6000,
+          12000
+        ],
+        "notes": "Visual video Segment query targeting the red alert scene."
+      },
+      {
+        "id": "img-sim-debug-stacktrace",
+        "category": "image_similarity",
+        "reference_image": "screenshots/debug_stacktrace_tmp_01.png",
+        "expected_items": [
+          "screenshots/debug_stacktrace_tmp_02.png"
+        ],
+        "notes": "Reference-image similarity search finding the near-duplicate compiler error screenshot."
+      },
+      {
+        "id": "neg-submarine-blueprints",
+        "category": "negative",
+        "query": "zephyr catamaran blueprints",
+        "expected_items": [],
+        "min_visual_similarity": 0.45,
+        "notes": "Negative query: must return zero false-positive matches."
+      },
+      {
+        "id": "neg-glacier-sonar",
+        "category": "negative",
+        "query": "submersible glacier sonar telemetry",
+        "expected_items": [],
+        "min_visual_similarity": 0.45,
+        "notes": "Negative query: must return zero false-positive matches."
+      },
+      {
+        "id": "neg-trebuchet-schematics",
+        "category": "negative",
+        "query": "medieval trebuchet counterweight schematics",
+        "expected_items": [],
+        "min_visual_similarity": 0.45,
+        "notes": "Negative query: must return zero false-positive matches."
+      }
+    ]
+  },
+  "clef": {
+    "cases": []
+  },
+  "agent": {
+    "tasks": []
+  }
+}

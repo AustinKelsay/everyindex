@@ -1,0 +1,60 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 787 >>
+stream
+BT
+/F2 18 Tf
+54 740 Td
+(Q4 2026 CANARY ROLLOUT POSTMORTEM \(INC-5039\)) Tj
+/F1 11 Tf
+0 -26 Td
+16 TL
+(Incident ID: INC-5039) Tj T*
+(Service: checkout-gateway-v4) Tj T*
+(Date: November 18, 2026) Tj T*
+(Severity: SEV-2 \(Mitigated in 6 minutes\)) Tj T*
+() Tj T*
+(Summary:) Tj T*
+(During the 10% canary rollout of checkout-gateway-v4, HTTP 503) Tj T*
+(Service Unavailable errors spiked to 18.4% due to an exhausted) Tj T*
+(connection pool timeout misconfiguration.) Tj T*
+() Tj T*
+(Timeline:) Tj T*
+(- 16:22 UTC: Canary error budget burned; red alert triggered.) Tj T*
+(- 16:24 UTC: Automated rollback restored checkout-gateway-v3.) Tj T*
+(- 16:28 UTC: Error rate returned to 0.00% across all regions.) Tj T*
+() Tj T*
+(Action Items: Add pre-flight pool sizing gate in CI pipeline.) Tj T*
+ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000257 00000 n 
+0000000327 00000 n 
+0000000402 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1239
+%%EOF

@@ -1,0 +1,293 @@
+use clap::{Parser, Subcommand, ValueEnum};
+use organize_everything::eval::{
+    AnswerKey, DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
+    RetrievalEvalOptions, diff_scorecards, format_scorecard_terminal, read_scorecard,
+    run_retrieval_eval, utc_timestamp_filename, write_scorecard_atomic,
+};
+use organize_everything::interpreter::{
+    ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, InterpreterSuite,
+    VisualEmbeddingInterpreter,
+};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "oe-eval",
+    about = "Two-tier synthetic and private Eval & Regression Harness for organize-everything"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum EvalSuite {
+    Retrieval,
+    Clef,
+    Agent,
+    All,
+}
+
+impl EvalSuite {
+    fn as_str(&self) -> &'static str {
+        match self {
+            EvalSuite::Retrieval => "retrieval",
+            EvalSuite::Clef => "clef",
+            EvalSuite::Agent => "agent",
+            EvalSuite::All => "all",
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Run an evaluation suite in an isolated temporary Catalog and emit a Scorecard
+    Run {
+        /// Which eval suite to execute (default: retrieval)
+        #[arg(long, value_enum, default_value_t = EvalSuite::Retrieval)]
+        suite: EvalSuite,
+
+        /// Path to the synthetic Eval corpus directory
+        #[arg(long, default_value = "evals/corpus")]
+        corpus: PathBuf,
+
+        /// Path to the committed synthetic Answer key JSON
+        #[arg(long, default_value = "evals/answer_key.json")]
+        answer_key: PathBuf,
+
+        /// Path to an off-repo private local Answer key JSON (never modifies committed files)
+        #[arg(long)]
+        private_answer_key: Option<PathBuf>,
+
+        /// Path to the pinned Baseline Scorecard JSON (default: evals/baseline.json in synthetic mode)
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+
+        /// Output directory for timestamped Scorecard JSON files
+        #[arg(long, default_value = "evals/results")]
+        out_dir: PathBuf,
+
+        /// Atomically promote the new Scorecard to the --baseline path
+        #[arg(long)]
+        update_baseline: bool,
+
+        /// Enable local Clipstral MLX visual embeddings for visual & reference-image queries
+        #[arg(long, env = "OE_VISUAL")]
+        visual: bool,
+
+        /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
+        #[arg(long, env = "OE_CLIPSTRAL_CMD")]
+        clipstral_cmd: Option<String>,
+
+        /// Path to the disposable Python Clipstral helper script
+        #[arg(long, env = "OE_CLIPSTRAL_HELPER")]
+        clipstral_helper: Option<PathBuf>,
+
+        /// Clipstral MLX model ID or local path
+        #[arg(long, env = "OE_CLIPSTRAL_MODEL", default_value = DEFAULT_CLIPSTRAL_MODEL)]
+        clipstral_model: String,
+
+        /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
+        #[arg(long, env = "OE_CLIPSTRAL_PRESET")]
+        clipstral_preset: Option<String>,
+
+        /// Video Segment window duration in seconds (overrides answer_key.default_segment_window_secs)
+        #[arg(long)]
+        segment_window_secs: Option<u64>,
+
+        /// Maximum allowed drop/regression tolerance against Baseline before failing non-zero
+        #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION)]
+        max_regression: f64,
+
+        /// Emit machine-readable JSON output
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn resolve_default_helper_script() -> PathBuf {
+    let relative = PathBuf::from("helpers/clipstral/clipstral_embed.py");
+    if relative.is_file() {
+        return relative;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    relative
+}
+
+fn build_visual_interpreter(
+    visual: bool,
+    clipstral_cmd: Option<&str>,
+    clipstral_helper: Option<&PathBuf>,
+    clipstral_model: &str,
+    clipstral_preset: Option<&str>,
+) -> Result<Option<Box<dyn VisualEmbeddingInterpreter>>, Box<dyn std::error::Error>> {
+    if let Some(cmd) = clipstral_cmd {
+        let mut interp = ClipstralSubprocessInterpreter::from_command_line(cmd, clipstral_model)?;
+        if let Some(preset) = clipstral_preset {
+            interp = interp.with_preset(preset);
+        }
+        return Ok(Some(Box::new(interp)));
+    }
+    if visual || clipstral_helper.is_some() {
+        let script = clipstral_helper
+            .cloned()
+            .unwrap_or_else(resolve_default_helper_script);
+        let mut interp = ClipstralSubprocessInterpreter::for_uv_helper(&script, clipstral_model);
+        if let Some(preset) = clipstral_preset {
+            interp = interp.with_preset(preset);
+        }
+        return Ok(Some(Box::new(interp)));
+    }
+    Ok(None)
+}
+
+fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    match cli.command {
+        Commands::Run {
+            suite,
+            corpus,
+            answer_key,
+            private_answer_key,
+            baseline,
+            out_dir,
+            update_baseline,
+            visual,
+            clipstral_cmd,
+            clipstral_helper,
+            clipstral_model,
+            clipstral_preset,
+            segment_window_secs,
+            max_regression,
+            json,
+        } => {
+            if matches!(suite, EvalSuite::Clef | EvalSuite::Agent) {
+                return Err(format!(
+                    "suite '{}' is not configured yet in this build; run --suite retrieval or --suite all",
+                    suite.as_str()
+                )
+                .into());
+            }
+
+            let private_mode = private_answer_key.is_some();
+            let effective_answer_key_path = private_answer_key.unwrap_or(answer_key);
+
+            if private_mode && update_baseline && baseline.is_none() {
+                return Err(
+                    "refusing --update-baseline in --private-answer-key mode without an explicit --baseline <PATH> (protects committed evals/baseline.json)"
+                        .into(),
+                );
+            }
+
+            let effective_baseline_path = if private_mode {
+                baseline
+            } else {
+                Some(baseline.unwrap_or_else(|| PathBuf::from("evals/baseline.json")))
+            };
+
+            let key = AnswerKey::load(&effective_answer_key_path)?;
+            let effective_segment_secs = segment_window_secs
+                .or(key.default_segment_window_secs)
+                .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
+
+            let mut interpreters = InterpreterSuite::native()
+                .with_video_segment_window_ms((effective_segment_secs as i64).saturating_mul(1000));
+            if let Some(vis) = build_visual_interpreter(
+                visual,
+                clipstral_cmd.as_deref(),
+                clipstral_helper.as_ref(),
+                &clipstral_model,
+                clipstral_preset.as_deref(),
+            )? {
+                interpreters = interpreters.with_visual(vis);
+            }
+
+            let opts = RetrievalEvalOptions {
+                corpus_dir: corpus,
+                answer_key_path: effective_answer_key_path,
+                private_mode,
+                suite_label: suite.as_str().to_string(),
+                segment_window_secs: Some(effective_segment_secs),
+                clipstral_model: Some(clipstral_model),
+                clipstral_preset,
+                max_regression,
+                top_k: DEFAULT_TOP_K,
+            };
+
+            let scorecard = run_retrieval_eval(&key, &opts, &interpreters)?;
+
+            std::fs::create_dir_all(&out_dir)?;
+            let scorecard_path = out_dir.join(format!(
+                "scorecard-{}.json",
+                utc_timestamp_filename()
+            ));
+            write_scorecard_atomic(&scorecard_path, &scorecard)?;
+
+            let baseline_diff = match effective_baseline_path.as_ref() {
+                Some(path) if path.is_file() => {
+                    let base = read_scorecard(path)?;
+                    Some(diff_scorecards(&scorecard, &base, max_regression))
+                }
+                _ => None,
+            };
+
+            if update_baseline
+                && let Some(ref base_path) = effective_baseline_path
+            {
+                write_scorecard_atomic(base_path, &scorecard)?;
+            }
+
+            if json {
+                let mut payload = serde_json::json!({
+                    "scorecard_path": scorecard_path.display().to_string(),
+                    "scorecard": scorecard,
+                });
+                if let Some(ref diff) = baseline_diff {
+                    payload["baseline_diff"] = serde_json::to_value(diff)?;
+                }
+                if update_baseline
+                    && let Some(ref base_path) = effective_baseline_path
+                {
+                    payload["baseline_updated"] =
+                        serde_json::Value::String(base_path.display().to_string());
+                }
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                print!("{}", format_scorecard_terminal(&scorecard, baseline_diff.as_ref()));
+                println!("Saved Scorecard: {}", scorecard_path.display());
+                if update_baseline
+                    && let Some(ref base_path) = effective_baseline_path
+                {
+                    println!("Updated Baseline: {}", base_path.display());
+                }
+            }
+
+            if !update_baseline
+                && baseline_diff
+                    .as_ref()
+                    .is_some_and(|d| d.status == DiffStatus::Regressed)
+            {
+                return Ok(ExitCode::from(2));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run_command(cli) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

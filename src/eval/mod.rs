@@ -1,0 +1,1331 @@
+//! Two-tier synthetic and private Eval harness (ADR 0010).
+//!
+//! Loads an **Answer key**, indexes an **Eval corpus** or private **Source** into an
+//! isolated temporary **Catalog**, grades retrieval queries (exact text/OCR, visual,
+//! reference-image similarity, and negative no-match), produces a **Scorecard**, and
+//! diffs against a pinned **Baseline**.
+
+use crate::catalog::{Catalog, Match, SearchQuery};
+use crate::connector::SourceKind;
+use crate::interpreter::InterpreterSuite;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tempfile::TempDir;
+use thiserror::Error;
+use walkdir::WalkDir;
+
+pub const DEFAULT_SEGMENT_WINDOW_SECS: u64 = 6;
+pub const DEFAULT_TOP_K: usize = 5;
+pub const DEFAULT_MAX_REGRESSION: f64 = 0.05;
+pub const DEFAULT_NEGATIVE_MIN_VISUAL_SIMILARITY: f32 = 0.45;
+
+#[derive(Debug, Error)]
+pub enum EvalError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("catalog error: {0}")]
+    Catalog(#[from] crate::catalog::CatalogError),
+    #[error("invalid answer key '{path}': {reason}")]
+    InvalidAnswerKey { path: String, reason: String },
+    #[error("missing eval corpus path: {0}")]
+    MissingCorpusPath(String),
+    #[error("invalid eval configuration: {0}")]
+    InvalidConfig(String),
+}
+
+pub type Result<T> = std::result::Result<T, EvalError>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerKeySource {
+    pub name: String,
+    pub root: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrievalCategory {
+    ExactText,
+    Visual,
+    ImageSimilarity,
+    Negative,
+}
+
+impl RetrievalCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RetrievalCategory::ExactText => "exact_text",
+            RetrievalCategory::Visual => "visual",
+            RetrievalCategory::ImageSimilarity => "image_similarity",
+            RetrievalCategory::Negative => "negative",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetrievalQuery {
+    pub id: String,
+    pub category: RetrievalCategory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_image: Option<String>,
+    #[serde(default)]
+    pub expected_items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_segment_range_ms: Option<[i64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_visual_similarity: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RetrievalSection {
+    #[serde(default)]
+    pub queries: Vec<RetrievalQuery>,
+}
+
+/// Extensible Clef Decision calibration section (populated in Eval Ticket 02).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClefSection {
+    #[serde(default)]
+    pub cases: Vec<serde_json::Value>,
+}
+
+/// Extensible live Agent task section (populated in Eval Ticket 03).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentSection {
+    #[serde(default)]
+    pub tasks: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerKey {
+    pub schema_version: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_segment_window_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<AnswerKeySource>,
+    #[serde(default)]
+    pub retrieval: RetrievalSection,
+    #[serde(default)]
+    pub clef: ClefSection,
+    #[serde(default)]
+    pub agent: AgentSection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorpusValidationSummary {
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub referenced_files: usize,
+}
+
+impl AnswerKey {
+    pub fn load(path: &Path) -> Result<Self> {
+        let raw = std::fs::read_to_string(path)?;
+        let key: AnswerKey = serde_json::from_str(&raw)?;
+        key.validate_schema(path)?;
+        Ok(key)
+    }
+
+    fn validate_schema(&self, path: &Path) -> Result<()> {
+        let path_str = path.display().to_string();
+        if self.schema_version.trim().is_empty() {
+            return Err(EvalError::InvalidAnswerKey {
+                path: path_str,
+                reason: "schema_version must not be empty".to_string(),
+            });
+        }
+        if self.name.trim().is_empty() {
+            return Err(EvalError::InvalidAnswerKey {
+                path: path_str,
+                reason: "name must not be empty".to_string(),
+            });
+        }
+        let mut seen_ids = HashSet::new();
+        for q in &self.retrieval.queries {
+            if q.id.trim().is_empty() {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: "retrieval query id must not be empty".to_string(),
+                });
+            }
+            if !seen_ids.insert(q.id.as_str()) {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!("duplicate retrieval query id '{}'", q.id),
+                });
+            }
+            match q.category {
+                RetrievalCategory::ExactText | RetrievalCategory::Visual => {
+                    if q.query.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                        return Err(EvalError::InvalidAnswerKey {
+                            path: path_str,
+                            reason: format!(
+                                "retrieval query '{}' requires non-empty 'query'",
+                                q.id
+                            ),
+                        });
+                    }
+                    if q.expected_items.is_empty() {
+                        return Err(EvalError::InvalidAnswerKey {
+                            path: path_str,
+                            reason: format!(
+                                "retrieval query '{}' requires at least one expected_items entry",
+                                q.id
+                            ),
+                        });
+                    }
+                }
+                RetrievalCategory::ImageSimilarity => {
+                    if q.reference_image
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .is_empty()
+                    {
+                        return Err(EvalError::InvalidAnswerKey {
+                            path: path_str,
+                            reason: format!(
+                                "image_similarity query '{}' requires 'reference_image'",
+                                q.id
+                            ),
+                        });
+                    }
+                    if q.expected_items.is_empty() {
+                        return Err(EvalError::InvalidAnswerKey {
+                            path: path_str,
+                            reason: format!(
+                                "image_similarity query '{}' requires at least one expected_items entry",
+                                q.id
+                            ),
+                        });
+                    }
+                }
+                RetrievalCategory::Negative => {
+                    if q.query.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                        return Err(EvalError::InvalidAnswerKey {
+                            path: path_str,
+                            reason: format!("negative query '{}' requires non-empty 'query'", q.id),
+                        });
+                    }
+                }
+            }
+            if let Some([start_ms, end_ms]) = q.expected_segment_range_ms
+                && (start_ms < 0 || end_ms <= start_ms)
+            {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!(
+                        "query '{}' has invalid expected_segment_range_ms [{start_ms}, {end_ms}]",
+                        q.id
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates that every file referenced by `retrieval.queries` exists under `corpus_dir`.
+    pub fn validate_corpus(&self, corpus_dir: &Path) -> Result<CorpusValidationSummary> {
+        if !corpus_dir.is_dir() {
+            return Err(EvalError::MissingCorpusPath(
+                corpus_dir.display().to_string(),
+            ));
+        }
+
+        let mut referenced = HashSet::new();
+        for q in &self.retrieval.queries {
+            for rel in &q.expected_items {
+                let candidate = resolve_corpus_file(corpus_dir, rel);
+                if !candidate.is_file() {
+                    return Err(EvalError::MissingCorpusPath(format!(
+                        "{} (referenced by query '{}')",
+                        candidate.display(),
+                        q.id
+                    )));
+                }
+                referenced.insert(rel.clone());
+            }
+            if let Some(ref img_rel) = q.reference_image {
+                let candidate = resolve_corpus_file(corpus_dir, img_rel);
+                if !candidate.is_file() {
+                    return Err(EvalError::MissingCorpusPath(format!(
+                        "{} (reference_image for query '{}')",
+                        candidate.display(),
+                        q.id
+                    )));
+                }
+                referenced.insert(img_rel.clone());
+            }
+        }
+
+        let mut total_files = 0usize;
+        let mut total_bytes = 0u64;
+        for entry in WalkDir::new(corpus_dir).follow_links(false) {
+            let entry = entry.map_err(|err| std::io::Error::other(err.to_string()))?;
+            if entry.file_type().is_file() {
+                total_files += 1;
+                total_bytes += entry
+                    .metadata()
+                    .map_err(|err| std::io::Error::other(err.to_string()))?
+                    .len();
+            }
+        }
+
+        Ok(CorpusValidationSummary {
+            total_files,
+            total_bytes,
+            referenced_files: referenced.len(),
+        })
+    }
+}
+
+pub fn corpus_size_bytes(corpus_dir: &Path) -> Result<u64> {
+    if !corpus_dir.is_dir() {
+        return Err(EvalError::MissingCorpusPath(
+            corpus_dir.display().to_string(),
+        ));
+    }
+    let mut total = 0u64;
+    for entry in WalkDir::new(corpus_dir).follow_links(false) {
+        let entry = entry.map_err(|err| std::io::Error::other(err.to_string()))?;
+        if entry.file_type().is_file() {
+            total += entry
+                .metadata()
+                .map_err(|err| std::io::Error::other(err.to_string()))?
+                .len();
+        }
+    }
+    Ok(total)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EvalConfig {
+    pub suite: String,
+    pub answer_key_name: String,
+    pub answer_key_path: String,
+    pub private_mode: bool,
+    pub visual_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clipstral_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clipstral_preset: Option<String>,
+    pub segment_window_secs: u64,
+    pub max_regression: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncMetrics {
+    pub items_indexed: usize,
+    pub items_updated: usize,
+    pub items_skipped: usize,
+    pub sync_errors: usize,
+    pub sync_elapsed_ms: u64,
+    pub catalog_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MatchedCandidate {
+    pub relative_path: String,
+    pub source_name: String,
+    pub interpretation_kind: String,
+    pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
+}
+
+impl From<&Match> for MatchedCandidate {
+    fn from(m: &Match) -> Self {
+        Self {
+            relative_path: m.relative_path.clone(),
+            source_name: m.source_name.clone(),
+            interpretation_kind: m.interpretation_kind.clone(),
+            score: m.score,
+            start_ms: m.start_ms,
+            end_ms: m.end_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueryEvalResult {
+    pub id: String,
+    pub category: RetrievalCategory,
+    pub skipped: bool,
+    pub hit_at_1: bool,
+    pub recall_at_5: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_matched: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_hit_at_1: Option<bool>,
+    pub false_positive: bool,
+    pub latency_ms: f64,
+    #[serde(default)]
+    pub top_matches: Vec<MatchedCandidate>,
+}
+
+impl QueryEvalResult {
+    pub fn skipped(query: &RetrievalQuery) -> Self {
+        Self {
+            id: query.id.clone(),
+            category: query.category,
+            skipped: true,
+            hit_at_1: false,
+            recall_at_5: 0.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 0.0,
+            top_matches: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CategoryScorecard {
+    pub total: usize,
+    pub evaluated: usize,
+    pub skipped: usize,
+    pub hit_at_1: f64,
+    pub recall_at_5: f64,
+    pub false_positives: usize,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetrievalScorecard {
+    pub total_queries: usize,
+    pub evaluated_queries: usize,
+    pub skipped_queries: usize,
+    pub positive_queries: usize,
+    pub hit_at_1: f64,
+    pub recall_at_5: f64,
+    pub segment_queries: usize,
+    pub segment_hit_at_1: f64,
+    pub segment_match_accuracy: f64,
+    pub negative_queries: usize,
+    pub negative_false_positives: usize,
+    pub negative_false_positive_rate: f64,
+    pub latency_p50_ms: f64,
+    pub latency_p95_ms: f64,
+    pub by_category: BTreeMap<String, CategoryScorecard>,
+    pub query_results: Vec<QueryEvalResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scorecard {
+    pub schema_version: String,
+    pub timestamp: String,
+    pub config: EvalConfig,
+    pub sync: SyncMetrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval: Option<RetrievalScorecard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clef: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RetrievalEvalOptions {
+    pub corpus_dir: PathBuf,
+    pub answer_key_path: PathBuf,
+    pub private_mode: bool,
+    pub suite_label: String,
+    pub segment_window_secs: Option<u64>,
+    pub clipstral_model: Option<String>,
+    pub clipstral_preset: Option<String>,
+    pub max_regression: f64,
+    pub top_k: usize,
+}
+
+/// Returns true when two half-open millisecond intervals `[a_start, a_end)` and
+/// `[b_start, b_end)` share a strictly positive time overlap.
+pub fn segments_overlap(a_start_ms: i64, a_end_ms: i64, b_start_ms: i64, b_end_ms: i64) -> bool {
+    a_start_ms < b_end_ms && b_start_ms < a_end_ms
+}
+
+/// Computes the nearest-rank percentile (`pct` in `0.0..=100.0`) of a latency slice.
+pub fn percentile(samples: &[f64], pct: f64) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let clamped = pct.clamp(0.0, 100.0);
+    let rank = ((clamped / 100.0) * sorted.len() as f64).ceil() as usize;
+    let idx = rank.saturating_sub(1).min(sorted.len() - 1);
+    sorted[idx]
+}
+
+/// Checks whether a Catalog `Match` corresponds to an expected item specifier.
+pub fn match_hits_expected_item(m: &Match, expected: &str) -> bool {
+    let norm_expected = expected.replace('\\', "/");
+    let norm_rel = m.relative_path.replace('\\', "/");
+    let norm_loc = m.locator.replace('\\', "/");
+    let base_loc = norm_loc.split('#').next().unwrap_or(&norm_loc);
+
+    if norm_rel == norm_expected || base_loc == norm_expected {
+        return true;
+    }
+    let qualified = format!("{}/{}", m.source_name, norm_rel);
+    if qualified == norm_expected {
+        return true;
+    }
+    if let Some(stripped) = base_loc.strip_suffix(&norm_expected)
+        && (stripped.is_empty() || stripped.ends_with('/'))
+    {
+        return true;
+    }
+    false
+}
+
+fn match_hits_query_expectation(
+    m: &Match,
+    expected_item: &str,
+    expected_segment_range_ms: Option<[i64; 2]>,
+) -> bool {
+    if !match_hits_expected_item(m, expected_item) {
+        return false;
+    }
+    match expected_segment_range_ms {
+        None => true,
+        Some([exp_start, exp_end]) => match (m.start_ms, m.end_ms) {
+            (Some(s), Some(e)) => segments_overlap(s, e, exp_start, exp_end),
+            _ => false,
+        },
+    }
+}
+
+/// Scores a single retrieval query against ranked Catalog `Match`es.
+pub fn score_retrieval_query(
+    query: &RetrievalQuery,
+    matches: &[Match],
+    latency_ms: f64,
+) -> QueryEvalResult {
+    // For reference-image similarity queries, exclude exact self-match when the
+    // reference image itself is not listed among expected_items.
+    let filtered: Vec<&Match> = if query.category == RetrievalCategory::ImageSimilarity {
+        match query.reference_image.as_deref() {
+            Some(ref_img) if !query.expected_items.iter().any(|e| e == ref_img) => matches
+                .iter()
+                .filter(|m| !match_hits_expected_item(m, ref_img))
+                .collect(),
+            _ => matches.iter().collect(),
+        }
+    } else {
+        matches.iter().collect()
+    };
+
+    let top5: Vec<&Match> = filtered.into_iter().take(DEFAULT_TOP_K).collect();
+    let top_matches: Vec<MatchedCandidate> = top5.iter().map(|m| (*m).into()).collect();
+
+    if query.category == RetrievalCategory::Negative {
+        return QueryEvalResult {
+            id: query.id.clone(),
+            category: query.category,
+            skipped: false,
+            hit_at_1: false,
+            recall_at_5: 0.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            false_positive: !top5.is_empty(),
+            latency_ms,
+            top_matches,
+        };
+    }
+
+    let hit_at_1 = top5.first().is_some_and(|first| {
+        query.expected_items.iter().any(|exp| {
+            match_hits_query_expectation(first, exp, query.expected_segment_range_ms)
+        })
+    });
+
+    let matched_expected_count = query
+        .expected_items
+        .iter()
+        .filter(|exp| {
+            top5.iter().any(|m| {
+                match_hits_query_expectation(m, exp, query.expected_segment_range_ms)
+            })
+        })
+        .count();
+
+    let recall_at_5 = if query.expected_items.is_empty() {
+        0.0
+    } else {
+        matched_expected_count as f64 / query.expected_items.len() as f64
+    };
+
+    let (segment_matched, segment_hit_at_1) = if query.expected_segment_range_ms.is_some() {
+        (Some(matched_expected_count > 0), Some(hit_at_1))
+    } else {
+        (None, None)
+    };
+
+    QueryEvalResult {
+        id: query.id.clone(),
+        category: query.category,
+        skipped: false,
+        hit_at_1,
+        recall_at_5,
+        segment_matched,
+        segment_hit_at_1,
+        false_positive: false,
+        latency_ms,
+        top_matches,
+    }
+}
+
+/// Runs the retrieval eval suite inside an isolated temporary SQLite **Catalog**.
+pub fn run_retrieval_eval(
+    answer_key: &AnswerKey,
+    opts: &RetrievalEvalOptions,
+    interpreters: &InterpreterSuite,
+) -> Result<Scorecard> {
+    let temp_dir = TempDir::new()?;
+    let catalog_path = temp_dir.path().join("eval-catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path)?;
+
+    let resolved_sources = resolve_eval_sources(answer_key, &opts.corpus_dir)?;
+    for src in &resolved_sources {
+        let root_path = Path::new(&src.root);
+        if !root_path.is_dir() {
+            return Err(EvalError::MissingCorpusPath(format!(
+                "source '{}' root does not exist: {}",
+                src.name, src.root
+            )));
+        }
+        catalog.register_source(SourceKind::LocalFolder, &src.root, Some(&src.name))?;
+    }
+
+    let sync_start = Instant::now();
+    let reports = catalog.sync_all_sources(interpreters)?;
+    let sync_elapsed_ms = sync_start.elapsed().as_millis() as u64;
+
+    let mut items_indexed = 0usize;
+    let mut items_updated = 0usize;
+    let mut items_skipped = 0usize;
+    let mut sync_errors = 0usize;
+    for r in &reports {
+        items_indexed += r.indexed;
+        items_updated += r.updated;
+        items_skipped += r.skipped;
+        sync_errors += r.errors.len();
+    }
+    let catalog_bytes = sqlite_footprint_bytes(&catalog_path);
+
+    let visual = interpreters.visual();
+    let top_k = opts.top_k.max(DEFAULT_TOP_K);
+    let mut query_results = Vec::with_capacity(answer_key.retrieval.queries.len());
+
+    for q in &answer_key.retrieval.queries {
+        if matches!(
+            q.category,
+            RetrievalCategory::Visual | RetrievalCategory::ImageSimilarity
+        ) && visual.is_none()
+        {
+            query_results.push(QueryEvalResult::skipped(q));
+            continue;
+        }
+
+        let search_query = build_search_query(q, &resolved_sources, top_k, visual.is_some())?;
+        let start = Instant::now();
+        let matches = match visual {
+            Some(v) => catalog.search_with_visual(&search_query, v)?,
+            None => catalog.search(&search_query)?,
+        };
+        let latency_ms = start.elapsed().as_secs_f64() * 1000.0;
+        query_results.push(score_retrieval_query(q, &matches, latency_ms));
+    }
+
+    let retrieval_scorecard = aggregate_retrieval_scorecard(query_results);
+    let segment_window_secs = opts
+        .segment_window_secs
+        .or(answer_key.default_segment_window_secs)
+        .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
+
+    Ok(Scorecard {
+        schema_version: "1".to_string(),
+        timestamp: utc_timestamp_iso8601(),
+        config: EvalConfig {
+            suite: opts.suite_label.clone(),
+            answer_key_name: answer_key.name.clone(),
+            answer_key_path: opts.answer_key_path.display().to_string(),
+            private_mode: opts.private_mode,
+            visual_enabled: visual.is_some(),
+            clipstral_model: if visual.is_some() {
+                opts.clipstral_model.clone()
+            } else {
+                None
+            },
+            clipstral_preset: if visual.is_some() {
+                opts.clipstral_preset.clone()
+            } else {
+                None
+            },
+            segment_window_secs,
+            max_regression: opts.max_regression,
+        },
+        sync: SyncMetrics {
+            items_indexed,
+            items_updated,
+            items_skipped,
+            sync_errors,
+            sync_elapsed_ms,
+            catalog_bytes,
+        },
+        retrieval: Some(retrieval_scorecard),
+        clef: None,
+        agent: None,
+    })
+}
+
+fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> RetrievalScorecard {
+    let total_queries = query_results.len();
+    let evaluated: Vec<&QueryEvalResult> = query_results.iter().filter(|r| !r.skipped).collect();
+    let evaluated_queries = evaluated.len();
+    let skipped_queries = total_queries - evaluated_queries;
+
+    let positives: Vec<&QueryEvalResult> = evaluated
+        .iter()
+        .copied()
+        .filter(|r| r.category != RetrievalCategory::Negative)
+        .collect();
+    let positive_queries = positives.len();
+    let hit_at_1 = if positive_queries == 0 {
+        0.0
+    } else {
+        positives.iter().filter(|r| r.hit_at_1).count() as f64 / positive_queries as f64
+    };
+    let recall_at_5 = if positive_queries == 0 {
+        0.0
+    } else {
+        positives.iter().map(|r| r.recall_at_5).sum::<f64>() / positive_queries as f64
+    };
+
+    let seg_results: Vec<&QueryEvalResult> = positives
+        .iter()
+        .copied()
+        .filter(|r| r.segment_matched.is_some())
+        .collect();
+    let segment_queries = seg_results.len();
+    let segment_match_accuracy = if segment_queries == 0 {
+        0.0
+    } else {
+        seg_results
+            .iter()
+            .filter(|r| r.segment_matched == Some(true))
+            .count() as f64
+            / segment_queries as f64
+    };
+    let segment_hit_at_1 = if segment_queries == 0 {
+        0.0
+    } else {
+        seg_results
+            .iter()
+            .filter(|r| r.segment_hit_at_1 == Some(true))
+            .count() as f64
+            / segment_queries as f64
+    };
+
+    let negatives: Vec<&QueryEvalResult> = evaluated
+        .iter()
+        .copied()
+        .filter(|r| r.category == RetrievalCategory::Negative)
+        .collect();
+    let negative_queries = negatives.len();
+    let negative_false_positives = negatives.iter().filter(|r| r.false_positive).count();
+    let negative_false_positive_rate = if negative_queries == 0 {
+        0.0
+    } else {
+        negative_false_positives as f64 / negative_queries as f64
+    };
+
+    let all_latencies: Vec<f64> = evaluated.iter().map(|r| r.latency_ms).collect();
+    let latency_p50_ms = percentile(&all_latencies, 50.0);
+    let latency_p95_ms = percentile(&all_latencies, 95.0);
+
+    let mut by_category = BTreeMap::new();
+    for cat in [
+        RetrievalCategory::ExactText,
+        RetrievalCategory::Visual,
+        RetrievalCategory::ImageSimilarity,
+        RetrievalCategory::Negative,
+    ] {
+        let cat_all: Vec<&QueryEvalResult> =
+            query_results.iter().filter(|r| r.category == cat).collect();
+        if cat_all.is_empty() {
+            continue;
+        }
+        let cat_eval: Vec<&QueryEvalResult> =
+            cat_all.iter().copied().filter(|r| !r.skipped).collect();
+        let cat_lat: Vec<f64> = cat_eval.iter().map(|r| r.latency_ms).collect();
+        let cat_hit1 = if cat == RetrievalCategory::Negative || cat_eval.is_empty() {
+            0.0
+        } else {
+            cat_eval.iter().filter(|r| r.hit_at_1).count() as f64 / cat_eval.len() as f64
+        };
+        let cat_rec5 = if cat == RetrievalCategory::Negative || cat_eval.is_empty() {
+            0.0
+        } else {
+            cat_eval.iter().map(|r| r.recall_at_5).sum::<f64>() / cat_eval.len() as f64
+        };
+        let cat_fp = cat_eval.iter().filter(|r| r.false_positive).count();
+        by_category.insert(
+            cat.as_str().to_string(),
+            CategoryScorecard {
+                total: cat_all.len(),
+                evaluated: cat_eval.len(),
+                skipped: cat_all.len() - cat_eval.len(),
+                hit_at_1: cat_hit1,
+                recall_at_5: cat_rec5,
+                false_positives: cat_fp,
+                latency_p50_ms: percentile(&cat_lat, 50.0),
+                latency_p95_ms: percentile(&cat_lat, 95.0),
+            },
+        );
+    }
+
+    RetrievalScorecard {
+        total_queries,
+        evaluated_queries,
+        skipped_queries,
+        positive_queries,
+        hit_at_1,
+        recall_at_5,
+        segment_queries,
+        segment_hit_at_1,
+        segment_match_accuracy,
+        negative_queries,
+        negative_false_positives,
+        negative_false_positive_rate,
+        latency_p50_ms,
+        latency_p95_ms,
+        by_category,
+        query_results,
+    }
+}
+
+fn build_search_query(
+    q: &RetrievalQuery,
+    sources: &[AnswerKeySource],
+    top_k: usize,
+    visual_enabled: bool,
+) -> Result<SearchQuery> {
+    match q.category {
+        RetrievalCategory::ImageSimilarity => {
+            let ref_img = q.reference_image.as_deref().ok_or_else(|| {
+                EvalError::InvalidConfig(format!(
+                    "image_similarity query '{}' missing reference_image",
+                    q.id
+                ))
+            })?;
+            let resolved = resolve_reference_image(sources, ref_img)?;
+            let mut sq = SearchQuery::from_image(resolved).with_limit(top_k + 1);
+            if let Some(ms) = q.min_visual_similarity {
+                sq = sq.with_min_visual_similarity(ms);
+            }
+            Ok(sq)
+        }
+        RetrievalCategory::Negative => {
+            let text = q.query.as_deref().unwrap_or_default();
+            let mut sq = SearchQuery::new(text).with_limit(top_k);
+            if visual_enabled {
+                sq = sq.with_min_visual_similarity(
+                    q.min_visual_similarity
+                        .unwrap_or(DEFAULT_NEGATIVE_MIN_VISUAL_SIMILARITY),
+                );
+            }
+            Ok(sq)
+        }
+        RetrievalCategory::ExactText | RetrievalCategory::Visual => {
+            let text = q.query.as_deref().unwrap_or_default();
+            let mut sq = SearchQuery::new(text).with_limit(top_k);
+            if let Some(ms) = q.min_visual_similarity {
+                sq = sq.with_min_visual_similarity(ms);
+            }
+            Ok(sq)
+        }
+    }
+}
+
+fn resolve_eval_sources(
+    answer_key: &AnswerKey,
+    corpus_dir: &Path,
+) -> Result<Vec<AnswerKeySource>> {
+    if !answer_key.sources.is_empty() {
+        return Ok(answer_key
+            .sources
+            .iter()
+            .map(|s| AnswerKeySource {
+                name: s.name.clone(),
+                root: expand_tilde(&s.root).display().to_string(),
+            })
+            .collect());
+    }
+    Ok(vec![AnswerKeySource {
+        name: "eval-corpus".to_string(),
+        root: corpus_dir.display().to_string(),
+    }])
+}
+
+fn resolve_reference_image(sources: &[AnswerKeySource], ref_img: &str) -> Result<PathBuf> {
+    let expanded = expand_tilde(ref_img);
+    if expanded.is_absolute() && expanded.is_file() {
+        return Ok(expanded);
+    }
+    for src in sources {
+        let candidate = Path::new(&src.root).join(ref_img);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(EvalError::MissingCorpusPath(format!(
+        "reference_image '{ref_img}' not found in configured eval sources"
+    )))
+}
+
+fn resolve_corpus_file(corpus_dir: &Path, rel_or_abs: &str) -> PathBuf {
+    let expanded = expand_tilde(rel_or_abs);
+    if expanded.is_absolute() {
+        expanded
+    } else {
+        corpus_dir.join(expanded)
+    }
+}
+
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    if raw == "~"
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home);
+    }
+    PathBuf::from(raw)
+}
+
+fn sqlite_footprint_bytes(db_path: &Path) -> u64 {
+    let mut total = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
+    for suffix in ["-wal", "-shm"] {
+        let mut p = db_path.as_os_str().to_os_string();
+        p.push(suffix);
+        total += std::fs::metadata(Path::new(&p))
+            .map(|m| m.len())
+            .unwrap_or(0);
+    }
+    total
+}
+
+/// Formats the current wall-clock UTC timestamp as ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn utc_timestamp_iso8601() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format_unix_secs_iso8601(secs)
+}
+
+/// Formats a UTC timestamp safe for filenames (`YYYYMMDD-HHMMSSZ`).
+pub fn utc_timestamp_filename() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (y, m, d, hh, mm, ss) = unix_secs_to_utc_parts(secs);
+    format!("{y:04}{m:02}{d:02}-{hh:02}{mm:02}{ss:02}Z")
+}
+
+fn format_unix_secs_iso8601(secs: u64) -> String {
+    let (y, m, d, hh, mm, ss) = unix_secs_to_utc_parts(secs);
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+/// Howard Hinnant's civil-from-days algorithm converting Unix seconds to UTC parts.
+fn unix_secs_to_utc_parts(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = (secs / 86_400) as i64;
+    let rem = (secs % 86_400) as u32;
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year, m, d, hh, mm, ss)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum DiffStatus {
+    Pass,
+    Improved,
+    Regressed,
+}
+
+impl DiffStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DiffStatus::Pass => "PASS",
+            DiffStatus::Improved => "IMPROVED",
+            DiffStatus::Regressed => "REGRESSED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetricDiff {
+    pub metric: String,
+    pub current: f64,
+    pub baseline: f64,
+    pub delta: f64,
+    pub gated: bool,
+    pub status: DiffStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaselineDiff {
+    pub status: DiffStatus,
+    pub max_regression: f64,
+    pub metrics: Vec<MetricDiff>,
+    pub regressions: Vec<String>,
+    pub improvements: Vec<String>,
+}
+
+/// Compares a new **Scorecard** against a pinned **Baseline** with regression gating.
+pub fn diff_scorecards(
+    current: &Scorecard,
+    baseline: &Scorecard,
+    max_regression: f64,
+) -> BaselineDiff {
+    const EPS: f64 = 1e-9;
+    let tol = max_regression.max(0.0);
+    let mut metrics = Vec::new();
+    let mut regressions = Vec::new();
+    let mut improvements = Vec::new();
+
+    if let (Some(cur), Some(base)) = (&current.retrieval, &baseline.retrieval) {
+        let mut record = |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
+            let delta = cur_v - base_v;
+            let status = if higher_is_better {
+                if gated && delta + tol < -EPS {
+                    regressions.push(format!(
+                        "{name} dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",
+                        base_v, cur_v, delta, tol
+                    ));
+                    DiffStatus::Regressed
+                } else if delta > EPS {
+                    if gated {
+                        improvements.push(format!(
+                            "{name} improved from {:.3} to {:.3} ({:+.3})",
+                            base_v, cur_v, delta
+                        ));
+                    }
+                    DiffStatus::Improved
+                } else {
+                    DiffStatus::Pass
+                }
+            } else if gated && delta - tol > EPS {
+                regressions.push(format!(
+                    "{name} increased from {:.3} to {:.3} ({:+.3}, tolerance +{:.3})",
+                    base_v, cur_v, delta, tol
+                ));
+                DiffStatus::Regressed
+            } else if delta < -EPS {
+                if gated {
+                    improvements.push(format!(
+                        "{name} improved from {:.3} to {:.3} ({:+.3})",
+                        base_v, cur_v, delta
+                    ));
+                }
+                DiffStatus::Improved
+            } else {
+                DiffStatus::Pass
+            };
+            metrics.push(MetricDiff {
+                metric: name.to_string(),
+                current: cur_v,
+                baseline: base_v,
+                delta,
+                gated,
+                status,
+            });
+        };
+
+        record("retrieval.hit_at_1", cur.hit_at_1, base.hit_at_1, true, true);
+        record(
+            "retrieval.recall_at_5",
+            cur.recall_at_5,
+            base.recall_at_5,
+            true,
+            true,
+        );
+        if cur.segment_queries > 0 && base.segment_queries > 0 {
+            record(
+                "retrieval.segment_match_accuracy",
+                cur.segment_match_accuracy,
+                base.segment_match_accuracy,
+                true,
+                true,
+            );
+        }
+        if cur.negative_queries > 0 && base.negative_queries > 0 {
+            record(
+                "retrieval.negative_false_positive_rate",
+                cur.negative_false_positive_rate,
+                base.negative_false_positive_rate,
+                false,
+                true,
+            );
+        }
+        record(
+            "retrieval.latency_p50_ms",
+            cur.latency_p50_ms,
+            base.latency_p50_ms,
+            false,
+            false,
+        );
+        record(
+            "retrieval.latency_p95_ms",
+            cur.latency_p95_ms,
+            base.latency_p95_ms,
+            false,
+            false,
+        );
+    }
+
+    metrics.push(MetricDiff {
+        metric: "sync.sync_elapsed_ms".to_string(),
+        current: current.sync.sync_elapsed_ms as f64,
+        baseline: baseline.sync.sync_elapsed_ms as f64,
+        delta: current.sync.sync_elapsed_ms as f64 - baseline.sync.sync_elapsed_ms as f64,
+        gated: false,
+        status: DiffStatus::Pass,
+    });
+    metrics.push(MetricDiff {
+        metric: "sync.catalog_bytes".to_string(),
+        current: current.sync.catalog_bytes as f64,
+        baseline: baseline.sync.catalog_bytes as f64,
+        delta: current.sync.catalog_bytes as f64 - baseline.sync.catalog_bytes as f64,
+        gated: false,
+        status: DiffStatus::Pass,
+    });
+
+    let status = if !regressions.is_empty() {
+        DiffStatus::Regressed
+    } else if !improvements.is_empty() {
+        DiffStatus::Improved
+    } else {
+        DiffStatus::Pass
+    };
+
+    BaselineDiff {
+        status,
+        max_regression: tol,
+        metrics,
+        regressions,
+        improvements,
+    }
+}
+
+/// Atomically writes a **Scorecard** JSON file (write temp file in same directory -> sync -> rename).
+pub fn write_scorecard_atomic(path: &Path, scorecard: &Scorecard) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "scorecard.json".to_string());
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        nonce
+    ));
+
+    let payload = serde_json::to_vec_pretty(scorecard)?;
+    let write_res = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        f.write_all(&payload)?;
+        f.write_all(b"\n")?;
+        f.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(EvalError::Io(err));
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(EvalError::Io(err));
+    }
+    Ok(())
+}
+
+pub fn read_scorecard(path: &Path) -> Result<Scorecard> {
+    let raw = std::fs::read_to_string(path)?;
+    let sc: Scorecard = serde_json::from_str(&raw)?;
+    Ok(sc)
+}
+
+/// Renders a crisp, plain-English terminal **Scorecard** summary with optional **Baseline** diff.
+pub fn format_scorecard_terminal(
+    scorecard: &Scorecard,
+    baseline_diff: Option<&BaselineDiff>,
+) -> String {
+    let mut out = String::new();
+    let verdict = baseline_diff
+        .map(|d| d.status.as_str())
+        .unwrap_or("NO BASELINE");
+    out.push_str(&format!(
+        "=== oe-eval Scorecard [{}] ===\n",
+        verdict
+    ));
+    out.push_str(&format!(
+        "Answer key: {} ({}) | Suite: {} | Visual: {} | Segment window: {}s\n",
+        scorecard.config.answer_key_name,
+        if scorecard.config.private_mode {
+            "private"
+        } else {
+            "synthetic"
+        },
+        scorecard.config.suite,
+        if scorecard.config.visual_enabled {
+            "on"
+        } else {
+            "off"
+        },
+        scorecard.config.segment_window_secs,
+    ));
+    out.push_str(&format!(
+        "Catalog sync: {} indexed, {} errors in {} ms | Catalog SQLite: {:.1} KB\n",
+        scorecard.sync.items_indexed,
+        scorecard.sync.sync_errors,
+        scorecard.sync.sync_elapsed_ms,
+        scorecard.sync.catalog_bytes as f64 / 1024.0,
+    ));
+
+    if let Some(ref ret) = scorecard.retrieval {
+        out.push_str("\nRetrieval:\n");
+        let delta_for = |metric: &str| -> String {
+            baseline_diff
+                .and_then(|d| d.metrics.iter().find(|m| m.metric == metric))
+                .map(|m| format!(" (baseline {:.1}%, {:+.1}% [{}])", m.baseline * 100.0, m.delta * 100.0, m.status.as_str()))
+                .unwrap_or_default()
+        };
+        out.push_str(&format!(
+            "  Hit@1:                  {:5.1}% ({} positive queries){}\n",
+            ret.hit_at_1 * 100.0,
+            ret.positive_queries,
+            delta_for("retrieval.hit_at_1")
+        ));
+        out.push_str(&format!(
+            "  Recall@5:               {:5.1}%{}\n",
+            ret.recall_at_5 * 100.0,
+            delta_for("retrieval.recall_at_5")
+        ));
+        if ret.segment_queries > 0 {
+            out.push_str(&format!(
+                "  Segment match accuracy: {:5.1}% (Hit@1 {:5.1}%, {} segment queries){}\n",
+                ret.segment_match_accuracy * 100.0,
+                ret.segment_hit_at_1 * 100.0,
+                ret.segment_queries,
+                delta_for("retrieval.segment_match_accuracy")
+            ));
+        }
+        out.push_str(&format!(
+            "  Negative false pos:     {}/{} ({:4.1}%){}\n",
+            ret.negative_false_positives,
+            ret.negative_queries,
+            ret.negative_false_positive_rate * 100.0,
+            delta_for("retrieval.negative_false_positive_rate")
+        ));
+        out.push_str(&format!(
+            "  Search latency:         p50 {:.2} ms | p95 {:.2} ms | Evaluated: {}/{} (skipped {})\n",
+            ret.latency_p50_ms,
+            ret.latency_p95_ms,
+            ret.evaluated_queries,
+            ret.total_queries,
+            ret.skipped_queries,
+        ));
+        if !ret.by_category.is_empty() {
+            out.push_str("\n  By category:\n");
+            for (cat, stats) in &ret.by_category {
+                if stats.evaluated == 0 {
+                    out.push_str(&format!(
+                        "    {:18} skipped ({}/{})\n",
+                        cat, stats.skipped, stats.total
+                    ));
+                } else if cat == "negative" {
+                    out.push_str(&format!(
+                        "    {:18} {}/{} evaluated | false_pos={} | p50 {:.2} ms\n",
+                        cat, stats.evaluated, stats.total, stats.false_positives, stats.latency_p50_ms
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "    {:18} {}/{} evaluated | Hit@1 {:5.1}% | Recall@5 {:5.1}% | p50 {:.2} ms\n",
+                        cat,
+                        stats.evaluated,
+                        stats.total,
+                        stats.hit_at_1 * 100.0,
+                        stats.recall_at_5 * 100.0,
+                        stats.latency_p50_ms
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(diff) = baseline_diff {
+        out.push_str(&format!(
+            "\nBaseline verdict: {} (max regression tolerance: {:.1}%)\n",
+            diff.status.as_str(),
+            diff.max_regression * 100.0
+        ));
+        for reg in &diff.regressions {
+            out.push_str(&format!("  [REGRESSED] {reg}\n"));
+        }
+        for imp in &diff.improvements {
+            out.push_str(&format!("  [IMPROVED]  {imp}\n"));
+        }
+    }
+    out
+}
