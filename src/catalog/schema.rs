@@ -98,18 +98,48 @@ CREATE TABLE IF NOT EXISTS action_plans (
     id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
-    executed_at_ms INTEGER
+    executed_at_ms INTEGER,
+    note TEXT,
+    policy_json TEXT,
+    all_auto_approved INTEGER NOT NULL DEFAULT 0,
+    approved_by_owner INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS action_plan_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id TEXT NOT NULL REFERENCES action_plans(id) ON DELETE CASCADE,
+    action_index INTEGER NOT NULL,
+    action_kind TEXT NOT NULL,
+    item_id INTEGER REFERENCES items(id),
+    source_id INTEGER REFERENCES sources(id),
+    source_name TEXT NOT NULL,
+    before_locator TEXT NOT NULL,
+    after_locator TEXT NOT NULL,
+    expected_size_bytes INTEGER NOT NULL,
+    expected_modified_ns INTEGER NOT NULL,
+    expected_content_hash TEXT NOT NULL,
+    approval_status TEXT NOT NULL,
+    matched_rule TEXT,
+    reason TEXT,
+    UNIQUE(plan_id, action_index)
 );
 
 CREATE TABLE IF NOT EXISTS action_journal (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     plan_id TEXT REFERENCES action_plans(id),
     action_kind TEXT NOT NULL,
+    item_id INTEGER REFERENCES items(id),
     source_id INTEGER REFERENCES sources(id),
     before_locator TEXT NOT NULL,
     after_locator TEXT NOT NULL,
+    size_bytes INTEGER,
+    content_hash TEXT,
     status TEXT NOT NULL,
+    reversed INTEGER NOT NULL DEFAULT 0,
+    reverses_journal_id INTEGER REFERENCES action_journal(id),
     executed_at_ms INTEGER NOT NULL,
     undone_at_ms INTEGER
 );
+
+CREATE INDEX IF NOT EXISTS idx_action_journal_plan ON action_journal(plan_id, id);
 "#;

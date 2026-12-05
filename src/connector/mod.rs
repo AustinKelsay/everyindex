@@ -123,6 +123,13 @@ pub struct ScannedItem {
     pub modified_ns: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSnapshot {
+    pub size_bytes: u64,
+    pub modified_ns: i64,
+    pub content_hash: String,
+}
+
 #[derive(Debug, Error)]
 pub enum ConnectorError {
     #[error("io error while scanning source: {0}")]
@@ -131,6 +138,10 @@ pub enum ConnectorError {
     Walk(#[from] walkdir::Error),
     #[error("source root does not exist or is not a directory: {0}")]
     InvalidRoot(String),
+    #[error("source item does not exist on disk: {0}")]
+    SourceMissing(String),
+    #[error("destination path already exists: {0}")]
+    DestinationExists(String),
 }
 
 pub trait Connector {
