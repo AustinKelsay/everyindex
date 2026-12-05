@@ -208,21 +208,21 @@ impl McpServer {
             .cloned()
             .unwrap_or_else(|| json!({}));
 
-        let outcome = match name {
-            "search" => self.tool_search(&args),
+        let outcome: Result<ToolCallOutcome, String> = match name {
+            "search" => self.tool_search(&args).map(ToolCallOutcome::json),
             "peek" => self.tool_peek(&args),
-            "triage" => self.tool_triage(&args),
-            "propose_action_plan" => self.tool_propose_action_plan(&args),
-            "execute_action_plan" => self.tool_execute_action_plan(&args),
-            "action_status" => self.tool_action_status(&args),
-            "undo_action" => self.tool_undo_action(&args),
+            "triage" => self.tool_triage(&args).map(ToolCallOutcome::json),
+            "propose_action_plan" => self.tool_propose_action_plan(&args).map(ToolCallOutcome::json),
+            "execute_action_plan" => self.tool_execute_action_plan(&args).map(ToolCallOutcome::json),
+            "action_status" => self.tool_action_status(&args).map(ToolCallOutcome::json),
+            "undo_action" => self.tool_undo_action(&args).map(ToolCallOutcome::json),
             unknown => {
                 return jsonrpc_error(id, -32602, format!("Unknown tool: '{unknown}'"));
             }
         };
 
         match outcome {
-            Ok(payload) => jsonrpc_ok(id, tool_result_ok(payload)),
+            Ok(out) => jsonrpc_ok(id, tool_result_ok(out.payload, out.images)),
             Err(message) => jsonrpc_ok(id, tool_result_err(message)),
         }
     }
@@ -243,10 +243,15 @@ impl McpServer {
         }
 
         let query_text = input.query.filter(|s| !s.trim().is_empty());
-        let image_path = input.image_path.filter(|s| !s.trim().is_empty());
+        let image_path = input
+            .image_path
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| input.image_item_id.map(|id| format!("item:{id}")));
 
         if query_text.is_some() && image_path.is_some() {
-            return Err("provide either 'query' or 'image_path', not both".to_string());
+            return Err(
+                "provide either 'query' or 'image_path'/'image_item_id', not both".to_string(),
+            );
         }
 
         let mut sq = match (query_text.as_deref(), image_path.as_deref()) {
@@ -285,11 +290,12 @@ impl McpServer {
         }))
     }
 
-    fn tool_peek(&self, args: &Value) -> Result<Value, String> {
+    fn tool_peek(&self, args: &Value) -> Result<ToolCallOutcome, String> {
         let input: PeekToolArgs =
             serde_json::from_value(args.clone()).map_err(|e| format!("invalid peek args: {e}"))?;
-        if input.locator.trim().is_empty() {
-            return Err("peek requires non-empty 'locator'".to_string());
+        let locator_str = input.locator.as_deref().map(str::trim).unwrap_or("");
+        if locator_str.is_empty() && input.item_id.is_none() {
+            return Err("peek requires non-empty 'locator' or 'item_id'".to_string());
         }
 
         let raw_max_chars = input.max_chars.unwrap_or(DEFAULT_PEEK_MAX_CHARS);
@@ -300,10 +306,18 @@ impl McpServer {
         let applied_keyframe_max_dim = raw_dim.clamp(MIN_MCP_KEYFRAME_DIM, MAX_MCP_KEYFRAME_DIM);
         let clamped = applied_max_chars != raw_max_chars || applied_keyframe_max_dim != raw_dim;
 
-        let mut req = PeekRequest::new(&input.locator)
-            .with_max_chars(applied_max_chars)
-            .with_offset(input.offset.unwrap_or(0))
-            .with_keyframe_max_dim(applied_keyframe_max_dim);
+        let mut req = if let Some(item_id) = input.item_id {
+            if locator_str.is_empty() {
+                PeekRequest::from_item_id(item_id)
+            } else {
+                PeekRequest::new(locator_str).with_item_id(item_id)
+            }
+        } else {
+            PeekRequest::new(locator_str)
+        }
+        .with_max_chars(applied_max_chars)
+        .with_offset(input.offset.unwrap_or(0))
+        .with_keyframe_max_dim(applied_keyframe_max_dim);
 
         if let Some(seg_id) = input.segment_id {
             req = req.with_segment_id(seg_id);
@@ -336,7 +350,18 @@ impl McpServer {
         }
 
         let result = self.catalog.peek(&req).map_err(|e| e.to_string())?;
+        let mut images = Vec::new();
         let mut payload = serde_json::to_value(&result).map_err(|e| e.to_string())?;
+        if let Some(kf) = &result.keyframe {
+            images.push(McpImageBlock {
+                mime_type: kf.mime_type.clone(),
+                data_base64: kf.data_base64.clone(),
+            });
+            if let Some(kf_obj) = payload.get_mut("keyframe").and_then(Value::as_object_mut) {
+                kf_obj.remove("data_base64");
+                kf_obj.insert("delivered_as_image_block".to_string(), json!(true));
+            }
+        }
         if let Some(map) = payload.as_object_mut() {
             map.insert("applied_max_chars".to_string(), json!(applied_max_chars));
             map.insert(
@@ -345,7 +370,7 @@ impl McpServer {
             );
             map.insert("clamped".to_string(), json!(clamped));
         }
-        Ok(payload)
+        Ok(ToolCallOutcome { payload, images })
     }
 
     fn tool_triage(&self, args: &Value) -> Result<Value, String> {
@@ -681,12 +706,33 @@ fn parse_decision_filter_input(input: DecisionFilterInput) -> Result<DecisionFil
     }
 }
 
+struct McpImageBlock {
+    mime_type: String,
+    data_base64: String,
+}
+
+struct ToolCallOutcome {
+    payload: Value,
+    images: Vec<McpImageBlock>,
+}
+
+impl ToolCallOutcome {
+    fn json(payload: Value) -> Self {
+        Self {
+            payload,
+            images: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct SearchToolArgs {
     #[serde(default)]
     query: Option<String>,
     #[serde(default)]
     image_path: Option<String>,
+    #[serde(default)]
+    image_item_id: Option<i64>,
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
@@ -699,7 +745,10 @@ struct SearchToolArgs {
 
 #[derive(Debug, Deserialize)]
 struct PeekToolArgs {
-    locator: String,
+    #[serde(default)]
+    locator: Option<String>,
+    #[serde(default)]
+    item_id: Option<i64>,
     #[serde(default)]
     segment_id: Option<i64>,
     #[serde(default)]
@@ -712,15 +761,21 @@ struct PeekToolArgs {
     keyframe_max_dim: Option<u32>,
 }
 
-fn tool_result_ok(payload: Value) -> Value {
+fn tool_result_ok(payload: Value, images: Vec<McpImageBlock>) -> Value {
     let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+    let mut content = vec![json!({
+        "type": "text",
+        "text": text
+    })];
+    for img in images {
+        content.push(json!({
+            "type": "image",
+            "data": img.data_base64,
+            "mimeType": img.mime_type
+        }));
+    }
     json!({
-        "content": [
-            {
-                "type": "text",
-                "text": text
-            }
-        ],
+        "content": content,
         "isError": false
     })
 }
@@ -761,17 +816,21 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "search",
-            "description": "Search the local Catalog and return strictly bounded, compact Matches (locator, Source, Segment timestamp, relevance score, and short snippet). Supports natural-language queries, reference image paths, Source filters, and stored Decision filters.",
+            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source and Decision filters.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Natural-language lexical or hybrid visual search query."
+                        "description": "Natural-language lexical or hybrid visual search query (mutually exclusive with image_path / image_item_id)."
                     },
                     "image_path": {
                         "type": "string",
-                        "description": "Path to a reference image for visual similarity search across Images and video Segments."
+                        "description": "Path to a reference image (or 'item:<id>') for visual similarity search across Images and video Segments (mutually exclusive with query)."
+                    },
+                    "image_item_id": {
+                        "type": "integer",
+                        "description": "Catalog item_id of a reference image for visual similarity search (avoids Unicode filename issues; mutually exclusive with query)."
                     },
                     "source": {
                         "type": "string",
@@ -824,13 +883,17 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "peek",
-            "description": "Perform a bounded, targeted Peek on a specific Match locator (or `locator#start_ms-end_ms`) to inspect short OCR/text excerpts, a single resized keyframe, a paginated transcript window, or stored Decisions without flooding context.",
+            "description": "Perform a bounded, targeted Peek on a specific Match by `item_id` or `locator` (`path`, `item:<id>`, or `path#start_ms-end_ms`) to inspect short OCR/text excerpts, a single resized keyframe (returned as a native MCP image block), a paginated transcript window, or stored Decisions without flooding context.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "item_id": {
+                        "type": "integer",
+                        "description": "Catalog item_id from search Matches (recommended; avoids Unicode filename quirks like macOS U+202F spaces)."
+                    },
                     "locator": {
                         "type": "string",
-                        "description": "Native Item locator or Segment timestamp locator (`path#start_ms-end_ms`)."
+                        "description": "Native Item locator, `item:<id>`, or Segment timestamp locator (`path#start_ms-end_ms`). Optional when `item_id` is supplied."
                     },
                     "segment_id": {
                         "type": "integer",
@@ -865,8 +928,7 @@ pub fn tool_definitions() -> Vec<Value> {
                         "default": DEFAULT_PEEK_KEYFRAME_MAX_DIM,
                         "description": "Maximum width/height in pixels for extracted JPEG keyframes (hard-clamped at server)."
                     }
-                },
-                "required": ["locator"]
+                }
             },
             "annotations": {
                 "title": "Peek Match",

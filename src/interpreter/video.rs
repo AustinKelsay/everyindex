@@ -108,6 +108,42 @@ pub fn probe_duration_ms(path: &Path) -> Result<i64, InterpreterError> {
     Ok((seconds * 1000.0).round() as i64)
 }
 
+/// Probes whether a media file contains at least one video stream using `ffprobe`.
+pub fn probe_has_video_stream(path: &Path) -> Result<bool, InterpreterError> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke ffprobe: {err}"),
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!("ffprobe exited with status {}", output.status)
+            } else {
+                stderr
+            },
+        });
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(stdout.lines().any(|line| !line.trim().is_empty()))
+}
+
 /// Probes a video Item and returns its bounded Segment specifications.
 pub fn slice_video_segments(
     path: &Path,

@@ -12,8 +12,8 @@ use crate::interpreter::{
     InterpreterError, InterpreterSuite, MAX_KEYFRAME_MAX_DIM, MAX_SEGMENT_SAMPLE_FRAMES,
     OcrInterpreter, SpeechInterpreter, VideoSegmentSpec, VisualEmbeddingInterpreter,
     align_transcript_to_segments, embedding_to_le_bytes, encode_base64, extract_audio_wav,
-    extract_keyframe_jpeg, l2_normalize_embedding, probe_has_audio_stream, sample_segment_frames,
-    validate_decision_results,
+    extract_keyframe_jpeg, l2_normalize_embedding, probe_has_audio_stream, probe_has_video_stream,
+    sample_segment_frames, validate_decision_results,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -292,6 +292,7 @@ pub enum PeekView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeekRequest {
     pub locator: String,
+    pub item_id: Option<i64>,
     pub segment_id: Option<i64>,
     pub max_chars: usize,
     pub offset: usize,
@@ -303,12 +304,30 @@ impl PeekRequest {
     pub fn new(locator: impl Into<String>) -> Self {
         Self {
             locator: locator.into(),
+            item_id: None,
             segment_id: None,
             max_chars: DEFAULT_PEEK_MAX_CHARS,
             offset: 0,
             views: vec![PeekView::Excerpts],
             keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
         }
+    }
+
+    pub fn from_item_id(item_id: i64) -> Self {
+        Self {
+            locator: format!("item:{item_id}"),
+            item_id: Some(item_id),
+            segment_id: None,
+            max_chars: DEFAULT_PEEK_MAX_CHARS,
+            offset: 0,
+            views: vec![PeekView::Excerpts],
+            keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+        }
+    }
+
+    pub fn with_item_id(mut self, item_id: i64) -> Self {
+        self.item_id = Some(item_id);
+        self
     }
 
     pub fn with_segment_id(mut self, segment_id: i64) -> Self {
@@ -336,6 +355,7 @@ impl PeekRequest {
     pub fn metadata_only(locator: impl Into<String>) -> Self {
         Self {
             locator: locator.into(),
+            item_id: None,
             segment_id: None,
             max_chars: DEFAULT_PEEK_MAX_CHARS,
             offset: 0,
@@ -834,6 +854,10 @@ impl Catalog {
             })
         };
 
+        if let Some(parsed_id) = parse_item_id_locator(locator) {
+            return self.lookup_item_by_id(parsed_id);
+        }
+
         if let Some(found) = self
             .conn
             .query_row(query, params![locator], map_row)
@@ -844,13 +868,18 @@ impl Catalog {
 
         if let Ok(canonical) = std::fs::canonicalize(locator) {
             let canonical_str = canonical.to_string_lossy().into_owned();
-            if canonical_str != locator {
-                return self
+            if canonical_str != locator
+                && let Some(found) = self
                     .conn
                     .query_row(query, params![canonical_str], map_row)
-                    .optional()
-                    .map_err(CatalogError::from);
+                    .optional()?
+            {
+                return Ok(Some(found));
             }
+        }
+
+        if let Some(matched_id) = self.find_unique_item_id_by_normalized_whitespace(locator)? {
+            return self.lookup_item_by_id(matched_id);
         }
 
         Ok(None)
@@ -2518,7 +2547,8 @@ impl Catalog {
         // 1. Reference-image pure visual similarity search.
         if let Some(ref image_path) = query.image_path {
             let visual = visual.ok_or(CatalogError::VisualInterpreterRequired)?;
-            let raw_embedding = visual.embed_image(image_path)?;
+            let resolved_path = self.resolve_reference_image_path(image_path)?;
+            let raw_embedding = visual.embed_image(&resolved_path)?;
             let normalized = l2_normalize_embedding(raw_embedding, visual.dimension())?;
             let hits = self.search_visual_knn(
                 &normalized,
@@ -3100,8 +3130,18 @@ impl Catalog {
 
     pub fn peek(&self, request: &PeekRequest) -> Result<PeekResult> {
         let (base_locator, parsed_range) = parse_segment_locator(&request.locator);
-        let mut item_row = self.load_item_for_peek(base_locator)?;
+        let effective_item_id = request
+            .item_id
+            .or_else(|| parse_item_id_locator(base_locator));
+
+        let mut item_row = if let Some(item_id) = effective_item_id {
+            self.load_item_for_peek_by_id(item_id)?
+        } else {
+            self.load_item_for_peek(base_locator)?
+        };
+
         if item_row.is_none()
+            && effective_item_id.is_none()
             && let Ok(canonical) = std::fs::canonicalize(base_locator)
         {
             let canonical_str = canonical.to_string_lossy().into_owned();
@@ -3110,8 +3150,22 @@ impl Catalog {
             }
         }
 
-        let mut result =
-            item_row.ok_or_else(|| CatalogError::ItemNotFound(request.locator.clone()))?;
+        if item_row.is_none()
+            && effective_item_id.is_none()
+            && let Some(matched_id) =
+                self.find_unique_item_id_by_normalized_whitespace(base_locator)?
+        {
+            item_row = self.load_item_for_peek_by_id(matched_id)?;
+        }
+
+        let mut result = item_row.ok_or_else(|| {
+            let label = if let Some(id) = request.item_id {
+                format!("item:{id}")
+            } else {
+                request.locator.clone()
+            };
+            CatalogError::ItemNotFound(label)
+        })?;
 
         let wants_excerpts = request.views.contains(&PeekView::Excerpts);
         let wants_ocr = request.views.contains(&PeekView::Ocr);
@@ -3858,6 +3912,133 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
+    fn load_item_for_peek_by_id(&self, item_id: i64) -> Result<Option<PeekResult>> {
+        self.conn
+            .query_row(
+                "SELECT
+                     items.id,
+                     items.locator,
+                     items.relative_path,
+                     sources.name,
+                     items.media_kind,
+                     items.status,
+                     items.size_bytes,
+                     items.modified_ns
+                 FROM items
+                 JOIN sources ON sources.id = items.source_id
+                 WHERE items.id = ?1",
+                params![item_id],
+                |row| {
+                    let media_str: String = row.get(4)?;
+                    let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            4,
+                            rusqlite::types::Type::Text,
+                            Box::new(CatalogError::UnknownMediaKind(media_str)),
+                        )
+                    })?;
+                    let status_str: String = row.get(5)?;
+                    let status = ItemStatus::parse(&status_str).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            5,
+                            rusqlite::types::Type::Text,
+                            Box::new(CatalogError::UnknownItemStatus(status_str)),
+                        )
+                    })?;
+                    let modified_ns: i64 = row.get(7)?;
+                    Ok(PeekResult {
+                        item_id: row.get(0)?,
+                        locator: row.get(1)?,
+                        relative_path: row.get(2)?,
+                        source_name: row.get(3)?,
+                        media_kind,
+                        status,
+                        size_bytes: row.get::<_, i64>(6)? as u64,
+                        modified_ms: modified_ns / 1_000_000,
+                        segment: None,
+                        excerpts: Vec::new(),
+                        keyframe: None,
+                        transcript: None,
+                        decisions: Vec::new(),
+                        tags: Vec::new(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
+    fn find_unique_item_id_by_normalized_whitespace(&self, locator: &str) -> Result<Option<i64>> {
+        let needle = normalize_unicode_spaces(locator);
+        if needle.is_empty() {
+            return Ok(None);
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, locator FROM items WHERE status = 'active'")?;
+        let mut matched: Option<i64> = None;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, stored) = row?;
+            if normalize_unicode_spaces(&stored) == needle {
+                if matched.is_some() {
+                    return Ok(None);
+                }
+                matched = Some(id);
+            }
+        }
+        Ok(matched)
+    }
+
+    fn resolve_reference_image_path(&self, raw_path: &Path) -> Result<PathBuf> {
+        let raw_str = raw_path.to_string_lossy();
+        if let Some(item_id) = parse_item_id_locator(&raw_str) {
+            if let Some(rec) = self.lookup_item_by_id(item_id)? {
+                return Ok(PathBuf::from(rec.locator));
+            }
+            return Err(CatalogError::ItemNotFound(format!("item:{item_id}")));
+        }
+
+        if raw_path.is_file() {
+            return Ok(raw_path.to_path_buf());
+        }
+
+        if let Some(item_id) = self.find_unique_item_id_by_normalized_whitespace(&raw_str)?
+            && let Some(rec) = self.lookup_item_by_id(item_id)?
+        {
+            let candidate = PathBuf::from(&rec.locator);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+
+        if let (Some(parent), Some(file_name)) = (raw_path.parent(), raw_path.file_name())
+            && parent.is_dir()
+        {
+            let target_norm = normalize_unicode_spaces(&file_name.to_string_lossy());
+            let mut match_path: Option<PathBuf> = None;
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if normalize_unicode_spaces(&name) == target_norm {
+                        if match_path.is_some() {
+                            match_path = None;
+                            break;
+                        }
+                        match_path = Some(entry.path());
+                    }
+                }
+            }
+            if let Some(found) = match_path {
+                return Ok(found);
+            }
+        }
+
+        Ok(raw_path.to_path_buf())
+    }
+
     fn load_item_for_peek(&self, locator: &str) -> Result<Option<PeekResult>> {
         self.conn
             .query_row(
@@ -4207,6 +4388,9 @@ fn compute_video_segment_ocr(
     if media_kind != ItemMediaKind::Video || segments.is_empty() {
         return Ok(Vec::new());
     }
+    if !probe_has_video_stream(path)? {
+        return Ok(Vec::new());
+    }
     let temp_dir = tempfile::Builder::new()
         .prefix("oe-video-ocr-")
         .tempdir()?;
@@ -4410,6 +4594,9 @@ fn compute_visual_embeddings_for_item(
             }])
         }
         ItemMediaKind::Video => {
+            if !probe_has_video_stream(path)? {
+                return Ok(Vec::new());
+            }
             let mut results = Vec::with_capacity(video_segments.len());
             for seg in video_segments {
                 let sampled = sample_segment_frames(
@@ -4663,6 +4850,21 @@ fn infer_image_mime_type(path: &Path) -> &'static str {
         Some("bmp") => "image/bmp",
         _ => "image/png",
     }
+}
+
+fn normalize_unicode_spaces(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect()
+}
+
+fn parse_item_id_locator(input: &str) -> Option<i64> {
+    let trimmed = input.trim();
+    let rest = trimmed
+        .strip_prefix("item:")
+        .or_else(|| trimmed.strip_prefix("item#"))?;
+    rest.trim().parse::<i64>().ok().filter(|id| *id > 0)
 }
 
 pub(crate) fn now_epoch_ms() -> i64 {

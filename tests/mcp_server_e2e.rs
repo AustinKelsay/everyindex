@@ -1383,3 +1383,155 @@ fn mcp_propose_execute_peek_and_undo_reversible_tag_action() {
         "tag should be removed after undo: {peeked_after}"
     );
 }
+
+#[test]
+fn mcp_peek_and_action_resolve_item_id_and_macos_narrow_nbsp_filenames() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let screens_dir = tmp.path().join("Screens");
+    std::fs::create_dir_all(&screens_dir).unwrap();
+
+    // Simulate macOS screenshot filename with invisible U+202F narrow no-break space before "PM".
+    let real_name = "Screenshot 2026-11-25 at 1.07.51\u{202F}PM.png";
+    let real_path = screens_dir.join(real_name);
+    let fixture_png =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
+    std::fs::copy(&fixture_png, &real_path).unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&screens_dir, Some("screens"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
+
+    let (searched, is_err) = call_tool(
+        &mut server,
+        70,
+        "search",
+        json!({ "query": "INVOICE", "limit": 5 }),
+    );
+    assert!(!is_err, "search failed: {searched}");
+    let item_id = searched["matches"][0]["item_id"].as_i64().unwrap();
+
+    // 1. Peek directly by `item_id` (no locator needed at all).
+    let (peek_by_id, is_err) = call_tool(
+        &mut server,
+        71,
+        "peek",
+        json!({ "item_id": item_id, "views": ["metadata", "ocr"] }),
+    );
+    assert!(!is_err, "peek by item_id failed: {peek_by_id}");
+    assert_eq!(peek_by_id["item_id"], item_id);
+
+    // 2. Peek using an ASCII space instead of U+202F (what LLMs routinely emit).
+    let ascii_path = std::fs::canonicalize(&screens_dir)
+        .unwrap()
+        .join("Screenshot 2026-11-25 at 1.07.51 PM.png")
+        .to_string_lossy()
+        .into_owned();
+    let (peek_ascii, is_err) = call_tool(
+        &mut server,
+        72,
+        "peek",
+        json!({ "locator": ascii_path, "views": ["metadata"] }),
+    );
+    assert!(!is_err, "peek with ASCII space fallback failed: {peek_ascii}");
+    assert_eq!(peek_ascii["item_id"], item_id);
+
+    // 3. Propose a reversible tag action using `item:<id>` and ASCII-space path.
+    let (staged, is_err) = call_tool(
+        &mut server,
+        73,
+        "propose_action_plan",
+        json!({
+            "actions": [
+                {
+                    "kind": "tag",
+                    "before_locator": format!("item:{item_id}"),
+                    "tag": "unicode-safe"
+                }
+            ]
+        }),
+    );
+    assert!(!is_err, "propose_action_plan with item:<id> failed: {staged}");
+    assert_eq!(staged["actions"][0]["item_id"], item_id);
+}
+
+#[test]
+fn mcp_peek_keyframe_returns_native_mcp_image_block_without_base64_in_text_json() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let screens_dir = tmp.path().join("Screens");
+    std::fs::create_dir_all(&screens_dir).unwrap();
+
+    let video_path = screens_dir.join("demo_clip.mp4");
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x180:d=2:r=10",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&video_path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg failed to generate demo_clip.mp4");
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&screens_dir, Some("screens"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
+    let video_locator = std::fs::canonicalize(&video_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 80,
+            "method": "tools/call",
+            "params": {
+                "name": "peek",
+                "arguments": {
+                    "locator": video_locator,
+                    "views": ["metadata", "keyframe"],
+                    "keyframe_max_dim": 256
+                }
+            }
+        }))
+        .unwrap();
+
+    let result = &resp["result"];
+    assert_eq!(result["isError"], false, "unexpected error: {result}");
+    let content = result["content"].as_array().unwrap();
+    assert_eq!(
+        content.len(),
+        2,
+        "expected text JSON block + native MCP image block: {content:?}"
+    );
+    assert_eq!(content[0]["type"], "text");
+    let meta_json: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meta_json["keyframe"]["delivered_as_image_block"], true);
+    assert!(
+        meta_json["keyframe"].get("data_base64").is_none(),
+        "base64 must not bloat the JSON text block: {meta_json}"
+    );
+
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/jpeg");
+    let b64 = content[1]["data"].as_str().unwrap();
+    assert!(b64.len() > 100, "expected non-empty JPEG base64 image block");
+}

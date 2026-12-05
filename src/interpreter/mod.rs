@@ -27,7 +27,7 @@ pub use video::{
     DEFAULT_KEYFRAME_MAX_DIM, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, ExtractedKeyframe,
     MAX_KEYFRAME_MAX_DIM, MAX_SEGMENT_SAMPLE_FRAMES, MAX_VIDEO_SEGMENT_WINDOW_MS, SampledFrames,
     VideoSegmentSpec, clamp_segment_window_ms, encode_base64, extract_keyframe_jpeg,
-    sample_segment_frames, slice_video_segments,
+    probe_has_video_stream, sample_segment_frames, slice_video_segments,
 };
 pub use visual::{
     CLIPSTRAL_EMBEDDING_DIM, VisualEmbeddingInterpreter, embedding_to_le_bytes,

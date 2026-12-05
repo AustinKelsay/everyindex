@@ -816,3 +816,46 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
         "existing segment transcript must survive OCR upgrade: {seg1_peek:?}"
     );
 }
+
+#[test]
+fn audio_only_mp4_syncs_cleanly_without_video_stream_errors() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Downloads");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    // Generate an audio-only .mp4 container (no video stream, matching Telegram Desktop voice/podcast exports).
+    let audio_mp4 = source_dir.join("podcast_audio_only.mp4");
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&audio_mp4)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg failed to generate audio-only mp4");
+
+    let suite = InterpreterSuite::native()
+        .with_visual(Box::new(StubColorVisualInterpreter::new()))
+        .with_video_segment_window_ms(2_000);
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&source_dir, Some("downloads"))
+        .unwrap();
+    let report = catalog.sync_source("downloads", &suite).unwrap();
+    assert_eq!(report.indexed, 1);
+    assert!(
+        report.errors.is_empty(),
+        "audio-only mp4 should sync cleanly with zero errors, got: {:?}",
+        report.errors
+    );
+}
