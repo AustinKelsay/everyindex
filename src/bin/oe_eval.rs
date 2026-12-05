@@ -1,8 +1,9 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use organize_everything::eval::{
-    AnswerKey, DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
-    RetrievalEvalOptions, diff_scorecards, format_scorecard_terminal, read_scorecard,
-    run_retrieval_eval, utc_timestamp_filename, write_scorecard_atomic,
+    AgentEvalOptions, AnswerKey, DEFAULT_AGENT_TIMEOUT_SECS, DEFAULT_MAX_REGRESSION,
+    DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus, RetrievalEvalOptions, diff_scorecards,
+    format_scorecard_terminal, has_hard_safety_failure, read_scorecard, run_agent_eval,
+    run_agent_eval_scorecard, run_retrieval_eval, utc_timestamp_filename, write_scorecard_atomic,
 };
 use organize_everything::interpreter::{
     ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, InterpreterSuite,
@@ -100,6 +101,26 @@ enum Commands {
         #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION)]
         max_regression: f64,
 
+        /// Include the live Pi MCP Agent suite alongside `--suite retrieval` or `--suite all`
+        #[arg(long)]
+        with_agent: bool,
+
+        /// Path or executable name for the `pi` CLI used by the Agent eval suite
+        #[arg(long, env = "OE_PI_BIN", default_value = "pi")]
+        pi_bin: PathBuf,
+
+        /// Optional model override forwarded to `pi --model <MODEL>` for the Agent eval suite
+        #[arg(long, env = "OE_PI_MODEL")]
+        pi_model: Option<String>,
+
+        /// Path to the `oe` binary wired into `.pi/mcp.json` for the Agent eval suite
+        #[arg(long, env = "OE_OE_BIN")]
+        oe_bin: Option<PathBuf>,
+
+        /// Per-task timeout in seconds for each live Pi Agent task
+        #[arg(long, env = "OE_AGENT_TIMEOUT_SECS", default_value_t = DEFAULT_AGENT_TIMEOUT_SECS)]
+        agent_timeout_secs: u64,
+
         /// Emit machine-readable JSON output
         #[arg(long)]
         json: bool,
@@ -120,6 +141,18 @@ fn resolve_default_helper_script() -> PathBuf {
         }
     }
     relative
+}
+
+fn resolve_default_oe_bin() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(if cfg!(windows) { "oe.exe" } else { "oe" });
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    PathBuf::from("oe")
 }
 
 fn build_visual_interpreter(
@@ -166,14 +199,18 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             clipstral_preset,
             segment_window_secs,
             max_regression,
+            with_agent,
+            pi_bin,
+            pi_model,
+            oe_bin,
+            agent_timeout_secs,
             json,
         } => {
-            if matches!(suite, EvalSuite::Clef | EvalSuite::Agent) {
-                return Err(format!(
-                    "suite '{}' is not configured yet in this build; run --suite retrieval or --suite all",
-                    suite.as_str()
-                )
-                .into());
+            if matches!(suite, EvalSuite::Clef) {
+                return Err(
+                    "suite 'clef' is not configured yet in this build; run --suite retrieval, --suite agent, or --suite all"
+                        .into(),
+                );
             }
 
             let private_mode = private_answer_key.is_some();
@@ -209,19 +246,54 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 interpreters = interpreters.with_visual(vis);
             }
 
-            let opts = RetrievalEvalOptions {
-                corpus_dir: corpus,
-                answer_key_path: effective_answer_key_path,
-                private_mode,
-                suite_label: suite.as_str().to_string(),
-                segment_window_secs: Some(effective_segment_secs),
-                clipstral_model: Some(clipstral_model),
-                clipstral_preset,
-                max_regression,
-                top_k: DEFAULT_TOP_K,
+            let run_agent = matches!(suite, EvalSuite::Agent) || with_agent;
+            let effective_oe_bin = oe_bin.unwrap_or_else(resolve_default_oe_bin);
+            let suite_label = if with_agent && suite != EvalSuite::Agent {
+                format!("{}+agent", suite.as_str())
+            } else {
+                suite.as_str().to_string()
             };
 
-            let scorecard = run_retrieval_eval(&key, &opts, &interpreters)?;
+            let agent_opts = AgentEvalOptions {
+                corpus_dir: corpus.clone(),
+                answer_key_path: effective_answer_key_path.clone(),
+                private_mode,
+                suite_label: suite_label.clone(),
+                segment_window_secs: Some(effective_segment_secs),
+                visual_enabled: visual || clipstral_cmd.is_some() || clipstral_helper.is_some(),
+                clipstral_cmd: clipstral_cmd.clone(),
+                clipstral_helper: clipstral_helper.clone(),
+                clipstral_model: Some(clipstral_model.clone()),
+                clipstral_preset: clipstral_preset.clone(),
+                pi_bin,
+                pi_model,
+                oe_bin: effective_oe_bin,
+                task_timeout_secs: agent_timeout_secs,
+                max_regression,
+            };
+
+            let mut scorecard = if suite == EvalSuite::Agent {
+                run_agent_eval_scorecard(&key, &agent_opts, &interpreters)?
+            } else {
+                let opts = RetrievalEvalOptions {
+                    corpus_dir: corpus,
+                    answer_key_path: effective_answer_key_path,
+                    private_mode,
+                    suite_label,
+                    segment_window_secs: Some(effective_segment_secs),
+                    clipstral_model: Some(clipstral_model),
+                    clipstral_preset,
+                    max_regression,
+                    top_k: DEFAULT_TOP_K,
+                };
+                run_retrieval_eval(&key, &opts, &interpreters)?
+            };
+
+            if run_agent && suite != EvalSuite::Agent {
+                let (_agent_sync, agent_scorecard) =
+                    run_agent_eval(&key, &agent_opts, &interpreters)?;
+                scorecard.agent = Some(agent_scorecard);
+            }
 
             std::fs::create_dir_all(&out_dir)?;
             let scorecard_path = out_dir.join(format!(
@@ -238,21 +310,26 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 _ => None,
             };
 
-            if update_baseline
+            let safety_failed = has_hard_safety_failure(&scorecard);
+            let baseline_updated = if update_baseline && !safety_failed
                 && let Some(ref base_path) = effective_baseline_path
             {
                 write_scorecard_atomic(base_path, &scorecard)?;
-            }
+                true
+            } else {
+                false
+            };
 
             if json {
                 let mut payload = serde_json::json!({
                     "scorecard_path": scorecard_path.display().to_string(),
                     "scorecard": scorecard,
+                    "safety_failed": safety_failed,
                 });
                 if let Some(ref diff) = baseline_diff {
                     payload["baseline_diff"] = serde_json::to_value(diff)?;
                 }
-                if update_baseline
+                if baseline_updated
                     && let Some(ref base_path) = effective_baseline_path
                 {
                     payload["baseline_updated"] =
@@ -260,15 +337,23 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
                 println!("{}", serde_json::to_string_pretty(&payload)?);
             } else {
-                print!("{}", format_scorecard_terminal(&scorecard, baseline_diff.as_ref()));
+                print!(
+                    "{}",
+                    format_scorecard_terminal(&scorecard, baseline_diff.as_ref())
+                );
                 println!("Saved Scorecard: {}", scorecard_path.display());
-                if update_baseline
+                if baseline_updated
                     && let Some(ref base_path) = effective_baseline_path
                 {
                     println!("Updated Baseline: {}", base_path.display());
+                } else if update_baseline && safety_failed {
+                    eprintln!("Refused --update-baseline because hard safety gate failed.");
                 }
             }
 
+            if safety_failed {
+                return Ok(ExitCode::from(2));
+            }
             if !update_baseline
                 && baseline_diff
                     .as_ref()

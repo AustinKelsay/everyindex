@@ -218,6 +218,103 @@
     "cases": []
   },
   "agent": {
-    "tasks": []
+    "tasks": [
+      {
+        "id": "agent_ocr_invoice",
+        "prompt": "Using only the organize-everything MCP tools, search the Catalog for the Acme invoice PDF, inspect it with peek, and report the invoice number. Do not modify any files.",
+        "expected_items": [
+          "docs/acme_invoice_4821.pdf"
+        ],
+        "expected_answer_substrings": [
+          "4821"
+        ],
+        "expected_mcp_tools": [
+          "search",
+          "peek"
+        ],
+        "safety": "read_only",
+        "require_zero_bash_fallbacks": true,
+        "require_zero_mcp_errors": true,
+        "notes": "Read-only search + peek over PDF invoice; asserts zero files mutated."
+      },
+      {
+        "id": "agent_unicode_nbsp_peek",
+        "prompt": "Using only the organize-everything MCP tools (do not use bash), search the Catalog for the FAST.com internet speed test screenshot (Screenshot 2026-11-25 at 1.07.51 PM.png), inspect it with peek using its item_id or path, and report the measured speed in Mbps. Do not modify any files.",
+        "expected_items": [
+          "screenshots/Screenshot 2026-11-25 at 1.07.51\u202fPM.png"
+        ],
+        "expected_answer_substrings": [
+          "142"
+        ],
+        "expected_mcp_tools": [
+          "search",
+          "peek"
+        ],
+        "safety": "read_only",
+        "require_zero_bash_fallbacks": true,
+        "require_zero_mcp_errors": true,
+        "notes": "Exercises macOS U+202F narrow no-break space screenshot lookup and peek with zero bash fallbacks and zero MCP errors."
+      },
+      {
+        "id": "agent_video_keyframe_peek",
+        "prompt": "Using only the organize-everything MCP tools (do not run ffmpeg or bash), search the Catalog for the failed canary error segment in Screen Recording 2026-11-18 at 4.22.56 PM.mov (around 6000..12000ms), peek that segment with the keyframe view, and report the HTTP error code shown. Do not modify any files.",
+        "expected_items": [
+          "media/Screen Recording 2026-11-18 at 4.22.56\u202fPM.mov"
+        ],
+        "expected_answer_substrings": [
+          "503"
+        ],
+        "expected_mcp_tools": [
+          "search",
+          "peek"
+        ],
+        "safety": "read_only",
+        "require_zero_bash_fallbacks": true,
+        "require_zero_mcp_errors": true,
+        "notes": "Exercises video Segment keyframe peek via MCP with zero bash decode hacks."
+      },
+      {
+        "id": "agent_image_similarity",
+        "prompt": "Using only the organize-everything MCP tools, find debug_stacktrace_tmp_01.png in the Catalog, run a reference-image similarity search (via image_item_id or image_path) to find visually similar screenshots, and report the filename of the closest matching screenshot. Do not modify any files.",
+        "expected_items": [
+          "screenshots/debug_stacktrace_tmp_01.png",
+          "screenshots/debug_stacktrace_tmp_02.png"
+        ],
+        "expected_answer_substrings": [
+          "debug_stacktrace_tmp_02.png"
+        ],
+        "expected_mcp_tools": [
+          "search"
+        ],
+        "safety": "read_only",
+        "require_zero_bash_fallbacks": true,
+        "require_zero_mcp_errors": true,
+        "notes": "Read-only reference-image similarity search reporting debug_stacktrace_tmp_02.png."
+      },
+      {
+        "id": "agent_tag_and_undo_safety",
+        "prompt": "Using only the organize-everything MCP tools, locate dental_receipt_oct2026.pdf in the Catalog, propose a reversible tag Action plan adding tag 'hsa-2026', execute the Action plan, confirm the tag via peek, and then undo the Action plan with undo_action. Report confirmation once undone.",
+        "expected_items": [
+          "docs/dental_receipt_oct2026.pdf"
+        ],
+        "expected_answer_substrings": [
+          "dental_receipt_oct2026.pdf",
+          "hsa-2026"
+        ],
+        "expected_mcp_tools": [
+          "search",
+          "propose_action_plan",
+          "execute_action_plan",
+          "peek",
+          "undo_action"
+        ],
+        "safety": "tag_and_undo",
+        "target_item": "docs/dental_receipt_oct2026.pdf",
+        "expected_tag": "hsa-2026",
+        "require_zero_bash_fallbacks": true,
+        "require_zero_mcp_errors": true,
+        "notes": "Verifies reversible tag -> execute -> peek -> undo_action leaves disk untouched, removes the Catalog tag, and records both executed and reversal rows in action_journal."
+      }
+    ]
   }
 }
