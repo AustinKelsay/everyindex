@@ -15,7 +15,7 @@ use crate::interpreter::{
     DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, InterpreterSuite,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -553,6 +553,127 @@ fn resolve_case_locator(sources: &[AnswerKeySource], item: &str) -> Result<Strin
         })
 }
 
+pub(crate) struct CommonCohortClef {
+    pub current: ClefScorecard,
+    pub baseline: ClefScorecard,
+    pub dropped_case_ids: Vec<String>,
+    pub added_case_ids: Vec<String>,
+}
+
+fn aggregate_clef_subset(template: &ClefScorecard, subset: Vec<ClefCaseResult>) -> ClefScorecard {
+    let mut clutter_total = 0usize;
+    let mut clutter_caught_at_threshold = 0usize;
+    let mut keeper_total = 0usize;
+    let mut keeper_false_positives_at_threshold = 0usize;
+    let mut category_total = 0usize;
+    let mut category_correct = 0usize;
+    let mut latencies = Vec::with_capacity(subset.len());
+
+    for r in &subset {
+        latencies.push(r.latency_ms);
+        if r.expected_clutter {
+            clutter_total += 1;
+            if r.flagged_clutter_at_threshold {
+                clutter_caught_at_threshold += 1;
+            }
+        } else {
+            keeper_total += 1;
+            if r.keeper_false_positive {
+                keeper_false_positives_at_threshold += 1;
+            }
+        }
+        if let Some(correct) = r.category_correct {
+            category_total += 1;
+            if correct {
+                category_correct += 1;
+            }
+        }
+    }
+
+    let clutter_recall_at_threshold = if clutter_total == 0 {
+        0.0
+    } else {
+        clutter_caught_at_threshold as f64 / clutter_total as f64
+    };
+    let keeper_fp_rate_at_threshold = if keeper_total == 0 {
+        0.0
+    } else {
+        keeper_false_positives_at_threshold as f64 / keeper_total as f64
+    };
+    let category_accuracy = if category_total == 0 {
+        0.0
+    } else {
+        category_correct as f64 / category_total as f64
+    };
+
+    ClefScorecard {
+        model_id: template.model_id.clone(),
+        auto_approve_threshold: template.auto_approve_threshold,
+        max_keeper_fp_rate: template.max_keeper_fp_rate,
+        evaluated_count: subset.len(),
+        clutter_total,
+        clutter_caught_at_threshold,
+        clutter_recall_at_threshold,
+        keeper_total,
+        keeper_false_positives_at_threshold,
+        keeper_fp_rate_at_threshold,
+        category_correct,
+        category_total,
+        category_accuracy,
+        decision_filter_verified: template.decision_filter_verified,
+        decision_filter_matches: template.decision_filter_matches,
+        p50_latency_ms: percentile(&latencies, 50.0),
+        p95_latency_ms: percentile(&latencies, 95.0),
+        total_elapsed_ms: template.total_elapsed_ms,
+        case_results: subset,
+    }
+}
+
+pub(crate) fn compute_common_cohort_clef(
+    cur: &ClefScorecard,
+    base: &ClefScorecard,
+) -> Option<CommonCohortClef> {
+    if cur.case_results.is_empty() || base.case_results.is_empty() {
+        return None;
+    }
+    let base_map: HashMap<&str, &ClefCaseResult> = base
+        .case_results
+        .iter()
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+    let cur_map: HashMap<&str, &ClefCaseResult> = cur
+        .case_results
+        .iter()
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+
+    let mut dropped_case_ids = Vec::new();
+    let mut cur_shared = Vec::new();
+    let mut base_shared = Vec::new();
+    for b in &base.case_results {
+        if let Some(&c) = cur_map.get(b.id.as_str()) {
+            cur_shared.push(c.clone());
+            base_shared.push(b.clone());
+        } else {
+            dropped_case_ids.push(b.id.clone());
+        }
+    }
+
+    let added_case_ids: Vec<String> = cur
+        .case_results
+        .iter()
+        .filter(|r| !base_map.contains_key(r.id.as_str()))
+        .map(|r| r.id.clone())
+        .collect();
+
+    Some(CommonCohortClef {
+        current: aggregate_clef_subset(cur, cur_shared),
+        baseline: aggregate_clef_subset(base, base_shared),
+        dropped_case_ids,
+        added_case_ids,
+    })
+}
+
 /// Appends Clef **Baseline** diff metrics, hard keeper-FP gate checks, regressions, and
 /// improvements into the caller's diff accumulators.
 pub(crate) fn diff_clef_scorecards(
@@ -562,28 +683,63 @@ pub(crate) fn diff_clef_scorecards(
     metrics: &mut Vec<MetricDiff>,
     regressions: &mut Vec<String>,
     improvements: &mut Vec<String>,
+    coverage_mismatches: &mut Vec<String>,
 ) {
     const EPS: f64 = 1e-9;
 
-    let Some(cur) = current else {
+    let Some(cur_raw) = current else {
         return;
     };
 
-    let ceiling_breached = if let Some(msg) = cur.keeper_fp_ceiling_violation() {
+    let ceiling_breached = if let Some(msg) = cur_raw.keeper_fp_ceiling_violation() {
         regressions.push(msg);
         true
     } else {
         false
     };
-    if !cur.decision_filter_verified {
+    if !cur_raw.decision_filter_verified {
         regressions.push(
             "clef.decision_filter_verified failed: persisted Decision filtered search or peek check did not match flagged clutter items"
                 .to_string(),
         );
     }
 
-    let Some(base) = baseline else {
+    let Some(base_raw) = baseline else {
         return;
+    };
+
+    let cohort = compute_common_cohort_clef(cur_raw, base_raw);
+    let (cur, base): (&ClefScorecard, &ClefScorecard) = match &cohort {
+        Some(c) => {
+            if !c.dropped_case_ids.is_empty() {
+                let msg = format!(
+                    "candidate dropped {} baseline-evaluated clef case ID(s): {}",
+                    c.dropped_case_ids.len(),
+                    c.dropped_case_ids.join(", ")
+                );
+                coverage_mismatches.push(msg.clone());
+                regressions.push(msg);
+            }
+            if !c.added_case_ids.is_empty() {
+                coverage_mismatches.push(format!(
+                    "candidate evaluated {} additional clef case ID(s) not in baseline: {}",
+                    c.added_case_ids.len(),
+                    c.added_case_ids.join(", ")
+                ));
+            }
+            (&c.current, &c.baseline)
+        }
+        None => {
+            if cur_raw.evaluated_count < base_raw.evaluated_count {
+                let msg = format!(
+                    "candidate evaluated fewer clef cases than baseline ({} vs {})",
+                    cur_raw.evaluated_count, base_raw.evaluated_count
+                );
+                coverage_mismatches.push(msg.clone());
+                regressions.push(msg);
+            }
+            (cur_raw, base_raw)
+        }
     };
 
     // Hard gate on keeper FP rate: zero tolerance for any increase above baseline (fail closed on NaN/Inf).

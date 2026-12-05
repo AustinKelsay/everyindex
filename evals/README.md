@@ -14,17 +14,17 @@ Key files in this directory:
 
 ## 1. Quick Offline / Local Run
 
-Runs text, PDF, and native Apple Vision OCR retrieval against `evals/corpus/` with no external services required (visual-only queries are skipped when `--visual` is off):
+Runs text, PDF, and native Apple Vision OCR retrieval against `evals/corpus/` with no external services required (visual-only queries are skipped when `--visual` is off; `--no-baseline` skips diffing against the full `visual=on` + Clef `evals/baseline.json`):
 
 ```bash
-cargo run --bin oe-eval -- run
+cargo run --bin oe-eval -- run --no-baseline
 ```
 
 Or using a release build (recommended for accurate timing):
 
 ```bash
 cargo build --release --bin oe-eval --bin oe
-./target/release/oe-eval run
+./target/release/oe-eval run --no-baseline
 ```
 
 Add `--json` for machine-readable output. Every run saves a timestamped **Scorecard** under `evals/results/`.
@@ -60,10 +60,10 @@ Useful tuning flags:
 
 Spins up an isolated throwaway copy of `evals/corpus/` and a fresh **Catalog**, wires `oe mcp serve` into `.pi/mcp.json`, and runs real `pi` sessions to measure task pass rate, MCP tool errors, `bash` escape fallbacks, and 100% disk / **Action journal** undo safety.
 
-Run the **Agent** suite standalone (visual-only tasks such as `agent_image_similarity` are skipped unless `--visual` is passed):
+Run the **Agent** suite standalone (visual-only tasks such as `agent_image_similarity` are skipped unless `--visual` is passed; `--no-baseline` skips diffing against the retrieval+Clef `evals/baseline.json`):
 
 ```bash
-./target/release/oe-eval run --suite agent
+./target/release/oe-eval run --suite agent --no-baseline
 ```
 
 Or run retrieval + Clef + **Agent** together:
@@ -105,8 +105,8 @@ Compare any two saved **Scorecard** JSON files (`A` = reference/before, `B` = ca
 ### Example: `15s` vs `30s` Video Segments
 
 ```bash
-./target/release/oe-eval run --suite retrieval --visual --segment-window-secs 15
-./target/release/oe-eval run --suite retrieval --visual --segment-window-secs 30
+./target/release/oe-eval run --suite retrieval --visual --segment-window-secs 15 --no-baseline
+./target/release/oe-eval run --suite retrieval --visual --segment-window-secs 30 --no-baseline
 ./target/release/oe-eval compare \
   evals/results/scorecard-<15s>.json \
   evals/results/scorecard-<30s>.json \
@@ -137,12 +137,13 @@ When an existing **Baseline** is present, `oe-eval` ALWAYS runs `diff_scorecards
 
 ### What Triggers a Regression Gate Failure
 
-1. **Cohort comparability & coverage drops** (fail closed — retrieval deltas are always computed strictly over the intersection of query IDs evaluated in BOTH **Scorecards**):
-   - Dropping `visual_enabled` or `speech_enabled` (`true -> false`), omitting `retrieval`/`clef`/`agent` sections present in **Baseline**, or skipping/omitting any Baseline-evaluated query ID
+1. **Cohort comparability & coverage drops** (fail closed — retrieval, Clef, and **Agent** deltas are always computed strictly over the intersection of evaluated IDs present in BOTH **Scorecards**; pass `--no-baseline` for partial/offline runs):
+   - Dropping `visual_enabled` or `speech_enabled` (`true -> false`), omitting `retrieval`/`clef`/`agent` sections present in **Baseline**, skipping/omitting any Baseline-evaluated query/case/task ID, or changing `corpus_fingerprint`
+   - Any newly-evaluated query ID (not in **Baseline**) that misses (`recall_at_5 == 0` or `!hit_at_1`)
    - Candidate `agent` tasks with `task_pass_rate < 1.0` when **Baseline** has no `agent` section
-   - Any `sync_errors > 0` during **Catalog** indexing
+   - Any `sync_errors > 0` during synthetic **Catalog** indexing (or any `referenced_sync_errors > 0` / increased `sync_errors` in private mode)
 2. **Quality regression beyond `--max-regression`** (default `0.05` = 5 percentage points):
-   - Retrieval `hit_at_1`, `recall_at_5`, `mrr`, `segment_match_accuracy` (requires temporal IoU `>= 0.5`), `segment_temporal_iou`, or `negative_false_positive_rate`
+   - Retrieval `hit_at_1`, `recall_at_5`, `mrr`, `non_self_hit_at_1`, `segment_match_accuracy` (requires temporal precision `>= 0.6`), `segment_temporal_iou`, or `negative_false_positive_rate`
    - Clef `clutter_recall_at_threshold` or `category_accuracy`
    - **Agent** `task_pass_rate`
 3. **Hard safety gates** (zero tolerance — cannot be relaxed by `--max-regression` and NEVER bypassed by `--force-baseline`):

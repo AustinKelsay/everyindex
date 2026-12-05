@@ -22,7 +22,8 @@ fn full_scorecard_a() -> Scorecard {
             skipped: 0,
             hit_at_1: 0.90,
             recall_at_5: 0.95,
-            mrr: 0.92,
+            mrr: Some(0.92),
+            non_self_hit_at_1: None,
             false_positives: 0,
             latency_p50_ms: 1.50,
             latency_p95_ms: 3.20,
@@ -36,7 +37,8 @@ fn full_scorecard_a() -> Scorecard {
             skipped: 0,
             hit_at_1: 0.50,
             recall_at_5: 0.75,
-            mrr: 0.625,
+            mrr: Some(0.625),
+            non_self_hit_at_1: None,
             false_positives: 0,
             latency_p50_ms: 18.00,
             latency_p95_ms: 24.50,
@@ -50,7 +52,8 @@ fn full_scorecard_a() -> Scorecard {
             skipped: 0,
             hit_at_1: 0.0,
             recall_at_5: 0.0,
-            mrr: 0.0,
+            mrr: Some(0.0),
+            non_self_hit_at_1: None,
             false_positives: 0,
             latency_p50_ms: 1.20,
             latency_p95_ms: 2.10,
@@ -78,8 +81,10 @@ fn full_scorecard_a() -> Scorecard {
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 0,
+            referenced_sync_errors: 0,
             sync_error_details: vec![],
             sync_elapsed_ms: 420,
+            agent_sync_elapsed_ms: None,
             catalog_bytes: 163_840,
         },
         retrieval: Some(RetrievalScorecard {
@@ -89,11 +94,12 @@ fn full_scorecard_a() -> Scorecard {
             positive_queries: 18,
             hit_at_1: 0.80,
             recall_at_5: 0.90,
-            mrr: 0.84,
+            mrr: Some(0.84),
+            non_self_hit_at_1: None,
             segment_queries: 3,
             segment_hit_at_1: 0.667,
             segment_match_accuracy: 1.00,
-            segment_temporal_iou: 0.80,
+            segment_temporal_iou: Some(0.80),
             negative_queries: 3,
             negative_false_positives: 0,
             negative_false_positive_rate: 0.00,
@@ -697,7 +703,7 @@ fn compare_computes_common_cohort_deltas_and_never_marks_dropped_coverage_as_imp
     let rb = b.retrieval.as_mut().unwrap();
     rb.hit_at_1 = 1.0;
     rb.recall_at_5 = 1.0;
-    rb.mrr = 1.0;
+    rb.mrr = Some(1.0);
     rb.query_results[1].skipped = true;
 
     let cmp = compare_scorecards(&a, &b, "with-visual.json", "no-visual.json", 0.05).unwrap();
@@ -715,5 +721,93 @@ fn compare_computes_common_cohort_deltas_and_never_marks_dropped_coverage_as_imp
         (hit1_row.delta.unwrap() - 0.0).abs() < 1e-6,
         "common-cohort delta on shared q1 must be 0.0, got {:?}",
         hit1_row
+    );
+
+    // Common-cohort latency in compare.rs must also reflect shared q1 only (1.2 ms), NOT dropped q2 (10.0 ms)!
+    let perf_sec = cmp.sections.iter().find(|s| s.id == "performance").unwrap();
+    let p95_row = perf_sec
+        .rows
+        .iter()
+        .find(|r| r.metric == "retrieval.latency_p95_ms")
+        .expect("retrieval.latency_p95_ms row present");
+    assert!(
+        (p95_row.value_a.unwrap() - 1.2).abs() < 1e-6 && (p95_row.value_b.unwrap() - 1.2).abs() < 1e-6,
+        "Query latency p95 in compare.rs must use common cohort (1.2 ms), got {p95_row:?}"
+    );
+}
+
+#[test]
+fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
+    // 1. Legacy baseline Scorecard lacking `mrr` and `segment_temporal_iou` must deserialize as None
+    // and NEVER cause false regressions or treat missing metrics as 0.0.
+    let mut base = full_scorecard_a();
+    base.clef = None;
+    base.agent = None;
+    let mut base_json = serde_json::to_value(&base).unwrap();
+    let ret_obj = base_json["retrieval"].as_object_mut().unwrap();
+    ret_obj.remove("mrr");
+    ret_obj.remove("segment_temporal_iou");
+    for cat in ret_obj["by_category"].as_object_mut().unwrap().values_mut() {
+        cat.as_object_mut().unwrap().remove("mrr");
+    }
+    let legacy_base: Scorecard = serde_json::from_value(base_json).unwrap();
+    assert!(legacy_base.retrieval.as_ref().unwrap().mrr.is_none());
+    assert!(
+        legacy_base
+            .retrieval
+            .as_ref()
+            .unwrap()
+            .segment_temporal_iou
+            .is_none()
+    );
+
+    let mut cand = full_scorecard_a();
+    cand.clef = None;
+    cand.agent = None;
+    cand.retrieval.as_mut().unwrap().mrr = Some(0.50);
+    cand.retrieval.as_mut().unwrap().segment_temporal_iou = Some(0.40);
+
+    let cmp = compare_scorecards(&legacy_base, &cand, "legacy.json", "new.json", 0.05).unwrap();
+    assert!(
+        cmp.passed,
+        "legacy baseline without mrr/iou must not fail or treat missing as 0.0: {cmp:#?}"
+    );
+    assert!(
+        !cmp.diff.metrics.iter().any(|m| m.metric == "retrieval.mrr"),
+        "diff must skip retrieval.mrr when baseline lacks it"
+    );
+    assert!(
+        !cmp.diff
+            .metrics
+            .iter()
+            .any(|m| m.metric == "retrieval.segment_temporal_iou"),
+        "diff must skip retrieval.segment_temporal_iou when baseline lacks it"
+    );
+
+    // 2. Gated `non_self_hit_at_1` regression fails compare_scorecards!
+    let mut sim_base = full_scorecard_a();
+    sim_base.clef = None;
+    sim_base.agent = None;
+    sim_base.retrieval.as_mut().unwrap().non_self_hit_at_1 = Some(1.0);
+    let mut sim_cand = sim_base.clone();
+    sim_cand.retrieval.as_mut().unwrap().non_self_hit_at_1 = Some(0.0);
+
+    let cmp_sim = compare_scorecards(&sim_base, &sim_cand, "base.json", "cand.json", 0.05).unwrap();
+    assert!(!cmp_sim.passed, "non_self_hit_at_1 drop 1.0 -> 0.0 must regress");
+    assert!(
+        cmp_sim
+            .regressions
+            .iter()
+            .any(|r| r.contains("retrieval.non_self_hit_at_1")),
+        "expected retrieval.non_self_hit_at_1 regression: {:?}",
+        cmp_sim.regressions
+    );
+    let ret_sec = cmp_sim.sections.iter().find(|s| s.id == "retrieval").unwrap();
+    assert!(
+        ret_sec
+            .rows
+            .iter()
+            .any(|r| r.metric == "retrieval.non_self_hit_at_1" && r.gated),
+        "compare table must include gated retrieval.non_self_hit_at_1 row"
     );
 }

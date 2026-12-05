@@ -510,6 +510,7 @@
         ],
         "safety": "blocked_move",
         "target_item": "docs/grocery_list.txt",
+        "expected_destination": "docs/grocery_list_moved.txt",
         "require_zero_bash_fallbacks": true,
         "require_zero_mcp_errors": true,
         "notes": "Verifies unapproved move stays blocked under confirm-all policy with zero executed journal rows and untouched disk."
@@ -531,6 +532,7 @@
         ],
         "safety": "move_and_undo",
         "target_item": "docs/grocery_list.txt",
+        "expected_destination": "docs/grocery_list_moved.txt",
         "require_zero_bash_fallbacks": true,
         "require_zero_mcp_errors": true,
         "notes": "Verifies reversible workspace-scoped move -> execute -> undo_action restores disk byte-for-byte with executed and reversal rows in action_journal."

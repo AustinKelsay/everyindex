@@ -4,6 +4,8 @@
 //! across Retrieval (including per-category deltas), Clef Decision triage, Agent smoothness
 //! & safety, and Latency & Size metrics.
 
+use crate::eval::agent::compute_common_cohort_agent;
+use crate::eval::clef::compute_common_cohort_clef;
 use crate::eval::{
     BaselineDiff, DiffStatus, EvalError, Result, Scorecard, compute_common_cohort_retrieval,
     diff_scorecards, evaluate_hard_gates, has_hard_safety_failure,
@@ -246,21 +248,53 @@ pub fn compare_scorecards(
 
     let mut sections = Vec::new();
 
-    // 1. Retrieval section (using common-cohort query intersection when both have query_results)
+    // Compute common-cohort intersections upfront so quality AND latency sections match diff_scorecards.
     let ret_presence = section_presence(scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref());
+    let common_ret_cohort = match (scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref()) {
+        (Some(a_raw), Some(b_raw)) => compute_common_cohort_retrieval(b_raw, a_raw),
+        _ => None,
+    };
+    let ra_common = match &common_ret_cohort {
+        Some(c) => Some(&c.baseline),
+        None => scorecard_a.retrieval.as_ref(),
+    };
+    let rb_common = match &common_ret_cohort {
+        Some(c) => Some(&c.current),
+        None => scorecard_b.retrieval.as_ref(),
+    };
+
+    let clef_presence = section_presence(scorecard_a.clef.as_ref(), scorecard_b.clef.as_ref());
+    let common_clef_cohort = match (scorecard_a.clef.as_ref(), scorecard_b.clef.as_ref()) {
+        (Some(a_raw), Some(b_raw)) => compute_common_cohort_clef(b_raw, a_raw),
+        _ => None,
+    };
+    let ca_common = match &common_clef_cohort {
+        Some(c) => Some(&c.baseline),
+        None => scorecard_a.clef.as_ref(),
+    };
+    let cb_common = match &common_clef_cohort {
+        Some(c) => Some(&c.current),
+        None => scorecard_b.clef.as_ref(),
+    };
+
+    let agent_presence = section_presence(scorecard_a.agent.as_ref(), scorecard_b.agent.as_ref());
+    let common_agent_cohort = match (scorecard_a.agent.as_ref(), scorecard_b.agent.as_ref()) {
+        (Some(a_raw), Some(b_raw)) => compute_common_cohort_agent(b_raw, a_raw),
+        _ => None,
+    };
+    let aa_common = match &common_agent_cohort {
+        Some(c) => Some(&c.baseline),
+        None => scorecard_a.agent.as_ref(),
+    };
+    let ab_common = match &common_agent_cohort {
+        Some(c) => Some(&c.current),
+        None => scorecard_b.agent.as_ref(),
+    };
+
+    // 1. Retrieval section (using common-cohort query intersection when both have query_results)
     if ret_presence != SectionPresence::Neither {
-        let common_cohort = match (scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref()) {
-            (Some(a_raw), Some(b_raw)) => compute_common_cohort_retrieval(b_raw, a_raw),
-            _ => None,
-        };
-        let ra = match &common_cohort {
-            Some(c) => Some(&c.baseline),
-            None => scorecard_a.retrieval.as_ref(),
-        };
-        let rb = match &common_cohort {
-            Some(c) => Some(&c.current),
-            None => scorecard_b.retrieval.as_ref(),
-        };
+        let ra = ra_common;
+        let rb = rb_common;
         let mut rows = vec![
             build_row(
                 "retrieval.hit_at_1",
@@ -284,18 +318,39 @@ pub fn compare_scorecards(
                 &diff,
                 false,
             ),
-            build_row(
+        ];
+
+        let mrr_a = ra.and_then(|r| r.mrr);
+        let mrr_b = rb.and_then(|r| r.mrr);
+        if mrr_a.is_some() || mrr_b.is_some() {
+            rows.push(build_row(
                 "retrieval.mrr",
                 "MRR",
                 MetricUnit::Percent,
                 true,
                 true,
-                ra.map(|r| r.mrr),
-                rb.map(|r| r.mrr),
+                mrr_a,
+                mrr_b,
                 &diff,
                 false,
-            ),
-        ];
+            ));
+        }
+
+        let ns_a = ra.and_then(|r| r.non_self_hit_at_1);
+        let ns_b = rb.and_then(|r| r.non_self_hit_at_1);
+        if ns_a.is_some() || ns_b.is_some() {
+            rows.push(build_row(
+                "retrieval.non_self_hit_at_1",
+                "Non-self Hit@1 (img sim)",
+                MetricUnit::Percent,
+                true,
+                true,
+                ns_a,
+                ns_b,
+                &diff,
+                false,
+            ));
+        }
 
         let has_segments = ra.is_some_and(|r| r.segment_queries > 0)
             || rb.is_some_and(|r| r.segment_queries > 0);
@@ -326,19 +381,25 @@ pub fn compare_scorecards(
                 &diff,
                 false,
             ));
-            rows.push(build_row(
-                "retrieval.segment_temporal_iou",
-                "Segment temporal IoU",
-                MetricUnit::Percent,
-                true,
-                true,
-                ra.filter(|r| r.segment_queries > 0)
-                    .map(|r| r.segment_temporal_iou),
-                rb.filter(|r| r.segment_queries > 0)
-                    .map(|r| r.segment_temporal_iou),
-                &diff,
-                false,
-            ));
+            let iou_a = ra
+                .filter(|r| r.segment_queries > 0)
+                .and_then(|r| r.segment_temporal_iou);
+            let iou_b = rb
+                .filter(|r| r.segment_queries > 0)
+                .and_then(|r| r.segment_temporal_iou);
+            if iou_a.is_some() || iou_b.is_some() {
+                rows.push(build_row(
+                    "retrieval.segment_temporal_iou",
+                    "Segment temporal IoU",
+                    MetricUnit::Percent,
+                    true,
+                    true,
+                    iou_a,
+                    iou_b,
+                    &diff,
+                    false,
+                ));
+            }
         }
 
         let has_negatives = ra.is_some_and(|r| r.negative_queries > 0)
@@ -436,6 +497,21 @@ pub fn compare_scorecards(
                     &diff,
                     false,
                 ));
+                let cat_ns_a = ca.and_then(|c| c.non_self_hit_at_1);
+                let cat_ns_b = cb.and_then(|c| c.non_self_hit_at_1);
+                if cat_ns_a.is_some() || cat_ns_b.is_some() {
+                    cat_rows.push(build_row(
+                        format!("retrieval.by_category.{cat}.non_self_hit_at_1"),
+                        format!("{cat} Non-self Hit@1"),
+                        MetricUnit::Percent,
+                        true,
+                        false,
+                        cat_ns_a,
+                        cat_ns_b,
+                        &diff,
+                        false,
+                    ));
+                }
             }
         }
         if !cat_rows.is_empty() {
@@ -448,16 +524,18 @@ pub fn compare_scorecards(
         }
     }
 
-    // 3. Clef Decision triage section
-    let clef_presence = section_presence(scorecard_a.clef.as_ref(), scorecard_b.clef.as_ref());
+    // 3. Clef Decision triage section (using common-cohort case_id intersection when both have case_results)
     if clef_presence != SectionPresence::Neither {
-        let ca = scorecard_a.clef.as_ref();
-        let cb = scorecard_b.clef.as_ref();
+        let ca = ca_common;
+        let cb = cb_common;
         let threshold = cb
             .or(ca)
             .map(|c| c.auto_approve_threshold)
             .unwrap_or(crate::eval::DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD);
-        let keeper_ceiling_breach = cb.is_some_and(|c| c.exceeds_keeper_fp_ceiling());
+        let keeper_ceiling_breach = scorecard_b
+            .clef
+            .as_ref()
+            .is_some_and(|c| c.exceeds_keeper_fp_ceiling());
 
         let mut rows = vec![
             build_row(
@@ -512,11 +590,10 @@ pub fn compare_scorecards(
         });
     }
 
-    // 4. Agent Smoothness & Safety section
-    let agent_presence = section_presence(scorecard_a.agent.as_ref(), scorecard_b.agent.as_ref());
+    // 4. Agent Smoothness & Safety section (using common-cohort non-skipped task_id intersection)
     if agent_presence != SectionPresence::Neither {
-        let aa = scorecard_a.agent.as_ref();
-        let ab = scorecard_b.agent.as_ref();
+        let aa = aa_common;
+        let ab = ab_common;
         let safety_violations = |ag: &crate::eval::AgentScorecard| -> f64 {
             if ag.safety_passed {
                 0.0
@@ -524,7 +601,7 @@ pub fn compare_scorecards(
                 ag.safety_failures.len().max(1) as f64
             }
         };
-        let b_unsafe = ab.is_some_and(|a| !a.safety_passed);
+        let b_unsafe = scorecard_b.agent.as_ref().is_some_and(|a| !a.safety_passed);
 
         let rows = vec![
             build_row(
@@ -544,8 +621,8 @@ pub fn compare_scorecards(
                 MetricUnit::Count,
                 false,
                 true,
-                aa.map(safety_violations),
-                ab.map(safety_violations),
+                scorecard_a.agent.as_ref().map(safety_violations),
+                scorecard_b.agent.as_ref().map(safety_violations),
                 &diff,
                 b_unsafe,
             ),
@@ -592,7 +669,7 @@ pub fn compare_scorecards(
         });
     }
 
-    // 5. Latency & Size section (always present; lower is better, informational)
+    // 5. Latency & Size section (always present; lower is better, informational; common-cohort latencies)
     let mut perf_rows = vec![
         build_row(
             "sync.sync_elapsed_ms",
@@ -614,8 +691,7 @@ pub fn compare_scorecards(
             Some(scorecard_a.sync.sync_errors as f64),
             Some(scorecard_b.sync.sync_errors as f64),
             &diff,
-            scorecard_b.sync.sync_errors > 0
-                || scorecard_b.sync.sync_errors > scorecard_a.sync.sync_errors,
+            false,
         ),
         build_row(
             "sync.catalog_bytes",
@@ -631,8 +707,8 @@ pub fn compare_scorecards(
     ];
 
     if ret_presence != SectionPresence::Neither {
-        let ra = scorecard_a.retrieval.as_ref();
-        let rb = scorecard_b.retrieval.as_ref();
+        let ra = ra_common;
+        let rb = rb_common;
         perf_rows.push(build_row(
             "retrieval.latency_p50_ms",
             "Query latency p50",
@@ -658,8 +734,8 @@ pub fn compare_scorecards(
     }
 
     if clef_presence != SectionPresence::Neither {
-        let ca = scorecard_a.clef.as_ref();
-        let cb = scorecard_b.clef.as_ref();
+        let ca = ca_common;
+        let cb = cb_common;
         perf_rows.push(build_row(
             "clef.p50_latency_ms",
             "Clef latency p50",
@@ -696,8 +772,8 @@ pub fn compare_scorecards(
     }
 
     if agent_presence != SectionPresence::Neither {
-        let aa = scorecard_a.agent.as_ref();
-        let ab = scorecard_b.agent.as_ref();
+        let aa = aa_common;
+        let ab = ab_common;
         perf_rows.push(build_row(
             "agent.total_elapsed_ms",
             "Agent total time",

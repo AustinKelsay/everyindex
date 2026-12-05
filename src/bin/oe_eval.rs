@@ -69,6 +69,10 @@ struct RunArgs {
     #[arg(long)]
     baseline: Option<PathBuf>,
 
+    /// Skip Baseline loading and diffing (prints [NO BASELINE] and exits 0 unless hard safety gates or sync errors fail)
+    #[arg(long, conflicts_with_all = ["baseline", "update_baseline"])]
+    no_baseline: bool,
+
     /// Output directory for timestamped Scorecard JSON files (defaults to evals/results in synthetic mode, or ~/.local/share/organize-everything/eval-results in private mode)
     #[arg(long)]
     out_dir: Option<PathBuf>,
@@ -308,18 +312,13 @@ fn detect_repo_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn is_inside_repo_root(path: &Path) -> std::io::Result<bool> {
-    let norm = lexical_normalize(path);
-    if norm == Path::new("evals/baseline.json") || norm.starts_with("evals") {
-        return Ok(true);
-    }
-    let resolved = resolve_path_for_containment(path)?;
+fn is_resolved_path_inside_repo_root(resolved: &Path) -> bool {
     for root in detect_repo_roots() {
         if resolved == root || resolved.starts_with(&root) {
-            return Ok(true);
+            return true;
         }
     }
-    Ok(false)
+    false
 }
 
 fn build_speech_interpreter(
@@ -374,6 +373,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 answer_key,
                 private_answer_key,
                 baseline,
+                no_baseline,
                 out_dir,
                 update_baseline,
                 force_baseline,
@@ -407,17 +407,23 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 .into());
             }
 
-            let effective_answer_key_path = private_answer_key.clone().unwrap_or(answer_key);
+            let effective_answer_key_path = private_answer_key
+                .as_ref()
+                .map(|p| expand_tilde(&p.to_string_lossy()))
+                .unwrap_or_else(|| expand_tilde(&answer_key.to_string_lossy()));
             let key = AnswerKey::load(&effective_answer_key_path)?;
             let private_mode = private_answer_key.is_some() || !key.sources.is_empty();
 
-            let effective_out_dir = match out_dir {
+            // Resolve --out-dir and --baseline ONCE (expanding `~` and canonicalizing existing ancestors)
+            // so private-mode containment checks and filesystem writes operate on the EXACT same PathBuf.
+            let raw_out_dir = match out_dir {
                 Some(dir) => dir,
                 None if private_mode => resolve_default_private_out_dir()?,
                 None => PathBuf::from("evals/results"),
             };
+            let effective_out_dir = resolve_path_for_containment(&raw_out_dir)?;
 
-            if private_mode && is_inside_repo_root(&effective_out_dir)? {
+            if private_mode && is_resolved_path_inside_repo_root(&effective_out_dir) {
                 return Err(format!(
                     "refusing private-mode --out-dir '{}' because it resolves inside the git repository (use an off-repo path such as ~/.local/share/organize-everything/eval-results)",
                     effective_out_dir.display()
@@ -425,15 +431,20 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 .into());
             }
 
+            let resolved_explicit_baseline = match baseline.as_ref() {
+                Some(base_path) => Some(resolve_path_for_containment(base_path)?),
+                None => None,
+            };
+
             if private_mode && update_baseline {
-                match baseline.as_ref() {
+                match resolved_explicit_baseline.as_ref() {
                     None => {
                         return Err(
                             "refusing --update-baseline in private mode without an explicit off-repo --baseline <PATH> (protects committed evals/baseline.json)"
                                 .into(),
                         );
                     }
-                    Some(base_path) if is_inside_repo_root(base_path)? => {
+                    Some(base_path) if is_resolved_path_inside_repo_root(base_path) => {
                         return Err(format!(
                             "refusing --update-baseline in private mode for '{}' because it resolves inside the git repository (use an off-repo path outside the repository)",
                             base_path.display()
@@ -444,23 +455,26 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
             }
 
-            let baseline_explicit = baseline.is_some();
-            if baseline_explicit
+            if let Some(ref base_path) = resolved_explicit_baseline
                 && !update_baseline
-                && let Some(ref base_path) = baseline
                 && !base_path.is_file()
             {
                 return Err(format!(
-                    "explicit --baseline file not found: '{}' (pass --update-baseline to create it, or omit --baseline to run without a baseline)",
+                    "explicit --baseline file not found: '{}' (pass --update-baseline to create it, or --no-baseline to run without a baseline)",
                     base_path.display()
                 )
                 .into());
             }
 
-            let effective_baseline_path = if private_mode {
-                baseline
+            let effective_baseline_path = if no_baseline {
+                None
+            } else if private_mode {
+                resolved_explicit_baseline
             } else {
-                Some(baseline.unwrap_or_else(|| PathBuf::from("evals/baseline.json")))
+                Some(match resolved_explicit_baseline {
+                    Some(p) => p,
+                    None => resolve_path_for_containment(Path::new("evals/baseline.json"))?,
+                })
             };
 
             // Warn on stderr if any expected_items / case items do not resolve under configured sources.
@@ -598,8 +612,9 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             };
 
             if run_agent && suite != EvalSuite::Agent {
-                let (_agent_sync, agent_scorecard) =
+                let (agent_sync, agent_scorecard) =
                     run_agent_eval(&key, &agent_opts, &interpreters)?;
+                scorecard.sync.merge(&agent_sync);
                 scorecard.agent = Some(agent_scorecard);
             }
             std::fs::create_dir_all(&effective_out_dir)?;
@@ -610,18 +625,39 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             write_scorecard_atomic(&scorecard_path, &scorecard)?;
 
             // Always diff against existing Baseline BEFORE deciding whether to promote.
-            let baseline_diff = match effective_baseline_path.as_ref() {
-                Some(path) if path.is_file() => {
-                    let base = read_scorecard(path)?;
-                    Some(diff_scorecards(&scorecard, &base, max_regression))
-                }
+            let existing_baseline = match effective_baseline_path.as_ref() {
+                Some(path) if path.is_file() => Some(read_scorecard(path)?),
                 _ => None,
             };
+            let baseline_diff = existing_baseline
+                .as_ref()
+                .map(|base| diff_scorecards(&scorecard, base, max_regression));
 
             let safety_failed = has_hard_safety_failure(&scorecard);
             let hard_gate_failures = evaluate_all_hard_gates(&scorecard, baseline_diff.as_ref());
             let hard_gate_blocked = !hard_gate_failures.is_empty();
-            let sync_errors_blocked = scorecard.sync.sync_errors > 0;
+
+            // Sync error gating:
+            // - Synthetic mode: ANY sync_errors > 0 fails closed (exit 2, blocks --update-baseline even with --force-baseline).
+            // - Private mode: fail closed if referenced_sync_errors > 0 OR sync_errors > baseline.sync_errors;
+            //   unrelated sync_errors > 0 warns without exiting 2 and allows --update-baseline --force-baseline.
+            let baseline_sync_increased = existing_baseline
+                .as_ref()
+                .is_some_and(|b| scorecard.sync.sync_errors > b.sync.sync_errors);
+            let sync_errors_hard_blocked = if private_mode {
+                scorecard.sync.referenced_sync_errors > 0 || baseline_sync_increased
+            } else {
+                scorecard.sync.sync_errors > 0
+            };
+            let private_unrelated_sync_warning =
+                private_mode && scorecard.sync.sync_errors > 0 && !sync_errors_hard_blocked;
+            if private_unrelated_sync_warning {
+                eprintln!(
+                    "warning: private-mode sync encountered {} indexing error(s) on unrelated file(s) not referenced by the Answer key (referenced_sync_errors=0)",
+                    scorecard.sync.sync_errors
+                );
+            }
+
             let diff_regressed = baseline_diff
                 .as_ref()
                 .is_some_and(|d| d.status == DiffStatus::Regressed);
@@ -630,9 +666,30 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             if hard_gate_blocked {
                 baseline_refusal_reasons.extend(hard_gate_failures.clone());
             }
-            if sync_errors_blocked {
+            if sync_errors_hard_blocked {
+                if private_mode && scorecard.sync.referenced_sync_errors > 0 {
+                    baseline_refusal_reasons.push(format!(
+                        "sync encountered {} indexing error(s) on Answer-key-referenced item(s) (must be 0 to promote Baseline)",
+                        scorecard.sync.referenced_sync_errors
+                    ));
+                } else if private_mode && baseline_sync_increased {
+                    baseline_refusal_reasons.push(format!(
+                        "sync encountered {} indexing error(s), increasing above Baseline ({})",
+                        scorecard.sync.sync_errors,
+                        existing_baseline
+                            .as_ref()
+                            .map(|b| b.sync.sync_errors)
+                            .unwrap_or(0)
+                    ));
+                } else {
+                    baseline_refusal_reasons.push(format!(
+                        "sync encountered {} indexing error(s) (must be 0 to promote Baseline)",
+                        scorecard.sync.sync_errors
+                    ));
+                }
+            } else if private_unrelated_sync_warning && !force_baseline {
                 baseline_refusal_reasons.push(format!(
-                    "sync encountered {} indexing error(s) (must be 0 to promote Baseline)",
+                    "private-mode sync encountered {} unrelated indexing error(s) (pass --force-baseline to promote private Baseline despite unrelated sync errors)",
                     scorecard.sync.sync_errors
                 ));
             }
@@ -701,6 +758,22 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         baseline_refusal_reasons.join("; ")
                     );
                 }
+                if !update_baseline
+                    && diff_regressed
+                    && baseline_diff
+                        .as_ref()
+                        .is_some_and(|d| !d.coverage_mismatches.is_empty())
+                {
+                    if private_mode {
+                        eprintln!(
+                            "Hint: pass --no-baseline for a partial run without baseline gating."
+                        );
+                    } else {
+                        eprintln!(
+                            "Hint: pass --no-baseline for an offline/partial run without baseline gating, or run with --suite all --visual to match evals/baseline.json."
+                        );
+                    }
+                }
             }
 
             if update_baseline {
@@ -709,7 +782,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
                 return Ok(ExitCode::from(1));
             }
-            if hard_gate_blocked || sync_errors_blocked || diff_regressed {
+            if hard_gate_blocked || sync_errors_hard_blocked || diff_regressed {
                 return Ok(ExitCode::from(2));
             }
             Ok(ExitCode::SUCCESS)

@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from typing import Sequence
@@ -883,9 +884,9 @@ def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Pat
 def encode_audio_only_mp4(
     out_path: Path,
     spoken_text: str = "Quarterly reimbursement ledger approved for November travel. Reference forty two.",
-    fallback_duration_secs: int = 5,
 ) -> None:
-    """Generates a tiny spoken AAC audio-only .mp4 using macOS /usr/bin/say (or sine fallback)."""
+    """Generates a tiny spoken AAC audio-only .mp4 using macOS /usr/bin/say, or reuses
+    an existing committed spoken clip when /usr/bin/say is unavailable (never emits a sine wave)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     say_bin = Path("/usr/bin/say")
     if say_bin.is_file():
@@ -921,31 +922,20 @@ def encode_audio_only_mp4(
             subprocess.run(cmd, check=True)
             return
 
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-v",
-        "error",
-        "-f",
-        "lavfi",
-        "-i",
-        f"sine=frequency=440:sample_rate=16000:duration={fallback_duration_secs}",
-        "-vn",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "32k",
-        "-movflags",
-        "+faststart",
-        "-fflags",
-        "+bitexact",
-        "-flags:a",
-        "+bitexact",
-        "-metadata",
-        "creation_time=2026-11-18T16:22:56Z",
-        str(out_path),
-    ]
-    subprocess.run(cmd, check=True)
+    committed_clip = (
+        Path(__file__).resolve().parent / "corpus" / "media" / "telegram_voice_export.mp4"
+    )
+    if out_path.is_file() and out_path.stat().st_size > 0:
+        return
+    if committed_clip.is_file() and committed_clip.stat().st_size > 0:
+        if committed_clip.resolve() != out_path.resolve():
+            shutil.copy2(committed_clip, out_path)
+        return
+
+    raise SystemExit(
+        "ERROR: /usr/bin/say is unavailable on this platform and no prebuilt "
+        f"spoken clip was found at {committed_clip}; refusing to generate a sine-wave placeholder."
+    )
 
 
 def generate_media(root: Path) -> None:
@@ -1075,21 +1065,44 @@ def _expected_corpus_rel_paths() -> list[str]:
 
 
 def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
-    """Generates corpus files safely without ever deleting unrelated files in out_dir."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+    """Generates corpus files safely without ever deleting or overwriting unrelated files in out_dir."""
     manifest_path = out_dir / MANIFEST_NAME
     new_rel_paths = _expected_corpus_rel_paths()
     new_rel_set = set(new_rel_paths)
 
-    if clean and manifest_path.is_file():
+    tracked_files: set[str] = set()
+    old_files: list[str] = []
+    if manifest_path.is_file():
         try:
             old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            old_files = old_manifest.get("files", []) if isinstance(old_manifest, dict) else []
+            raw_files = old_manifest.get("files", []) if isinstance(old_manifest, dict) else []
+            old_files = [rel for rel in raw_files if isinstance(rel, str)]
+            tracked_files = set(old_files)
         except (OSError, json.JSONDecodeError):
             old_files = []
+            tracked_files = set()
+
+    # Pre-flight collision check: fail immediately without touching ANY file if a target path
+    # already exists on disk and is NOT tracked by .oe_eval_corpus_manifest.json.
+    if out_dir.exists():
+        collisions = [
+            rel
+            for rel in new_rel_paths
+            if ((out_dir / rel).exists() or (out_dir / rel).is_symlink())
+            and rel not in tracked_files
+        ]
+        if collisions:
+            raise SystemExit(
+                f"ERROR: Refusing to overwrite existing unmanaged file(s) in {out_dir} "
+                f"(not listed in {MANIFEST_NAME}): {', '.join(collisions)}"
+            )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if clean and old_files:
         resolved_out = out_dir.resolve()
         for rel in old_files:
-            if not isinstance(rel, str) or rel in new_rel_set:
+            if rel in new_rel_set:
                 continue
             candidate = (out_dir / rel).resolve()
             if resolved_out in candidate.parents and candidate.is_file():

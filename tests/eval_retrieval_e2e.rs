@@ -358,7 +358,8 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
     assert_eq!(ret.evaluated_queries, 4);
     assert_eq!(ret.skipped_queries, 0);
     assert!((ret.recall_at_5 - 1.0).abs() < 1e-6);
-    assert!(ret.mrr >= 0.80);
+    assert!(ret.mrr.unwrap_or(0.0) >= 0.80);
+    assert_eq!(ret.non_self_hit_at_1, Some(1.0));
     let sim_res = ret
         .query_results
         .iter()
@@ -407,8 +408,10 @@ fn sample_scorecard(
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 0,
+            referenced_sync_errors: 0,
             sync_error_details: vec![],
             sync_elapsed_ms: 420,
+            agent_sync_elapsed_ms: None,
             catalog_bytes: 163_840,
         },
         retrieval: Some(RetrievalScorecard {
@@ -418,11 +421,12 @@ fn sample_scorecard(
             positive_queries: 14,
             hit_at_1,
             recall_at_5,
-            mrr: hit_at_1,
+            mrr: Some(hit_at_1),
+            non_self_hit_at_1: None,
             segment_queries: 2,
             segment_hit_at_1: segment_match_accuracy,
             segment_match_accuracy,
-            segment_temporal_iou: segment_match_accuracy,
+            segment_temporal_iou: Some(segment_match_accuracy),
             negative_queries: 3,
             negative_false_positives: if negative_fp_rate > 0.0 { 1 } else { 0 },
             negative_false_positive_rate: negative_fp_rate,
@@ -553,8 +557,8 @@ fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_sco
         "both video keyframe OCR segment queries evaluated"
     );
     assert!(
-        ret.segment_temporal_iou >= 0.40,
-        "expected segment_temporal_iou >= 0.40 at default 30s window, got {:.3}",
+        ret.segment_temporal_iou.unwrap_or(0.0) >= 0.40,
+        "expected segment_temporal_iou >= 0.40 at default 30s window, got {:?}",
         ret.segment_temporal_iou
     );
 }
@@ -652,7 +656,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     let strict_ret = strict_base.retrieval.as_mut().unwrap();
     strict_ret.hit_at_1 = 1.0;
     strict_ret.recall_at_5 = 1.0;
-    strict_ret.mrr = 1.0;
+    strict_ret.mrr = Some(1.0);
     for q in &mut strict_ret.query_results {
         if q.id == "q-miss" {
             q.hit_at_1 = true;
@@ -695,7 +699,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     let low_ret = low_base.retrieval.as_mut().unwrap();
     low_ret.hit_at_1 = 0.0;
     low_ret.recall_at_5 = 0.0;
-    low_ret.mrr = 0.0;
+    low_ret.mrr = Some(0.0);
     for q in &mut low_ret.query_results {
         if q.id == "q-alpha" || q.id == "q-miss" {
             q.hit_at_1 = false;
@@ -874,7 +878,10 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
     let default_payload: serde_json::Value =
         serde_json::from_slice(&default_out_run.stdout).unwrap();
     let saved_path = PathBuf::from(default_payload["scorecard_path"].as_str().unwrap());
-    let expected_private_dir = fake_home.join(".local/share/organize-everything/eval-results");
+    let expected_private_dir = std::fs::canonicalize(
+        fake_home.join(".local/share/organize-everything/eval-results"),
+    )
+    .unwrap();
     assert!(
         saved_path.starts_with(&expected_private_dir),
         "private default scorecard should save under {}, got {}",
@@ -1080,7 +1087,15 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
     };
     let coarse_30s = vec![fake_match("media/product_demo_clip.mp4", Some(0), Some(30_000), 5.0)];
     let scored_coarse = score_retrieval_query(&seg_q, &coarse_30s, 1.0);
-    assert!(!scored_coarse.hit_at_1, "IoU 0.40 < 0.50 must NOT count as segment hit");
+    assert!(
+        scored_coarse.hit_at_1,
+        "item-level hit_at_1 counts positive overlap on the right item"
+    );
+    assert_eq!(
+        scored_coarse.segment_hit_at_1,
+        Some(false),
+        "temporal precision 0.40 < 0.60 must NOT count as strict segment_hit_at_1"
+    );
     assert_eq!(scored_coarse.segment_matched, Some(false));
     assert!((scored_coarse.temporal_iou.unwrap() - 0.40).abs() < 1e-6);
 
@@ -1092,6 +1107,7 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
     )];
     let scored_tight = score_retrieval_query(&seg_q, &tight_12s, 1.0);
     assert!(scored_tight.hit_at_1);
+    assert_eq!(scored_tight.segment_hit_at_1, Some(true));
     assert_eq!(scored_tight.segment_matched, Some(true));
     assert!((scored_tight.temporal_iou.unwrap() - 1.0).abs() < 1e-6);
 
@@ -1156,7 +1172,7 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
     let cand_ret = cand_dropped.retrieval.as_mut().unwrap();
     cand_ret.hit_at_1 = 1.0;
     cand_ret.recall_at_5 = 1.0;
-    cand_ret.mrr = 1.0;
+    cand_ret.mrr = Some(1.0);
     cand_ret.query_results[1].skipped = true;
 
     let cohort_diff = diff_scorecards(&cand_dropped, &base_sc, 0.05);
@@ -1400,5 +1416,319 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
     assert!(
         leak_err.contains("inside the git repository"),
         "expected repo containment error, got: {leak_err}"
+    );
+}
+
+#[test]
+fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_private_sync_and_corpus_safety() {
+    use organize_everything::eval::{
+        AnswerKeySource, QueryEvalResult, compute_corpus_fingerprint,
+        match_hits_expected_item_with_sources, segment_meets_localization_threshold,
+        segment_temporal_precision,
+    };
+
+    // 1. Segment temporal precision (>= 0.6) math on 45s & 36s clips (O16/F15/G6).
+    // 45s clip, expected [15000, 30000]:
+    assert!((segment_temporal_precision(18_000, 24_000, [15_000, 30_000]) - 1.0).abs() < 1e-6);
+    assert!(segment_meets_localization_threshold(18_000, 24_000, [15_000, 30_000]));
+    assert!(segment_meets_localization_threshold(15_000, 30_000, [15_000, 30_000]));
+    assert!((segment_temporal_precision(0, 30_000, [15_000, 30_000]) - 0.5).abs() < 1e-6);
+    assert!(!segment_meets_localization_threshold(0, 30_000, [15_000, 30_000]));
+    assert!(!segment_meets_localization_threshold(0, 45_000, [15_000, 30_000]));
+
+    // 36s clip, expected [12000, 24000]:
+    assert!(segment_meets_localization_threshold(12_000, 18_000, [12_000, 24_000]));
+    assert!((segment_temporal_precision(15_000, 30_000, [12_000, 24_000]) - 0.60).abs() < 1e-6);
+    assert!(segment_meets_localization_threshold(15_000, 30_000, [12_000, 24_000]));
+    assert!(!segment_meets_localization_threshold(0, 30_000, [12_000, 24_000]));
+    assert!(!segment_meets_localization_threshold(0, 36_000, [12_000, 24_000]));
+
+    // 2. Align scorer <source>/<rel> matching with resolve_source_item_path (O17 + Seat A).
+    let tmp = TempDir::new().unwrap();
+    let src_receipts = tmp.path().join("src_receipts");
+    let src_archive = tmp.path().join("src_archive");
+    let src_shots = tmp.path().join("src_shots");
+    std::fs::create_dir_all(&src_receipts).unwrap();
+    std::fs::create_dir_all(src_archive.join("receipts")).unwrap();
+    std::fs::create_dir_all(src_shots.join("screenshots")).unwrap();
+    std::fs::write(src_receipts.join("invoice.txt"), "real").unwrap();
+    std::fs::write(src_archive.join("receipts/invoice.txt"), "decoy").unwrap();
+    std::fs::write(src_shots.join("screenshots/shot.png"), "png").unwrap();
+
+    let multi_sources = vec![
+        AnswerKeySource {
+            name: "receipts".to_string(),
+            root: src_receipts.display().to_string(),
+        },
+        AnswerKeySource {
+            name: "archive".to_string(),
+            root: src_archive.display().to_string(),
+        },
+    ];
+    let mut decoy_match = fake_match("receipts/invoice.txt", None, None, 1.0);
+    decoy_match.source_name = "archive".to_string();
+    decoy_match.locator = src_archive.join("receipts/invoice.txt").display().to_string();
+    assert!(
+        !match_hits_expected_item_with_sources(&decoy_match, "receipts/invoice.txt", &multi_sources),
+        "Seat A repro: archive/receipts/invoice.txt must NOT match receipts/invoice.txt"
+    );
+    let mut real_match = fake_match("invoice.txt", None, None, 1.0);
+    real_match.source_name = "receipts".to_string();
+    real_match.locator = src_receipts.join("invoice.txt").display().to_string();
+    assert!(match_hits_expected_item_with_sources(
+        &real_match,
+        "receipts/invoice.txt",
+        &multi_sources
+    ));
+
+    let shot_sources = vec![AnswerKeySource {
+        name: "screenshots".to_string(),
+        root: src_shots.display().to_string(),
+    }];
+    let mut nested_shot_match = fake_match("screenshots/shot.png", None, None, 1.0);
+    nested_shot_match.source_name = "screenshots".to_string();
+    nested_shot_match.locator = src_shots.join("screenshots/shot.png").display().to_string();
+    assert!(
+        match_hits_expected_item_with_sources(
+            &nested_shot_match,
+            "screenshots/shot.png",
+            &shot_sources
+        ),
+        "O17 repro: source 'screenshots' containing subfolder 'screenshots/shot.png' MUST match 'screenshots/shot.png'"
+    );
+
+    // 3. corpus_fingerprint mismatch fails closed (S1) and streams >16 MiB files (A19).
+    let mut fp_base = sample_scorecard(1.0, 1.0, 1.0, 0.0);
+    fp_base.config.corpus_fingerprint = Some("aaaaaaaaaaaa".to_string());
+    let mut fp_cand = sample_scorecard(1.0, 1.0, 1.0, 0.0);
+    fp_cand.config.corpus_fingerprint = Some("bbbbbbbbbbbb".to_string());
+    let fp_diff = diff_scorecards(&fp_cand, &fp_base, 0.05);
+    assert_eq!(
+        fp_diff.status,
+        DiffStatus::Regressed,
+        "corpus_fingerprint mismatch must fail closed"
+    );
+    assert!(
+        fp_diff
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("corpus_fingerprint"))
+    );
+
+    let big_dir = tmp.path().join("big_corpus");
+    std::fs::create_dir_all(&big_dir).unwrap();
+    let big_file = big_dir.join("large.bin");
+    let big_key = tmp.path().join("big_key.json");
+    std::fs::write(&big_key, "{}").unwrap();
+    let mut buf = vec![0u8; 17 * 1024 * 1024];
+    std::fs::write(&big_file, &buf).unwrap();
+    let big_src = vec![AnswerKeySource {
+        name: "big".to_string(),
+        root: big_dir.display().to_string(),
+    }];
+    let fp1 = compute_corpus_fingerprint(&big_key, &big_src).unwrap();
+    // Flip a single byte near the end (>16 MiB) keeping exact same size!
+    let last = buf.len() - 1;
+    buf[last] = 0xFF;
+    std::fs::write(&big_file, &buf).unwrap();
+    let fp2 = compute_corpus_fingerprint(&big_key, &big_src).unwrap();
+    assert_ne!(
+        fp1, fp2,
+        "streamed corpus_fingerprint must detect content changes in >16 MiB files"
+    );
+
+    // 4. Newly-evaluated query miss fails closed (G8).
+    let mut g8_base = sample_scorecard(1.0, 1.0, 1.0, 0.0);
+    g8_base.retrieval.as_mut().unwrap().query_results = vec![
+        QueryEvalResult {
+            id: "q-text".to_string(),
+            category: RetrievalCategory::ExactText,
+            skipped: false,
+            hit_at_1: true,
+            recall_at_5: 1.0,
+            reciprocal_rank: 1.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 1.0,
+            top_matches: vec![],
+        },
+        QueryEvalResult {
+            id: "q-speech".to_string(),
+            category: RetrievalCategory::SpeechTranscript,
+            skipped: true,
+            hit_at_1: false,
+            recall_at_5: 0.0,
+            reciprocal_rank: 0.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 0.0,
+            top_matches: vec![],
+        },
+    ];
+    let mut g8_cand = g8_base.clone();
+    g8_cand.config.speech_enabled = true;
+    g8_cand.retrieval.as_mut().unwrap().query_results[1].skipped = false;
+    let g8_diff = diff_scorecards(&g8_cand, &g8_base, 0.05);
+    assert_eq!(
+        g8_diff.status,
+        DiffStatus::Regressed,
+        "newly evaluated query missing (hit_at_1=false, recall_at_5=0) must fail closed"
+    );
+    assert!(
+        g8_diff.regressions.iter().any(|r| r.contains("q-speech")),
+        "expected q-speech miss in regressions: {:?}",
+        g8_diff.regressions
+    );
+
+    // 5. `--no-baseline` flag skips baseline diffing and exits 0 cleanly (F14/S12/A18).
+    let no_base_out_dir = tmp.path().join("no_base_out");
+    let no_base_run = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .args([
+            "run",
+            "--no-baseline",
+            "--out-dir",
+            &no_base_out_dir.display().to_string(),
+        ])
+        .output()
+        .expect("run oe-eval --no-baseline");
+    assert!(
+        no_base_run.status.success(),
+        "oe-eval run --no-baseline must exit 0 cleanly; stderr:\n{}",
+        String::from_utf8_lossy(&no_base_run.stderr)
+    );
+    let no_base_stdout = String::from_utf8_lossy(&no_base_run.stdout);
+    assert!(
+        no_base_stdout.contains("[NO BASELINE]"),
+        "expected [NO BASELINE] banner, got:\n{no_base_stdout}"
+    );
+
+    // 6. Private-mode unrelated sync_errors warns without exiting 2 and allows --update-baseline --force-baseline (F13/O14),
+    //    AND expands `~` once into resolved destination paths (S11/A12).
+    let priv_dir = tmp.path().join("priv_src");
+    std::fs::create_dir_all(&priv_dir).unwrap();
+    std::fs::write(priv_dir.join("good_note.txt"), "quarterly tax receipt 9912").unwrap();
+    // Copy spoken mp4 as an UNRELATED file (not referenced in Answer key) so failing speech_cmd causes an unrelated sync error!
+    std::fs::copy(
+        repo_root().join("evals/corpus/media/telegram_voice_export.mp4"),
+        priv_dir.join("unrelated_audio.mp4"),
+    )
+    .unwrap();
+    let priv_key_path = tmp.path().join("priv_key.json");
+    std::fs::write(
+        &priv_key_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": "1",
+            "name": "priv-unrelated-sync-test",
+            "sources": [{"name": "personal", "root": priv_dir.display().to_string()}],
+            "retrieval": {
+                "queries": [{
+                    "id": "p-good",
+                    "category": "exact_text",
+                    "query": "quarterly tax receipt 9912",
+                    "expected_items": ["personal/good_note.txt"]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let fake_home = tmp.path().join("fake_home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let fail_speech = "python3 -c 'import sys; sys.exit(1)'";
+
+    // Run with literal `~/eval-out` and `~/priv-base.json` using fake HOME outside repo (tests S11/A12 + F13/O14 together!)
+    let priv_warn_run = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .env("HOME", &fake_home)
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            &priv_key_path.display().to_string(),
+            "--out-dir",
+            "~/eval-out",
+            "--speech-cmd",
+            fail_speech,
+            "--json",
+        ])
+        .output()
+        .expect("run private eval with unrelated sync error");
+    assert!(
+        priv_warn_run.status.success(),
+        "private mode with ONLY unrelated sync_errors (no baseline) must warn and exit 0; stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&priv_warn_run.stdout),
+        String::from_utf8_lossy(&priv_warn_run.stderr)
+    );
+    assert!(
+        !repo_root().join("~").exists(),
+        "tilde expansion must NEVER create literal ./~/ inside repo!"
+    );
+    assert!(
+        fake_home.join("eval-out").is_dir(),
+        "resolved ~/eval-out must be written under HOME"
+    );
+    let priv_payload: serde_json::Value = serde_json::from_slice(&priv_warn_run.stdout).unwrap();
+    assert_eq!(priv_payload["scorecard"]["sync"]["sync_errors"], 1);
+    assert_eq!(priv_payload["scorecard"]["sync"]["referenced_sync_errors"], 0);
+
+    // Promote private baseline with --force-baseline --update-baseline using ~/priv-base.json -> succeeds!
+    let priv_force_run = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .env("HOME", &fake_home)
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            &priv_key_path.display().to_string(),
+            "--out-dir",
+            "~/eval-out",
+            "--baseline",
+            "~/priv-base.json",
+            "--update-baseline",
+            "--force-baseline",
+            "--speech-cmd",
+            fail_speech,
+        ])
+        .output()
+        .expect("promote private baseline with --force-baseline");
+    assert!(
+        priv_force_run.status.success(),
+        "private mode with unrelated sync errors must allow --update-baseline --force-baseline; stderr:\n{}",
+        String::from_utf8_lossy(&priv_force_run.stderr)
+    );
+    assert!(
+        fake_home.join("priv-base.json").is_file(),
+        "resolved ~/priv-base.json must be written under HOME"
+    );
+
+    // 7. build_corpus.py pre-flight collision check refuses to overwrite unmanaged files (A13).
+    let collide_dir = tmp.path().join("collide_corpus");
+    std::fs::create_dir_all(collide_dir.join("docs")).unwrap();
+    std::fs::write(collide_dir.join("docs/grocery_list.txt"), "MY REAL GROCERIES").unwrap();
+    let bc_out = std::process::Command::new("python3")
+        .args([
+            repo_root().join("evals/build_corpus.py").to_str().unwrap(),
+            "--out",
+            collide_dir.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run build_corpus.py collision test");
+    assert!(
+        !bc_out.status.success(),
+        "build_corpus.py must refuse to overwrite existing unmanaged file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(collide_dir.join("docs/grocery_list.txt")).unwrap(),
+        "MY REAL GROCERIES",
+        "unmanaged file must remain untouched on collision failure"
     );
 }

@@ -450,8 +450,10 @@ fn sample_clef_scorecard(
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 0,
+            referenced_sync_errors: 0,
             sync_error_details: vec![],
             sync_elapsed_ms: 350,
+            agent_sync_elapsed_ms: None,
             catalog_bytes: 163_840,
         },
         retrieval: None,
@@ -785,9 +787,14 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
             .is_empty()
     );
 
-    // 3. Baseline diff IMPROVED via CLI: lower baseline clutter recall to 0.50 -> current 1.0 is IMPROVED (exit 0).
+    // 3. Baseline diff IMPROVED via CLI: lower baseline clutter recall to 0.50 (including per-case
+    // cohort records) -> current 1.0 is IMPROVED (exit 0).
     let mut low_base = read_scorecard(&baseline_path).unwrap();
-    low_base.clef.as_mut().unwrap().clutter_recall_at_threshold = 0.50;
+    let low_clef = low_base.clef.as_mut().unwrap();
+    low_clef.clutter_recall_at_threshold = 0.50;
+    if let Some(first_clutter) = low_clef.case_results.iter_mut().find(|c| c.expected_clutter) {
+        first_clutter.flagged_clutter_at_threshold = false;
+    }
     write_scorecard_atomic(&baseline_path, &low_base).unwrap();
 
     let (url_imp, h_imp) = spawn_mock_clef_server(4, |req| {
@@ -1250,5 +1257,65 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
     assert!(
         !evaluate_hard_gates(&broken).is_empty(),
         "decision_filter_verified=false must fail hard gate"
+    );
+}
+
+#[test]
+fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
+    use organize_everything::eval::ClefCaseResult;
+
+    let make_case = |id: &str, expected_clutter: bool, flagged: bool, latency_ms: f64| {
+        ClefCaseResult {
+            id: id.to_string(),
+            item: format!("{id}.png"),
+            expected_clutter,
+            expected_category: Some("debug".to_string()),
+            predicted_clutter: if flagged { "yes" } else { "no" }.to_string(),
+            clutter_yes_probability: if flagged { 0.95 } else { 0.05 },
+            clutter_confidence: 0.95,
+            flagged_clutter_at_threshold: flagged,
+            keeper_false_positive: !expected_clutter && flagged,
+            predicted_category: Some("debug".to_string()),
+            category_confidence: Some(0.95),
+            category_correct: Some(true),
+            latency_ms,
+        }
+    };
+
+    let mut base = sample_clef_scorecard(0.50, 0, 10, 1.0, 0.0);
+    base.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-pass", true, true, 10.0),
+        make_case("c-miss", true, false, 90.0),
+        make_case("k-ok", false, false, 15.0),
+    ];
+
+    // Candidate drops the failing clutter case `c-miss` so naive aggregate looks like 100% vs 50%!
+    let mut cand = sample_clef_scorecard(1.0, 0, 10, 1.0, 0.0);
+    cand.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-pass", true, true, 12.0),
+        make_case("k-ok", false, false, 16.0),
+    ];
+
+    let diff = diff_scorecards(&cand, &base, 0.05);
+    assert_eq!(
+        diff.status,
+        DiffStatus::Regressed,
+        "dropping a baseline Clef case must fail closed: {diff:#?}"
+    );
+    assert!(
+        diff.coverage_mismatches
+            .iter()
+            .any(|m| m.contains("c-miss")),
+        "expected dropped case 'c-miss' in coverage_mismatches: {:?}",
+        diff.coverage_mismatches
+    );
+    let recall_metric = diff
+        .metrics
+        .iter()
+        .find(|m| m.metric == "clef.clutter_recall_at_threshold")
+        .expect("clutter_recall metric present");
+    assert!(
+        (recall_metric.delta - 0.0).abs() < 1e-6,
+        "common-cohort clutter recall delta over shared c-pass must be 0.0, not +0.50: {recall_metric:?}"
     );
 }
