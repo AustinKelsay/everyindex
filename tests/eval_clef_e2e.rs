@@ -1434,3 +1434,147 @@ fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
         diff_empty.coverage_mismatches
     );
 }
+
+#[test]
+fn round5_newly_added_clef_section_missing_or_partial_case_results_fails_closed() {
+    use organize_everything::eval::ClefCaseResult;
+
+    let mut base = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
+    base.clef = None;
+
+    // 1. S18/A31: Newly added Clef section with empty `case_results` and aggregate misses
+    //    MUST fail closed (REGRESSED), never PASS.
+    let mut cand_empty = sample_clef_scorecard(0.67, 0, 12, 0.72, 0.0);
+    {
+        let clef = cand_empty.clef.as_mut().unwrap();
+        clef.evaluated_count = 18;
+        clef.clutter_total = 6;
+        clef.clutter_caught_at_threshold = 4;
+        clef.category_total = 18;
+        clef.category_correct = 13;
+        clef.case_results.clear();
+    }
+    let diff_empty = diff_scorecards(&cand_empty, &base, 0.05);
+    assert_eq!(
+        diff_empty.status,
+        DiffStatus::Regressed,
+        "newly added clef section with empty case_results must regress: {diff_empty:#?}"
+    );
+    assert!(
+        diff_empty
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("unverifiable coverage")),
+        "expected unverifiable coverage in coverage_mismatches: {:?}",
+        diff_empty.coverage_mismatches
+    );
+    assert!(
+        diff_empty
+            .regressions
+            .iter()
+            .any(|r| r.contains("unverifiable coverage")),
+        "expected unverifiable coverage in regressions: {:?}",
+        diff_empty.regressions
+    );
+    assert!(
+        diff_empty
+            .regressions
+            .iter()
+            .any(|r| r.contains("missed 2 of 6 clutter")),
+        "expected aggregate clutter miss in regressions: {:?}",
+        diff_empty.regressions
+    );
+    assert!(
+        diff_empty
+            .regressions
+            .iter()
+            .any(|r| r.contains("5 incorrect category")),
+        "expected aggregate category miss in regressions: {:?}",
+        diff_empty.regressions
+    );
+
+    // 2. Partial `case_results` (1 passing row out of evaluated_count = 2) also fails closed.
+    let mut cand_partial = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
+    {
+        let clef = cand_partial.clef.as_mut().unwrap();
+        clef.evaluated_count = 2;
+        clef.clutter_total = 1;
+        clef.clutter_caught_at_threshold = 1;
+        clef.category_total = 1;
+        clef.category_correct = 1;
+        clef.case_results = vec![ClefCaseResult {
+            id: "c-1".to_string(),
+            item: "c-1.png".to_string(),
+            expected_clutter: true,
+            expected_category: Some("debug".to_string()),
+            predicted_clutter: "yes".to_string(),
+            clutter_yes_probability: 0.95,
+            clutter_confidence: 0.95,
+            flagged_clutter_at_threshold: true,
+            keeper_false_positive: false,
+            predicted_category: Some("debug".to_string()),
+            category_confidence: Some(0.95),
+            category_correct: Some(true),
+            latency_ms: 10.0,
+        }];
+    }
+    let diff_partial = diff_scorecards(&cand_partial, &base, 0.05);
+    assert_eq!(diff_partial.status, DiffStatus::Regressed);
+    assert!(
+        diff_partial
+            .regressions
+            .iter()
+            .any(|r| r.contains("unverifiable coverage")),
+        "partial case_results must trigger unverifiable coverage: {:?}",
+        diff_partial.regressions
+    );
+
+    // 3. Complete, all-passing newly added Clef section passes cleanly.
+    let mut cand_clean = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
+    {
+        let clef = cand_clean.clef.as_mut().unwrap();
+        clef.evaluated_count = 2;
+        clef.clutter_total = 1;
+        clef.clutter_caught_at_threshold = 1;
+        clef.category_total = 2;
+        clef.category_correct = 2;
+        clef.case_results = vec![
+            ClefCaseResult {
+                id: "c-1".to_string(),
+                item: "c-1.png".to_string(),
+                expected_clutter: true,
+                expected_category: Some("debug".to_string()),
+                predicted_clutter: "yes".to_string(),
+                clutter_yes_probability: 0.95,
+                clutter_confidence: 0.95,
+                flagged_clutter_at_threshold: true,
+                keeper_false_positive: false,
+                predicted_category: Some("debug".to_string()),
+                category_confidence: Some(0.95),
+                category_correct: Some(true),
+                latency_ms: 10.0,
+            },
+            ClefCaseResult {
+                id: "k-1".to_string(),
+                item: "k-1.pdf".to_string(),
+                expected_clutter: false,
+                expected_category: Some("receipt".to_string()),
+                predicted_clutter: "no".to_string(),
+                clutter_yes_probability: 0.05,
+                clutter_confidence: 0.95,
+                flagged_clutter_at_threshold: false,
+                keeper_false_positive: false,
+                predicted_category: Some("receipt".to_string()),
+                category_confidence: Some(0.95),
+                category_correct: Some(true),
+                latency_ms: 10.0,
+            },
+        ];
+    }
+    let diff_clean = diff_scorecards(&cand_clean, &base, 0.05);
+    assert_ne!(
+        diff_clean.status,
+        DiffStatus::Regressed,
+        "complete all-passing newly added clef section must not regress: {diff_clean:#?}"
+    );
+}

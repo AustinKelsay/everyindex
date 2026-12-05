@@ -26,6 +26,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 from typing import Sequence
@@ -1219,19 +1220,26 @@ def _preflight_output_dir(
 
     dir_targets: list[str] = []
     unsafe_symlinks: list[str] = []
+    non_regular_targets: list[str] = []
     collisions: list[str] = []
     for rel in new_rel_paths:
         target = out_dir / rel
-        if not target.exists() and not target.is_symlink():
+        if not os.path.lexists(target):
             continue
-        if target.is_dir():
+        st = os.lstat(target)
+        if stat.S_ISDIR(st.st_mode):
             dir_targets.append(rel)
             continue
-        if target.is_symlink():
+        if stat.S_ISLNK(st.st_mode):
             resolved_target = target.resolve()
             if resolved_out not in resolved_target.parents:
                 unsafe_symlinks.append(rel)
-                continue
+            else:
+                non_regular_targets.append(rel)
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            non_regular_targets.append(rel)
+            continue
         if rel not in tracked_files:
             collisions.append(rel)
 
@@ -1244,6 +1252,11 @@ def _preflight_output_dir(
         raise SystemExit(
             f"ERROR: Refusing to build corpus in {out_dir}: target file path(s) "
             f"are symlinks resolving outside output directory: {', '.join(unsafe_symlinks)}"
+        )
+    if non_regular_targets:
+        raise SystemExit(
+            f"ERROR: Refusing to build corpus in {out_dir}: target file path(s) "
+            f"are not regular files (symlink, FIFO, socket, or device): {', '.join(non_regular_targets)}"
         )
     if collisions:
         raise SystemExit(
@@ -1260,7 +1273,7 @@ def _atomic_copy_file(src: Path, dest: Path) -> None:
     try:
         shutil.copy2(src, tmp_path)
         os.replace(tmp_path, dest)
-    except Exception:
+    except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
 
@@ -1273,7 +1286,7 @@ def _atomic_write_text(dest: Path, text: str) -> None:
     try:
         tmp_path.write_text(text, encoding="utf-8")
         os.replace(tmp_path, dest)
-    except Exception:
+    except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
 
@@ -1306,21 +1319,42 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
 
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        if clean and old_files:
-            resolved_out = out_dir.resolve()
-            for rel in old_files:
-                if rel in new_rel_set:
-                    continue
-                candidate = (out_dir / rel).resolve()
-                if resolved_out in candidate.parents and candidate.is_file():
-                    candidate.unlink()
-
+        backup_dir = staging_dir / ".oe_rollback_backup"
+        backed_up: list[str] = []
+        backed_up_set: set[str] = set()
         newly_created: list[Path] = []
         try:
+            if clean and old_files:
+                resolved_out = out_dir.resolve()
+                for rel in old_files:
+                    if rel in new_rel_set:
+                        continue
+                    raw_candidate = out_dir / rel
+                    if not os.path.lexists(raw_candidate):
+                        continue
+                    st = os.lstat(raw_candidate)
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    candidate = raw_candidate.resolve()
+                    if resolved_out in candidate.parents:
+                        if rel not in backed_up_set:
+                            bkp = backup_dir / rel
+                            bkp.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(raw_candidate, bkp)
+                            backed_up.append(rel)
+                            backed_up_set.add(rel)
+                        raw_candidate.unlink()
+
             for rel in new_rel_paths:
                 dest = out_dir / rel
-                existed_before = dest.exists() or dest.is_symlink()
-                if not existed_before:
+                if os.path.lexists(dest):
+                    if rel not in backed_up_set:
+                        bkp = backup_dir / rel
+                        bkp.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(dest, bkp)
+                        backed_up.append(rel)
+                        backed_up_set.add(rel)
+                else:
                     newly_created.append(dest)
                 _atomic_copy_file(staging_dir / rel, dest)
 
@@ -1336,12 +1370,24 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
                 + "\n"
             )
             _atomic_write_text(manifest_path, manifest_payload)
-        except Exception:
+        except BaseException:
             for created in reversed(newly_created):
                 try:
                     created.unlink(missing_ok=True)
                 except OSError:
                     pass
+            for rel in reversed(backed_up):
+                bkp = backup_dir / rel
+                dest = out_dir / rel
+                if bkp.is_file():
+                    try:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            os.replace(bkp, dest)
+                        except OSError:
+                            shutil.copy2(bkp, dest)
+                    except OSError:
+                        pass
             raise
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)

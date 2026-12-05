@@ -713,25 +713,63 @@ pub(crate) fn diff_clef_scorecards(
     let Some(base_raw) = baseline else {
         coverage_mismatches
             .push("candidate added clef section not present in baseline".to_string());
+        if cur_raw.evaluated_count > 0 && cur_raw.case_results.len() < cur_raw.evaluated_count {
+            let msg = format!(
+                "unverifiable coverage: newly added clef section missing case_results details (reported {}, found {})",
+                cur_raw.evaluated_count,
+                cur_raw.case_results.len()
+            );
+            coverage_mismatches.push(msg.clone());
+            regressions.push(msg);
+        }
+        let mut reported_keeper_fp = false;
+        let mut reported_missed_clutter = false;
+        let mut reported_wrong_category = false;
         for cr in &cur_raw.case_results {
             if cr.keeper_false_positive {
+                reported_keeper_fp = true;
                 regressions.push(format!(
                     "newly evaluated clef case '{}' caused a keeper false positive",
                     cr.id
                 ));
             }
             if cr.expected_clutter && !cr.flagged_clutter_at_threshold {
+                reported_missed_clutter = true;
                 regressions.push(format!(
                     "newly evaluated clef clutter case '{}' was missed at threshold",
                     cr.id
                 ));
             }
             if cr.category_correct == Some(false) {
+                reported_wrong_category = true;
                 regressions.push(format!(
                     "newly evaluated clef case '{}' had incorrect category prediction",
                     cr.id
                 ));
             }
+        }
+        if !reported_keeper_fp
+            && !ceiling_breached
+            && cur_raw.keeper_false_positives_at_threshold > 0
+        {
+            regressions.push(format!(
+                "newly added clef section reported {} keeper false positive(s) at threshold",
+                cur_raw.keeper_false_positives_at_threshold
+            ));
+        }
+        if !reported_missed_clutter && cur_raw.clutter_caught_at_threshold < cur_raw.clutter_total {
+            regressions.push(format!(
+                "newly added clef section missed {} of {} clutter case(s) at threshold",
+                cur_raw.clutter_total - cur_raw.clutter_caught_at_threshold,
+                cur_raw.clutter_total
+            ));
+        }
+        if !reported_wrong_category && cur_raw.category_correct < cur_raw.category_total {
+            regressions.push(format!(
+                "newly added clef section had {} incorrect category prediction(s) out of {}",
+                cur_raw.category_total - cur_raw.category_correct,
+                cur_raw.category_total
+            ));
         }
         return;
     };

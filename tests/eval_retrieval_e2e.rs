@@ -2372,3 +2372,114 @@ with tempfile.TemporaryDirectory() as td:
         );
     }
 }
+
+#[test]
+fn round5_build_corpus_non_regular_preflight_and_full_transactional_rollback() {
+    let bc_script = repo_root().join("evals/build_corpus.py");
+    let corpus_dir = repo_root().join("evals/corpus");
+    let py_test = format!(
+        r#"
+import errno, importlib.util, json, os, shutil, signal, stat, tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("build_corpus", {script:?})
+bc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bc)
+CORPUS = Path({corpus:?})
+
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    paths = bc._expected_corpus_rel_paths()
+
+    def stage_existing(dst):
+        shutil.copytree(CORPUS, dst, dirs_exist_ok=True)
+    noop = lambda d: None
+
+    # 1. S17: Tracked FIFO and tracked internal symlink at target path MUST fail preflight.
+    fifo_out = root / "fifo_out"
+    fifo_target = fifo_out / paths[0]
+    fifo_target.parent.mkdir(parents=True)
+    os.mkfifo(fifo_target)
+    (fifo_out / bc.MANIFEST_NAME).write_text(json.dumps({{"schema_version": "1", "generator": bc.MANIFEST_GENERATOR, "files": paths}}))
+    try:
+        bc._preflight_output_dir(fifo_out, paths, set(paths))
+        raise AssertionError("S17: expected rejection of tracked FIFO")
+    except SystemExit as exc:
+        assert "not regular files" in str(exc), f"S17 FIFO unexpected error: {{exc}}"
+    assert stat.S_ISFIFO(os.lstat(fifo_target).st_mode)
+
+    sym_out = root / "sym_out"
+    (sym_out / "docs").mkdir(parents=True)
+    (sym_out / "docs/real.txt").write_text("real")
+    sym_target = sym_out / paths[0]
+    sym_target.symlink_to(sym_out / "docs/real.txt")
+    (sym_out / bc.MANIFEST_NAME).write_text(json.dumps({{"schema_version": "1", "generator": bc.MANIFEST_GENERATOR, "files": paths}}))
+    try:
+        bc._preflight_output_dir(sym_out, paths, set(paths))
+        raise AssertionError("S17: expected rejection of tracked internal symlink")
+    except SystemExit as exc:
+        assert "not regular files" in str(exc), f"S17 symlink unexpected error: {{exc}}"
+    assert stat.S_ISLNK(os.lstat(sym_target).st_mode)
+
+    # 2. S19 / A34: Mid-publication ENOSPC restores overwritten tracked files, restores retired old_files,
+    #    and deletes newly created files while keeping manifest unchanged.
+    rb_out = root / "rollback_out"
+    first = rb_out / paths[0]
+    first.parent.mkdir(parents=True)
+    first.write_text("previous bytes")
+    obsolete = rb_out / "obsolete.txt"
+    obsolete.write_text("retired tracked file")
+    (rb_out / bc.MANIFEST_NAME).write_text(json.dumps({{"schema_version": "1", "generator": bc.MANIFEST_GENERATOR, "files": [paths[0], "obsolete.txt"]}}))
+    manifest_before = (rb_out / bc.MANIFEST_NAME).read_bytes()
+
+    orig_copy = bc._atomic_copy_file
+    def fail_second(src, dst):
+        if dst == rb_out / paths[1]:
+            raise OSError(errno.ENOSPC, "simulated volume full")
+        orig_copy(src, dst)
+
+    with patch.multiple(bc, generate_documents=stage_existing, generate_screenshots=noop, generate_photos=noop, generate_media=noop, _atomic_copy_file=fail_second):
+        try:
+            bc.build_corpus(rb_out)
+            raise AssertionError("S19/A34: expected ENOSPC")
+        except OSError as err:
+            assert err.errno == errno.ENOSPC
+    assert first.read_text() == "previous bytes", f"S19/A34: overwritten file was not restored: {{first.read_text()!r}}"
+    assert obsolete.is_file() and obsolete.read_text() == "retired tracked file", "S19/A34: retired file was not restored"
+    assert not (rb_out / paths[1]).exists(), "S19/A34: newly created file was not removed"
+    assert (rb_out / bc.MANIFEST_NAME).read_bytes() == manifest_before, "S19/A34: manifest changed unexpectedly"
+
+    # 3. A35: KeyboardInterrupt (SIGINT) mid-publication rolls back newly created files so retry succeeds cleanly.
+    int_out = root / "interrupt_out"
+    def interrupt_second(src, dst):
+        if dst == int_out / paths[1]:
+            signal.raise_signal(signal.SIGINT)
+        orig_copy(src, dst)
+
+    with patch.multiple(bc, generate_documents=stage_existing, generate_screenshots=noop, generate_photos=noop, generate_media=noop):
+        try:
+            with patch.object(bc, "_atomic_copy_file", interrupt_second):
+                bc.build_corpus(int_out)
+            raise AssertionError("A35: expected KeyboardInterrupt")
+        except KeyboardInterrupt:
+            pass
+        assert not (int_out / paths[0]).exists(), "A35: newly created file left behind after KeyboardInterrupt"
+        assert not (int_out / bc.MANIFEST_NAME).exists()
+        count, total = bc.build_corpus(int_out)
+        assert count == len(paths) and total > 0, "A35: retry after KeyboardInterrupt must succeed cleanly"
+"#,
+        script = bc_script.display().to_string(),
+        corpus = corpus_dir.display().to_string(),
+    );
+    let py_res = std::process::Command::new("uv")
+        .args(["run", "--with", "pillow", "python", "-c", &py_test])
+        .output()
+        .expect("run round5 build_corpus tests");
+    assert!(
+        py_res.status.success(),
+        "round5 build_corpus hardening tests failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&py_res.stdout),
+        String::from_utf8_lossy(&py_res.stderr)
+    );
+}

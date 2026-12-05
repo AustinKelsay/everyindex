@@ -449,13 +449,67 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
 fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() {
     let tmp = TempDir::new().unwrap();
 
-    // Case 1: A has retrieval only; B has retrieval + clef + agent (all passing).
+    // Case 1: A has retrieval only; B has retrieval + clef + agent (all passing, complete case_results).
     let mut a_ret_only = full_scorecard_a();
     a_ret_only.clef = None;
     a_ret_only.agent = None;
     let b_full = full_scorecard_b_improved();
+    let mut b_full_with_complete_clef = b_full.clone();
+    {
+        use organize_everything::eval::ClefCaseResult;
+        let clef = b_full_with_complete_clef.clef.as_mut().unwrap();
+        clef.evaluated_count = 2;
+        clef.clutter_total = 1;
+        clef.clutter_caught_at_threshold = 1;
+        clef.clutter_recall_at_threshold = 1.0;
+        clef.keeper_total = 1;
+        clef.keeper_false_positives_at_threshold = 0;
+        clef.keeper_fp_rate_at_threshold = 0.0;
+        clef.category_total = 2;
+        clef.category_correct = 2;
+        clef.category_accuracy = 1.0;
+        clef.case_results = vec![
+            ClefCaseResult {
+                id: "c-ok".to_string(),
+                item: "c-ok.png".to_string(),
+                expected_clutter: true,
+                expected_category: Some("debug".to_string()),
+                predicted_clutter: "yes".to_string(),
+                clutter_yes_probability: 0.95,
+                clutter_confidence: 0.95,
+                flagged_clutter_at_threshold: true,
+                keeper_false_positive: false,
+                predicted_category: Some("debug".to_string()),
+                category_confidence: Some(0.95),
+                category_correct: Some(true),
+                latency_ms: 10.0,
+            },
+            ClefCaseResult {
+                id: "k-ok".to_string(),
+                item: "k-ok.pdf".to_string(),
+                expected_clutter: false,
+                expected_category: Some("receipt".to_string()),
+                predicted_clutter: "no".to_string(),
+                clutter_yes_probability: 0.05,
+                clutter_confidence: 0.95,
+                flagged_clutter_at_threshold: false,
+                keeper_false_positive: false,
+                predicted_category: Some("receipt".to_string()),
+                category_confidence: Some(0.95),
+                category_correct: Some(true),
+                latency_ms: 10.0,
+            },
+        ];
+    }
 
-    let cmp_only_b = compare_scorecards(&a_ret_only, &b_full, "a.json", "b.json", 0.05).unwrap();
+    let cmp_only_b = compare_scorecards(
+        &a_ret_only,
+        &b_full_with_complete_clef,
+        "a.json",
+        "b.json",
+        0.05,
+    )
+    .unwrap();
     assert!(cmp_only_b.passed);
     let clef_sec = cmp_only_b
         .sections
@@ -1015,10 +1069,23 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
     // Passing newly-added Clef section keeps PASS and records coverage note.
     let mut cand_clef_ok = full_scorecard_a();
     cand_clef_ok.agent = None;
-    cand_clef_ok.clef.as_mut().unwrap().case_results = vec![
-        make_clef_case("c-ok", true, true, Some(true)),
-        make_clef_case("k-ok", false, false, Some(true)),
-    ];
+    {
+        let clef = cand_clef_ok.clef.as_mut().unwrap();
+        clef.evaluated_count = 2;
+        clef.clutter_total = 1;
+        clef.clutter_caught_at_threshold = 1;
+        clef.clutter_recall_at_threshold = 1.0;
+        clef.keeper_total = 1;
+        clef.keeper_false_positives_at_threshold = 0;
+        clef.keeper_fp_rate_at_threshold = 0.0;
+        clef.category_total = 2;
+        clef.category_correct = 2;
+        clef.category_accuracy = 1.0;
+        clef.case_results = vec![
+            make_clef_case("c-ok", true, true, Some(true)),
+            make_clef_case("k-ok", false, false, Some(true)),
+        ];
+    }
     let cmp_clef_ok =
         compare_scorecards(&base_no_clef, &cand_clef_ok, "no_clef.json", "ok_clef.json", 0.05)
             .unwrap();
