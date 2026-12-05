@@ -1,9 +1,9 @@
-use crate::connector::{Connector, ConnectorError, ItemMediaKind, ScannedItem};
+use crate::connector::{Connector, ConnectorError, FileSnapshot, ItemMediaKind, ScannedItem};
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::{DirEntry, WalkDir};
 
 pub struct LocalFolderConnector {
@@ -44,6 +44,136 @@ impl LocalFolderConnector {
         let digest = hasher.finalize();
         Ok(hex_encode(&digest))
     }
+
+    pub fn path_exists(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok()
+    }
+
+    pub fn inspect_item(path: &Path) -> Result<FileSnapshot, ConnectorError> {
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(m) => m,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ConnectorError::SourceMissing(path.display().to_string()));
+            }
+            Err(err) => return Err(ConnectorError::Io(err)),
+        };
+        if !meta.file_type().is_file() {
+            return Err(ConnectorError::SourceMissing(format!(
+                "{} (not a regular file)",
+                path.display()
+            )));
+        }
+        let size_bytes = meta.len();
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i64)
+            .unwrap_or(0);
+        let content_hash = Self::hash_file(path)?;
+        Ok(FileSnapshot {
+            size_bytes,
+            modified_ns,
+            content_hash,
+        })
+    }
+
+    /// Safely move a file in place, creating missing parent directories and falling back
+    /// to copy-sync-rename-unlink if `rename` returns EXDEV across filesystems.
+    pub fn move_item(from: &Path, to: &Path) -> Result<FileSnapshot, ConnectorError> {
+        if !Self::path_exists(from) {
+            return Err(ConnectorError::SourceMissing(from.display().to_string()));
+        }
+        if Self::path_exists(to) {
+            return Err(ConnectorError::DestinationExists(to.display().to_string()));
+        }
+        if let Some(parent) = to.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        match std::fs::rename(from, to) {
+            Ok(()) => Self::inspect_item(to),
+            Err(err) if is_cross_device_error(&err) => {
+                copy_across_devices(from, to)?;
+                Self::inspect_item(to)
+            }
+            Err(err) => Err(ConnectorError::Io(err)),
+        }
+    }
+}
+
+fn is_cross_device_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        // EXDEV is 18 on macOS and Linux.
+        err.raw_os_error() == Some(18)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn copy_across_devices(from: &Path, to: &Path) -> Result<(), ConnectorError> {
+    let parent = to.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = to
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "item".to_string());
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp_path = parent.join(format!(
+        ".oe-move-{}-{}-{}.tmp",
+        std::process::id(),
+        nonce,
+        file_name
+    ));
+
+    let source_hash = LocalFolderConnector::hash_file(from)?;
+    let copy_result = (|| -> std::io::Result<()> {
+        let mut src = File::open(from)?;
+        let mut dst = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = copy_result {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(ConnectorError::Io(err));
+    }
+
+    let copied_hash = match LocalFolderConnector::hash_file(&temp_path) {
+        Ok(h) => h,
+        Err(err) => {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(ConnectorError::Io(err));
+        }
+    };
+    if copied_hash != source_hash {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(ConnectorError::Io(std::io::Error::other(
+            "cross-device copy checksum mismatch; aborted without removing source",
+        )));
+    }
+
+    if let Err(err) = std::fs::rename(&temp_path, to) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(ConnectorError::Io(err));
+    }
+
+    std::fs::remove_file(from)?;
+    Ok(())
 }
 
 impl Connector for LocalFolderConnector {

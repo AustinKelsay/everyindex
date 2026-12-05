@@ -1,4 +1,9 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use organize_everything::action::{
+    ActionPlan, ActionPlanInput, ApprovalPolicy, ProposedAction, execute_plan, get_action_plan,
+    list_action_journal, list_action_plans, propose_action_plan, undo_action, undo_last_plan,
+    undo_plan,
+};
 use organize_everything::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
     DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, SearchQuery, TriageOptions, TriageTextInput,
@@ -221,6 +226,79 @@ enum Commands {
         /// Do not persist evaluated Decisions into the SQLite Catalog
         #[arg(long)]
         no_persist: bool,
+    },
+    /// Stage, inspect, and execute reversible Action plans (move, rename, archive — never delete)
+    Plan {
+        #[command(subcommand)]
+        command: PlanCommands,
+    },
+    /// Reverse the most recently executed Action plan (or a specific plan / Action journal entry)
+    Undo {
+        /// Specific Action plan ID to undo
+        #[arg(long, conflicts_with = "action")]
+        plan: Option<String>,
+        /// Specific Action journal entry ID to undo
+        #[arg(long, conflicts_with = "plan")]
+        action: Option<i64>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PlanCommands {
+    /// Stage a previewable Action plan in SQLite without touching disk
+    Propose {
+        /// Load proposed Actions from a JSON file
+        #[arg(long)]
+        plan_file: Option<PathBuf>,
+        /// Propose moving an Item (`--move <SRC> <DST>`); repeatable
+        #[arg(
+            long = "move",
+            num_args = 2,
+            value_names = ["SRC", "DST"],
+            action = ArgAction::Append
+        )]
+        moves: Vec<String>,
+        /// Propose renaming an Item in place (`--rename <SRC> <NEW_NAME>`); repeatable
+        #[arg(
+            long = "rename",
+            num_args = 2,
+            value_names = ["SRC", "NEW_NAME"],
+            action = ArgAction::Append
+        )]
+        renames: Vec<String>,
+        /// Propose archiving an Item into `--dest <DIR>`; repeatable
+        #[arg(long = "archive", value_name = "SRC")]
+        archives: Vec<PathBuf>,
+        /// Destination directory for `--archive` Actions
+        #[arg(long = "dest", value_name = "DIR")]
+        dest: Option<PathBuf>,
+        /// Path to an ApprovalPolicy JSON or TOML file (defaults to confirm-all)
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// Optional human-readable note stored with the Action plan
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// List staged, executed, and undone Action plans
+    List,
+    /// Show the full preview and approval status of a staged or executed Action plan
+    Show {
+        /// Action plan ID
+        plan_id: String,
+    },
+    /// Execute a staged Action plan (requires `--yes` unless auto-approved by Approval policy)
+    Execute {
+        /// Action plan ID
+        plan_id: String,
+        /// Explicit Owner confirmation to execute actions not covered by auto-approve rules
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Inspect the append-only Action journal
+    Journal {
+        /// Restrict journal output to a specific Action plan ID
+        #[arg(long)]
+        plan: Option<String>,
     },
 }
 
@@ -775,9 +853,207 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Commands::Plan { command } => match command {
+            PlanCommands::Propose {
+                plan_file,
+                moves,
+                renames,
+                archives,
+                dest,
+                policy,
+                note,
+            } => {
+                let mut proposed: Vec<ProposedAction> = Vec::new();
+                let mut effective_note = note.clone();
+
+                if let Some(file_path) = plan_file {
+                    let input = ActionPlanInput::load_from_path(file_path)?;
+                    if effective_note.is_none() {
+                        effective_note = input.note;
+                    }
+                    proposed.extend(input.actions);
+                }
+
+                for [src, dst] in moves.as_chunks::<2>().0 {
+                    proposed.push(ProposedAction::move_item(src, dst));
+                }
+                for [src, new_name] in renames.as_chunks::<2>().0 {
+                    proposed.push(ProposedAction::rename(src, new_name)?);
+                }
+                if !archives.is_empty() {
+                    let archive_dir = dest.as_ref().ok_or(
+                        "--archive requires --dest <DIR> specifying the archive directory",
+                    )?;
+                    for src in archives {
+                        proposed.push(ProposedAction::archive(src, archive_dir)?);
+                    }
+                }
+
+                let approval_policy = match policy {
+                    Some(policy_path) => ApprovalPolicy::load_from_path(policy_path)?,
+                    None => ApprovalPolicy::confirm_all(),
+                };
+
+                let plan = propose_action_plan(
+                    &catalog,
+                    &proposed,
+                    &approval_policy,
+                    effective_note.as_deref(),
+                )?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                } else {
+                    print_action_plan(&plan);
+                }
+            }
+            PlanCommands::List => {
+                let plans = list_action_plans(&catalog)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&plans)?);
+                } else if plans.is_empty() {
+                    println!("No action plans.");
+                } else {
+                    for p in &plans {
+                        let approval = if p.all_auto_approved {
+                            "auto_approved"
+                        } else if p.approved_by_owner {
+                            "approved_by_owner"
+                        } else {
+                            "requires_confirmation"
+                        };
+                        let note_suffix = p
+                            .note
+                            .as_deref()
+                            .map(|n| format!(" — {n}"))
+                            .unwrap_or_default();
+                        println!(
+                            "{} [status={}, actions={}, approval={}]{}",
+                            p.id,
+                            p.status,
+                            p.actions.len(),
+                            approval,
+                            note_suffix
+                        );
+                    }
+                }
+            }
+            PlanCommands::Show { plan_id } => {
+                let plan = get_action_plan(&catalog, plan_id)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                } else {
+                    print_action_plan(&plan);
+                }
+            }
+            PlanCommands::Execute { plan_id, yes } => {
+                let report = execute_plan(&mut catalog, plan_id, *yes)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!(
+                        "Executed plan {} ({} action(s), approved_by_owner={}, auto_approved={}):",
+                        report.plan_id,
+                        report.executed_count,
+                        report.approved_by_owner,
+                        report.auto_approved
+                    );
+                    for entry in &report.journal_entries {
+                        println!(
+                            "  #{} [{}] {} -> {}",
+                            entry.id, entry.action_kind, entry.before_locator, entry.after_locator
+                        );
+                    }
+                }
+            }
+            PlanCommands::Journal { plan } => {
+                let entries = list_action_journal(&catalog, plan.as_deref())?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&entries)?);
+                } else if entries.is_empty() {
+                    println!("Action journal is empty.");
+                } else {
+                    for entry in &entries {
+                        println!(
+                            "#{} [{} status={} reversed={}] plan={} {} -> {}",
+                            entry.id,
+                            entry.action_kind,
+                            entry.status,
+                            entry.reversed,
+                            entry.plan_id.as_deref().unwrap_or("-"),
+                            entry.before_locator,
+                            entry.after_locator
+                        );
+                    }
+                }
+            }
+        },
+        Commands::Undo { plan, action } => {
+            let report = if let Some(plan_id) = plan {
+                undo_plan(&mut catalog, plan_id)?
+            } else if let Some(journal_id) = action {
+                undo_action(&mut catalog, *journal_id)?
+            } else {
+                undo_last_plan(&mut catalog)?
+            };
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Restored {} action(s){}:",
+                    report.restored_count,
+                    report
+                        .plan_id
+                        .as_deref()
+                        .map(|pid| format!(" from plan {pid}"))
+                        .unwrap_or_default()
+                );
+                for entry in &report.restored {
+                    println!(
+                        "  #{} [{}] {} -> {}",
+                        entry.id, entry.action_kind, entry.before_locator, entry.after_locator
+                    );
+                }
+            }
+        }
     }
 
     Ok(())
+}
+
+fn print_action_plan(plan: &ActionPlan) {
+    let approval = if plan.all_auto_approved {
+        "auto_approved"
+    } else if plan.approved_by_owner {
+        "approved_by_owner"
+    } else {
+        "requires_confirmation"
+    };
+    println!(
+        "Plan {} [status={}, approval={}, actions={}]",
+        plan.id,
+        plan.status,
+        approval,
+        plan.actions.len()
+    );
+    if let Some(ref note) = plan.note {
+        println!("Note: {note}");
+    }
+    for action in &plan.actions {
+        let rule_suffix = action
+            .matched_rule
+            .as_deref()
+            .map(|r| format!(" rule={r}"))
+            .unwrap_or_default();
+        println!(
+            "  [{}] {} ({}{}): {} -> {}",
+            action.action_index,
+            action.kind,
+            action.approval_status,
+            rule_suffix,
+            action.before_locator,
+            action.after_locator
+        );
+    }
 }
 
 fn build_cli_decision_question(

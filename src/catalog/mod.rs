@@ -666,6 +666,31 @@ struct ExistingItem {
     status: ItemStatus,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CatalogItemRecord {
+    pub id: i64,
+    pub source_id: i64,
+    pub source_name: String,
+    pub source_root: String,
+    pub locator: String,
+    pub relative_path: String,
+    pub size_bytes: u64,
+    pub modified_ns: i64,
+    pub content_hash: String,
+    pub status: ItemStatus,
+}
+
+pub(crate) struct ItemLocatorUpdate<'a> {
+    pub item_id: i64,
+    pub source_id: i64,
+    pub new_locator: &'a str,
+    pub new_relative_path: &'a str,
+    pub size_bytes: u64,
+    pub modified_ns: i64,
+    pub content_hash: &'a str,
+    pub now_ms: i64,
+}
+
 pub struct Catalog {
     conn: Connection,
     visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
@@ -699,6 +724,190 @@ impl Catalog {
 
     pub fn set_visual_interpreter(&mut self, visual: Option<Box<dyn VisualEmbeddingInterpreter>>) {
         self.visual_interpreter = visual;
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
+    pub(crate) fn lookup_item_for_action(&self, locator: &str) -> Result<Option<CatalogItemRecord>> {
+        let query = "SELECT
+                items.id,
+                items.source_id,
+                sources.name,
+                sources.root_locator,
+                items.locator,
+                items.relative_path,
+                items.size_bytes,
+                items.modified_ns,
+                items.content_hash,
+                items.status
+             FROM items
+             JOIN sources ON sources.id = items.source_id
+             WHERE items.locator = ?1";
+
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<CatalogItemRecord> {
+            let status_str: String = row.get(9)?;
+            let status = ItemStatus::parse(&status_str).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    9,
+                    rusqlite::types::Type::Text,
+                    Box::new(CatalogError::UnknownItemStatus(status_str)),
+                )
+            })?;
+            Ok(CatalogItemRecord {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                source_name: row.get(2)?,
+                source_root: row.get(3)?,
+                locator: row.get(4)?,
+                relative_path: row.get(5)?,
+                size_bytes: row.get::<_, i64>(6)? as u64,
+                modified_ns: row.get(7)?,
+                content_hash: row.get(8)?,
+                status,
+            })
+        };
+
+        if let Some(found) = self
+            .conn
+            .query_row(query, params![locator], map_row)
+            .optional()?
+        {
+            return Ok(Some(found));
+        }
+
+        if let Ok(canonical) = std::fs::canonicalize(locator) {
+            let canonical_str = canonical.to_string_lossy().into_owned();
+            if canonical_str != locator {
+                return self
+                    .conn
+                    .query_row(query, params![canonical_str], map_row)
+                    .optional()
+                    .map_err(CatalogError::from);
+            }
+        }
+
+        Ok(None)
+    }
+
+    pub(crate) fn lookup_item_by_id(&self, item_id: i64) -> Result<Option<CatalogItemRecord>> {
+        self.conn
+            .query_row(
+                "SELECT
+                    items.id,
+                    items.source_id,
+                    sources.name,
+                    sources.root_locator,
+                    items.locator,
+                    items.relative_path,
+                    items.size_bytes,
+                    items.modified_ns,
+                    items.content_hash,
+                    items.status
+                 FROM items
+                 JOIN sources ON sources.id = items.source_id
+                 WHERE items.id = ?1",
+                params![item_id],
+                |row| {
+                    let status_str: String = row.get(9)?;
+                    let status = ItemStatus::parse(&status_str).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            9,
+                            rusqlite::types::Type::Text,
+                            Box::new(CatalogError::UnknownItemStatus(status_str)),
+                        )
+                    })?;
+                    Ok(CatalogItemRecord {
+                        id: row.get(0)?,
+                        source_id: row.get(1)?,
+                        source_name: row.get(2)?,
+                        source_root: row.get(3)?,
+                        locator: row.get(4)?,
+                        relative_path: row.get(5)?,
+                        size_bytes: row.get::<_, i64>(6)? as u64,
+                        modified_ns: row.get(7)?,
+                        content_hash: row.get(8)?,
+                        status,
+                    })
+                },
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
+    pub(crate) fn load_item_decisions(&self, item_id: i64) -> Result<Vec<StoredDecision>> {
+        self.load_stored_decisions(item_id, None)
+    }
+
+    pub(crate) fn find_matching_source_for_locator(&self, locator: &str) -> Result<Option<Source>> {
+        let target = Path::new(locator);
+        let sources = self.list_sources()?;
+        let mut best: Option<(usize, Source)> = None;
+        for src in sources {
+            let root = Path::new(&src.root_locator);
+            if target.starts_with(root) {
+                let len = src.root_locator.len();
+                if best.as_ref().is_none_or(|(best_len, _)| len > *best_len) {
+                    best = Some((len, src));
+                }
+            }
+        }
+        Ok(best.map(|(_, src)| src))
+    }
+
+    pub(crate) fn update_item_locator_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        update: &ItemLocatorUpdate<'_>,
+    ) -> rusqlite::Result<()> {
+        tx.execute(
+            "UPDATE items
+             SET source_id = ?1,
+                 locator = ?2,
+                 relative_path = ?3,
+                 size_bytes = ?4,
+                 modified_ns = ?5,
+                 content_hash = ?6,
+                 status = 'active',
+                 last_seen_at_ms = ?7
+             WHERE id = ?8",
+            params![
+                update.source_id,
+                update.new_locator,
+                update.new_relative_path,
+                update.size_bytes as i64,
+                update.modified_ns,
+                update.content_hash,
+                update.now_ms,
+                update.item_id
+            ],
+        )?;
+
+        // Refresh relative_path in FTS5 index so filename & lexical search reflect the move/rename immediately.
+        let mut stmt = tx.prepare("SELECT id, content FROM interpretations WHERE item_id = ?1")?;
+        let interps: Vec<(i64, String)> = stmt
+            .query_map(params![update.item_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        tx.execute(
+            "DELETE FROM interpretations_fts
+             WHERE rowid IN (SELECT id FROM interpretations WHERE item_id = ?1)",
+            params![update.item_id],
+        )?;
+        for (interp_id, content) in interps {
+            tx.execute(
+                "INSERT INTO interpretations_fts (rowid, content, relative_path)
+                 VALUES (?1, ?2, ?3)",
+                params![interp_id, content, update.new_relative_path],
+            )?;
+        }
+
+        Ok(())
     }
 
     pub fn sqlite_vec_version(&self) -> Result<String> {
@@ -2912,13 +3121,69 @@ fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
 
+    let mut plan_stmt = conn.prepare("PRAGMA table_info(action_plans)")?;
+    let plan_columns: Vec<String> = plan_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(plan_stmt);
+    if !plan_columns.iter().any(|c| c == "note") {
+        conn.execute("ALTER TABLE action_plans ADD COLUMN note TEXT", [])?;
+    }
+    if !plan_columns.iter().any(|c| c == "policy_json") {
+        conn.execute("ALTER TABLE action_plans ADD COLUMN policy_json TEXT", [])?;
+    }
+    if !plan_columns.iter().any(|c| c == "all_auto_approved") {
+        conn.execute(
+            "ALTER TABLE action_plans ADD COLUMN all_auto_approved INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !plan_columns.iter().any(|c| c == "approved_by_owner") {
+        conn.execute(
+            "ALTER TABLE action_plans ADD COLUMN approved_by_owner INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+
+    let mut journal_stmt = conn.prepare("PRAGMA table_info(action_journal)")?;
+    let journal_columns: Vec<String> = journal_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(journal_stmt);
+    if !journal_columns.iter().any(|c| c == "item_id") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN item_id INTEGER REFERENCES items(id)",
+            [],
+        )?;
+    }
+    if !journal_columns.iter().any(|c| c == "size_bytes") {
+        conn.execute("ALTER TABLE action_journal ADD COLUMN size_bytes INTEGER", [])?;
+    }
+    if !journal_columns.iter().any(|c| c == "content_hash") {
+        conn.execute("ALTER TABLE action_journal ADD COLUMN content_hash TEXT", [])?;
+    }
+    if !journal_columns.iter().any(|c| c == "reversed") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN reversed INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !journal_columns.iter().any(|c| c == "reverses_journal_id") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN reverses_journal_id INTEGER REFERENCES action_journal(id)",
+            [],
+        )?;
+    }
+
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_segments_item
              ON segments(item_id, segment_index);
          CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
              ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
          CREATE INDEX IF NOT EXISTS idx_decisions_filter
-             ON decisions(question_key, answer, confidence);",
+             ON decisions(question_key, answer, confidence);
+         CREATE INDEX IF NOT EXISTS idx_action_journal_plan
+             ON action_journal(plan_id, id);",
     )?;
     Ok(())
 }
