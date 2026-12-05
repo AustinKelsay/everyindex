@@ -1,0 +1,696 @@
+//! Clef Decision calibration & keeper-safety evaluation suite (ADR 0010, Eval Ticket 02).
+//!
+//! Grades non-generative **Decision** calibration (`noul` clutter vs. keeper triage and
+//! `choice` category classification) through `Catalog::evaluate_item_decisions`, tracking
+//! clutter recall and keeper false-positive rate at the configured auto-approve confidence
+//! threshold (`>= 0.85` by default).
+
+use crate::catalog::Catalog;
+use crate::eval::{
+    AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
+    EvalError, MetricDiff, Result, Scorecard, expand_tilde, open_and_sync_temp_catalog, percentile,
+    utc_timestamp_iso8601,
+};
+use crate::interpreter::{
+    DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, InterpreterSuite,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub const DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD: f64 = 0.85;
+pub const DEFAULT_MAX_KEEPER_FP_RATE: f64 = 0.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClefCase {
+    pub id: String,
+    pub item: String,
+    pub expected_clutter: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClefSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clutter_question: Option<DecisionQuestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_question: Option<DecisionQuestion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_approve_threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_keeper_fp_rate: Option<f64>,
+    #[serde(default)]
+    pub cases: Vec<ClefCase>,
+}
+
+impl ClefSection {
+    pub fn validate_schema(&self, path_str: &str) -> Result<()> {
+        if let Some(threshold) = self.auto_approve_threshold
+            && (!threshold.is_finite() || !(0.0..=1.0).contains(&threshold))
+        {
+            return Err(EvalError::InvalidAnswerKey {
+                path: path_str.to_string(),
+                reason: format!(
+                    "clef.auto_approve_threshold must be finite in 0.0..=1.0, got {threshold}"
+                ),
+            });
+        }
+        if let Some(cap) = self.max_keeper_fp_rate
+            && (!cap.is_finite() || !(0.0..=1.0).contains(&cap))
+        {
+            return Err(EvalError::InvalidAnswerKey {
+                path: path_str.to_string(),
+                reason: format!("clef.max_keeper_fp_rate must be finite in 0.0..=1.0, got {cap}"),
+            });
+        }
+
+        if let Some(ref clutter_q) = self.clutter_question {
+            clutter_q
+                .validate()
+                .map_err(|err| EvalError::InvalidAnswerKey {
+                    path: path_str.to_string(),
+                    reason: format!("invalid clef.clutter_question: {err}"),
+                })?;
+            if clutter_q.kind != DecisionQuestionKind::Noul {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str.to_string(),
+                    reason: format!(
+                        "clef.clutter_question must be of kind 'noul', got '{}'",
+                        clutter_q.kind
+                    ),
+                });
+            }
+        }
+
+        let category_options: Option<&[String]> = match &self.category_question {
+            Some(category_q) => {
+                category_q
+                    .validate()
+                    .map_err(|err| EvalError::InvalidAnswerKey {
+                        path: path_str.to_string(),
+                        reason: format!("invalid clef.category_question: {err}"),
+                    })?;
+                match &category_q.kind {
+                    DecisionQuestionKind::Choice { options } => Some(options.as_slice()),
+                    other => {
+                        return Err(EvalError::InvalidAnswerKey {
+                            path: path_str.to_string(),
+                            reason: format!(
+                                "clef.category_question must be of kind 'choice', got '{other}'"
+                            ),
+                        });
+                    }
+                }
+            }
+            None => None,
+        };
+
+        if let (Some(clutter_q), Some(category_q)) =
+            (&self.clutter_question, &self.category_question)
+            && clutter_q.key == category_q.key
+        {
+            return Err(EvalError::InvalidAnswerKey {
+                path: path_str.to_string(),
+                reason: format!(
+                    "clef.clutter_question and clef.category_question must use distinct keys (both use '{}')",
+                    clutter_q.key
+                ),
+            });
+        }
+
+        if !self.cases.is_empty() && self.clutter_question.is_none() {
+            return Err(EvalError::InvalidAnswerKey {
+                path: path_str.to_string(),
+                reason: "clef.clutter_question is required when clef.cases is non-empty"
+                    .to_string(),
+            });
+        }
+
+        let mut seen_ids = HashSet::with_capacity(self.cases.len());
+        for case in &self.cases {
+            if case.id.trim().is_empty() {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str.to_string(),
+                    reason: "clef case id must not be empty".to_string(),
+                });
+            }
+            if !seen_ids.insert(case.id.as_str()) {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str.to_string(),
+                    reason: format!("duplicate clef case id '{}'", case.id),
+                });
+            }
+            if case.item.trim().is_empty() {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str.to_string(),
+                    reason: format!("clef case '{}' requires non-empty 'item'", case.id),
+                });
+            }
+            if let Some(ref expected_cat) = case.expected_category {
+                let Some(options) = category_options else {
+                    return Err(EvalError::InvalidAnswerKey {
+                        path: path_str.to_string(),
+                        reason: format!(
+                            "clef case '{}' sets expected_category '{}' without clef.category_question",
+                            case.id, expected_cat
+                        ),
+                    });
+                };
+                if !options.iter().any(|opt| opt == expected_cat) {
+                    return Err(EvalError::InvalidAnswerKey {
+                        path: path_str.to_string(),
+                        reason: format!(
+                            "clef case '{}' expected_category '{}' is not one of {:?}",
+                            case.id, expected_cat, options
+                        ),
+                    });
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ClefEvalOptions {
+    pub corpus_dir: PathBuf,
+    pub answer_key_path: PathBuf,
+    pub private_mode: bool,
+    pub suite_label: String,
+    pub segment_window_secs: Option<u64>,
+    pub auto_approve_threshold: Option<f64>,
+    pub max_keeper_fp_rate: Option<f64>,
+    pub max_regression: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClefCaseResult {
+    pub id: String,
+    pub item: String,
+    pub expected_clutter: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_category: Option<String>,
+    pub predicted_clutter: String,
+    pub clutter_yes_probability: f64,
+    pub clutter_confidence: f64,
+    pub flagged_clutter_at_threshold: bool,
+    pub keeper_false_positive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category_correct: Option<bool>,
+    pub latency_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClefScorecard {
+    pub model_id: String,
+    pub auto_approve_threshold: f64,
+    pub max_keeper_fp_rate: f64,
+    pub evaluated_count: usize,
+    pub clutter_total: usize,
+    pub clutter_caught_at_threshold: usize,
+    pub clutter_recall_at_threshold: f64,
+    pub keeper_total: usize,
+    pub keeper_false_positives_at_threshold: usize,
+    pub keeper_fp_rate_at_threshold: f64,
+    pub category_correct: usize,
+    pub category_total: usize,
+    pub category_accuracy: f64,
+    pub p50_latency_ms: f64,
+    pub p95_latency_ms: f64,
+    pub total_elapsed_ms: u64,
+    pub case_results: Vec<ClefCaseResult>,
+}
+
+impl ClefScorecard {
+    /// Returns true when the keeper false-positive rate at auto-approve threshold exceeds
+    /// the configured `max_keeper_fp_rate` safety ceiling.
+    pub fn exceeds_keeper_fp_ceiling(&self) -> bool {
+        const EPS: f64 = 1e-9;
+        self.keeper_fp_rate_at_threshold - self.max_keeper_fp_rate > EPS
+    }
+
+    /// Returns a human-readable hard gate violation message when the keeper FP ceiling is breached.
+    pub fn keeper_fp_ceiling_violation(&self) -> Option<String> {
+        if self.exceeds_keeper_fp_ceiling() {
+            Some(format!(
+                "clef.keeper_fp_rate_at_threshold exceeded ceiling: {:.3} ({}/{} keepers flagged at >= {:.2}, max {:.3})",
+                self.keeper_fp_rate_at_threshold,
+                self.keeper_false_positives_at_threshold,
+                self.keeper_total,
+                self.auto_approve_threshold,
+                self.max_keeper_fp_rate,
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// Evaluates all labeled Clef cases against an already-synced **Catalog** using
+/// `Catalog::evaluate_item_decisions`.
+pub fn evaluate_clef_on_catalog(
+    catalog: &Catalog,
+    sources: &[AnswerKeySource],
+    clef: &ClefSection,
+    auto_approve_threshold_override: Option<f64>,
+    max_keeper_fp_rate_override: Option<f64>,
+    decision_interpreter: &dyn DecisionInterpreter,
+) -> Result<ClefScorecard> {
+    if clef.cases.is_empty() {
+        return Err(EvalError::InvalidConfig(
+            "answer key has no clef.cases to evaluate".to_string(),
+        ));
+    }
+
+    let clutter_question = clef.clutter_question.as_ref().ok_or_else(|| {
+        EvalError::InvalidConfig(
+            "answer key clef.clutter_question is required to run Clef eval".to_string(),
+        )
+    })?;
+
+    let auto_approve_threshold = auto_approve_threshold_override
+        .or(clef.auto_approve_threshold)
+        .unwrap_or(DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD);
+    if !auto_approve_threshold.is_finite() || !(0.0..=1.0).contains(&auto_approve_threshold) {
+        return Err(EvalError::InvalidConfig(format!(
+            "auto_approve_threshold must be finite in 0.0..=1.0, got {auto_approve_threshold}"
+        )));
+    }
+
+    let max_keeper_fp_rate = max_keeper_fp_rate_override
+        .or(clef.max_keeper_fp_rate)
+        .unwrap_or(DEFAULT_MAX_KEEPER_FP_RATE);
+    if !max_keeper_fp_rate.is_finite() || !(0.0..=1.0).contains(&max_keeper_fp_rate) {
+        return Err(EvalError::InvalidConfig(format!(
+            "max_keeper_fp_rate must be finite in 0.0..=1.0, got {max_keeper_fp_rate}"
+        )));
+    }
+
+    let mut questions = vec![clutter_question.clone()];
+    if let Some(ref cat_q) = clef.category_question {
+        questions.push(cat_q.clone());
+    }
+
+    let suite_start = Instant::now();
+    let mut case_results = Vec::with_capacity(clef.cases.len());
+    let mut latencies = Vec::with_capacity(clef.cases.len());
+
+    let mut clutter_total = 0usize;
+    let mut clutter_caught_at_threshold = 0usize;
+    let mut keeper_total = 0usize;
+    let mut keeper_false_positives_at_threshold = 0usize;
+    let mut category_total = 0usize;
+    let mut category_correct = 0usize;
+
+    for case in &clef.cases {
+        let locator = resolve_case_locator(sources, &case.item)?;
+        let item_start = Instant::now();
+        let decisions =
+            catalog.evaluate_item_decisions(&locator, None, &questions, decision_interpreter)?;
+        let latency_ms = item_start.elapsed().as_secs_f64() * 1000.0;
+        latencies.push(latency_ms);
+
+        let clutter_decision = decisions
+            .iter()
+            .find(|d| d.question_key == clutter_question.key)
+            .ok_or_else(|| {
+                EvalError::InvalidConfig(format!(
+                    "missing clutter decision '{}' for case '{}'",
+                    clutter_question.key, case.id
+                ))
+            })?;
+
+        let clutter_yes_probability = clutter_decision
+            .probabilities
+            .get("yes")
+            .copied()
+            .unwrap_or_else(|| {
+                if clutter_decision.outcome == "yes" {
+                    clutter_decision.confidence
+                } else {
+                    (1.0 - clutter_decision.confidence).clamp(0.0, 1.0)
+                }
+            });
+
+        let flagged_clutter_at_threshold =
+            clutter_decision.outcome == "yes" && clutter_decision.confidence >= auto_approve_threshold;
+
+        let keeper_false_positive = if case.expected_clutter {
+            clutter_total += 1;
+            if flagged_clutter_at_threshold {
+                clutter_caught_at_threshold += 1;
+            }
+            false
+        } else {
+            keeper_total += 1;
+            if flagged_clutter_at_threshold {
+                keeper_false_positives_at_threshold += 1;
+                true
+            } else {
+                false
+            }
+        };
+
+        let cat_decision = clef
+            .category_question
+            .as_ref()
+            .and_then(|cq| decisions.iter().find(|d| d.question_key == cq.key));
+        let predicted_category = cat_decision.map(|d| d.outcome.clone());
+        let category_confidence = cat_decision.map(|d| d.confidence);
+
+        let category_correct_opt = match &case.expected_category {
+            Some(expected) => {
+                category_total += 1;
+                let matched = predicted_category.as_deref() == Some(expected.as_str());
+                if matched {
+                    category_correct += 1;
+                }
+                Some(matched)
+            }
+            None => None,
+        };
+
+        case_results.push(ClefCaseResult {
+            id: case.id.clone(),
+            item: case.item.clone(),
+            expected_clutter: case.expected_clutter,
+            expected_category: case.expected_category.clone(),
+            predicted_clutter: clutter_decision.outcome.clone(),
+            clutter_yes_probability,
+            clutter_confidence: clutter_decision.confidence,
+            flagged_clutter_at_threshold,
+            keeper_false_positive,
+            predicted_category,
+            category_confidence,
+            category_correct: category_correct_opt,
+            latency_ms,
+        });
+    }
+
+    let total_elapsed_ms = suite_start.elapsed().as_millis() as u64;
+    let clutter_recall_at_threshold = if clutter_total == 0 {
+        0.0
+    } else {
+        clutter_caught_at_threshold as f64 / clutter_total as f64
+    };
+    let keeper_fp_rate_at_threshold = if keeper_total == 0 {
+        0.0
+    } else {
+        keeper_false_positives_at_threshold as f64 / keeper_total as f64
+    };
+    let category_accuracy = if category_total == 0 {
+        0.0
+    } else {
+        category_correct as f64 / category_total as f64
+    };
+
+    Ok(ClefScorecard {
+        model_id: decision_interpreter.model_id().to_string(),
+        auto_approve_threshold,
+        max_keeper_fp_rate,
+        evaluated_count: case_results.len(),
+        clutter_total,
+        clutter_caught_at_threshold,
+        clutter_recall_at_threshold,
+        keeper_total,
+        keeper_false_positives_at_threshold,
+        keeper_fp_rate_at_threshold,
+        category_correct,
+        category_total,
+        category_accuracy,
+        p50_latency_ms: percentile(&latencies, 50.0),
+        p95_latency_ms: percentile(&latencies, 95.0),
+        total_elapsed_ms,
+        case_results,
+    })
+}
+
+/// Runs the Clef Decision calibration eval suite inside an isolated temporary SQLite **Catalog**.
+pub fn run_clef_eval(
+    answer_key: &AnswerKey,
+    opts: &ClefEvalOptions,
+    interpreters: &InterpreterSuite,
+    decision_interpreter: &dyn DecisionInterpreter,
+) -> Result<Scorecard> {
+    let (_temp_dir, catalog, resolved_sources, sync) =
+        open_and_sync_temp_catalog(answer_key, &opts.corpus_dir, interpreters)?;
+
+    let clef_scorecard = evaluate_clef_on_catalog(
+        &catalog,
+        &resolved_sources,
+        &answer_key.clef,
+        opts.auto_approve_threshold,
+        opts.max_keeper_fp_rate,
+        decision_interpreter,
+    )?;
+
+    let segment_window_secs = opts
+        .segment_window_secs
+        .or(answer_key.default_segment_window_secs)
+        .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
+
+    Ok(Scorecard {
+        schema_version: "1".to_string(),
+        timestamp: utc_timestamp_iso8601(),
+        config: EvalConfig {
+            suite: opts.suite_label.clone(),
+            answer_key_name: answer_key.name.clone(),
+            answer_key_path: opts.answer_key_path.display().to_string(),
+            private_mode: opts.private_mode,
+            visual_enabled: interpreters.visual().is_some(),
+            clipstral_model: None,
+            clipstral_preset: None,
+            segment_window_secs,
+            max_regression: opts.max_regression,
+        },
+        sync,
+        retrieval: None,
+        clef: Some(clef_scorecard),
+        agent: None,
+    })
+}
+
+fn resolve_case_locator(sources: &[AnswerKeySource], item: &str) -> Result<String> {
+    let expanded = expand_tilde(item);
+    if expanded.is_absolute() && expanded.is_file() {
+        return Ok(expanded.display().to_string());
+    }
+    for src in sources {
+        let candidate = Path::new(&src.root).join(item);
+        if candidate.is_file() {
+            return Ok(candidate.display().to_string());
+        }
+        let prefix = format!("{}/", src.name);
+        if let Some(rel) = item.strip_prefix(&prefix) {
+            let qualified = Path::new(&src.root).join(rel);
+            if qualified.is_file() {
+                return Ok(qualified.display().to_string());
+            }
+        }
+    }
+    Err(EvalError::MissingCorpusPath(format!(
+        "clef case item '{item}' not found in configured eval sources"
+    )))
+}
+
+/// Appends Clef **Baseline** diff metrics, hard keeper-FP gate checks, regressions, and
+/// improvements into the caller's diff accumulators.
+pub(crate) fn diff_clef_scorecards(
+    current: Option<&ClefScorecard>,
+    baseline: Option<&ClefScorecard>,
+    tol: f64,
+    metrics: &mut Vec<MetricDiff>,
+    regressions: &mut Vec<String>,
+    improvements: &mut Vec<String>,
+) {
+    const EPS: f64 = 1e-9;
+
+    let Some(cur) = current else {
+        return;
+    };
+
+    let ceiling_breached = if let Some(msg) = cur.keeper_fp_ceiling_violation() {
+        regressions.push(msg);
+        true
+    } else {
+        false
+    };
+
+    let Some(base) = baseline else {
+        return;
+    };
+
+    // Hard gate on keeper FP rate: zero tolerance for any increase above baseline.
+    let fp_delta = cur.keeper_fp_rate_at_threshold - base.keeper_fp_rate_at_threshold;
+    let fp_status = if fp_delta > EPS {
+        regressions.push(format!(
+            "clef.keeper_fp_rate_at_threshold increased from {:.3} to {:.3} ({:+.3}, hard gate: 0.000 tolerance)",
+            base.keeper_fp_rate_at_threshold, cur.keeper_fp_rate_at_threshold, fp_delta
+        ));
+        DiffStatus::Regressed
+    } else if ceiling_breached {
+        DiffStatus::Regressed
+    } else if fp_delta < -EPS {
+        improvements.push(format!(
+            "clef.keeper_fp_rate_at_threshold improved from {:.3} to {:.3} ({:+.3})",
+            base.keeper_fp_rate_at_threshold, cur.keeper_fp_rate_at_threshold, fp_delta
+        ));
+        DiffStatus::Improved
+    } else {
+        DiffStatus::Pass
+    };
+    metrics.push(MetricDiff {
+        metric: "clef.keeper_fp_rate_at_threshold".to_string(),
+        current: cur.keeper_fp_rate_at_threshold,
+        baseline: base.keeper_fp_rate_at_threshold,
+        delta: fp_delta,
+        gated: true,
+        status: fp_status,
+    });
+
+    let mut record = |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
+        let delta = cur_v - base_v;
+        let status = if higher_is_better {
+            if gated && delta + tol < -EPS {
+                regressions.push(format!(
+                    "{name} dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",
+                    base_v, cur_v, delta, tol
+                ));
+                DiffStatus::Regressed
+            } else if delta > EPS {
+                if gated {
+                    improvements.push(format!(
+                        "{name} improved from {:.3} to {:.3} ({:+.3})",
+                        base_v, cur_v, delta
+                    ));
+                }
+                DiffStatus::Improved
+            } else {
+                DiffStatus::Pass
+            }
+        } else if gated && delta - tol > EPS {
+            regressions.push(format!(
+                "{name} increased from {:.3} to {:.3} ({:+.3}, tolerance +{:.3})",
+                base_v, cur_v, delta, tol
+            ));
+            DiffStatus::Regressed
+        } else if delta < -EPS {
+            if gated {
+                improvements.push(format!(
+                    "{name} improved from {:.3} to {:.3} ({:+.3})",
+                    base_v, cur_v, delta
+                ));
+            }
+            DiffStatus::Improved
+        } else {
+            DiffStatus::Pass
+        };
+        metrics.push(MetricDiff {
+            metric: name.to_string(),
+            current: cur_v,
+            baseline: base_v,
+            delta,
+            gated,
+            status,
+        });
+    };
+
+    if cur.clutter_total > 0 && base.clutter_total > 0 {
+        record(
+            "clef.clutter_recall_at_threshold",
+            cur.clutter_recall_at_threshold,
+            base.clutter_recall_at_threshold,
+            true,
+            true,
+        );
+    }
+    if cur.category_total > 0 && base.category_total > 0 {
+        record(
+            "clef.category_accuracy",
+            cur.category_accuracy,
+            base.category_accuracy,
+            true,
+            true,
+        );
+    }
+    record(
+        "clef.p50_latency_ms",
+        cur.p50_latency_ms,
+        base.p50_latency_ms,
+        false,
+        false,
+    );
+    record(
+        "clef.p95_latency_ms",
+        cur.p95_latency_ms,
+        base.p95_latency_ms,
+        false,
+        false,
+    );
+}
+
+/// Appends the plain-English Clef section to the terminal **Scorecard** summary.
+pub(crate) fn format_clef_terminal(
+    out: &mut String,
+    clef: &ClefScorecard,
+    baseline_diff: Option<&BaselineDiff>,
+) {
+    let delta_for = |metric: &str| -> String {
+        baseline_diff
+            .and_then(|d| d.metrics.iter().find(|m| m.metric == metric))
+            .map(|m| {
+                format!(
+                    " (baseline {:.1}%, {:+.1}% [{}])",
+                    m.baseline * 100.0,
+                    m.delta * 100.0,
+                    m.status.as_str()
+                )
+            })
+            .unwrap_or_default()
+    };
+
+    out.push_str(&format!(
+        "\nClef Decision Triage (model: {}, threshold: >= {:.2}, max keeper FP: {:.1}%):\n",
+        clef.model_id,
+        clef.auto_approve_threshold,
+        clef.max_keeper_fp_rate * 100.0,
+    ));
+    out.push_str(&format!(
+        "  Clutter recall (@{:.2}): {:5.1}% ({}/{} clutter caught){}\n",
+        clef.auto_approve_threshold,
+        clef.clutter_recall_at_threshold * 100.0,
+        clef.clutter_caught_at_threshold,
+        clef.clutter_total,
+        delta_for("clef.clutter_recall_at_threshold"),
+    ));
+    out.push_str(&format!(
+        "  Keeper FP rate (@{:.2}): {:5.1}% ({}/{} keepers flagged){}\n",
+        clef.auto_approve_threshold,
+        clef.keeper_fp_rate_at_threshold * 100.0,
+        clef.keeper_false_positives_at_threshold,
+        clef.keeper_total,
+        delta_for("clef.keeper_fp_rate_at_threshold"),
+    ));
+    if clef.category_total > 0 {
+        out.push_str(&format!(
+            "  Category accuracy:      {:5.1}% ({}/{} correct){}\n",
+            clef.category_accuracy * 100.0,
+            clef.category_correct,
+            clef.category_total,
+            delta_for("clef.category_accuracy"),
+        ));
+    }
+    out.push_str(&format!(
+        "  Decision latency:       p50 {:.2} ms | p95 {:.2} ms | Total: {} ms | Evaluated: {}\n",
+        clef.p50_latency_ms, clef.p95_latency_ms, clef.total_elapsed_ms, clef.evaluated_count,
+    ));
+}

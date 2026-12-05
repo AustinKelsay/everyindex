@@ -5,9 +5,17 @@
 //! reference-image similarity, and negative no-match), produces a **Scorecard**, and
 //! diffs against a pinned **Baseline**.
 
+pub mod clef;
+
+pub use clef::{
+    ClefCase, ClefCaseResult, ClefEvalOptions, ClefScorecard, ClefSection,
+    DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD, DEFAULT_MAX_KEEPER_FP_RATE, evaluate_clef_on_catalog,
+    run_clef_eval,
+};
+
 use crate::catalog::{Catalog, Match, SearchQuery};
 use crate::connector::SourceKind;
-use crate::interpreter::InterpreterSuite;
+use crate::interpreter::{DecisionInterpreter, InterpreterSuite};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -87,13 +95,6 @@ pub struct RetrievalQuery {
 pub struct RetrievalSection {
     #[serde(default)]
     pub queries: Vec<RetrievalQuery>,
-}
-
-/// Extensible Clef Decision calibration section (populated in Eval Ticket 02).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ClefSection {
-    #[serde(default)]
-    pub cases: Vec<serde_json::Value>,
 }
 
 /// Extensible live Agent task section (populated in Eval Ticket 03).
@@ -231,6 +232,7 @@ impl AnswerKey {
                 });
             }
         }
+        self.clef.validate_schema(&path_str)?;
         Ok(())
     }
 
@@ -266,6 +268,18 @@ impl AnswerKey {
                 }
                 referenced.insert(img_rel.clone());
             }
+        }
+
+        for case in &self.clef.cases {
+            let candidate = resolve_corpus_file(corpus_dir, &case.item);
+            if !candidate.is_file() {
+                return Err(EvalError::MissingCorpusPath(format!(
+                    "{} (referenced by clef case '{}')",
+                    candidate.display(),
+                    case.id
+                )));
+            }
+            referenced.insert(case.item.clone());
         }
 
         let mut total_files = 0usize;
@@ -433,7 +447,7 @@ pub struct Scorecard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retrieval: Option<RetrievalScorecard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clef: Option<serde_json::Value>,
+    pub clef: Option<ClefScorecard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<serde_json::Value>,
 }
@@ -589,17 +603,16 @@ pub fn score_retrieval_query(
     }
 }
 
-/// Runs the retrieval eval suite inside an isolated temporary SQLite **Catalog**.
-pub fn run_retrieval_eval(
+pub(crate) fn open_and_sync_temp_catalog(
     answer_key: &AnswerKey,
-    opts: &RetrievalEvalOptions,
+    corpus_dir: &Path,
     interpreters: &InterpreterSuite,
-) -> Result<Scorecard> {
+) -> Result<(TempDir, Catalog, Vec<AnswerKeySource>, SyncMetrics)> {
     let temp_dir = TempDir::new()?;
     let catalog_path = temp_dir.path().join("eval-catalog.sqlite");
     let mut catalog = Catalog::open(&catalog_path)?;
 
-    let resolved_sources = resolve_eval_sources(answer_key, &opts.corpus_dir)?;
+    let resolved_sources = resolve_eval_sources(answer_key, corpus_dir)?;
     for src in &resolved_sources {
         let root_path = Path::new(&src.root);
         if !root_path.is_dir() {
@@ -627,8 +640,30 @@ pub fn run_retrieval_eval(
     }
     let catalog_bytes = sqlite_footprint_bytes(&catalog_path);
 
+    Ok((
+        temp_dir,
+        catalog,
+        resolved_sources,
+        SyncMetrics {
+            items_indexed,
+            items_updated,
+            items_skipped,
+            sync_errors,
+            sync_elapsed_ms,
+            catalog_bytes,
+        },
+    ))
+}
+
+fn evaluate_retrieval_on_catalog(
+    catalog: &Catalog,
+    resolved_sources: &[AnswerKeySource],
+    answer_key: &AnswerKey,
+    top_k: usize,
+    interpreters: &InterpreterSuite,
+) -> Result<RetrievalScorecard> {
     let visual = interpreters.visual();
-    let top_k = opts.top_k.max(DEFAULT_TOP_K);
+    let top_k = top_k.max(DEFAULT_TOP_K);
     let mut query_results = Vec::with_capacity(answer_key.retrieval.queries.len());
 
     for q in &answer_key.retrieval.queries {
@@ -641,7 +676,7 @@ pub fn run_retrieval_eval(
             continue;
         }
 
-        let search_query = build_search_query(q, &resolved_sources, top_k, visual.is_some())?;
+        let search_query = build_search_query(q, resolved_sources, top_k, visual.is_some())?;
         let start = Instant::now();
         let matches = match visual {
             Some(v) => catalog.search_with_visual(&search_query, v)?,
@@ -651,7 +686,21 @@ pub fn run_retrieval_eval(
         query_results.push(score_retrieval_query(q, &matches, latency_ms));
     }
 
-    let retrieval_scorecard = aggregate_retrieval_scorecard(query_results);
+    Ok(aggregate_retrieval_scorecard(query_results))
+}
+
+/// Runs the retrieval eval suite inside an isolated temporary SQLite **Catalog**.
+pub fn run_retrieval_eval(
+    answer_key: &AnswerKey,
+    opts: &RetrievalEvalOptions,
+    interpreters: &InterpreterSuite,
+) -> Result<Scorecard> {
+    let (_temp_dir, catalog, resolved_sources, sync) =
+        open_and_sync_temp_catalog(answer_key, &opts.corpus_dir, interpreters)?;
+
+    let visual = interpreters.visual();
+    let retrieval_scorecard =
+        evaluate_retrieval_on_catalog(&catalog, &resolved_sources, answer_key, opts.top_k, interpreters)?;
     let segment_window_secs = opts
         .segment_window_secs
         .or(answer_key.default_segment_window_secs)
@@ -679,16 +728,86 @@ pub fn run_retrieval_eval(
             segment_window_secs,
             max_regression: opts.max_regression,
         },
-        sync: SyncMetrics {
-            items_indexed,
-            items_updated,
-            items_skipped,
-            sync_errors,
-            sync_elapsed_ms,
-            catalog_bytes,
-        },
+        sync,
         retrieval: Some(retrieval_scorecard),
         clef: None,
+        agent: None,
+    })
+}
+
+/// Runs both Retrieval and Clef eval suites inside a single synced temporary SQLite **Catalog**.
+pub fn run_retrieval_and_clef_eval(
+    answer_key: &AnswerKey,
+    retrieval_opts: &RetrievalEvalOptions,
+    clef_threshold: Option<f64>,
+    max_keeper_fp_rate: Option<f64>,
+    interpreters: &InterpreterSuite,
+    decision_interpreter: Option<&dyn DecisionInterpreter>,
+) -> Result<Scorecard> {
+    let (_temp_dir, catalog, resolved_sources, sync) =
+        open_and_sync_temp_catalog(answer_key, &retrieval_opts.corpus_dir, interpreters)?;
+
+    let visual = interpreters.visual();
+    let retrieval_scorecard = if answer_key.retrieval.queries.is_empty() {
+        None
+    } else {
+        Some(evaluate_retrieval_on_catalog(
+            &catalog,
+            &resolved_sources,
+            answer_key,
+            retrieval_opts.top_k,
+            interpreters,
+        )?)
+    };
+
+    let clef_scorecard = if !answer_key.clef.cases.is_empty() {
+        let dec_interp = decision_interpreter.ok_or_else(|| {
+            EvalError::InvalidConfig(
+                "decision_interpreter is required when evaluating clef cases".to_string(),
+            )
+        })?;
+        Some(evaluate_clef_on_catalog(
+            &catalog,
+            &resolved_sources,
+            &answer_key.clef,
+            clef_threshold,
+            max_keeper_fp_rate,
+            dec_interp,
+        )?)
+    } else {
+        None
+    };
+
+    let segment_window_secs = retrieval_opts
+        .segment_window_secs
+        .or(answer_key.default_segment_window_secs)
+        .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
+
+    Ok(Scorecard {
+        schema_version: "1".to_string(),
+        timestamp: utc_timestamp_iso8601(),
+        config: EvalConfig {
+            suite: retrieval_opts.suite_label.clone(),
+            answer_key_name: answer_key.name.clone(),
+            answer_key_path: retrieval_opts.answer_key_path.display().to_string(),
+            private_mode: retrieval_opts.private_mode,
+            visual_enabled: visual.is_some(),
+            clipstral_model: if visual.is_some() {
+                retrieval_opts.clipstral_model.clone()
+            } else {
+                None
+            },
+            clipstral_preset: if visual.is_some() {
+                retrieval_opts.clipstral_preset.clone()
+            } else {
+                None
+            },
+            segment_window_secs,
+            max_regression: retrieval_opts.max_regression,
+        },
+        sync,
+        retrieval: retrieval_scorecard,
+        clef: clef_scorecard,
         agent: None,
     })
 }
@@ -1017,6 +1136,17 @@ pub struct BaselineDiff {
     pub improvements: Vec<String>,
 }
 
+/// Evaluates standalone hard safety gates on a **Scorecard** (enforced even without a **Baseline**).
+pub fn evaluate_hard_gates(scorecard: &Scorecard) -> Vec<String> {
+    let mut failures = Vec::new();
+    if let Some(ref clef) = scorecard.clef
+        && let Some(msg) = clef.keeper_fp_ceiling_violation()
+    {
+        failures.push(msg);
+    }
+    failures
+}
+
 /// Compares a new **Scorecard** against a pinned **Baseline** with regression gating.
 pub fn diff_scorecards(
     current: &Scorecard,
@@ -1119,6 +1249,15 @@ pub fn diff_scorecards(
         );
     }
 
+    clef::diff_clef_scorecards(
+        current.clef.as_ref(),
+        baseline.clef.as_ref(),
+        tol,
+        &mut metrics,
+        &mut regressions,
+        &mut improvements,
+    );
+
     metrics.push(MetricDiff {
         metric: "sync.sync_elapsed_ms".to_string(),
         current: current.sync.sync_elapsed_ms as f64,
@@ -1212,9 +1351,12 @@ pub fn format_scorecard_terminal(
     baseline_diff: Option<&BaselineDiff>,
 ) -> String {
     let mut out = String::new();
-    let verdict = baseline_diff
-        .map(|d| d.status.as_str())
-        .unwrap_or("NO BASELINE");
+    let hard_gate_failures = evaluate_hard_gates(scorecard);
+    let verdict = match baseline_diff {
+        Some(d) => d.status.as_str(),
+        None if !hard_gate_failures.is_empty() => "FAILED HARD GATE",
+        None => "NO BASELINE",
+    };
     out.push_str(&format!(
         "=== oe-eval Scorecard [{}] ===\n",
         verdict
@@ -1314,6 +1456,10 @@ pub fn format_scorecard_terminal(
         }
     }
 
+    if let Some(ref clef) = scorecard.clef {
+        clef::format_clef_terminal(&mut out, clef, baseline_diff);
+    }
+
     if let Some(diff) = baseline_diff {
         out.push_str(&format!(
             "\nBaseline verdict: {} (max regression tolerance: {:.1}%)\n",
@@ -1325,6 +1471,11 @@ pub fn format_scorecard_terminal(
         }
         for imp in &diff.improvements {
             out.push_str(&format!("  [IMPROVED]  {imp}\n"));
+        }
+    } else if !hard_gate_failures.is_empty() {
+        out.push_str("\nHard safety gates: FAILED\n");
+        for failure in &hard_gate_failures {
+            out.push_str(&format!("  [FAILED] {failure}\n"));
         }
     }
     out
