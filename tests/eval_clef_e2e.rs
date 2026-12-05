@@ -448,6 +448,7 @@ fn sample_clef_scorecard(
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 0,
+            sync_error_details: vec![],
             sync_elapsed_ms: 350,
             catalog_bytes: 163_840,
         },
@@ -732,6 +733,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
     });
 
     let unsafe_out = std::process::Command::new(oe_eval_bin())
+        .current_dir(tmp.path())
         .args([
             "run",
             "--suite",
@@ -740,8 +742,6 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
             &corpus.display().to_string(),
             "--answer-key",
             &key_path.display().to_string(),
-            "--baseline",
-            &tmp.path().join("no-baseline.json").display().to_string(),
             "--out-dir",
             &out_dir.display().to_string(),
             "--ollama-url",
@@ -909,6 +909,7 @@ fn oe_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
 
     let out_dir = tmp.path().join("results");
     let output = std::process::Command::new(oe_eval_bin())
+        .current_dir(tmp.path())
         .args([
             "run",
             "--suite",
@@ -917,8 +918,6 @@ fn oe_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
             &corpus.display().to_string(),
             "--answer-key",
             &key_path.display().to_string(),
-            "--baseline",
-            &tmp.path().join("none.json").display().to_string(),
             "--out-dir",
             &out_dir.display().to_string(),
             "--ollama-url",
@@ -1021,4 +1020,154 @@ fn committed_answer_key_clef_cases_all_resolve_and_evaluate_in_synced_catalog() 
     assert_eq!(clef.keeper_total, 14);
     assert_eq!(clef.keeper_false_positives_at_threshold, 0);
     assert_eq!(clef.case_results.len(), 20);
+}
+
+#[test]
+fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and_message() {
+    // 1. exceeds_keeper_fp_ceiling fails closed on NaN / Inf.
+    let mut nan_sc = sample_clef_scorecard(1.0, 0, 14, 0.0, 1.0);
+    nan_sc.clef.as_mut().unwrap().keeper_fp_rate_at_threshold = f64::NAN;
+    assert!(nan_sc.clef.as_ref().unwrap().exceeds_keeper_fp_ceiling());
+    let mut inf_sc = sample_clef_scorecard(1.0, 0, 14, 0.0, 1.0);
+    inf_sc.clef.as_mut().unwrap().max_keeper_fp_rate = f64::INFINITY;
+    assert!(inf_sc.clef.as_ref().unwrap().exceeds_keeper_fp_ceiling());
+
+    // 2. CLI `--update-baseline` refuses BOTH ceiling breach AND keeper-FP baseline regression,
+    //    prints a clear refusal message naming the failed hard gate, sets hard_gate_blocked in JSON,
+    //    leaves baseline untouched, and exits 1.
+    let (tmp, corpus, key_path, _key) = build_mini_clef_fixture();
+    let out_dir = tmp.path().join("results");
+    let baseline_path = tmp.path().join("clef-baseline.json");
+
+    // Seed clean baseline (0 keeper FP).
+    let (url_seed, h_seed) = spawn_mock_clef_server(4, |req| {
+        let model = req["model"].as_str().unwrap_or("clef-flash");
+        let state = req["state"].as_str().unwrap_or("");
+        if state.contains("CLUTTER_") {
+            mock_systemone_answer(model, 0.95, "debug")
+        } else if state.contains("INVOICE") {
+            mock_systemone_answer(model, 0.05, "receipt")
+        } else {
+            mock_systemone_answer(model, 0.05, "reference")
+        }
+    });
+    let seed_out = std::process::Command::new(oe_eval_bin())
+        .current_dir(tmp.path())
+        .args([
+            "run",
+            "--suite",
+            "clef",
+            "--corpus",
+            &corpus.display().to_string(),
+            "--answer-key",
+            &key_path.display().to_string(),
+            "--baseline",
+            &baseline_path.display().to_string(),
+            "--out-dir",
+            &out_dir.display().to_string(),
+            "--ollama-url",
+            &url_seed,
+            "--update-baseline",
+        ])
+        .output()
+        .expect("seed clean clef baseline");
+    assert!(seed_out.status.success());
+    h_seed.join().unwrap();
+    let baseline_before = std::fs::read_to_string(&baseline_path).unwrap();
+
+    // Case A: Relax ceiling to 1.0 so ceiling is NOT breached, but keeper FP increases 0.0 -> 0.5 vs baseline!
+    // Human mode must print refusal naming keeper_fp_rate_at_threshold, NOT update baseline, and exit 1.
+    let (url_reg, h_reg) = spawn_mock_clef_server(4, |req| {
+        let model = req["model"].as_str().unwrap_or("clef-flash");
+        let state = req["state"].as_str().unwrap_or("");
+        if state.contains("KEEPER_INVOICE") || state.contains("CLUTTER_") {
+            mock_systemone_answer(model, 0.92, "debug")
+        } else {
+            mock_systemone_answer(model, 0.05, "reference")
+        }
+    });
+    let reg_out = std::process::Command::new(oe_eval_bin())
+        .current_dir(tmp.path())
+        .args([
+            "run",
+            "--suite",
+            "clef",
+            "--corpus",
+            &corpus.display().to_string(),
+            "--answer-key",
+            &key_path.display().to_string(),
+            "--baseline",
+            &baseline_path.display().to_string(),
+            "--out-dir",
+            &out_dir.display().to_string(),
+            "--ollama-url",
+            &url_reg,
+            "--max-keeper-fp-rate",
+            "1.0",
+            "--update-baseline",
+        ])
+        .output()
+        .expect("clef keeper fp baseline regression with update-baseline");
+    h_reg.join().unwrap();
+    assert_eq!(
+        reg_out.status.code(),
+        Some(1),
+        "expected exit 1 on refused --update-baseline; stdout={}\nstderr={}",
+        String::from_utf8_lossy(&reg_out.stdout),
+        String::from_utf8_lossy(&reg_out.stderr)
+    );
+    let reg_stderr = String::from_utf8_lossy(&reg_out.stderr);
+    assert!(
+        reg_stderr.contains("Refused --update-baseline")
+            && reg_stderr.contains("clef.keeper_fp_rate_at_threshold"),
+        "expected clear refusal naming failed hard gate in stderr, got: {reg_stderr}"
+    );
+    assert_eq!(
+        baseline_before,
+        std::fs::read_to_string(&baseline_path).unwrap(),
+        "baseline must remain untouched on hard gate refusal"
+    );
+
+    // Case B: JSON mode reflects hard_gate_blocked=true and exits 1.
+    let (url_json, h_json) = spawn_mock_clef_server(4, |req| {
+        let model = req["model"].as_str().unwrap_or("clef-flash");
+        let state = req["state"].as_str().unwrap_or("");
+        if state.contains("KEEPER_INVOICE") || state.contains("CLUTTER_") {
+            mock_systemone_answer(model, 0.92, "debug")
+        } else {
+            mock_systemone_answer(model, 0.05, "reference")
+        }
+    });
+    let json_out = std::process::Command::new(oe_eval_bin())
+        .current_dir(tmp.path())
+        .args([
+            "run",
+            "--suite",
+            "clef",
+            "--corpus",
+            &corpus.display().to_string(),
+            "--answer-key",
+            &key_path.display().to_string(),
+            "--baseline",
+            &baseline_path.display().to_string(),
+            "--out-dir",
+            &out_dir.display().to_string(),
+            "--ollama-url",
+            &url_json,
+            "--update-baseline",
+            "--json",
+        ])
+        .output()
+        .expect("clef hard gate refusal --json");
+    h_json.join().unwrap();
+    assert_eq!(json_out.status.code(), Some(1));
+    let payload: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(payload["hard_gate_blocked"], true);
+    assert!(payload.get("baseline_updated").is_none());
+    assert!(
+        !payload["hard_gate_failures"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }

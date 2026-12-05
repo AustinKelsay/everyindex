@@ -1,10 +1,11 @@
 use organize_everything::catalog::Match;
 use organize_everything::connector::ItemMediaKind;
 use organize_everything::eval::{
-    AnswerKey, DiffStatus, EvalConfig, RetrievalCategory, RetrievalEvalOptions, RetrievalQuery,
-    RetrievalScorecard, Scorecard, SyncMetrics, corpus_size_bytes, diff_scorecards,
-    format_scorecard_terminal, percentile, read_scorecard, run_retrieval_eval,
-    score_retrieval_query, segments_overlap, write_scorecard_atomic,
+    AnswerKey, AnswerKeySource, DiffStatus, EvalConfig, RetrievalCategory, RetrievalEvalOptions,
+    RetrievalQuery, RetrievalScorecard, Scorecard, SyncMetrics, corpus_size_bytes,
+    diff_scorecards, format_scorecard_terminal, percentile, read_scorecard,
+    resolve_source_item_path, run_retrieval_eval, score_retrieval_query, segments_overlap,
+    utc_timestamp_filename, write_scorecard_atomic,
 };
 use organize_everything::interpreter::{
     CLIPSTRAL_EMBEDDING_DIM, InterpreterError, InterpreterSuite, OcrInterpreter, PdfInterpreter,
@@ -384,6 +385,7 @@ fn sample_scorecard(
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 0,
+            sync_error_details: vec![],
             sync_elapsed_ms: 420,
             catalog_bytes: 163_840,
         },
@@ -458,17 +460,15 @@ fn oe_eval_bin() -> &'static str {
 fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_scorecard() {
     let out_tmp = TempDir::new().unwrap();
     let output = std::process::Command::new(oe_eval_bin())
-        .current_dir(repo_root())
+        .current_dir(out_tmp.path())
         .args([
             "run",
             "--suite",
             "retrieval",
             "--corpus",
-            "evals/corpus",
+            &repo_root().join("evals/corpus").display().to_string(),
             "--answer-key",
-            "evals/answer_key.json",
-            "--baseline",
-            &out_tmp.path().join("nonexistent-baseline.json").display().to_string(),
+            &repo_root().join("evals/answer_key.json").display().to_string(),
             "--out-dir",
             &out_tmp.path().display().to_string(),
             "--json",
@@ -769,4 +769,235 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
         !guard_out.status.success(),
         "private mode must refuse --update-baseline without explicit --baseline"
     );
+
+    // Refuses --update-baseline in private mode if --baseline points inside repo's evals/ directory!
+    for bad_baseline in [
+        "evals/baseline.json".to_string(),
+        "evals/private-leak.json".to_string(),
+        repo_root().join("evals/baseline.json").display().to_string(),
+        "./evals/../evals/baseline.json".to_string(),
+    ] {
+        let leak_out = std::process::Command::new(oe_eval_bin())
+            .current_dir(repo_root())
+            .args([
+                "run",
+                "--suite",
+                "retrieval",
+                "--private-answer-key",
+                &private_key_path.display().to_string(),
+                "--out-dir",
+                &out_dir.display().to_string(),
+                "--baseline",
+                &bad_baseline,
+                "--update-baseline",
+            ])
+            .output()
+            .expect("run private repo-evals guard");
+        assert!(
+            !leak_out.status.success(),
+            "private mode must refuse --update-baseline for '{bad_baseline}'; stdout={}",
+            String::from_utf8_lossy(&leak_out.stdout)
+        );
+        let stderr = String::from_utf8_lossy(&leak_out.stderr);
+        assert!(
+            stderr.contains("evals/"),
+            "expected evals/ protection error for '{bad_baseline}', got: {stderr}"
+        );
+    }
+
+    // Omitting --out-dir in private mode defaults to $HOME/.local/share/organize-everything/eval-results.
+    let fake_home = tmp.path().join("fake_home");
+    std::fs::create_dir_all(&fake_home).unwrap();
+    let default_out_run = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .env("HOME", &fake_home)
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            &private_key_path.display().to_string(),
+            "--json",
+        ])
+        .output()
+        .expect("run private eval with default out-dir");
+    assert!(
+        default_out_run.status.success(),
+        "private eval default out-dir failed: stderr={}",
+        String::from_utf8_lossy(&default_out_run.stderr)
+    );
+    let default_payload: serde_json::Value =
+        serde_json::from_slice(&default_out_run.stdout).unwrap();
+    let saved_path = PathBuf::from(default_payload["scorecard_path"].as_str().unwrap());
+    let expected_private_dir = fake_home.join(".local/share/organize-everything/eval-results");
+    assert!(
+        saved_path.starts_with(&expected_private_dir),
+        "private default scorecard should save under {}, got {}",
+        expected_private_dir.display(),
+        saved_path.display()
+    );
+    assert!(saved_path.is_file());
+}
+
+#[test]
+fn answer_key_validates_source_path_traversal_and_non_finite_similarity_and_resolves_multi_source() {
+    let tmp = TempDir::new().unwrap();
+
+    // Reject path traversal, empty, control char, and duplicate source names + empty root.
+    let invalid_sources_cases: Vec<serde_json::Value> = vec![
+        serde_json::json!([{"name": "../escape", "root": "/tmp"}]),
+        serde_json::json!([{"name": "..", "root": "/tmp"}]),
+        serde_json::json!([{"name": ".", "root": "/tmp"}]),
+        serde_json::json!([{"name": "a/b", "root": "/tmp"}]),
+        serde_json::json!([{"name": "a\\b", "root": "/tmp"}]),
+        serde_json::json!([{"name": "bad\nname", "root": "/tmp"}]),
+        serde_json::json!([{"name": "   ", "root": "/tmp"}]),
+        serde_json::json!([{"name": "ok", "root": "   "}]),
+        serde_json::json!([{"name": "dup", "root": "/tmp"}, {"name": "dup", "root": "/var"}]),
+    ];
+    for (idx, sources) in invalid_sources_cases.into_iter().enumerate() {
+        let p = tmp.path().join(format!("bad_src_{idx}.json"));
+        let doc = serde_json::json!({
+            "schema_version": "1",
+            "name": "bad-source-test",
+            "sources": sources
+        });
+        std::fs::write(&p, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        let err = AnswerKey::load(&p).expect_err(&format!("case {idx} should fail validation"));
+        assert!(
+            matches!(err, organize_everything::eval::EvalError::InvalidAnswerKey { .. }),
+            "expected InvalidAnswerKey for case {idx}, got {err:?}"
+        );
+    }
+
+    // Shared multi-source `<source_name>/<relative_path>` resolver disambiguates identical filenames.
+    let src_a = tmp.path().join("src_a");
+    let src_b = tmp.path().join("src_b");
+    std::fs::create_dir_all(&src_a).unwrap();
+    std::fs::create_dir_all(&src_b).unwrap();
+    let file_a = src_a.join("shared.png");
+    let file_b = src_b.join("shared.png");
+    std::fs::write(&file_a, b"a").unwrap();
+    std::fs::write(&file_b, b"b").unwrap();
+    let sources = vec![
+        AnswerKeySource {
+            name: "alpha".to_string(),
+            root: src_a.display().to_string(),
+        },
+        AnswerKeySource {
+            name: "beta".to_string(),
+            root: src_b.display().to_string(),
+        },
+    ];
+    assert_eq!(
+        resolve_source_item_path(&sources, "beta/shared.png"),
+        Some(file_b.clone())
+    );
+    assert_eq!(
+        resolve_source_item_path(&sources, "alpha/shared.png"),
+        Some(file_a.clone())
+    );
+    assert_eq!(
+        resolve_source_item_path(&sources, "shared.png"),
+        Some(file_a)
+    );
+    assert_eq!(
+        resolve_source_item_path(&sources, &file_b.display().to_string()),
+        Some(file_b)
+    );
+
+    // Millisecond filename timestamp format check: YYYYMMDD-HHMMSS-mmmZ.
+    let ts = utc_timestamp_filename();
+    assert_eq!(ts.len(), 20, "expected YYYYMMDD-HHMMSS-mmmZ, got '{ts}'");
+    assert!(ts.ends_with('Z'));
+}
+
+#[test]
+fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_closed_on_nan() {
+    let tmp = TempDir::new().unwrap();
+    let corpus = tmp.path().join("corpus");
+    std::fs::create_dir_all(&corpus).unwrap();
+    std::fs::write(corpus.join("doc.txt"), "hello world").unwrap();
+    let key_path = tmp.path().join("key.json");
+    let key_json = serde_json::json!({
+        "schema_version": "1",
+        "name": "validation-test",
+        "retrieval": {
+            "queries": [
+                {
+                    "id": "q1",
+                    "category": "exact_text",
+                    "query": "hello",
+                    "expected_items": ["doc.txt"]
+                }
+            ]
+        }
+    });
+    std::fs::write(&key_path, serde_json::to_string_pretty(&key_json).unwrap()).unwrap();
+
+    // 1. Invalid --max-regression (negative, NaN, inf) rejected immediately.
+    for bad in ["-0.05", "NaN", "inf", "-inf"] {
+        let out = std::process::Command::new(oe_eval_bin())
+            .args([
+                "run",
+                "--suite",
+                "retrieval",
+                "--corpus",
+                &corpus.display().to_string(),
+                "--answer-key",
+                &key_path.display().to_string(),
+                "--out-dir",
+                &tmp.path().join("res").display().to_string(),
+                "--max-regression",
+                bad,
+            ])
+            .output()
+            .expect("invoke oe-eval with bad max-regression");
+        assert!(
+            !out.status.success(),
+            "--max-regression {bad} must fail; stdout={}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    // 2. Explicitly passing a missing --baseline without --update-baseline MUST fail non-zero!
+    let missing_baseline = tmp.path().join("does-not-exist-baseline.json");
+    let missing_out = std::process::Command::new(oe_eval_bin())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--corpus",
+            &corpus.display().to_string(),
+            "--answer-key",
+            &key_path.display().to_string(),
+            "--out-dir",
+            &tmp.path().join("res").display().to_string(),
+            "--baseline",
+            &missing_baseline.display().to_string(),
+        ])
+        .output()
+        .expect("invoke oe-eval with missing explicit baseline");
+    assert!(
+        !missing_out.status.success(),
+        "explicit missing --baseline without --update-baseline must fail"
+    );
+    let missing_stderr = String::from_utf8_lossy(&missing_out.stderr);
+    assert!(
+        missing_stderr.contains("baseline") && missing_stderr.contains("not found"),
+        "expected helpful missing baseline error, got: {missing_stderr}"
+    );
+
+    // 3. diff_scorecards fails closed (Regressed) on NaN/Inf values or NaN tolerance.
+    let base = sample_scorecard(0.90, 0.95, 1.00, 0.00);
+    let nan_sc = sample_scorecard(f64::NAN, 0.95, 1.00, 0.00);
+    let diff_nan = diff_scorecards(&nan_sc, &base, 0.05);
+    assert_eq!(diff_nan.status, DiffStatus::Regressed);
+
+    let inf_sc = sample_scorecard(f64::INFINITY, 0.95, 1.00, 0.00);
+    let diff_inf = diff_scorecards(&inf_sc, &base, 0.05);
+    assert_eq!(diff_inf.status, DiffStatus::Regressed);
+
+    let diff_nan_tol = diff_scorecards(&base, &base, f64::NAN);
+    assert_eq!(diff_nan_tol.status, DiffStatus::Regressed);
 }

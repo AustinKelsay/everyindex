@@ -73,6 +73,7 @@ fn full_scorecard_a() -> Scorecard {
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 1,
+            sync_error_details: vec![],
             sync_elapsed_ms: 420,
             catalog_bytes: 163_840,
         },
@@ -115,6 +116,8 @@ fn full_scorecard_a() -> Scorecard {
         }),
         agent: Some(AgentScorecard {
             tasks_total: 5,
+            tasks_scored: 5,
+            tasks_skipped: 0,
             tasks_passed: 4,
             task_pass_rate: 0.80,
             total_mcp_tool_calls: 14,

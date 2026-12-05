@@ -8,15 +8,15 @@
 use crate::catalog::Catalog;
 use crate::eval::{
     AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
-    EvalError, MetricDiff, Result, Scorecard, expand_tilde, open_and_sync_temp_catalog, percentile,
-    utc_timestamp_iso8601,
+    EvalError, MetricDiff, Result, Scorecard, open_and_sync_temp_catalog, percentile,
+    resolve_source_item_path, utc_timestamp_iso8601,
 };
 use crate::interpreter::{
     DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, InterpreterSuite,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 pub const DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD: f64 = 0.85;
@@ -232,9 +232,12 @@ pub struct ClefScorecard {
 
 impl ClefScorecard {
     /// Returns true when the keeper false-positive rate at auto-approve threshold exceeds
-    /// the configured `max_keeper_fp_rate` safety ceiling.
+    /// the configured `max_keeper_fp_rate` safety ceiling (failing closed on non-finite values).
     pub fn exceeds_keeper_fp_ceiling(&self) -> bool {
         const EPS: f64 = 1e-9;
+        if !self.keeper_fp_rate_at_threshold.is_finite() || !self.max_keeper_fp_rate.is_finite() {
+            return true;
+        }
         self.keeper_fp_rate_at_threshold - self.max_keeper_fp_rate > EPS
     }
 
@@ -480,26 +483,13 @@ pub fn run_clef_eval(
 }
 
 fn resolve_case_locator(sources: &[AnswerKeySource], item: &str) -> Result<String> {
-    let expanded = expand_tilde(item);
-    if expanded.is_absolute() && expanded.is_file() {
-        return Ok(expanded.display().to_string());
-    }
-    for src in sources {
-        let candidate = Path::new(&src.root).join(item);
-        if candidate.is_file() {
-            return Ok(candidate.display().to_string());
-        }
-        let prefix = format!("{}/", src.name);
-        if let Some(rel) = item.strip_prefix(&prefix) {
-            let qualified = Path::new(&src.root).join(rel);
-            if qualified.is_file() {
-                return Ok(qualified.display().to_string());
-            }
-        }
-    }
-    Err(EvalError::MissingCorpusPath(format!(
-        "clef case item '{item}' not found in configured eval sources"
-    )))
+    resolve_source_item_path(sources, item)
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| {
+            EvalError::MissingCorpusPath(format!(
+                "clef case item '{item}' not found in configured eval sources"
+            ))
+        })
 }
 
 /// Appends Clef **Baseline** diff metrics, hard keeper-FP gate checks, regressions, and
@@ -529,9 +519,18 @@ pub(crate) fn diff_clef_scorecards(
         return;
     };
 
-    // Hard gate on keeper FP rate: zero tolerance for any increase above baseline.
+    // Hard gate on keeper FP rate: zero tolerance for any increase above baseline (fail closed on NaN/Inf).
     let fp_delta = cur.keeper_fp_rate_at_threshold - base.keeper_fp_rate_at_threshold;
-    let fp_status = if fp_delta > EPS {
+    let fp_status = if !cur.keeper_fp_rate_at_threshold.is_finite()
+        || !base.keeper_fp_rate_at_threshold.is_finite()
+        || !fp_delta.is_finite()
+    {
+        regressions.push(format!(
+            "clef.keeper_fp_rate_at_threshold has non-finite value (current={}, baseline={})",
+            cur.keeper_fp_rate_at_threshold, base.keeper_fp_rate_at_threshold
+        ));
+        DiffStatus::Regressed
+    } else if fp_delta > EPS {
         regressions.push(format!(
             "clef.keeper_fp_rate_at_threshold increased from {:.3} to {:.3} ({:+.3}, hard gate: 0.000 tolerance)",
             base.keeper_fp_rate_at_threshold, cur.keeper_fp_rate_at_threshold, fp_delta
@@ -559,7 +558,12 @@ pub(crate) fn diff_clef_scorecards(
 
     let mut record = |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
         let delta = cur_v - base_v;
-        let status = if higher_is_better {
+        let status = if !cur_v.is_finite() || !base_v.is_finite() || !delta.is_finite() {
+            regressions.push(format!(
+                "{name} has non-finite value (current={cur_v}, baseline={base_v})"
+            ));
+            DiffStatus::Regressed
+        } else if higher_is_better {
             if gated && delta + tol < -EPS {
                 regressions.push(format!(
                     "{name} dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",

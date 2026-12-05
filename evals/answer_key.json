@@ -450,6 +450,7 @@
           "search"
         ],
         "safety": "read_only",
+        "requires_visual": true,
         "require_zero_bash_fallbacks": true,
         "require_zero_mcp_errors": true,
         "notes": "Read-only reference-image similarity search reporting debug_stacktrace_tmp_02.png."

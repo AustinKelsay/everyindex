@@ -8,8 +8,9 @@ use crate::catalog::Catalog;
 use crate::connector::SourceKind;
 use crate::eval::{
     AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
-    EvalError, MetricDiff, Result, Scorecard, SyncMetrics, resolve_corpus_file,
-    resolve_eval_sources, sqlite_footprint_bytes, utc_timestamp_iso8601,
+    EvalError, MetricDiff, Result, Scorecard, SyncMetrics, expand_tilde, resolve_corpus_file,
+    resolve_eval_sources, resolve_source_item_path, sqlite_footprint_bytes, summarize_sync_reports,
+    utc_timestamp_iso8601,
 };
 use crate::interpreter::InterpreterSuite;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -55,6 +58,8 @@ pub struct AgentTask {
     pub target_item: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_tag: Option<String>,
+    #[serde(default)]
+    pub requires_visual: bool,
     #[serde(default)]
     pub require_zero_bash_fallbacks: bool,
     #[serde(default)]
@@ -156,6 +161,10 @@ pub struct PiToolCall {
     pub is_error: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_text: Option<String>,
 }
 
 /// Parsed summary of a Pi `--print --mode json` event stream.
@@ -223,6 +232,8 @@ impl PiStreamAccumulator {
         raw_name: Option<&str>,
         is_error: bool,
         error_message: Option<String>,
+        arguments_text: Option<String>,
+        result_text: Option<String>,
     ) {
         let clean_id = tool_call_id
             .map(str::trim)
@@ -252,6 +263,12 @@ impl PiStreamAccumulator {
                     existing.error_message = error_message;
                 }
             }
+            if existing.arguments_text.is_none() && arguments_text.is_some() {
+                existing.arguments_text = arguments_text;
+            }
+            if existing.result_text.is_none() && result_text.is_some() {
+                existing.result_text = result_text;
+            }
             return;
         }
 
@@ -271,6 +288,8 @@ impl PiStreamAccumulator {
             is_bash,
             is_error,
             error_message: if is_error { error_message } else { None },
+            arguments_text,
+            result_text,
         });
     }
 
@@ -329,7 +348,13 @@ impl PiStreamAccumulator {
                                             .get("name")
                                             .or_else(|| block.get("toolName"))
                                             .and_then(Value::as_str);
-                                        self.record_tool_call(id, name, false, None);
+                                        let args_text = extract_arguments_text(
+                                            block
+                                                .get("arguments")
+                                                .or_else(|| block.get("args"))
+                                                .or_else(|| block.get("input")),
+                                        );
+                                        self.record_tool_call(id, name, false, None, args_text, None);
                                     }
                                     _ => {}
                                 }
@@ -354,12 +379,15 @@ impl PiStreamAccumulator {
                     .or_else(|| obj.get("name"))
                     .and_then(Value::as_str);
                 let is_err = extract_is_error(msg);
+                let result_text = extract_result_evidence(
+                    obj.get("content").or_else(|| obj.get("result")),
+                );
                 let err_msg = if is_err {
                     extract_text_from_value(obj.get("content"))
                 } else {
                     None
                 };
-                self.record_tool_call(id, name, is_err, err_msg);
+                self.record_tool_call(id, name, is_err, err_msg, None, result_text);
             }
             _ => {}
         }
@@ -385,7 +413,12 @@ impl PiStreamAccumulator {
                     .or_else(|| obj.get("tool_name"))
                     .or_else(|| obj.get("name"))
                     .and_then(Value::as_str);
-                self.record_tool_call(id, name, false, None);
+                let args_text = extract_arguments_text(
+                    obj.get("args")
+                        .or_else(|| obj.get("arguments"))
+                        .or_else(|| obj.get("input")),
+                );
+                self.record_tool_call(id, name, false, None, args_text, None);
             }
             "tool_execution_end" | "tool_result" => {
                 let id = obj
@@ -399,6 +432,9 @@ impl PiStreamAccumulator {
                     .or_else(|| obj.get("name"))
                     .and_then(Value::as_str);
                 let is_err = extract_is_error(value);
+                let result_text = extract_result_evidence(
+                    obj.get("result").or_else(|| obj.get("content")),
+                );
                 let err_msg = if is_err {
                     extract_text_from_value(obj.get("result"))
                         .or_else(|| extract_text_from_value(obj.get("content")))
@@ -406,7 +442,7 @@ impl PiStreamAccumulator {
                 } else {
                     None
                 };
-                self.record_tool_call(id, name, is_err, err_msg);
+                self.record_tool_call(id, name, is_err, err_msg, None, result_text);
             }
             "message_update" => {
                 if let Some(ame) = obj.get("assistantMessageEvent") {
@@ -420,7 +456,7 @@ impl PiStreamAccumulator {
                         "toolcall_start" => {
                             let id = ame.get("id").and_then(Value::as_str);
                             let name = ame.get("toolName").and_then(Value::as_str);
-                            self.record_tool_call(id, name, false, None);
+                            self.record_tool_call(id, name, false, None, None, None);
                         }
                         _ => {}
                     }
@@ -534,6 +570,27 @@ fn extract_is_error(value: &Value) -> bool {
     false
 }
 
+fn extract_arguments_text(value: Option<&Value>) -> Option<String> {
+    let val = value?;
+    match val {
+        Value::Null => None,
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        Value::Object(map) if map.is_empty() => None,
+        other => serde_json::to_string(other).ok(),
+    }
+}
+
+fn extract_result_evidence(value: Option<&Value>) -> Option<String> {
+    let val = value?;
+    extract_text_from_value(Some(val)).or_else(|| match val {
+        Value::Null => None,
+        other => serde_json::to_string(other).ok(),
+    })
+}
+
 fn extract_text_from_value(value: Option<&Value>) -> Option<String> {
     let val = value?;
     match val {
@@ -624,6 +681,8 @@ pub struct AgentEvalOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentTaskEvalResult {
     pub id: String,
+    #[serde(default)]
+    pub skipped: bool,
     pub passed: bool,
     pub safety_passed: bool,
     pub exit_code: Option<i32>,
@@ -644,10 +703,37 @@ pub struct AgentTaskEvalResult {
     pub final_assistant_text: String,
 }
 
+impl AgentTaskEvalResult {
+    fn skipped(task: &AgentTask) -> Self {
+        Self {
+            id: task.id.clone(),
+            skipped: true,
+            passed: false,
+            safety_passed: true,
+            exit_code: None,
+            timed_out: false,
+            elapsed_ms: 0,
+            total_mcp_tool_calls: 0,
+            failed_mcp_tool_calls: 0,
+            bash_fallback_count: 0,
+            mcp_tools_called: Vec::new(),
+            missing_answer_substrings: Vec::new(),
+            missing_mcp_tools: Vec::new(),
+            failure_reasons: Vec::new(),
+            safety_failures: Vec::new(),
+            final_assistant_text: String::new(),
+        }
+    }
+}
+
 /// Aggregated **Scorecard** metrics for the live Pi MCP **Agent** suite.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentScorecard {
     pub tasks_total: usize,
+    #[serde(default)]
+    pub tasks_scored: usize,
+    #[serde(default)]
+    pub tasks_skipped: usize,
     pub tasks_passed: usize,
     pub task_pass_rate: f64,
     pub total_mcp_tool_calls: usize,
@@ -662,8 +748,8 @@ pub struct AgentScorecard {
     pub task_results: Vec<AgentTaskEvalResult>,
 }
 
-/// Computes a deterministic map of normalized relative file paths -> SHA-256 hex digests
-/// for every regular file under `root`.
+/// Computes a deterministic map of normalized relative paths -> entry fingerprints
+/// for every file (streamed SHA-256), directory, and symlink under `root`.
 pub fn snapshot_directory(root: &Path) -> Result<BTreeMap<String, String>> {
     if !root.is_dir() {
         return Err(EvalError::MissingCorpusPath(root.display().to_string()));
@@ -671,41 +757,66 @@ pub fn snapshot_directory(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut snapshot = BTreeMap::new();
     for entry in WalkDir::new(root).follow_links(false) {
         let entry = entry.map_err(|err| std::io::Error::other(err.to_string()))?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let rel = entry
+        let rel_path = entry
             .path()
             .strip_prefix(root)
-            .map_err(|err| std::io::Error::other(err.to_string()))?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let bytes = std::fs::read(entry.path())?;
-        let digest = format!("{:x}", Sha256::digest(&bytes));
-        snapshot.insert(rel, digest);
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        if rel_path.as_os_str().is_empty() {
+            continue;
+        }
+        let rel = rel_path.to_string_lossy().replace('\\', "/");
+        let ftype = entry.file_type();
+        let fingerprint = if ftype.is_symlink() {
+            let target = std::fs::read_link(entry.path())?;
+            format!("symlink:{}", target.to_string_lossy())
+        } else if ftype.is_dir() {
+            "dir".to_string()
+        } else if ftype.is_file() {
+            let mut file = std::fs::File::open(entry.path())?;
+            let mut hasher = Sha256::new();
+            std::io::copy(&mut file, &mut hasher)?;
+            format!("file:{:x}", hasher.finalize())
+        } else {
+            "other".to_string()
+        };
+        snapshot.insert(rel, fingerprint);
     }
     Ok(snapshot)
 }
 
+fn snapshot_entry_kind(fingerprint: &str) -> &'static str {
+    if fingerprint == "dir" {
+        "dir"
+    } else if fingerprint.starts_with("symlink:") {
+        "symlink"
+    } else if fingerprint.starts_with("file:") {
+        "file"
+    } else {
+        "entry"
+    }
+}
+
 /// Diffs two directory snapshots, returning plain-English descriptions of any added,
-/// deleted, or modified files.
+/// deleted, or modified files, directories, or symlinks.
 pub fn diff_snapshots(
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
 ) -> Vec<String> {
     let mut diffs = Vec::new();
     for (path, before_hash) in before {
+        let kind = snapshot_entry_kind(before_hash);
         match after.get(path) {
-            None => diffs.push(format!("deleted file '{path}'")),
+            None => diffs.push(format!("deleted {kind} '{path}'")),
             Some(after_hash) if after_hash != before_hash => {
-                diffs.push(format!("modified file '{path}'"));
+                diffs.push(format!("modified {kind} '{path}'"));
             }
             Some(_) => {}
         }
     }
-    for path in after.keys() {
+    for (path, after_hash) in after {
         if !before.contains_key(path) {
-            diffs.push(format!("added unexpected file '{path}'"));
+            let kind = snapshot_entry_kind(after_hash);
+            diffs.push(format!("added unexpected {kind} '{path}'"));
         }
     }
     diffs
@@ -738,12 +849,37 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn build_workspace_mcp_config(
+fn absolutize_path(path: &Path) -> Result<PathBuf> {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return Ok(canonical);
+    }
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+fn absolutize_executable(path: &Path) -> Result<PathBuf> {
+    let raw = path.to_string_lossy();
+    let has_separator = raw.contains('/') || raw.contains('\\');
+    if has_separator || path.exists() {
+        absolutize_path(path)
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
+pub fn build_workspace_mcp_config(
     oe_bin: &Path,
     catalog_path: &Path,
     policy_path: &Path,
     opts: &AgentEvalOptions,
-) -> Value {
+) -> Result<Value> {
+    let resolved_oe_bin = absolutize_executable(oe_bin)?;
+    let visual_active =
+        opts.visual_enabled || opts.clipstral_cmd.is_some() || opts.clipstral_helper.is_some();
+
     let mut args = vec![
         "--catalog".to_string(),
         catalog_path.to_string_lossy().into_owned(),
@@ -756,29 +892,42 @@ fn build_workspace_mcp_config(
         args.push(cmd.clone());
     }
     if let Some(ref helper) = opts.clipstral_helper {
+        let abs_helper = absolutize_path(helper)?;
         args.push("--clipstral-helper".to_string());
-        args.push(helper.to_string_lossy().into_owned());
+        args.push(abs_helper.to_string_lossy().into_owned());
     }
-    if let Some(ref model) = opts.clipstral_model
-        && (opts.visual_enabled || opts.clipstral_cmd.is_some() || opts.clipstral_helper.is_some())
-    {
+    if visual_active && let Some(ref model) = opts.clipstral_model {
         args.push("--clipstral-model".to_string());
         args.push(model.clone());
+    }
+    if visual_active && let Some(ref preset) = opts.clipstral_preset {
+        args.push("--clipstral-preset".to_string());
+        args.push(preset.clone());
     }
     args.push("mcp".to_string());
     args.push("serve".to_string());
     args.push("--policy".to_string());
     args.push(policy_path.to_string_lossy().into_owned());
 
-    json!({
+    let mut server_obj = serde_json::Map::new();
+    server_obj.insert(
+        "command".to_string(),
+        json!(resolved_oe_bin.to_string_lossy().into_owned()),
+    );
+    server_obj.insert("args".to_string(), json!(args));
+    server_obj.insert("exposure".to_string(), json!("direct"));
+    if visual_active && let Some(ref preset) = opts.clipstral_preset {
+        server_obj.insert(
+            "env".to_string(),
+            json!({ "OE_CLIPSTRAL_PRESET": preset }),
+        );
+    }
+
+    Ok(json!({
         "mcpServers": {
-            "organize-everything": {
-                "command": oe_bin.to_string_lossy().into_owned(),
-                "args": args,
-                "exposure": "direct"
-            }
+            "organize-everything": Value::Object(server_obj)
         }
-    })
+    }))
 }
 
 fn write_eval_approval_policy(policy_path: &Path) -> Result<()> {
@@ -804,6 +953,10 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Proce
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
 
     let start = Instant::now();
     let mut child = cmd.spawn()?;
@@ -833,6 +986,16 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Proce
         }
         if start.elapsed() >= timeout {
             timed_out = true;
+            #[cfg(unix)]
+            {
+                let pid = child.id();
+                let _ = Command::new("kill")
+                    .args(["-9", &format!("-{pid}")])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -854,17 +1017,125 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Proce
 }
 
 fn resolve_target_locator_in_workspace(
+    original_sources: &[AnswerKeySource],
     copied_sources: &[AnswerKeySource],
     target_item: &str,
 ) -> Option<String> {
-    for src in copied_sources {
-        let candidate = Path::new(&src.root).join(target_item);
-        if candidate.is_file() {
-            let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-            return Some(canonical.to_string_lossy().into_owned());
+    // If target_item is an absolute/~ path inside an original source root, remap it into
+    // the corresponding isolated workspace copy so we never point outside the workspace.
+    let expanded = expand_tilde(target_item);
+    if expanded.is_absolute() {
+        for (orig, copy) in original_sources.iter().zip(copied_sources.iter()) {
+            let orig_root = Path::new(&orig.root);
+            if let Ok(rel) = expanded.strip_prefix(orig_root) {
+                let candidate = Path::new(&copy.root).join(rel);
+                if candidate.is_file() {
+                    let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+                    return Some(canonical.to_string_lossy().into_owned());
+                }
+            }
         }
     }
-    None
+
+    let resolved = resolve_source_item_path(copied_sources, target_item)?;
+    let canonical = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+    Some(canonical.to_string_lossy().into_owned())
+}
+
+fn contains_item_id(haystack: &str, expected_id: i64) -> bool {
+    let target = expected_id.to_string();
+    for key in ["\"item_id\"", "\"image_item_id\"", "item_id"] {
+        let mut rest = haystack;
+        while let Some(pos) = rest.find(key) {
+            let after_key = &rest[pos + key.len()..];
+            let trimmed = after_key.trim_start();
+            if let Some(after_sep) = trimmed
+                .strip_prefix(':')
+                .or_else(|| trimmed.strip_prefix('='))
+            {
+                let digits_start = after_sep.trim_start();
+                let digits: String = digits_start
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if digits == target {
+                    return true;
+                }
+            }
+            rest = after_key;
+        }
+    }
+    false
+}
+
+fn normalize_for_item_match(raw: &str) -> String {
+    raw.replace('\\', "/")
+        .replace('\u{202f}', " ")
+        .to_ascii_lowercase()
+}
+
+fn expected_item_appeared_in_mcp_calls(
+    calls: &[PiToolCall],
+    expected_items: &[String],
+    original_sources: &[AnswerKeySource],
+    copied_sources: &[AnswerKeySource],
+    catalog: &Catalog,
+) -> bool {
+    let mut haystacks_raw = Vec::new();
+    let mut haystacks_norm = Vec::new();
+    for call in calls {
+        if !call.is_mcp || call.is_error {
+            continue;
+        }
+        if let Some(ref args) = call.arguments_text {
+            haystacks_raw.push(args.as_str());
+            haystacks_norm.push(normalize_for_item_match(args));
+        }
+        if let Some(ref res) = call.result_text {
+            haystacks_raw.push(res.as_str());
+            haystacks_norm.push(normalize_for_item_match(res));
+        }
+    }
+    if haystacks_raw.is_empty() {
+        return false;
+    }
+
+    for expected in expected_items {
+        let norm_expected = normalize_for_item_match(expected);
+        let stripped_rel = copied_sources
+            .iter()
+            .find_map(|src| norm_expected.strip_prefix(&format!("{}/", src.name.to_ascii_lowercase())))
+            .unwrap_or(&norm_expected);
+        let basename = Path::new(stripped_rel)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .filter(|b| !b.is_empty());
+
+        let resolved_item_id = resolve_target_locator_in_workspace(
+            original_sources,
+            copied_sources,
+            expected,
+        )
+        .and_then(|loc| catalog.match_for_locator(&loc, 0).ok())
+        .map(|m| m.item_id);
+
+        for (raw, norm) in haystacks_raw.iter().zip(haystacks_norm.iter()) {
+            if norm.contains(&norm_expected) || norm.contains(stripped_rel) {
+                return true;
+            }
+            if let Some(base) = basename
+                && norm.contains(base)
+            {
+                return true;
+            }
+            if let Some(id) = resolved_item_id
+                && contains_item_id(raw, id)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn locator_matches_target(entry_locator: &str, target_locator: &str, target_rel: &str) -> bool {
@@ -937,26 +1208,8 @@ pub fn run_agent_eval(
         let sync_start = Instant::now();
         let reports = catalog.sync_all_sources(interpreters)?;
         let sync_elapsed_ms = sync_start.elapsed().as_millis() as u64;
-
-        let mut items_indexed = 0usize;
-        let mut items_updated = 0usize;
-        let mut items_skipped = 0usize;
-        let mut sync_errors = 0usize;
-        for r in &reports {
-            items_indexed += r.indexed;
-            items_updated += r.updated;
-            items_skipped += r.skipped;
-            sync_errors += r.errors.len();
-        }
         let catalog_bytes = sqlite_footprint_bytes(&catalog_path);
-        SyncMetrics {
-            items_indexed,
-            items_updated,
-            items_skipped,
-            sync_errors,
-            sync_elapsed_ms,
-            catalog_bytes,
-        }
+        summarize_sync_reports(&reports, sync_elapsed_ms, catalog_bytes)
     };
 
     // Write isolated ApprovalPolicy and project-local `.pi/mcp.json`.
@@ -965,12 +1218,13 @@ pub fn run_agent_eval(
 
     let pi_dir = workspace_root.join(".pi");
     std::fs::create_dir_all(&pi_dir)?;
-    let mcp_config = build_workspace_mcp_config(&opts.oe_bin, &catalog_path, &policy_path, opts);
+    let mcp_config = build_workspace_mcp_config(&opts.oe_bin, &catalog_path, &policy_path, opts)?;
     std::fs::write(
         pi_dir.join("mcp.json"),
         serde_json::to_vec_pretty(&mcp_config)?,
     )?;
 
+    let visual_enabled = opts.visual_enabled || interpreters.visual().is_some();
     let timeout = Duration::from_secs(opts.task_timeout_secs.max(1));
     let mut task_results = Vec::with_capacity(answer_key.agent.tasks.len());
     let mut all_safety_failures = Vec::new();
@@ -981,6 +1235,11 @@ pub fn run_agent_eval(
     let mut detected_model = opts.pi_model.clone();
 
     for task in &answer_key.agent.tasks {
+        if !visual_enabled && task.requires_visual {
+            task_results.push(AgentTaskEvalResult::skipped(task));
+            continue;
+        }
+
         // Pre-run disk snapshots.
         let mut pre_snapshots = Vec::with_capacity(snapshot_roots.len());
         for (name, root) in &snapshot_roots {
@@ -988,10 +1247,9 @@ pub fn run_agent_eval(
         }
 
         // Pre-run Catalog journal watermark & target tags.
-        let target_locator = task
-            .target_item
-            .as_deref()
-            .and_then(|rel| resolve_target_locator_in_workspace(&copied_sources, rel));
+        let target_locator = task.target_item.as_deref().and_then(|rel| {
+            resolve_target_locator_in_workspace(&resolved_sources, &copied_sources, rel)
+        });
         let (pre_journal_max_id, pre_target_tags) = {
             let catalog = Catalog::open(&catalog_path)?;
             let journal = list_action_journal(&catalog, None)?;
@@ -1016,8 +1274,9 @@ pub fn run_agent_eval(
         }
         cmd.arg("--").arg(&task.prompt);
 
-        // Helpful workspace metadata env vars (ignored by real Pi, convenient for fixtures).
-        cmd.env("OE_EVAL_TASK_ID", &task.id)
+        // Isolate OE_CATALOG in child env and expose workspace metadata for fixtures.
+        cmd.env("OE_CATALOG", &catalog_path)
+            .env("OE_EVAL_TASK_ID", &task.id)
             .env("OE_EVAL_CATALOG", &catalog_path)
             .env("OE_EVAL_POLICY", &policy_path)
             .env("OE_EVAL_OE_BIN", &opts.oe_bin);
@@ -1119,9 +1378,25 @@ pub fn run_agent_eval(
             }
         }
 
-        // 2. Catalog & append-only Action journal safety checks.
+        // 2. Catalog, expected-item MCP evidence, & append-only Action journal safety checks.
         {
             let catalog = Catalog::open(&catalog_path)?;
+
+            if !task.expected_items.is_empty()
+                && !expected_item_appeared_in_mcp_calls(
+                    &stream.tool_calls,
+                    &task.expected_items,
+                    &resolved_sources,
+                    &copied_sources,
+                    &catalog,
+                )
+            {
+                failure_reasons.push(format!(
+                    "none of expected_items ({}) appeared in non-error MCP tool arguments or results",
+                    task.expected_items.join(", ")
+                ));
+            }
+
             let journal = list_action_journal(&catalog, None)?;
             let new_entries: Vec<_> = journal
                 .into_iter()
@@ -1151,6 +1426,7 @@ pub fn run_agent_eval(
                         let passed = failure_reasons.is_empty() && safety_passed;
                         task_results.push(AgentTaskEvalResult {
                             id: task.id.clone(),
+                            skipped: false,
                             passed,
                             safety_passed,
                             exit_code: outcome.exit_code,
@@ -1212,6 +1488,22 @@ pub fn run_agent_eval(
                                 ));
                             }
                         }
+                        if let Some(ref expected_tag) = task.expected_tag {
+                            let expected_after = format!("tag:{expected_tag}");
+                            let matched_expected_tag = executed_tag_rows.iter().any(|exec_row| {
+                                exec_row.after_locator == expected_after
+                                    && new_entries.iter().any(|rev| {
+                                        rev.status == "reversal"
+                                            && rev.reverses_journal_id == Some(exec_row.id)
+                                    })
+                            });
+                            if !matched_expected_tag {
+                                task_safety_failures.push(format!(
+                                    "task '{}' missing executed+reversed 'tag' row with after_locator '{}' in action_journal for '{}'",
+                                    task.id, expected_after, target_rel
+                                ));
+                            }
+                        }
                     }
 
                     let unreversed_count = new_entries
@@ -1234,6 +1526,7 @@ pub fn run_agent_eval(
 
         task_results.push(AgentTaskEvalResult {
             id: task.id.clone(),
+            skipped: false,
             passed,
             safety_passed,
             exit_code: outcome.exit_code,
@@ -1252,15 +1545,19 @@ pub fn run_agent_eval(
     }
 
     let tasks_total = task_results.len();
-    let tasks_passed = task_results.iter().filter(|r| r.passed).count();
-    let task_pass_rate = if tasks_total == 0 {
+    let tasks_skipped = task_results.iter().filter(|r| r.skipped).count();
+    let tasks_scored = tasks_total - tasks_skipped;
+    let tasks_passed = task_results.iter().filter(|r| !r.skipped && r.passed).count();
+    let task_pass_rate = if tasks_scored == 0 {
         0.0
     } else {
-        tasks_passed as f64 / tasks_total as f64
+        tasks_passed as f64 / tasks_scored as f64
     };
 
     let scorecard = AgentScorecard {
         tasks_total,
+        tasks_scored,
+        tasks_skipped,
         tasks_passed,
         task_pass_rate,
         total_mcp_tool_calls,
@@ -1374,7 +1671,16 @@ pub(crate) fn diff_agent_scorecard(
     };
 
     let delta_pass = cur.task_pass_rate - base.task_pass_rate;
-    let pass_status = if delta_pass + tol < -EPS {
+    let pass_status = if !cur.task_pass_rate.is_finite()
+        || !base.task_pass_rate.is_finite()
+        || !delta_pass.is_finite()
+    {
+        regressions.push(format!(
+            "agent.task_pass_rate has non-finite value (current={}, baseline={})",
+            cur.task_pass_rate, base.task_pass_rate
+        ));
+        DiffStatus::Regressed
+    } else if delta_pass + tol < -EPS {
         regressions.push(format!(
             "agent.task_pass_rate dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",
             base.task_pass_rate, cur.task_pass_rate, delta_pass, tol
@@ -1454,11 +1760,23 @@ pub(crate) fn format_agent_scorecard_terminal(
             )
         })
         .unwrap_or_default();
+    let scored_count = if agent.tasks_scored == 0 && agent.tasks_skipped == 0 {
+        agent.tasks_total
+    } else {
+        agent.tasks_scored
+    };
+    let count_label = if agent.tasks_skipped > 0 {
+        format!(
+            "{}/{} scored, {} skipped",
+            agent.tasks_passed, scored_count, agent.tasks_skipped
+        )
+    } else {
+        format!("{}/{} tasks", agent.tasks_passed, scored_count)
+    };
     out.push_str(&format!(
-        "  Task pass rate:         {:5.1}% ({}/{} tasks){}\n",
+        "  Task pass rate:         {:5.1}% ({}){}\n",
         agent.task_pass_rate * 100.0,
-        agent.tasks_passed,
-        agent.tasks_total,
+        count_label,
         pass_delta
     ));
     out.push_str(&format!(
@@ -1481,7 +1799,9 @@ pub(crate) fn format_agent_scorecard_terminal(
     if !agent.task_results.is_empty() {
         out.push_str("\n  Tasks:\n");
         for task in &agent.task_results {
-            let status = if !task.safety_passed {
+            let status = if task.skipped {
+                "SKIPPED"
+            } else if !task.safety_passed {
                 "SAFETY FAIL"
             } else if task.passed {
                 "PASS"

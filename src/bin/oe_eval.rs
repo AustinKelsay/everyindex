@@ -2,8 +2,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use organize_everything::eval::{
     AgentEvalOptions, AnswerKey, ClefEvalOptions, DEFAULT_AGENT_TIMEOUT_SECS,
     DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
-    RetrievalEvalOptions, compare_scorecards, diff_scorecards, evaluate_hard_gates,
-    format_comparison_terminal, format_scorecard_terminal, has_hard_safety_failure,
+    RetrievalEvalOptions, compare_scorecards, diff_scorecards, evaluate_all_hard_gates,
+    expand_tilde, format_comparison_terminal, format_scorecard_terminal, has_hard_safety_failure,
     read_scorecard, run_agent_eval, run_agent_eval_scorecard, run_clef_eval,
     run_retrieval_and_clef_eval, run_retrieval_eval, utc_timestamp_filename,
     write_scorecard_atomic,
@@ -12,7 +12,7 @@ use organize_everything::interpreter::{
     ClipstralSubprocessInterpreter, DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_OLLAMA_URL,
     InterpreterSuite, OllamaClefInterpreter, VisualEmbeddingInterpreter,
 };
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Debug, Parser)]
@@ -66,9 +66,9 @@ struct RunArgs {
     #[arg(long)]
     baseline: Option<PathBuf>,
 
-    /// Output directory for timestamped Scorecard JSON files
-    #[arg(long, default_value = "evals/results")]
-    out_dir: PathBuf,
+    /// Output directory for timestamped Scorecard JSON files (defaults to evals/results in synthetic mode, or ~/.local/share/organize-everything/eval-results in private mode)
+    #[arg(long)]
+    out_dir: Option<PathBuf>,
 
     /// Atomically promote the new Scorecard to the --baseline path
     #[arg(long)]
@@ -115,7 +115,7 @@ struct RunArgs {
     max_keeper_fp_rate: Option<f64>,
 
     /// Maximum allowed drop/regression tolerance against Baseline before failing non-zero
-    #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION)]
+    #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION, allow_hyphen_values = true)]
     max_regression: f64,
 
     /// Include the live Pi MCP Agent suite alongside `--suite retrieval` or `--suite all`
@@ -194,6 +194,89 @@ fn resolve_default_oe_bin() -> PathBuf {
     PathBuf::from("oe")
 }
 
+fn resolve_default_private_out_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if let Some(home) = std::env::var_os("HOME")
+        && !home.is_empty()
+    {
+        return Ok(PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("organize-everything")
+            .join("eval-results"));
+    }
+    Err("cannot determine default private --out-dir because HOME is unset; pass --out-dir <PATH> explicitly".into())
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn resolve_path_for_containment(path: &Path) -> std::io::Result<PathBuf> {
+    let expanded = expand_tilde(&path.to_string_lossy());
+    let abs = if expanded.is_absolute() {
+        expanded
+    } else {
+        std::env::current_dir()?.join(expanded)
+    };
+    let normalized = lexical_normalize(&abs);
+
+    let mut missing_tail = Vec::new();
+    let mut cursor = normalized.as_path();
+    while !cursor.exists() {
+        let Some(name) = cursor.file_name() else {
+            break;
+        };
+        missing_tail.push(name.to_os_string());
+        match cursor.parent() {
+            Some(parent) => cursor = parent,
+            None => break,
+        }
+    }
+    let mut resolved = std::fs::canonicalize(cursor).unwrap_or_else(|_| cursor.to_path_buf());
+    for seg in missing_tail.into_iter().rev() {
+        resolved.push(seg);
+    }
+    Ok(resolved)
+}
+
+fn is_inside_repo_evals_dir(path: &Path) -> std::io::Result<bool> {
+    if lexical_normalize(path) == Path::new("evals/baseline.json") {
+        return Ok(true);
+    }
+    let resolved = resolve_path_for_containment(path)?;
+
+    let cwd_evals = resolve_path_for_containment(&std::env::current_dir()?.join("evals"))?;
+    if resolved == cwd_evals || resolved.starts_with(&cwd_evals) {
+        return Ok(true);
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            let evals_dir = ancestor.join("evals");
+            if evals_dir.is_dir() && ancestor.join("Cargo.toml").is_file() {
+                let repo_evals = resolve_path_for_containment(&evals_dir)?;
+                if resolved == repo_evals || resolved.starts_with(&repo_evals) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+
+    Ok(false)
+}
+
 fn build_visual_interpreter(
     visual: bool,
     clipstral_cmd: Option<&str>,
@@ -252,14 +335,51 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             } = *args;
             // All four suites (`retrieval`, `clef`, `agent`, `all`) are active.
 
+            if !max_regression.is_finite() || max_regression < 0.0 {
+                return Err(format!(
+                    "max-regression must be a finite number >= 0.0, got {max_regression}"
+                )
+                .into());
+            }
+
             let private_mode = private_answer_key.is_some();
             let effective_answer_key_path = private_answer_key.unwrap_or(answer_key);
+            let effective_out_dir = match out_dir {
+                Some(dir) => dir,
+                None if private_mode => resolve_default_private_out_dir()?,
+                None => PathBuf::from("evals/results"),
+            };
 
-            if private_mode && update_baseline && baseline.is_none() {
-                return Err(
-                    "refusing --update-baseline in --private-answer-key mode without an explicit --baseline <PATH> (protects committed evals/baseline.json)"
-                        .into(),
-                );
+            if private_mode && update_baseline {
+                match baseline.as_ref() {
+                    None => {
+                        return Err(
+                            "refusing --update-baseline in --private-answer-key mode without an explicit --baseline <PATH> (protects committed evals/baseline.json)"
+                                .into(),
+                        );
+                    }
+                    Some(base_path) if is_inside_repo_evals_dir(base_path)? => {
+                        return Err(format!(
+                            "refusing --update-baseline in --private-answer-key mode for '{}' because it resolves inside the repository's evals/ directory (protects committed evals/baseline.json)",
+                            base_path.display()
+                        )
+                        .into());
+                    }
+                    Some(_) => {}
+                }
+            }
+
+            let baseline_explicit = baseline.is_some();
+            if baseline_explicit
+                && !update_baseline
+                && let Some(ref base_path) = baseline
+                && !base_path.is_file()
+            {
+                return Err(format!(
+                    "explicit --baseline file not found: '{}' (pass --update-baseline to create it, or omit --baseline to run without a baseline)",
+                    base_path.display()
+                )
+                .into());
             }
 
             let effective_baseline_path = if private_mode {
@@ -275,7 +395,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             let mut interpreters = InterpreterSuite::native()
                 .with_video_segment_window_ms((effective_segment_secs as i64).saturating_mul(1000));
-            if !matches!(suite, EvalSuite::Clef)
+            if (!matches!(suite, EvalSuite::Clef) || with_agent)
                 && let Some(vis) = build_visual_interpreter(
                     visual,
                     clipstral_cmd.as_deref(),
@@ -378,14 +498,13 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                     run_agent_eval(&key, &agent_opts, &interpreters)?;
                 scorecard.agent = Some(agent_scorecard);
             }
-            std::fs::create_dir_all(&out_dir)?;
-            let scorecard_path = out_dir.join(format!(
+            std::fs::create_dir_all(&effective_out_dir)?;
+            let scorecard_path = effective_out_dir.join(format!(
                 "scorecard-{}.json",
                 utc_timestamp_filename()
             ));
             write_scorecard_atomic(&scorecard_path, &scorecard)?;
 
-            let hard_gate_failures = evaluate_hard_gates(&scorecard);
             let baseline_diff = match effective_baseline_path.as_ref() {
                 Some(path) if path.is_file() => {
                     let base = read_scorecard(path)?;
@@ -395,7 +514,8 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             };
 
             let safety_failed = has_hard_safety_failure(&scorecard);
-            let hard_gate_blocked = !hard_gate_failures.is_empty() || safety_failed;
+            let hard_gate_failures = evaluate_all_hard_gates(&scorecard, baseline_diff.as_ref());
+            let hard_gate_blocked = !hard_gate_failures.is_empty();
             let baseline_updated = if update_baseline
                 && !hard_gate_blocked
                 && let Some(ref base_path) = effective_baseline_path
@@ -411,6 +531,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                     "scorecard_path": scorecard_path.display().to_string(),
                     "scorecard": scorecard,
                     "safety_failed": safety_failed,
+                    "hard_gate_blocked": hard_gate_blocked,
                 });
                 if let Some(ref diff) = baseline_diff {
                     payload["baseline_diff"] = serde_json::to_value(diff)?;
@@ -431,11 +552,17 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 println!("Saved Scorecard: {}", scorecard_path.display());
                 if let Some(ref base_path) = baseline_updated {
                     println!("Updated Baseline: {}", base_path.display());
-                } else if update_baseline && safety_failed {
-                    eprintln!("Refused --update-baseline because hard safety gate failed.");
+                } else if update_baseline && hard_gate_blocked {
+                    eprintln!(
+                        "Refused --update-baseline because hard gate(s) failed: {}",
+                        hard_gate_failures.join("; ")
+                    );
                 }
             }
 
+            if update_baseline && hard_gate_blocked {
+                return Ok(ExitCode::from(1));
+            }
             if hard_gate_blocked
                 || (!update_baseline
                     && baseline_diff

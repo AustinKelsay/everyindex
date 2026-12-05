@@ -57,6 +57,15 @@ struct Cli {
     )]
     clipstral_model: String,
 
+    /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
+    #[arg(
+        long,
+        global = true,
+        env = "OE_CLIPSTRAL_PRESET",
+        default_value = "4bit"
+    )]
+    clipstral_preset: String,
+
     /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
     #[arg(long, global = true, env = "OE_SPEECH_CMD")]
     speech_cmd: Option<String>,
@@ -418,7 +427,8 @@ fn build_visual_interpreter(
     cli: &Cli,
 ) -> Result<Option<Box<dyn VisualEmbeddingInterpreter>>, Box<dyn std::error::Error>> {
     if let Some(ref cmd) = cli.clipstral_cmd {
-        let interp = ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?;
+        let interp = ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?
+            .with_preset(&cli.clipstral_preset);
         return Ok(Some(Box::new(interp)));
     }
     if cli.visual || cli.clipstral_helper.is_some() {
@@ -426,7 +436,8 @@ fn build_visual_interpreter(
             .clipstral_helper
             .clone()
             .unwrap_or_else(resolve_default_helper_script);
-        let interp = ClipstralSubprocessInterpreter::for_uv_helper(&script, &cli.clipstral_model);
+        let interp = ClipstralSubprocessInterpreter::for_uv_helper(&script, &cli.clipstral_model)
+            .with_preset(&cli.clipstral_preset);
         return Ok(Some(Box::new(interp)));
     }
     Ok(None)

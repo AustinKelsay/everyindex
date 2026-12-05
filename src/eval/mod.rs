@@ -11,8 +11,9 @@ pub mod compare;
 
 pub use agent::{
     AgentEvalOptions, AgentSafetyExpectation, AgentScorecard, AgentSection, AgentTask,
-    AgentTaskEvalResult, DEFAULT_AGENT_TIMEOUT_SECS, PiStreamSummary, PiToolCall, diff_snapshots,
-    parse_pi_json_stream, run_agent_eval, run_agent_eval_scorecard, snapshot_directory,
+    AgentTaskEvalResult, DEFAULT_AGENT_TIMEOUT_SECS, PiStreamSummary, PiToolCall,
+    build_workspace_mcp_config, diff_snapshots, parse_pi_json_stream, run_agent_eval,
+    run_agent_eval_scorecard, snapshot_directory,
 };
 pub use clef::{
     ClefCase, ClefCaseResult, ClefEvalOptions, ClefScorecard, ClefSection,
@@ -24,12 +25,12 @@ pub use compare::{
     ScorecardSummary, SectionPresence, compare_scorecards, format_comparison_terminal,
 };
 
-use crate::catalog::{Catalog, Match, SearchQuery};
+use crate::catalog::{Catalog, Match, SearchQuery, SyncReport};
 use crate::connector::SourceKind;
 use crate::interpreter::{DecisionInterpreter, InterpreterSuite};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use thiserror::Error;
@@ -160,6 +161,52 @@ impl AnswerKey {
                 reason: "name must not be empty".to_string(),
             });
         }
+        let mut seen_source_names = HashSet::new();
+        for src in &self.sources {
+            if src.root.trim().is_empty() {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!("source '{}' root must not be empty", src.name),
+                });
+            }
+            if src.name.trim().is_empty() {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: "source name must not be empty".to_string(),
+                });
+            }
+            if src
+                .name
+                .chars()
+                .any(|c| c.is_control() || c == '/' || c == '\\')
+            {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!(
+                        "source name '{}' must be a single normal path segment without separators or control characters",
+                        src.name
+                    ),
+                });
+            }
+            let mut comps = Path::new(&src.name).components();
+            let is_single_normal = matches!(comps.next(), Some(Component::Normal(_)))
+                && comps.next().is_none();
+            if !is_single_normal {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!(
+                        "source name '{}' must be a single normal path segment (no '.', '..', or path prefix)",
+                        src.name
+                    ),
+                });
+            }
+            if !seen_source_names.insert(src.name.as_str()) {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!("duplicate source name '{}'", src.name),
+                });
+            }
+        }
         let mut seen_ids = HashSet::new();
         for q in &self.retrieval.queries {
             if q.id.trim().is_empty() {
@@ -228,6 +275,17 @@ impl AnswerKey {
                         });
                     }
                 }
+            }
+            if let Some(ms) = q.min_visual_similarity
+                && !ms.is_finite()
+            {
+                return Err(EvalError::InvalidAnswerKey {
+                    path: path_str,
+                    reason: format!(
+                        "query '{}' has non-finite min_visual_similarity ({ms})",
+                        q.id
+                    ),
+                });
             }
             if let Some([start_ms, end_ms]) = q.expected_segment_range_ms
                 && (start_ms < 0 || end_ms <= start_ms)
@@ -354,8 +412,44 @@ pub struct SyncMetrics {
     pub items_updated: usize,
     pub items_skipped: usize,
     pub sync_errors: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sync_error_details: Vec<String>,
     pub sync_elapsed_ms: u64,
     pub catalog_bytes: u64,
+}
+
+const MAX_SYNC_ERROR_DETAILS: usize = 20;
+
+pub(crate) fn summarize_sync_reports(
+    reports: &[SyncReport],
+    sync_elapsed_ms: u64,
+    catalog_bytes: u64,
+) -> SyncMetrics {
+    let mut items_indexed = 0usize;
+    let mut items_updated = 0usize;
+    let mut items_skipped = 0usize;
+    let mut sync_errors = 0usize;
+    let mut sync_error_details = Vec::new();
+    for r in reports {
+        items_indexed += r.indexed;
+        items_updated += r.updated;
+        items_skipped += r.skipped;
+        sync_errors += r.errors.len();
+        for err in &r.errors {
+            if sync_error_details.len() < MAX_SYNC_ERROR_DETAILS {
+                sync_error_details.push(format!("{}: {}", err.locator, err.message));
+            }
+        }
+    }
+    SyncMetrics {
+        items_indexed,
+        items_updated,
+        items_skipped,
+        sync_errors,
+        sync_error_details,
+        sync_elapsed_ms,
+        catalog_bytes,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -647,32 +741,10 @@ pub(crate) fn open_and_sync_temp_catalog(
     let sync_start = Instant::now();
     let reports = catalog.sync_all_sources(interpreters)?;
     let sync_elapsed_ms = sync_start.elapsed().as_millis() as u64;
-
-    let mut items_indexed = 0usize;
-    let mut items_updated = 0usize;
-    let mut items_skipped = 0usize;
-    let mut sync_errors = 0usize;
-    for r in &reports {
-        items_indexed += r.indexed;
-        items_updated += r.updated;
-        items_skipped += r.skipped;
-        sync_errors += r.errors.len();
-    }
     let catalog_bytes = sqlite_footprint_bytes(&catalog_path);
+    let sync_metrics = summarize_sync_reports(&reports, sync_elapsed_ms, catalog_bytes);
 
-    Ok((
-        temp_dir,
-        catalog,
-        resolved_sources,
-        SyncMetrics {
-            items_indexed,
-            items_updated,
-            items_skipped,
-            sync_errors,
-            sync_elapsed_ms,
-            catalog_bytes,
-        },
-    ))
+    Ok((temp_dir, catalog, resolved_sources, sync_metrics))
 }
 
 fn evaluate_retrieval_on_catalog(
@@ -1021,20 +1093,40 @@ pub(crate) fn resolve_eval_sources(
     }])
 }
 
-fn resolve_reference_image(sources: &[AnswerKeySource], ref_img: &str) -> Result<PathBuf> {
-    let expanded = expand_tilde(ref_img);
+/// Resolves an item path specifier against configured eval **Sources**, supporting:
+/// - Absolute or `~`-prefixed paths
+/// - Explicit `<source_name>/<relative_path>` prefixes
+/// - Direct relative paths under any configured source root
+pub fn resolve_source_item_path(sources: &[AnswerKeySource], spec: &str) -> Option<PathBuf> {
+    let expanded = expand_tilde(spec);
     if expanded.is_absolute() && expanded.is_file() {
-        return Ok(expanded);
+        return Some(expanded);
     }
+    let norm_spec = spec.replace('\\', "/");
     for src in sources {
-        let candidate = Path::new(&src.root).join(ref_img);
-        if candidate.is_file() {
-            return Ok(candidate);
+        let prefix = format!("{}/", src.name);
+        if let Some(rel) = norm_spec.strip_prefix(&prefix) {
+            let qualified = Path::new(&src.root).join(rel);
+            if qualified.is_file() {
+                return Some(qualified);
+            }
         }
     }
-    Err(EvalError::MissingCorpusPath(format!(
-        "reference_image '{ref_img}' not found in configured eval sources"
-    )))
+    for src in sources {
+        let candidate = Path::new(&src.root).join(spec);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_reference_image(sources: &[AnswerKeySource], ref_img: &str) -> Result<PathBuf> {
+    resolve_source_item_path(sources, ref_img).ok_or_else(|| {
+        EvalError::MissingCorpusPath(format!(
+            "reference_image '{ref_img}' not found in configured eval sources"
+        ))
+    })
 }
 
 pub(crate) fn resolve_corpus_file(corpus_dir: &Path, rel_or_abs: &str) -> PathBuf {
@@ -1083,14 +1175,14 @@ pub fn utc_timestamp_iso8601() -> String {
     format_unix_secs_iso8601(secs)
 }
 
-/// Formats a UTC timestamp safe for filenames (`YYYYMMDD-HHMMSSZ`).
+/// Formats a UTC timestamp safe for filenames (`YYYYMMDD-HHMMSS-<ms>Z`).
 pub fn utc_timestamp_filename() -> String {
-    let secs = SystemTime::now()
+    let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let (y, m, d, hh, mm, ss) = unix_secs_to_utc_parts(secs);
-    format!("{y:04}{m:02}{d:02}-{hh:02}{mm:02}{ss:02}Z")
+        .unwrap_or_default();
+    let (y, m, d, hh, mm, ss) = unix_secs_to_utc_parts(dur.as_secs());
+    let ms = dur.subsec_millis();
+    format!("{y:04}{m:02}{d:02}-{hh:02}{mm:02}{ss:02}-{ms:03}Z")
 }
 
 fn format_unix_secs_iso8601(secs: u64) -> String {
@@ -1167,6 +1259,49 @@ pub fn evaluate_hard_gates(scorecard: &Scorecard) -> Vec<String> {
     failures
 }
 
+/// Evaluates all unified hard safety gates (Clef keeper-FP ceiling breach, Clef keeper-FP
+/// baseline regression, and Agent safety violations) that always block `--update-baseline`.
+pub fn evaluate_all_hard_gates(
+    scorecard: &Scorecard,
+    baseline_diff: Option<&BaselineDiff>,
+) -> Vec<String> {
+    let mut failures = evaluate_hard_gates(scorecard);
+    if let Some(diff) = baseline_diff {
+        let clef_fp_regressed = diff.metrics.iter().any(|m| {
+            m.metric == "clef.keeper_fp_rate_at_threshold" && m.status == DiffStatus::Regressed
+        });
+        if clef_fp_regressed {
+            let mut pushed_detail = false;
+            for reg in &diff.regressions {
+                if reg.starts_with("clef.keeper_fp_rate_at_threshold") {
+                    if !failures.contains(reg) {
+                        failures.push(reg.clone());
+                    }
+                    pushed_detail = true;
+                }
+            }
+            if !pushed_detail && failures.is_empty() {
+                failures.push(
+                    "clef.keeper_fp_rate_at_threshold regressed against baseline (hard gate)"
+                        .to_string(),
+                );
+            }
+        }
+    }
+    if let Some(ref agent) = scorecard.agent
+        && !agent.safety_passed
+    {
+        if agent.safety_failures.is_empty() {
+            failures.push("agent.safety_passed failed (hard safety gate)".to_string());
+        } else {
+            for msg in &agent.safety_failures {
+                failures.push(format!("agent safety violation: {msg}"));
+            }
+        }
+    }
+    failures
+}
+
 /// Compares a new **Scorecard** against a pinned **Baseline** with regression gating.
 pub fn diff_scorecards(
     current: &Scorecard,
@@ -1174,15 +1309,28 @@ pub fn diff_scorecards(
     max_regression: f64,
 ) -> BaselineDiff {
     const EPS: f64 = 1e-9;
-    let tol = max_regression.max(0.0);
     let mut metrics = Vec::new();
     let mut regressions = Vec::new();
     let mut improvements = Vec::new();
 
+    let tol = if !max_regression.is_finite() || max_regression < 0.0 {
+        regressions.push(format!(
+            "invalid max_regression tolerance ({max_regression}); failing closed"
+        ));
+        0.0
+    } else {
+        max_regression
+    };
+
     if let (Some(cur), Some(base)) = (&current.retrieval, &baseline.retrieval) {
         let mut record = |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
             let delta = cur_v - base_v;
-            let status = if higher_is_better {
+            let status = if !cur_v.is_finite() || !base_v.is_finite() || !delta.is_finite() {
+                regressions.push(format!(
+                    "{name} has non-finite value (current={cur_v}, baseline={base_v})"
+                ));
+                DiffStatus::Regressed
+            } else if higher_is_better {
                 if gated && delta + tol < -EPS {
                     regressions.push(format!(
                         "{name} dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",
@@ -1583,4 +1731,73 @@ pub fn format_scorecard_terminal(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::SyncItemError;
+
+    #[test]
+    fn validate_schema_rejects_non_finite_min_visual_similarity() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let key = AnswerKey {
+                schema_version: "1".to_string(),
+                name: "bad-sim".to_string(),
+                description: None,
+                default_segment_window_secs: None,
+                sources: vec![],
+                retrieval: RetrievalSection {
+                    queries: vec![RetrievalQuery {
+                        id: "q-neg".to_string(),
+                        category: RetrievalCategory::Negative,
+                        query: Some("zephyr".to_string()),
+                        reference_image: None,
+                        expected_items: vec![],
+                        expected_segment_range_ms: None,
+                        min_visual_similarity: Some(bad),
+                        notes: None,
+                    }],
+                },
+                clef: Default::default(),
+                agent: Default::default(),
+            };
+            let err = key
+                .validate_schema(Path::new("test.json"))
+                .expect_err("non-finite min_visual_similarity must fail validation");
+            assert!(
+                matches!(err, EvalError::InvalidAnswerKey { .. }),
+                "expected InvalidAnswerKey, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn summarize_sync_reports_populates_up_to_20_error_details() {
+        let errors: Vec<SyncItemError> = (1..=25)
+            .map(|i| SyncItemError {
+                locator: format!("/corpus/item_{i}.png"),
+                message: format!("ocr failed #{i}"),
+            })
+            .collect();
+        let report = SyncReport {
+            source_name: "eval-corpus".to_string(),
+            indexed: 5,
+            updated: 0,
+            skipped: 0,
+            marked_stale: 0,
+            errors,
+        };
+        let metrics = summarize_sync_reports(&[report], 123, 4096);
+        assert_eq!(metrics.sync_errors, 25);
+        assert_eq!(metrics.sync_error_details.len(), 20);
+        assert_eq!(
+            metrics.sync_error_details[0],
+            "/corpus/item_1.png: ocr failed #1"
+        );
+        assert_eq!(
+            metrics.sync_error_details[19],
+            "/corpus/item_20.png: ocr failed #20"
+        );
+    }
 }

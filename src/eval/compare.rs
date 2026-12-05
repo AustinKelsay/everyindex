@@ -148,6 +148,9 @@ fn compute_direction(
 ) -> (Option<f64>, MetricDirection) {
     match (value_a, value_b) {
         (Some(a), Some(b)) => {
+            if !a.is_finite() || !b.is_finite() {
+                return (None, MetricDirection::Worse);
+            }
             let delta = b - a;
             let direction = if delta.abs() <= EPS {
                 MetricDirection::Unchanged

@@ -59,7 +59,7 @@ Useful tuning flags:
 
 Spins up an isolated throwaway copy of `evals/corpus/` and a fresh **Catalog**, wires `oe mcp serve` into `.pi/mcp.json`, and runs real `pi` sessions to measure task pass rate, MCP tool errors, `bash` escape fallbacks, and 100% disk / **Action journal** undo safety.
 
-Run the **Agent** suite standalone:
+Run the **Agent** suite standalone (visual-only tasks such as `agent_image_similarity` are skipped unless `--visual` is passed):
 
 ```bash
 ./target/release/oe-eval run --suite agent
@@ -218,7 +218,7 @@ Run it against an off-repo output directory and optional private **Baseline**:
   --out-dir ~/.local/share/organize-everything/eval-results
 ```
 
-> **Privacy boundary:** Never store personal paths, private **Answer keys**, or private **Scorecards** inside this git repository. `oe-eval` enforces this boundary by refusing `--update-baseline` in `--private-answer-key` mode unless you pass an explicit off-repo `--baseline <PATH>`, protecting the committed `evals/baseline.json`.
+> **Privacy boundary:** Never store personal paths, private **Answer keys**, or private **Scorecards** inside this git repository. In `--private-answer-key` mode, `oe-eval` defaults `--out-dir` to `~/.local/share/organize-everything/eval-results` and refuses `--update-baseline` unless you pass an explicit off-repo `--baseline <PATH>` outside `evals/`, protecting the committed `evals/baseline.json`.
 
 ---
 
