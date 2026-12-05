@@ -1,0 +1,13 @@
+# Two-tier synthetic and private Eval harness
+
+Quality evaluation runs through a dedicated `oe-eval` harness against real local models (Apple Vision OCR, Clipstral MLX, local Ollama Clef, and optional live Pi MCP sessions) rather than stubbed unit-test doubles. To keep the repo reproducible without leaking personal data, we commit a compact synthetic **Eval corpus** (`evals/corpus/`), **Answer key** (`evals/answer_key.json`), and pinned **Baseline** (`evals/baseline.json`) in git, while any **Owner**-specific **Answer key** targeting real Mac **Sources** lives strictly off-repo (default `~/.local/share/organize-everything/private-eval.json`).
+
+## Considered Options
+
+- **Rely solely on `cargo test` with stub Interpreters:** Rejected because deterministic stubs verify plumbing and safety invariants, not whether changing Clipstral quantization, **Segment** window length, RRF fusion weights, or Clef prompts improved or degraded real-world results.
+- **Commit anonymized real screenshots/files from the Owner's Mac:** Rejected to protect privacy (ADR 0006); synthetic generated PDFs, rendered UI screenshots (including macOS `U+202F` filenames), and multi-scene `ffmpeg` clips cover the exact failure modes safely in git.
+
+## Consequences
+
+- Every eval run outputs a timestamped **Scorecard** and prints a clear pass/regression diff against the **Baseline**, enforcing hard failure gates on **Action** safety/undo compliance and Clef keeper false-positive rate at auto-approve thresholds.
+- Model A/B experiments (such as Clipstral `4bit` vs. `8bit`, `15s` vs. `30s` **Segments**, or `clef-flash` vs. `clef` 27B) are compared reproducibly via `oe-eval compare`.

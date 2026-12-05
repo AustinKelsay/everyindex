@@ -16,8 +16,10 @@ data/
 *.db
 *.lance/
 
-# Python / JS / Rust build artifacts & rendered marketing binaries
+# Python / JS / Rust build artifacts & rendered marketing/eval outputs
 marketing/out/
+evals/results/
+helpers/clipstral/uv.lock
 __pycache__/
 *.py[cod]
 .venv/

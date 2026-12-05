@@ -83,3 +83,21 @@ _Avoid_: Permissions, guardrails, ruleset
 **Action journal**:
 The append-only local history of executed **Actions** that records before/after locators so the **Owner** can quickly undo any change.
 _Avoid_: Audit log, history, undo stack
+
+### Evaluation
+
+**Eval corpus**:
+A fixed, reproducible collection of non-private sample **Items** (documents, PDFs, screenshots including macOS `U+202F` filenames, photos, and multi-scene screen recordings) paired with an **Answer key** used to measure real-model quality.
+_Avoid_: Test set, fixture dump, dataset
+
+**Answer key**:
+The expected search **Matches**, **Segment** timestamp windows, **Decisions**, and **Agent** task outcomes used to grade a run against an **Eval corpus** or a private local **Source**.
+_Avoid_: Ground truth, labels, golden file
+
+**Scorecard**:
+The structured JSON and terminal summary produced by one eval run measuring retrieval accuracy, **Decision** accuracy and keeper false-positive rate, **Agent** task smoothness, and latency.
+_Avoid_: Report, metrics dump, log
+
+**Baseline**:
+The pinned **Scorecard** (`evals/baseline.json`) that every new eval run diffs against to catch regressions and verify model or code improvements.
+_Avoid_: Control, incumbent, reference
