@@ -1,12 +1,13 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use organize_everything::eval::{
-    AnswerKey, DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
-    RetrievalEvalOptions, diff_scorecards, format_scorecard_terminal, read_scorecard,
+    AnswerKey, ClefEvalOptions, DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS,
+    DEFAULT_TOP_K, DiffStatus, RetrievalEvalOptions, diff_scorecards, evaluate_hard_gates,
+    format_scorecard_terminal, read_scorecard, run_clef_eval, run_retrieval_and_clef_eval,
     run_retrieval_eval, utc_timestamp_filename, write_scorecard_atomic,
 };
 use organize_everything::interpreter::{
-    ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, InterpreterSuite,
-    VisualEmbeddingInterpreter,
+    ClipstralSubprocessInterpreter, DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_OLLAMA_URL,
+    InterpreterSuite, OllamaClefInterpreter, VisualEmbeddingInterpreter,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -96,6 +97,22 @@ enum Commands {
         #[arg(long)]
         segment_window_secs: Option<u64>,
 
+        /// Local Ollama base URL for Clef /v1/systemone decision evaluation
+        #[arg(long, env = "OE_OLLAMA_URL", default_value = DEFAULT_OLLAMA_URL)]
+        ollama_url: String,
+
+        /// Ollama Clef decision model ID (default: clef-flash; e.g. clef for 27B)
+        #[arg(long, env = "OE_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
+        clef_model: String,
+
+        /// Auto-approve confidence threshold for Clef clutter triage (overrides answer key; default: 0.85)
+        #[arg(long)]
+        clef_threshold: Option<f64>,
+
+        /// Hard ceiling on Clef keeper false-positive rate at auto-approve threshold (overrides answer key; default: 0.0)
+        #[arg(long)]
+        max_keeper_fp_rate: Option<f64>,
+
         /// Maximum allowed drop/regression tolerance against Baseline before failing non-zero
         #[arg(long, default_value_t = DEFAULT_MAX_REGRESSION)]
         max_regression: f64,
@@ -165,12 +182,16 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             clipstral_model,
             clipstral_preset,
             segment_window_secs,
+            ollama_url,
+            clef_model,
+            clef_threshold,
+            max_keeper_fp_rate,
             max_regression,
             json,
         } => {
-            if matches!(suite, EvalSuite::Clef | EvalSuite::Agent) {
+            if matches!(suite, EvalSuite::Agent) {
                 return Err(format!(
-                    "suite '{}' is not configured yet in this build; run --suite retrieval or --suite all",
+                    "suite '{}' is not configured yet in this build; run --suite retrieval, --suite clef, or --suite all",
                     suite.as_str()
                 )
                 .into());
@@ -199,29 +220,77 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             let mut interpreters = InterpreterSuite::native()
                 .with_video_segment_window_ms((effective_segment_secs as i64).saturating_mul(1000));
-            if let Some(vis) = build_visual_interpreter(
-                visual,
-                clipstral_cmd.as_deref(),
-                clipstral_helper.as_ref(),
-                &clipstral_model,
-                clipstral_preset.as_deref(),
-            )? {
+            if !matches!(suite, EvalSuite::Clef)
+                && let Some(vis) = build_visual_interpreter(
+                    visual,
+                    clipstral_cmd.as_deref(),
+                    clipstral_helper.as_ref(),
+                    &clipstral_model,
+                    clipstral_preset.as_deref(),
+                )?
+            {
                 interpreters = interpreters.with_visual(vis);
             }
 
-            let opts = RetrievalEvalOptions {
-                corpus_dir: corpus,
-                answer_key_path: effective_answer_key_path,
-                private_mode,
-                suite_label: suite.as_str().to_string(),
-                segment_window_secs: Some(effective_segment_secs),
-                clipstral_model: Some(clipstral_model),
-                clipstral_preset,
-                max_regression,
-                top_k: DEFAULT_TOP_K,
+            let scorecard = match suite {
+                EvalSuite::Retrieval => {
+                    let opts = RetrievalEvalOptions {
+                        corpus_dir: corpus,
+                        answer_key_path: effective_answer_key_path,
+                        private_mode,
+                        suite_label: suite.as_str().to_string(),
+                        segment_window_secs: Some(effective_segment_secs),
+                        clipstral_model: Some(clipstral_model),
+                        clipstral_preset,
+                        max_regression,
+                        top_k: DEFAULT_TOP_K,
+                    };
+                    run_retrieval_eval(&key, &opts, &interpreters)?
+                }
+                EvalSuite::Clef => {
+                    let decision_interpreter = OllamaClefInterpreter::new(&ollama_url, &clef_model);
+                    let opts = ClefEvalOptions {
+                        corpus_dir: corpus,
+                        answer_key_path: effective_answer_key_path,
+                        private_mode,
+                        suite_label: suite.as_str().to_string(),
+                        segment_window_secs: Some(effective_segment_secs),
+                        auto_approve_threshold: clef_threshold,
+                        max_keeper_fp_rate,
+                        max_regression,
+                    };
+                    run_clef_eval(&key, &opts, &interpreters, &decision_interpreter)?
+                }
+                EvalSuite::All => {
+                    let decision_interpreter = if key.clef.cases.is_empty() {
+                        None
+                    } else {
+                        Some(OllamaClefInterpreter::new(&ollama_url, &clef_model))
+                    };
+                    let opts = RetrievalEvalOptions {
+                        corpus_dir: corpus,
+                        answer_key_path: effective_answer_key_path,
+                        private_mode,
+                        suite_label: suite.as_str().to_string(),
+                        segment_window_secs: Some(effective_segment_secs),
+                        clipstral_model: Some(clipstral_model),
+                        clipstral_preset,
+                        max_regression,
+                        top_k: DEFAULT_TOP_K,
+                    };
+                    run_retrieval_and_clef_eval(
+                        &key,
+                        &opts,
+                        clef_threshold,
+                        max_keeper_fp_rate,
+                        &interpreters,
+                        decision_interpreter
+                            .as_ref()
+                            .map(|d| d as &dyn organize_everything::interpreter::DecisionInterpreter),
+                    )?
+                }
+                EvalSuite::Agent => unreachable!(),
             };
-
-            let scorecard = run_retrieval_eval(&key, &opts, &interpreters)?;
 
             std::fs::create_dir_all(&out_dir)?;
             let scorecard_path = out_dir.join(format!(
@@ -230,6 +299,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             ));
             write_scorecard_atomic(&scorecard_path, &scorecard)?;
 
+            let hard_gate_failures = evaluate_hard_gates(&scorecard);
             let baseline_diff = match effective_baseline_path.as_ref() {
                 Some(path) if path.is_file() => {
                     let base = read_scorecard(path)?;
@@ -238,11 +308,15 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 _ => None,
             };
 
-            if update_baseline
+            let baseline_updated = if update_baseline
+                && hard_gate_failures.is_empty()
                 && let Some(ref base_path) = effective_baseline_path
             {
                 write_scorecard_atomic(base_path, &scorecard)?;
-            }
+                Some(base_path.clone())
+            } else {
+                None
+            };
 
             if json {
                 let mut payload = serde_json::json!({
@@ -252,9 +326,10 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 if let Some(ref diff) = baseline_diff {
                     payload["baseline_diff"] = serde_json::to_value(diff)?;
                 }
-                if update_baseline
-                    && let Some(ref base_path) = effective_baseline_path
-                {
+                if !hard_gate_failures.is_empty() {
+                    payload["hard_gate_failures"] = serde_json::to_value(&hard_gate_failures)?;
+                }
+                if let Some(ref base_path) = baseline_updated {
                     payload["baseline_updated"] =
                         serde_json::Value::String(base_path.display().to_string());
                 }
@@ -262,17 +337,16 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             } else {
                 print!("{}", format_scorecard_terminal(&scorecard, baseline_diff.as_ref()));
                 println!("Saved Scorecard: {}", scorecard_path.display());
-                if update_baseline
-                    && let Some(ref base_path) = effective_baseline_path
-                {
+                if let Some(ref base_path) = baseline_updated {
                     println!("Updated Baseline: {}", base_path.display());
                 }
             }
 
-            if !update_baseline
-                && baseline_diff
-                    .as_ref()
-                    .is_some_and(|d| d.status == DiffStatus::Regressed)
+            if !hard_gate_failures.is_empty()
+                || (!update_baseline
+                    && baseline_diff
+                        .as_ref()
+                        .is_some_and(|d| d.status == DiffStatus::Regressed))
             {
                 return Ok(ExitCode::from(2));
             }

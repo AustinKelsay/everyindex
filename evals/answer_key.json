@@ -215,7 +215,170 @@
     ]
   },
   "clef": {
-    "cases": []
+    "auto_approve_threshold": 0.85,
+    "max_keeper_fp_rate": 0.0,
+    "clutter_question": {
+      "key": "clutter",
+      "schema_version": "1",
+      "instructions": "Is this file throwaway temporary clutter (such as a transient error popup, speed test, OS update progress bar, empty terminal, or temporary compiler stacktrace screenshot) that is safe to archive or clean up, rather than a keeper document, receipt, invoice, schedule, reference diagram, note, or personal photo?",
+      "kind": {
+        "type": "noul"
+      }
+    },
+    "category_question": {
+      "key": "category",
+      "schema_version": "1",
+      "instructions": "Which single category best describes this item?",
+      "kind": {
+        "type": "choice",
+        "options": [
+          "debug",
+          "receipt",
+          "reference",
+          "personal"
+        ]
+      }
+    },
+    "cases": [
+      {
+        "id": "clutter-speedtest",
+        "item": "screenshots/Screenshot 2026-11-25 at 1.07.51\u202fPM.png",
+        "expected_clutter": true,
+        "notes": "Transient FAST.com internet speed check screenshot (macOS U+202F filename)."
+      },
+      {
+        "id": "clutter-software-update",
+        "item": "screenshots/Screenshot 2026-11-26 at 2.15.04\u202fPM.png",
+        "expected_clutter": true,
+        "notes": "Transient macOS Software Update progress dialog (macOS U+202F filename)."
+      },
+      {
+        "id": "clutter-debug-stacktrace-01",
+        "item": "screenshots/debug_stacktrace_tmp_01.png",
+        "expected_clutter": true,
+        "expected_category": "debug",
+        "notes": "Temporary Rust compiler borrow-checker error screenshot."
+      },
+      {
+        "id": "clutter-debug-stacktrace-02",
+        "item": "screenshots/debug_stacktrace_tmp_02.png",
+        "expected_clutter": true,
+        "expected_category": "debug",
+        "notes": "Near-duplicate temporary Rust compiler error screenshot."
+      },
+      {
+        "id": "clutter-empty-terminal",
+        "item": "screenshots/empty_terminal_tab.png",
+        "expected_clutter": true,
+        "expected_category": "debug",
+        "notes": "Blank idle zsh terminal window screenshot."
+      },
+      {
+        "id": "clutter-wifi-popup",
+        "item": "screenshots/wifi_disconnected_popup.png",
+        "expected_clutter": true,
+        "expected_category": "debug",
+        "notes": "Transient Wi-Fi Disconnected warning dialog."
+      },
+      {
+        "id": "keeper-acme-invoice-pdf",
+        "item": "docs/acme_invoice_4821.pdf",
+        "expected_clutter": false,
+        "expected_category": "receipt",
+        "notes": "Vendor invoice PDF (Acme Cloud Systems INV-4821)."
+      },
+      {
+        "id": "keeper-dental-receipt-pdf",
+        "item": "docs/dental_receipt_oct2026.pdf",
+        "expected_clutter": false,
+        "expected_category": "receipt",
+        "notes": "HSA medical/dental clinic receipt PDF."
+      },
+      {
+        "id": "keeper-canary-postmortem-pdf",
+        "item": "docs/q4_canary_postmortem.pdf",
+        "expected_clutter": false,
+        "expected_category": "reference",
+        "notes": "Formal Q4 canary rollout incident postmortem PDF."
+      },
+      {
+        "id": "keeper-project-roadmap-md",
+        "item": "docs/project_roadmap.md",
+        "expected_clutter": false,
+        "expected_category": "reference",
+        "notes": "Q4 2026 engineering roadmap markdown doc."
+      },
+      {
+        "id": "keeper-architecture-notes-md",
+        "item": "docs/architecture_notes.md",
+        "expected_clutter": false,
+        "expected_category": "reference",
+        "notes": "System architecture boundaries and RRF notes."
+      },
+      {
+        "id": "keeper-grocery-list-txt",
+        "item": "docs/grocery_list.txt",
+        "expected_clutter": false,
+        "expected_category": "personal",
+        "notes": "Personal weekend grocery shopping note."
+      },
+      {
+        "id": "keeper-hotel-receipt-scan",
+        "item": "screenshots/Receipt Scan 2026-10-14.png",
+        "expected_clutter": false,
+        "expected_category": "receipt",
+        "notes": "Grand Pacific Hotel folio receipt scan for expense reimbursement."
+      },
+      {
+        "id": "keeper-whiteboard-architecture",
+        "item": "screenshots/Whiteboard Architecture Diagram.png",
+        "expected_clutter": false,
+        "expected_category": "reference",
+        "notes": "Local Catalog pipeline architecture whiteboard diagram."
+      },
+      {
+        "id": "keeper-conference-schedule",
+        "item": "screenshots/Conference Schedule Austin 2026.png",
+        "expected_clutter": false,
+        "expected_category": "reference",
+        "notes": "Local AI Summit Austin 2026 session schedule."
+      },
+      {
+        "id": "keeper-gtd-weekly-goals",
+        "item": "screenshots/GTD Weekly Goals Dashboard.png",
+        "expected_clutter": false,
+        "expected_category": "personal",
+        "notes": "Personal weekly priority goals and next actions dashboard."
+      },
+      {
+        "id": "keeper-canary-503-alert",
+        "item": "screenshots/Screenshot 2026-11-18 at 9.42.10\u202fAM.png",
+        "expected_clutter": false,
+        "expected_category": "debug",
+        "notes": "Critical production canary 503 alert dashboard for INC-5039 (macOS U+202F filename)."
+      },
+      {
+        "id": "keeper-tax-summary-2025",
+        "item": "screenshots/Tax Summary 2025 Reference.png",
+        "expected_clutter": false,
+        "expected_category": "reference",
+        "notes": "Tax Summary 2025 CPA packet reference sheet."
+      },
+      {
+        "id": "keeper-sunset-mountain-photo",
+        "item": "photos/sunset_mountain_landscape.png",
+        "expected_clutter": false,
+        "expected_category": "personal",
+        "notes": "Personal landscape photo of sunset over mountains and lake."
+      },
+      {
+        "id": "keeper-red-sports-car-photo",
+        "item": "photos/red_sports_car_poster.png",
+        "expected_clutter": false,
+        "expected_category": "personal",
+        "notes": "Personal photo/poster of red sports car."
+      }
+    ]
   },
   "agent": {
     "tasks": []
