@@ -8,8 +8,9 @@
 use crate::catalog::{Catalog, DecisionFilter, PeekRequest, PeekView, SearchQuery};
 use crate::eval::{
     AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
-    EvalError, MetricDiff, Result, Scorecard, compute_corpus_fingerprint,
-    open_and_sync_temp_catalog, percentile, resolve_source_item_path, utc_timestamp_iso8601,
+    EvalError, MetricDiff, Result, Scorecard, compute_corpus_fingerprint_for_mode,
+    open_and_sync_temp_catalog, percentile, resolve_source_item_path, strip_segment_suffix,
+    utc_timestamp_iso8601,
 };
 use crate::interpreter::{
     DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, InterpreterSuite,
@@ -510,7 +511,12 @@ pub fn run_clef_eval(
         .segment_window_secs
         .or(answer_key.default_segment_window_secs)
         .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
-    let corpus_fingerprint = compute_corpus_fingerprint(&opts.answer_key_path, &resolved_sources);
+    let corpus_fingerprint = compute_corpus_fingerprint_for_mode(
+        &opts.answer_key_path,
+        answer_key,
+        &resolved_sources,
+        opts.private_mode,
+    );
 
     Ok(Scorecard {
         schema_version: "1".to_string(),
@@ -536,7 +542,7 @@ pub fn run_clef_eval(
 }
 
 fn normalize_locator_key(raw: &str) -> String {
-    let base = raw.split('#').next().unwrap_or(raw);
+    let base = strip_segment_suffix(raw);
     let canonical = std::fs::canonicalize(base)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| base.to_string());
@@ -726,11 +732,43 @@ pub(crate) fn diff_clef_scorecards(
                     c.added_case_ids.len(),
                     c.added_case_ids.join(", ")
                 ));
+                let added_set: HashSet<&str> =
+                    c.added_case_ids.iter().map(String::as_str).collect();
+                for cr in &cur_raw.case_results {
+                    if !added_set.contains(cr.id.as_str()) {
+                        continue;
+                    }
+                    if cr.keeper_false_positive {
+                        regressions.push(format!(
+                            "newly evaluated clef case '{}' caused a keeper false positive",
+                            cr.id
+                        ));
+                    }
+                    if cr.expected_clutter && !cr.flagged_clutter_at_threshold {
+                        regressions.push(format!(
+                            "newly evaluated clef clutter case '{}' was missed at threshold",
+                            cr.id
+                        ));
+                    }
+                    if cr.category_correct == Some(false) {
+                        regressions.push(format!(
+                            "newly evaluated clef case '{}' had incorrect category prediction",
+                            cr.id
+                        ));
+                    }
+                }
             }
             (&c.current, &c.baseline)
         }
         None => {
-            if cur_raw.evaluated_count < base_raw.evaluated_count {
+            if !base_raw.case_results.is_empty() && cur_raw.case_results.is_empty() {
+                let msg = format!(
+                    "unverifiable coverage: candidate missing clef case IDs (baseline has {})",
+                    base_raw.case_results.len()
+                );
+                coverage_mismatches.push(msg.clone());
+                regressions.push(msg);
+            } else if cur_raw.evaluated_count < base_raw.evaluated_count {
                 let msg = format!(
                     "candidate evaluated fewer clef cases than baseline ({} vs {})",
                     cur_raw.evaluated_count, base_raw.evaluated_count

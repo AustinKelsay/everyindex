@@ -639,22 +639,37 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             // Sync error gating:
             // - Synthetic mode: ANY sync_errors > 0 fails closed (exit 2, blocks --update-baseline even with --force-baseline).
-            // - Private mode: fail closed if referenced_sync_errors > 0 OR sync_errors > baseline.sync_errors;
-            //   unrelated sync_errors > 0 warns without exiting 2 and allows --update-baseline --force-baseline.
+            // - Private mode:
+            //   - referenced_sync_errors > 0 ALWAYS fails closed (exit 2, blocks --update-baseline even with --force-baseline).
+            //   - unrelated sync_errors > baseline.sync_errors fails normal runs (exit 2) and blocks --update-baseline unless --force-baseline is supplied.
+            //   - unrelated sync_errors > 0 (not increasing above baseline) warns without exiting 2 and allows --update-baseline --force-baseline.
             let baseline_sync_increased = existing_baseline
                 .as_ref()
                 .is_some_and(|b| scorecard.sync.sync_errors > b.sync.sync_errors);
             let sync_errors_hard_blocked = if private_mode {
-                scorecard.sync.referenced_sync_errors > 0 || baseline_sync_increased
+                scorecard.sync.referenced_sync_errors > 0
             } else {
                 scorecard.sync.sync_errors > 0
             };
-            let private_unrelated_sync_warning =
-                private_mode && scorecard.sync.sync_errors > 0 && !sync_errors_hard_blocked;
+            let private_unrelated_sync_increased =
+                private_mode && !sync_errors_hard_blocked && baseline_sync_increased;
+            let private_unrelated_sync_warning = private_mode
+                && scorecard.sync.sync_errors > 0
+                && !sync_errors_hard_blocked
+                && !private_unrelated_sync_increased;
             if private_unrelated_sync_warning {
                 eprintln!(
                     "warning: private-mode sync encountered {} indexing error(s) on unrelated file(s) not referenced by the Answer key (referenced_sync_errors=0)",
                     scorecard.sync.sync_errors
+                );
+            } else if private_unrelated_sync_increased {
+                eprintln!(
+                    "warning: private-mode sync encountered {} indexing error(s) on unrelated file(s), increasing above Baseline ({})",
+                    scorecard.sync.sync_errors,
+                    existing_baseline
+                        .as_ref()
+                        .map(|b| b.sync.sync_errors)
+                        .unwrap_or(0)
                 );
             }
 
@@ -672,21 +687,21 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         "sync encountered {} indexing error(s) on Answer-key-referenced item(s) (must be 0 to promote Baseline)",
                         scorecard.sync.referenced_sync_errors
                     ));
-                } else if private_mode && baseline_sync_increased {
-                    baseline_refusal_reasons.push(format!(
-                        "sync encountered {} indexing error(s), increasing above Baseline ({})",
-                        scorecard.sync.sync_errors,
-                        existing_baseline
-                            .as_ref()
-                            .map(|b| b.sync.sync_errors)
-                            .unwrap_or(0)
-                    ));
                 } else {
                     baseline_refusal_reasons.push(format!(
                         "sync encountered {} indexing error(s) (must be 0 to promote Baseline)",
                         scorecard.sync.sync_errors
                     ));
                 }
+            } else if private_unrelated_sync_increased && !force_baseline {
+                baseline_refusal_reasons.push(format!(
+                    "private-mode sync encountered {} unrelated indexing error(s), increasing above Baseline ({}) (pass --force-baseline to promote private Baseline despite unrelated sync errors)",
+                    scorecard.sync.sync_errors,
+                    existing_baseline
+                        .as_ref()
+                        .map(|b| b.sync.sync_errors)
+                        .unwrap_or(0)
+                ));
             } else if private_unrelated_sync_warning && !force_baseline {
                 baseline_refusal_reasons.push(format!(
                     "private-mode sync encountered {} unrelated indexing error(s) (pass --force-baseline to promote private Baseline despite unrelated sync errors)",
@@ -782,7 +797,11 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
                 return Ok(ExitCode::from(1));
             }
-            if hard_gate_blocked || sync_errors_hard_blocked || diff_regressed {
+            if hard_gate_blocked
+                || sync_errors_hard_blocked
+                || private_unrelated_sync_increased
+                || diff_regressed
+            {
                 return Ok(ExitCode::from(2));
             }
             Ok(ExitCode::SUCCESS)

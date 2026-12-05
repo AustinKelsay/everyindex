@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -881,18 +882,72 @@ def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Pat
         subprocess.run(cmd, check=True)
 
 
+SAY_BIN = Path("/usr/bin/say")
+
+
+def _validate_bundled_spoken_clip(clip_path: Path) -> None:
+    if not clip_path.is_file():
+        raise SystemExit(
+            "ERROR: /usr/bin/say is unavailable on this platform and no prebuilt "
+            f"spoken clip was found at {clip_path}; refusing to generate a sine-wave placeholder."
+        )
+    size = clip_path.stat().st_size
+    if size < 16:
+        raise SystemExit(
+            f"ERROR: Bundled spoken clip at {clip_path} is empty or truncated ({size} bytes)."
+        )
+    header = clip_path.read_bytes()[:12]
+    if len(header) < 8 or header[4:8] != b"ftyp":
+        raise SystemExit(
+            f"ERROR: Bundled spoken clip at {clip_path} is not a valid MP4 container (missing ftyp box)."
+        )
+    if shutil.which("ffprobe"):
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_streams",
+                "-show_format",
+                str(clip_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode != 0:
+            raise SystemExit(
+                f"ERROR: Bundled spoken clip at {clip_path} failed ffprobe validation: {probe.stderr.strip()}"
+            )
+        try:
+            info = json.loads(probe.stdout)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(
+                f"ERROR: Failed to parse ffprobe output for bundled spoken clip {clip_path}: {exc}"
+            ) from exc
+        streams = info.get("streams", [])
+        has_audio = any(isinstance(s, dict) and s.get("codec_type") == "audio" for s in streams)
+        duration = float(info.get("format", {}).get("duration", 0.0) or 0.0)
+        if not has_audio or duration < 0.5:
+            raise SystemExit(
+                f"ERROR: Bundled spoken clip at {clip_path} must contain a valid spoken audio track "
+                f"(has_audio={has_audio}, duration={duration:.2f}s)."
+            )
+
+
 def encode_audio_only_mp4(
     out_path: Path,
     spoken_text: str = "Quarterly reimbursement ledger approved for November travel. Reference forty two.",
 ) -> None:
-    """Generates a tiny spoken AAC audio-only .mp4 using macOS /usr/bin/say, or reuses
-    an existing committed spoken clip when /usr/bin/say is unavailable (never emits a sine wave)."""
+    """Generates a tiny spoken AAC audio-only .mp4 using macOS /usr/bin/say, or copies
+    the validated committed spoken clip when /usr/bin/say is unavailable (never emits a sine wave)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    say_bin = Path("/usr/bin/say")
-    if say_bin.is_file():
+    if SAY_BIN.is_file():
         with tempfile.TemporaryDirectory(prefix="oe-eval-say-") as td:
             aiff_path = Path(td) / "speech.aiff"
-            subprocess.run([str(say_bin), "-o", str(aiff_path), spoken_text], check=True)
+            subprocess.run([str(SAY_BIN), "-o", str(aiff_path), spoken_text], check=True)
             cmd = [
                 "ffmpeg",
                 "-y",
@@ -925,17 +980,9 @@ def encode_audio_only_mp4(
     committed_clip = (
         Path(__file__).resolve().parent / "corpus" / "media" / "telegram_voice_export.mp4"
     )
-    if out_path.is_file() and out_path.stat().st_size > 0:
-        return
-    if committed_clip.is_file() and committed_clip.stat().st_size > 0:
-        if committed_clip.resolve() != out_path.resolve():
-            shutil.copy2(committed_clip, out_path)
-        return
-
-    raise SystemExit(
-        "ERROR: /usr/bin/say is unavailable on this platform and no prebuilt "
-        f"spoken clip was found at {committed_clip}; refusing to generate a sine-wave placeholder."
-    )
+    _validate_bundled_spoken_clip(committed_clip)
+    if committed_clip.resolve() != out_path.resolve():
+        shutil.copy2(committed_clip, out_path)
 
 
 def generate_media(root: Path) -> None:
@@ -1032,6 +1079,7 @@ def generate_media(root: Path) -> None:
 # ---------------------------------------------------------------------------
 
 MANIFEST_NAME = ".oe_eval_corpus_manifest.json"
+MANIFEST_GENERATOR = "organize-everything/evals/build_corpus.py"
 
 
 def _expected_corpus_rel_paths() -> list[str]:
@@ -1064,59 +1112,178 @@ def _expected_corpus_rel_paths() -> list[str]:
     ])
 
 
+def _load_and_validate_manifest(manifest_path: Path) -> list[str]:
+    if not manifest_path.exists() and not manifest_path.is_symlink():
+        return []
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise SystemExit(
+            f"ERROR: Existing manifest {manifest_path} is not a regular file; refusing to continue."
+        )
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(
+            f"ERROR: Corrupt or unreadable corpus manifest at {manifest_path}: {exc}"
+        ) from exc
+
+    if not isinstance(raw, dict):
+        raise SystemExit(
+            f"ERROR: Invalid corpus manifest at {manifest_path}: expected a JSON object."
+        )
+    allowed_keys = {"schema_version", "generator", "files"}
+    unexpected_keys = set(raw.keys()) - allowed_keys
+    if unexpected_keys:
+        raise SystemExit(
+            f"ERROR: Unrecognized corpus manifest at {manifest_path}: unexpected key(s) "
+            f"{', '.join(sorted(unexpected_keys))}."
+        )
+    if "generator" in raw and raw["generator"] != MANIFEST_GENERATOR:
+        raise SystemExit(
+            f"ERROR: Unrecognized corpus manifest generator at {manifest_path}: "
+            f"{raw['generator']!r} (expected {MANIFEST_GENERATOR!r})."
+        )
+    if raw.get("schema_version") != "1":
+        raise SystemExit(
+            f"ERROR: Unsupported or missing schema_version in corpus manifest {manifest_path}: "
+            f"{raw.get('schema_version')!r}."
+        )
+    raw_files = raw.get("files")
+    if not isinstance(raw_files, list) or not all(
+        isinstance(rel, str)
+        and rel.strip()
+        and not Path(rel).is_absolute()
+        and ".." not in Path(rel).parts
+        for rel in raw_files
+    ):
+        raise SystemExit(
+            f"ERROR: Invalid 'files' list in corpus manifest {manifest_path}: "
+            "expected a list of safe relative path strings."
+        )
+    return list(raw_files)
+
+
+def _preflight_output_dir(
+    out_dir: Path,
+    new_rel_paths: list[str],
+    tracked_files: set[str],
+) -> None:
+    if not out_dir.exists() and not out_dir.is_symlink():
+        return
+    if not out_dir.is_dir():
+        raise SystemExit(
+            f"ERROR: Output path {out_dir} exists and is not a directory."
+        )
+
+    planned_parents = sorted({
+        Path(rel).parent.as_posix()
+        for rel in new_rel_paths
+        if Path(rel).parent != Path(".")
+    })
+    blocked_dirs = [
+        parent_rel
+        for parent_rel in planned_parents
+        if ((out_dir / parent_rel).exists() or (out_dir / parent_rel).is_symlink())
+        and not (out_dir / parent_rel).is_dir()
+    ]
+    if blocked_dirs:
+        raise SystemExit(
+            f"ERROR: Refusing to build corpus in {out_dir}: planned parent directory path(s) "
+            f"occupied by non-directory file(s): {', '.join(blocked_dirs)}"
+        )
+
+    collisions = [
+        rel
+        for rel in new_rel_paths
+        if ((out_dir / rel).exists() or (out_dir / rel).is_symlink())
+        and rel not in tracked_files
+    ]
+    if collisions:
+        raise SystemExit(
+            f"ERROR: Refusing to overwrite existing unmanaged file(s) in {out_dir} "
+            f"(not listed in {MANIFEST_NAME}): {', '.join(collisions)}"
+        )
+
+
+def _atomic_copy_file(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".oe_tmp_", dir=str(dest.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp_path)
+        os.replace(tmp_path, dest)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_write_text(dest: Path, text: str) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".oe_tmp_", dir=str(dest.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        tmp_path.write_text(text, encoding="utf-8")
+        os.replace(tmp_path, dest)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
-    """Generates corpus files safely without ever deleting or overwriting unrelated files in out_dir."""
+    """Generates corpus files atomically via a staging directory without touching out_dir on error."""
     manifest_path = out_dir / MANIFEST_NAME
     new_rel_paths = _expected_corpus_rel_paths()
     new_rel_set = set(new_rel_paths)
 
-    tracked_files: set[str] = set()
-    old_files: list[str] = []
-    if manifest_path.is_file():
-        try:
-            old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            raw_files = old_manifest.get("files", []) if isinstance(old_manifest, dict) else []
-            old_files = [rel for rel in raw_files if isinstance(rel, str)]
-            tracked_files = set(old_files)
-        except (OSError, json.JSONDecodeError):
-            old_files = []
-            tracked_files = set()
+    # Pre-flight validation BEFORE creating or modifying anything in out_dir.
+    old_files = _load_and_validate_manifest(manifest_path) if out_dir.is_dir() else []
+    tracked_files = set(old_files)
+    _preflight_output_dir(out_dir, new_rel_paths, tracked_files)
 
-    # Pre-flight collision check: fail immediately without touching ANY file if a target path
-    # already exists on disk and is NOT tracked by .oe_eval_corpus_manifest.json.
-    if out_dir.exists():
-        collisions = [
-            rel
-            for rel in new_rel_paths
-            if ((out_dir / rel).exists() or (out_dir / rel).is_symlink())
-            and rel not in tracked_files
-        ]
-        if collisions:
+    # Stage all generated assets in an isolated temporary directory first so any generator
+    # or ffmpeg failure leaves out_dir completely untouched for clean retries.
+    staging_dir = Path(tempfile.mkdtemp(prefix="oe-eval-corpus-stage-"))
+    try:
+        generate_documents(staging_dir)
+        generate_screenshots(staging_dir)
+        generate_photos(staging_dir)
+        generate_media(staging_dir)
+
+        missing_staged = [rel for rel in new_rel_paths if not (staging_dir / rel).is_file()]
+        if missing_staged:
             raise SystemExit(
-                f"ERROR: Refusing to overwrite existing unmanaged file(s) in {out_dir} "
-                f"(not listed in {MANIFEST_NAME}): {', '.join(collisions)}"
+                f"ERROR: Staged corpus is missing expected file(s): {', '.join(missing_staged)}"
             )
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
 
-    if clean and old_files:
-        resolved_out = out_dir.resolve()
-        for rel in old_files:
-            if rel in new_rel_set:
-                continue
-            candidate = (out_dir / rel).resolve()
-            if resolved_out in candidate.parents and candidate.is_file():
-                candidate.unlink()
+        if clean and old_files:
+            resolved_out = out_dir.resolve()
+            for rel in old_files:
+                if rel in new_rel_set:
+                    continue
+                candidate = (out_dir / rel).resolve()
+                if resolved_out in candidate.parents and candidate.is_file():
+                    candidate.unlink()
 
-    generate_documents(out_dir)
-    generate_screenshots(out_dir)
-    generate_photos(out_dir)
-    generate_media(out_dir)
+        for rel in new_rel_paths:
+            _atomic_copy_file(staging_dir / rel, out_dir / rel)
 
-    manifest_path.write_text(
-        json.dumps({"schema_version": "1", "files": new_rel_paths}, indent=2) + "\n",
-        encoding="utf-8",
-    )
+        manifest_payload = (
+            json.dumps(
+                {
+                    "schema_version": "1",
+                    "generator": MANIFEST_GENERATOR,
+                    "files": new_rel_paths,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        _atomic_write_text(manifest_path, manifest_payload)
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
 
     files = [out_dir / rel for rel in new_rel_paths]
     total_bytes = sum(p.stat().st_size for p in files if p.is_file())

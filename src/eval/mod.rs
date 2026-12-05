@@ -443,15 +443,19 @@ pub fn compute_corpus_fingerprint(
             continue;
         }
         let mut entries: Vec<(String, PathBuf, u64)> = Vec::new();
-        for entry in WalkDir::new(root).follow_links(false).into_iter().flatten() {
+        for entry in WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                e.depth() == 0
+                    || !e
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with('.'))
+            })
+            .flatten()
+        {
             if !entry.file_type().is_file() {
-                continue;
-            }
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with('.'))
-            {
                 continue;
             }
             let Ok(rel) = entry.path().strip_prefix(root) else {
@@ -478,6 +482,100 @@ pub fn compute_corpus_fingerprint(
     }
 
     Some(format!("{:x}", hasher.finalize()))
+}
+
+/// Computes a deterministic SHA-256 hex digest for **private mode** over ONLY the Answer key
+/// JSON and the sorted Answer-key-referenced files, skipping all unrelated files under personal
+/// source directories (e.g. `~/Downloads`, `~/Desktop/Screens`).
+pub fn compute_private_corpus_fingerprint(
+    answer_key_path: &Path,
+    answer_key: &AnswerKey,
+    sources: &[AnswerKeySource],
+) -> Option<String> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"oe-eval-private-corpus-v1\n");
+    if let Ok(key_bytes) = std::fs::read(answer_key_path) {
+        hasher.update(b"answer_key:");
+        hasher.update((key_bytes.len() as u64).to_le_bytes());
+        hasher.update(&key_bytes);
+    }
+
+    let mut specs: Vec<&str> = Vec::new();
+    for q in &answer_key.retrieval.queries {
+        for item in &q.expected_items {
+            specs.push(item.as_str());
+        }
+        if let Some(ref img) = q.reference_image {
+            specs.push(img.as_str());
+        }
+    }
+    for c in &answer_key.clef.cases {
+        specs.push(c.item.as_str());
+    }
+    for t in &answer_key.agent.tasks {
+        for item in &t.expected_items {
+            specs.push(item.as_str());
+        }
+        if let Some(ref target) = t.target_item {
+            specs.push(target.as_str());
+        }
+    }
+
+    let mut referenced_files: BTreeMap<(String, String), Option<PathBuf>> = BTreeMap::new();
+    for spec in specs {
+        if let Some((src_name, rel_path, resolved_path)) =
+            resolve_source_item_target(sources, spec)
+        {
+            let key = if !src_name.is_empty() {
+                (src_name, rel_path)
+            } else {
+                (
+                    String::new(),
+                    canonicalize_locator_key(&resolved_path.to_string_lossy()),
+                )
+            };
+            referenced_files.entry(key).or_insert(Some(resolved_path));
+        } else {
+            let norm = spec.replace('\\', "/");
+            referenced_files.entry((String::new(), norm)).or_insert(None);
+        }
+    }
+
+    for ((src_name, rel_str), maybe_path) in referenced_files {
+        hasher.update(b"\nref:");
+        hasher.update(src_name.as_bytes());
+        hasher.update(b":");
+        hasher.update(rel_str.as_bytes());
+        if let Some(path) = maybe_path
+            && let Ok(meta) = std::fs::metadata(&path)
+        {
+            hasher.update(b":present:");
+            hasher.update(meta.len().to_le_bytes());
+            if let Ok(mut f) = std::fs::File::open(&path) {
+                let mut file_hasher = Sha256::new();
+                if std::io::copy(&mut f, &mut file_hasher).is_ok() {
+                    hasher.update(file_hasher.finalize());
+                }
+            }
+        } else {
+            hasher.update(b":missing");
+        }
+    }
+
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+pub(crate) fn compute_corpus_fingerprint_for_mode(
+    answer_key_path: &Path,
+    answer_key: &AnswerKey,
+    sources: &[AnswerKeySource],
+    private_mode: bool,
+) -> Option<String> {
+    if private_mode {
+        compute_private_corpus_fingerprint(answer_key_path, answer_key, sources)
+    } else {
+        compute_corpus_fingerprint(answer_key_path, sources)
+    }
 }
 
 /// Validates that all `expected_items`, `reference_image`, `clef.cases`, and `agent` item
@@ -545,7 +643,7 @@ pub fn find_unresolved_items_for_corpus(
     Ok(find_unresolved_answer_key_items(answer_key, &sources))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncMetrics {
     pub items_indexed: usize,
     pub items_updated: usize,
@@ -559,19 +657,73 @@ pub struct SyncMetrics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_sync_elapsed_ms: Option<u64>,
     pub catalog_bytes: u64,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub error_locator_counts: BTreeMap<String, (usize, usize)>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub error_locator_details: Vec<(String, String)>,
 }
+
+impl PartialEq for SyncMetrics {
+    fn eq(&self, other: &Self) -> bool {
+        self.items_indexed == other.items_indexed
+            && self.items_updated == other.items_updated
+            && self.items_skipped == other.items_skipped
+            && self.sync_errors == other.sync_errors
+            && self.referenced_sync_errors == other.referenced_sync_errors
+            && self.sync_error_details == other.sync_error_details
+            && self.sync_elapsed_ms == other.sync_elapsed_ms
+            && self.agent_sync_elapsed_ms == other.agent_sync_elapsed_ms
+            && self.catalog_bytes == other.catalog_bytes
+    }
+}
+
+impl Eq for SyncMetrics {}
 
 impl SyncMetrics {
     /// Merges sync metrics from a secondary workspace Catalog (such as `--with-agent`)
-    /// so indexing errors and elapsed sync time are never discarded.
+    /// so unique indexing errors and elapsed sync time are never discarded while identical
+    /// error locators across the primary and workspace syncs are deduplicated.
     pub fn merge(&mut self, other: &SyncMetrics) {
-        self.sync_errors = self.sync_errors.saturating_add(other.sync_errors);
-        self.referenced_sync_errors = self
-            .referenced_sync_errors
-            .saturating_add(other.referenced_sync_errors);
-        for detail in &other.sync_error_details {
-            if self.sync_error_details.len() < MAX_SYNC_ERROR_DETAILS {
-                self.sync_error_details.push(detail.clone());
+        if !other.error_locator_counts.is_empty()
+            && (self.sync_errors == 0 || !self.error_locator_counts.is_empty())
+        {
+            let mut keys_with_new_errors = HashSet::new();
+            for (key, &(other_total, other_ref)) in &other.error_locator_counts {
+                let entry = self.error_locator_counts.entry(key.clone()).or_default();
+                let added_total = other_total.saturating_sub(entry.0);
+                let added_ref = other_ref.saturating_sub(entry.1);
+                if added_total > 0 {
+                    keys_with_new_errors.insert(key.clone());
+                }
+                entry.0 = entry.0.max(other_total);
+                entry.1 = entry.1.max(other_ref);
+                self.sync_errors = self.sync_errors.saturating_add(added_total);
+                self.referenced_sync_errors =
+                    self.referenced_sync_errors.saturating_add(added_ref);
+            }
+            for (key, detail) in &other.error_locator_details {
+                if keys_with_new_errors.contains(key)
+                    && self.sync_error_details.len() < MAX_SYNC_ERROR_DETAILS
+                    && !self.sync_error_details.contains(detail)
+                {
+                    self.sync_error_details.push(detail.clone());
+                    self.error_locator_details
+                        .push((key.clone(), detail.clone()));
+                }
+            }
+        } else {
+            self.sync_errors = self.sync_errors.saturating_add(other.sync_errors);
+            self.referenced_sync_errors = self
+                .referenced_sync_errors
+                .saturating_add(other.referenced_sync_errors);
+            for detail in &other.sync_error_details {
+                if self.sync_error_details.len() < MAX_SYNC_ERROR_DETAILS
+                    && !self.sync_error_details.contains(detail)
+                {
+                    self.sync_error_details.push(detail.clone());
+                }
             }
         }
         self.sync_elapsed_ms = self.sync_elapsed_ms.saturating_add(other.sync_elapsed_ms);
@@ -585,12 +737,86 @@ impl SyncMetrics {
 
 const MAX_SYNC_ERROR_DETAILS: usize = 20;
 
+/// Splits a trailing `#<digits>-<digits>` video/audio segment range suffix from a locator,
+/// preserving literal `#` characters inside filenames (such as `meeting#1.txt` or `meeting#2.mp4`).
+pub(crate) fn split_segment_suffix(locator: &str) -> (&str, Option<&str>) {
+    let Some((prefix, suffix)) = locator.rsplit_once('#') else {
+        return (locator, None);
+    };
+    let Some((start, end)) = suffix.split_once('-') else {
+        return (locator, None);
+    };
+    if !start.is_empty()
+        && !end.is_empty()
+        && start.bytes().all(|b| b.is_ascii_digit())
+        && end.bytes().all(|b| b.is_ascii_digit())
+    {
+        (prefix, Some(&locator[prefix.len()..]))
+    } else {
+        (locator, None)
+    }
+}
+
+/// Strips ONLY a trailing `#<digits>-<digits>` segment range suffix, preserving literal `#`
+/// characters in filenames such as `meeting#1.txt` and `meeting#2.mp4`.
+pub(crate) fn strip_segment_suffix(locator: &str) -> &str {
+    split_segment_suffix(locator).0
+}
+
 pub(crate) fn canonicalize_locator_key(raw: &str) -> String {
-    let base = raw.split('#').next().unwrap_or(raw);
+    let base = strip_segment_suffix(raw);
     let canonical = std::fs::canonicalize(base)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| base.to_string());
     canonical.replace('\\', "/")
+}
+
+fn normalize_sync_error_locator(locator: &str, sources: &[AnswerKeySource]) -> String {
+    let (base, seg_suffix) = split_segment_suffix(locator);
+    let base_path = Path::new(base);
+    let canon_base = std::fs::canonicalize(base_path).ok();
+
+    for src in sources {
+        let raw_root = Path::new(&src.root);
+        let canon_root = std::fs::canonicalize(raw_root).ok();
+
+        let rel = base_path
+            .strip_prefix(raw_root)
+            .ok()
+            .or_else(|| {
+                canon_base
+                    .as_deref()
+                    .and_then(|cb| cb.strip_prefix(raw_root).ok())
+            })
+            .or_else(|| {
+                canon_root
+                    .as_deref()
+                    .and_then(|cr| base_path.strip_prefix(cr).ok())
+            })
+            .or_else(|| {
+                canon_base
+                    .as_deref()
+                    .zip(canon_root.as_deref())
+                    .and_then(|(cb, cr)| cb.strip_prefix(cr).ok())
+            });
+
+        if let Some(rel_path) = rel {
+            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+            return match seg_suffix {
+                Some(seg) => format!("{}/{rel_str}{seg}", src.name),
+                None => format!("{}/{rel_str}", src.name),
+            };
+        }
+    }
+
+    let norm_base = canon_base
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| base.to_string())
+        .replace('\\', "/");
+    match seg_suffix {
+        Some(seg) => format!("{norm_base}{seg}"),
+        None => norm_base,
+    }
 }
 
 pub(crate) fn collect_referenced_locators(
@@ -630,6 +856,7 @@ pub(crate) fn summarize_sync_reports_for_key(
     sync_elapsed_ms: u64,
     catalog_bytes: u64,
     referenced_locators: Option<&HashSet<String>>,
+    sources: &[AnswerKeySource],
 ) -> SyncMetrics {
     let mut items_indexed = 0usize;
     let mut items_updated = 0usize;
@@ -637,20 +864,31 @@ pub(crate) fn summarize_sync_reports_for_key(
     let mut sync_errors = 0usize;
     let mut referenced_sync_errors = 0usize;
     let mut sync_error_details = Vec::new();
+    let mut error_locator_counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut error_locator_details = Vec::new();
     for r in reports {
         items_indexed += r.indexed;
         items_updated += r.updated;
         items_skipped += r.skipped;
         sync_errors += r.errors.len();
         for err in &r.errors {
-            if let Some(refs) = referenced_locators {
+            let is_referenced = referenced_locators.is_some_and(|refs| {
                 let norm = canonicalize_locator_key(&err.locator);
-                if refs.contains(&norm) {
-                    referenced_sync_errors += 1;
-                }
+                refs.contains(&norm)
+            });
+            if is_referenced {
+                referenced_sync_errors += 1;
             }
+            let dedup_key = normalize_sync_error_locator(&err.locator, sources);
+            let counts = error_locator_counts.entry(dedup_key.clone()).or_default();
+            counts.0 += 1;
+            if is_referenced {
+                counts.1 += 1;
+            }
+            let detail = format!("{}: {}", err.locator, err.message);
             if sync_error_details.len() < MAX_SYNC_ERROR_DETAILS {
-                sync_error_details.push(format!("{}: {}", err.locator, err.message));
+                sync_error_details.push(detail.clone());
+                error_locator_details.push((dedup_key, detail));
             }
         }
     }
@@ -664,6 +902,8 @@ pub(crate) fn summarize_sync_reports_for_key(
         sync_elapsed_ms,
         agent_sync_elapsed_ms: None,
         catalog_bytes,
+        error_locator_counts,
+        error_locator_details,
     }
 }
 
@@ -673,7 +913,7 @@ pub(crate) fn summarize_sync_reports(
     sync_elapsed_ms: u64,
     catalog_bytes: u64,
 ) -> SyncMetrics {
-    summarize_sync_reports_for_key(reports, sync_elapsed_ms, catalog_bytes, None)
+    summarize_sync_reports_for_key(reports, sync_elapsed_ms, catalog_bytes, None, &[])
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -926,7 +1166,7 @@ pub fn match_hits_expected_item_in_sources(
     let norm_expected = expected.replace('\\', "/");
     let norm_rel = m.relative_path.replace('\\', "/");
     let norm_loc = m.locator.replace('\\', "/");
-    let base_loc = norm_loc.split('#').next().unwrap_or(&norm_loc);
+    let base_loc = strip_segment_suffix(&norm_loc);
 
     if let Some((prefix, rel)) = norm_expected.split_once('/')
         && source_names.contains(&prefix)
@@ -1182,8 +1422,13 @@ pub(crate) fn open_and_sync_temp_catalog(
     let sync_elapsed_ms = sync_start.elapsed().as_millis() as u64;
     let catalog_bytes = sqlite_footprint_bytes(&catalog_path);
     let referenced = collect_referenced_locators(answer_key, &resolved_sources);
-    let sync_metrics =
-        summarize_sync_reports_for_key(&reports, sync_elapsed_ms, catalog_bytes, Some(&referenced));
+    let sync_metrics = summarize_sync_reports_for_key(
+        &reports,
+        sync_elapsed_ms,
+        catalog_bytes,
+        Some(&referenced),
+        &resolved_sources,
+    );
 
     Ok((temp_dir, catalog, resolved_sources, sync_metrics))
 }
@@ -1245,7 +1490,12 @@ pub fn run_retrieval_eval(
 
     let visual = interpreters.visual();
     let speech_enabled = interpreters.speech().is_some();
-    let corpus_fingerprint = compute_corpus_fingerprint(&opts.answer_key_path, &resolved_sources);
+    let corpus_fingerprint = compute_corpus_fingerprint_for_mode(
+        &opts.answer_key_path,
+        answer_key,
+        &resolved_sources,
+        opts.private_mode,
+    );
     let retrieval_scorecard =
         evaluate_retrieval_on_catalog(&catalog, &resolved_sources, answer_key, opts.top_k, interpreters)?;
     let segment_window_secs = opts
@@ -1298,8 +1548,12 @@ pub fn run_retrieval_and_clef_eval(
 
     let visual = interpreters.visual();
     let speech_enabled = interpreters.speech().is_some();
-    let corpus_fingerprint =
-        compute_corpus_fingerprint(&retrieval_opts.answer_key_path, &resolved_sources);
+    let corpus_fingerprint = compute_corpus_fingerprint_for_mode(
+        &retrieval_opts.answer_key_path,
+        answer_key,
+        &resolved_sources,
+        retrieval_opts.private_mode,
+    );
     let retrieval_scorecard = if answer_key.retrieval.queries.is_empty() {
         None
     } else {
@@ -2053,11 +2307,19 @@ pub fn diff_scorecards(
                                     qr.id
                                 ));
                             }
-                        } else if qr.recall_at_5 <= EPS || !qr.hit_at_1 {
-                            regressions.push(format!(
-                                "newly evaluated query '{}' missed (hit_at_1={}, recall_at_5={:.3})",
-                                qr.id, qr.hit_at_1, qr.recall_at_5
-                            ));
+                        } else {
+                            let effective_hit_at_1 =
+                                if qr.category == RetrievalCategory::ImageSimilarity {
+                                    qr.non_self_hit_at_1.unwrap_or(qr.hit_at_1)
+                                } else {
+                                    qr.hit_at_1
+                                };
+                            if qr.recall_at_5 <= EPS || !effective_hit_at_1 {
+                                regressions.push(format!(
+                                    "newly evaluated query '{}' missed (hit_at_1={}, recall_at_5={:.3})",
+                                    qr.id, effective_hit_at_1, qr.recall_at_5
+                                ));
+                            }
                         }
                     }
                 }
@@ -2671,5 +2933,138 @@ mod tests {
             metrics.sync_error_details[19],
             "/corpus/item_20.png: ocr failed #20"
         );
+    }
+
+    #[test]
+    fn strip_segment_suffix_preserves_literal_hash_filenames_and_attributes_correctly() {
+        assert_eq!(strip_segment_suffix("/dir/meeting#1.txt"), "/dir/meeting#1.txt");
+        assert_eq!(strip_segment_suffix("/dir/meeting#2.mp4"), "/dir/meeting#2.mp4");
+        assert_eq!(
+            strip_segment_suffix("/dir/meeting#2.mp4#15000-30000"),
+            "/dir/meeting#2.mp4"
+        );
+        assert_eq!(strip_segment_suffix("/dir/clip#1-2.mp4"), "/dir/clip#1-2.mp4");
+        assert_eq!(strip_segment_suffix("/dir/a#b/file.txt"), "/dir/a#b/file.txt");
+
+        let tmp = TempDir::new().unwrap();
+        let f1 = tmp.path().join("meeting#1.txt");
+        let f2 = tmp.path().join("meeting#2.mp4");
+        std::fs::write(&f1, "notes 1").unwrap();
+        std::fs::write(&f2, "video 2").unwrap();
+
+        let sources = vec![AnswerKeySource {
+            name: "priv".to_string(),
+            root: tmp.path().display().to_string(),
+        }];
+        let mut refs = HashSet::new();
+        refs.insert(canonicalize_locator_key(&f1.to_string_lossy()));
+
+        // Error on unrelated `meeting#2.mp4` must NOT collide with referenced `meeting#1.txt`!
+        let report_unrelated = SyncReport {
+            source_name: "priv".to_string(),
+            indexed: 1,
+            updated: 0,
+            skipped: 0,
+            marked_stale: 0,
+            errors: vec![SyncItemError {
+                locator: f2.to_string_lossy().into_owned(),
+                message: "decode error".to_string(),
+            }],
+        };
+        let m_unrelated =
+            summarize_sync_reports_for_key(&[report_unrelated], 10, 1024, Some(&refs), &sources);
+        assert_eq!(m_unrelated.sync_errors, 1);
+        assert_eq!(m_unrelated.referenced_sync_errors, 0);
+
+        // Error on referenced `meeting#1.txt` (even with segment suffix) MUST attribute to referenced!
+        let report_ref = SyncReport {
+            source_name: "priv".to_string(),
+            indexed: 1,
+            updated: 0,
+            skipped: 0,
+            marked_stale: 0,
+            errors: vec![SyncItemError {
+                locator: format!("{}#0-5000", f1.display()),
+                message: "speech error".to_string(),
+            }],
+        };
+        let m_ref = summarize_sync_reports_for_key(&[report_ref], 10, 1024, Some(&refs), &sources);
+        assert_eq!(m_ref.sync_errors, 1);
+        assert_eq!(m_ref.referenced_sync_errors, 1);
+    }
+
+    #[test]
+    fn sync_metrics_merge_deduplicates_workspace_errors_and_preserves_unique_agent_errors() {
+        let orig_dir = TempDir::new().unwrap();
+        let ws_dir = TempDir::new().unwrap();
+        let orig_sources = vec![AnswerKeySource {
+            name: "downloads".to_string(),
+            root: orig_dir.path().display().to_string(),
+        }];
+        let ws_sources = vec![AnswerKeySource {
+            name: "downloads".to_string(),
+            root: ws_dir.path().display().to_string(),
+        }];
+
+        // 25 identical broken files in both retrieval and agent workspace -> must dedup to 25 (not 50)!
+        let orig_errors: Vec<SyncItemError> = (1..=25)
+            .map(|i| SyncItemError {
+                locator: orig_dir.path().join(format!("bad_{i}.bin")).display().to_string(),
+                message: "corrupt".to_string(),
+            })
+            .collect();
+        let mut ws_errors: Vec<SyncItemError> = (1..=25)
+            .map(|i| SyncItemError {
+                locator: ws_dir.path().join(format!("bad_{i}.bin")).display().to_string(),
+                message: "corrupt".to_string(),
+            })
+            .collect();
+        // Plus 1 unique referenced speech failure ONLY in the agent workspace sync!
+        let voice_ws = ws_dir.path().join("voice.mp4");
+        std::fs::write(&voice_ws, "audio").unwrap();
+        ws_errors.push(SyncItemError {
+            locator: voice_ws.display().to_string(),
+            message: "speech failed on 2nd sync".to_string(),
+        });
+
+        let mut ws_refs = HashSet::new();
+        ws_refs.insert(canonicalize_locator_key(&voice_ws.to_string_lossy()));
+
+        let mut primary = summarize_sync_reports_for_key(
+            &[SyncReport {
+                source_name: "downloads".to_string(),
+                indexed: 10,
+                updated: 0,
+                skipped: 0,
+                marked_stale: 0,
+                errors: orig_errors,
+            }],
+            100,
+            4096,
+            Some(&HashSet::new()),
+            &orig_sources,
+        );
+        let agent = summarize_sync_reports_for_key(
+            &[SyncReport {
+                source_name: "downloads".to_string(),
+                indexed: 10,
+                updated: 0,
+                skipped: 0,
+                marked_stale: 0,
+                errors: ws_errors,
+            }],
+            50,
+            4096,
+            Some(&ws_refs),
+            &ws_sources,
+        );
+
+        primary.merge(&agent);
+        assert_eq!(
+            primary.sync_errors, 26,
+            "25 shared errors + 1 unique agent error must merge to 26, not 51"
+        );
+        assert_eq!(primary.referenced_sync_errors, 1);
+        assert_eq!(primary.agent_sync_elapsed_ms, Some(50));
     }
 }

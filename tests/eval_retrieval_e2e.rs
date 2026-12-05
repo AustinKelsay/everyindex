@@ -413,6 +413,7 @@ fn sample_scorecard(
             sync_elapsed_ms: 420,
             agent_sync_elapsed_ms: None,
             catalog_bytes: 163_840,
+            ..Default::default()
         },
         retrieval: Some(RetrievalScorecard {
             total_queries: 23,
@@ -1730,5 +1731,368 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
         std::fs::read_to_string(collide_dir.join("docs/grocery_list.txt")).unwrap(),
         "MY REAL GROCERIES",
         "unmanaged file must remain untouched on collision failure"
+    );
+}
+
+#[test]
+fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corpus() {
+    use organize_everything::eval::{
+        AnswerKeySource, QueryEvalResult, RetrievalCategory, compute_corpus_fingerprint,
+        compute_private_corpus_fingerprint,
+    };
+
+    let tmp = TempDir::new().unwrap();
+
+    // 1. A21: compute_corpus_fingerprint skips hidden directories (e.g. .cache/state).
+    let fp_dir = tmp.path().join("fp_hidden");
+    std::fs::create_dir_all(&fp_dir).unwrap();
+    std::fs::write(fp_dir.join("doc.txt"), "hello world").unwrap();
+    let key_p = tmp.path().join("fp_key.json");
+    std::fs::write(
+        &key_p,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": "1",
+            "name": "fp-test",
+            "sources": [{"name": "s1", "root": fp_dir.display().to_string()}],
+            "retrieval": {
+                "queries": [{
+                    "id": "q1",
+                    "category": "exact_text",
+                    "query": "hello",
+                    "expected_items": ["doc.txt"]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let srcs = vec![AnswerKeySource {
+        name: "s1".to_string(),
+        root: fp_dir.display().to_string(),
+    }];
+    let fp_before = compute_corpus_fingerprint(&key_p, &srcs).unwrap();
+    std::fs::create_dir_all(fp_dir.join(".cache/nested")).unwrap();
+    std::fs::write(fp_dir.join(".cache/nested/state.db"), "volatile cache bytes").unwrap();
+    std::fs::write(fp_dir.join(".DS_Store"), "finder junk").unwrap();
+    let fp_after_hidden = compute_corpus_fingerprint(&key_p, &srcs).unwrap();
+    assert_eq!(
+        fp_before, fp_after_hidden,
+        "hidden directories (.cache/state) and dotfiles must NOT change corpus_fingerprint (A21)"
+    );
+
+    // 2. F18/O20: Private-mode fingerprint scopes ONLY to Answer key + referenced files.
+    let fp_key = AnswerKey::load(&key_p).unwrap();
+    let priv_fp_1 = compute_private_corpus_fingerprint(&key_p, &fp_key, &srcs).unwrap();
+    std::fs::write(fp_dir.join("unrelated_large_download.bin"), "unrelated data 123").unwrap();
+    let priv_fp_2 = compute_private_corpus_fingerprint(&key_p, &fp_key, &srcs).unwrap();
+    assert_eq!(
+        priv_fp_1, priv_fp_2,
+        "adding unrelated files in private source root must NOT churn private corpus_fingerprint (F18/O20)"
+    );
+    std::fs::write(fp_dir.join("doc.txt"), "hello world MODIFIED").unwrap();
+    let priv_fp_3 = compute_private_corpus_fingerprint(&key_p, &fp_key, &srcs).unwrap();
+    assert_ne!(
+        priv_fp_1, priv_fp_3,
+        "modifying an Answer-key-referenced file MUST change private corpus_fingerprint"
+    );
+
+    // 3. F18/O20: Private-mode --force-baseline overrides unrelated sync_errors increase (0 -> 1),
+    //    while STILL refusing referenced_sync_errors > 0!
+    let priv_root = tmp.path().join("priv_sync_src");
+    std::fs::create_dir_all(&priv_root).unwrap();
+    std::fs::write(priv_root.join("alpha.txt"), "alpha unique token 9981\n").unwrap();
+    let priv_key_path = tmp.path().join("priv_sync_key.json");
+    std::fs::write(
+        &priv_key_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": "1",
+            "name": "priv-sync-force-test",
+            "sources": [{"name": "priv", "root": priv_root.display().to_string()}],
+            "retrieval": {
+                "queries": [{
+                    "id": "q-alpha",
+                    "category": "exact_text",
+                    "query": "alpha unique token 9981",
+                    "expected_items": ["alpha.txt"]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let priv_out = tmp.path().join("priv_out");
+    let priv_base = tmp.path().join("priv_baseline.json");
+
+    // Initial clean private baseline (sync_errors = 0)
+    let init_out = std::process::Command::new(oe_eval_bin())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            priv_key_path.to_str().unwrap(),
+            "--out-dir",
+            priv_out.to_str().unwrap(),
+            "--baseline",
+            priv_base.to_str().unwrap(),
+            "--update-baseline",
+        ])
+        .output()
+        .expect("init private baseline");
+    assert!(
+        init_out.status.success(),
+        "initial clean private baseline must succeed; stderr:\n{}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    // Now add an UNRELATED broken audio file (sync_errors increases 0 -> 1, referenced_sync_errors = 0).
+    std::fs::copy(
+        repo_root().join("evals/corpus/media/telegram_voice_export.mp4"),
+        priv_root.join("unrelated_bad.mp4"),
+    )
+    .unwrap();
+    let fail_speech = "python3 -c \"import sys; sys.exit(1)\"";
+
+    // Without --force-baseline, --update-baseline MUST refuse!
+    let refuse_out = std::process::Command::new(oe_eval_bin())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            priv_key_path.to_str().unwrap(),
+            "--out-dir",
+            priv_out.to_str().unwrap(),
+            "--baseline",
+            priv_base.to_str().unwrap(),
+            "--update-baseline",
+            "--speech-cmd",
+            fail_speech,
+        ])
+        .output()
+        .expect("refuse unrelated sync increase without force");
+    assert_eq!(refuse_out.status.code(), Some(1));
+
+    // WITH --force-baseline, --update-baseline MUST succeed (unrelated sync_errors increase only)!
+    let allow_out = std::process::Command::new(oe_eval_bin())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            priv_key_path.to_str().unwrap(),
+            "--out-dir",
+            priv_out.to_str().unwrap(),
+            "--baseline",
+            priv_base.to_str().unwrap(),
+            "--update-baseline",
+            "--force-baseline",
+            "--speech-cmd",
+            fail_speech,
+        ])
+        .output()
+        .expect("allow unrelated sync increase with force");
+    assert!(
+        allow_out.status.success(),
+        "private mode --force-baseline must override unrelated sync_errors increase (F18/O20); stderr:\n{}",
+        String::from_utf8_lossy(&allow_out.stderr)
+    );
+
+    // Now reference the broken audio file so referenced_sync_errors = 1 -> EVEN WITH --force-baseline MUST REFUSE!
+    let priv_ref_key_path = tmp.path().join("priv_ref_err_key.json");
+    std::fs::write(
+        &priv_ref_key_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": "1",
+            "name": "priv-sync-force-test",
+            "sources": [{"name": "priv", "root": priv_root.display().to_string()}],
+            "retrieval": {
+                "queries": [{
+                    "id": "q-alpha",
+                    "category": "exact_text",
+                    "query": "alpha unique token 9981",
+                    "expected_items": ["alpha.txt", "unrelated_bad.mp4"]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let ref_err_out = std::process::Command::new(oe_eval_bin())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--private-answer-key",
+            priv_ref_key_path.to_str().unwrap(),
+            "--out-dir",
+            priv_out.to_str().unwrap(),
+            "--baseline",
+            priv_base.to_str().unwrap(),
+            "--update-baseline",
+            "--force-baseline",
+            "--speech-cmd",
+            fail_speech,
+        ])
+        .output()
+        .expect("refuse referenced_sync_errors even with force");
+    assert_eq!(
+        ref_err_out.status.code(),
+        Some(1),
+        "referenced_sync_errors > 0 must NEVER be bypassed by --force-baseline"
+    );
+
+    // 4. O23: Newly-evaluated image_similarity query uses non_self_hit_at_1 (not raw hit_at_1).
+    let make_qr = |id: &str, cat: RetrievalCategory, hit1: bool, non_self: Option<bool>| {
+        QueryEvalResult {
+            id: id.to_string(),
+            category: cat,
+            skipped: false,
+            hit_at_1: hit1,
+            recall_at_5: 1.0,
+            reciprocal_rank: if hit1 { 1.0 } else { 0.5 },
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: non_self,
+            false_positive: false,
+            latency_ms: 5.0,
+            top_matches: vec![],
+        }
+    };
+    let mut base_sc = sample_scorecard(1.0, 1.0, 1.0, 0.0);
+    base_sc.retrieval.as_mut().unwrap().query_results =
+        vec![make_qr("q-text", RetrievalCategory::ExactText, true, None)];
+
+    let mut cand_sim_ok = sample_scorecard(0.5, 1.0, 1.0, 0.0);
+    cand_sim_ok.config.visual_enabled = true;
+    cand_sim_ok.retrieval.as_mut().unwrap().query_results = vec![
+        make_qr("q-text", RetrievalCategory::ExactText, true, None),
+        make_qr("q-img-sim", RetrievalCategory::ImageSimilarity, false, Some(true)),
+    ];
+    let diff_sim_ok = diff_scorecards(&cand_sim_ok, &base_sc, 0.05);
+    assert_ne!(
+        diff_sim_ok.status,
+        DiffStatus::Regressed,
+        "newly evaluated image_similarity query with non_self_hit_at_1=true must NOT regress (O23): {diff_sim_ok:#?}"
+    );
+
+    let mut cand_sim_miss = cand_sim_ok.clone();
+    cand_sim_miss.retrieval.as_mut().unwrap().query_results[1].non_self_hit_at_1 = Some(false);
+    let diff_sim_miss = diff_scorecards(&cand_sim_miss, &base_sc, 0.05);
+    assert_eq!(
+        diff_sim_miss.status,
+        DiffStatus::Regressed,
+        "newly evaluated image_similarity query with non_self_hit_at_1=false MUST regress"
+    );
+
+    // 5. A13, A20, A23: build_corpus.py manifest validation, dir preflight, atomic staging, and bundled clip validation.
+    let bc_script = repo_root().join("evals/build_corpus.py");
+
+    // 5a. Corrupt manifest is rejected without modifying out_dir (A13).
+    let corrupt_dir = tmp.path().join("bc_corrupt_manifest");
+    std::fs::create_dir_all(&corrupt_dir).unwrap();
+    std::fs::write(corrupt_dir.join(".oe_eval_corpus_manifest.json"), "{not valid json").unwrap();
+    let corrupt_out = std::process::Command::new("uv")
+        .args(["run", bc_script.to_str().unwrap(), "--out", corrupt_dir.to_str().unwrap()])
+        .output()
+        .expect("run build_corpus corrupt manifest");
+    assert!(!corrupt_out.status.success(), "corrupt manifest must fail");
+    let corrupt_err = String::from_utf8_lossy(&corrupt_out.stderr);
+    assert!(
+        corrupt_err.contains("Corrupt or unreadable corpus manifest"),
+        "expected corrupt manifest error message, got:\n{corrupt_err}"
+    );
+    assert!(!corrupt_dir.join("docs").exists(), "corrupt manifest must not write any files");
+
+    // 5b. Unrecognized manifest object is rejected without modifying out_dir (A13).
+    let unrec_dir = tmp.path().join("bc_unrec_manifest");
+    std::fs::create_dir_all(&unrec_dir).unwrap();
+    std::fs::write(
+        unrec_dir.join(".oe_eval_corpus_manifest.json"),
+        r#"{"schema_version":"1","generator":"other/tool","files":[]}"#,
+    )
+    .unwrap();
+    let unrec_out = std::process::Command::new("uv")
+        .args(["run", bc_script.to_str().unwrap(), "--out", unrec_dir.to_str().unwrap()])
+        .output()
+        .expect("run build_corpus unrecognized manifest");
+    assert!(!unrec_out.status.success(), "unrecognized manifest generator must fail");
+    let unrec_err = String::from_utf8_lossy(&unrec_out.stderr);
+    assert!(
+        unrec_err.contains("Unrecognized corpus manifest generator"),
+        "expected unrecognized generator error message, got:\n{unrec_err}"
+    );
+
+    // 5c. Planned parent dir occupied by regular file fails preflight before writing anything (A13).
+    let blocked_dir = tmp.path().join("bc_blocked_parent");
+    std::fs::create_dir_all(&blocked_dir).unwrap();
+    std::fs::write(blocked_dir.join("docs"), "I am a file not a dir").unwrap();
+    let blocked_out = std::process::Command::new("uv")
+        .args(["run", bc_script.to_str().unwrap(), "--out", blocked_dir.to_str().unwrap()])
+        .output()
+        .expect("run build_corpus blocked parent dir");
+    assert!(!blocked_out.status.success(), "file blocking docs/ dir must fail preflight");
+    let blocked_err = String::from_utf8_lossy(&blocked_out.stderr);
+    assert!(
+        blocked_err.contains("occupied by non-directory"),
+        "expected blocked parent dir error message, got:\n{blocked_err}"
+    );
+    assert!(!blocked_dir.join("screenshots").exists(), "must not create other dirs before preflight");
+
+    // 5d. Simulated ffmpeg failure leaves --out completely clean for retries (A23) & no-say bundled clip (A20).
+    let stage_out = tmp.path().join("bc_stage_test");
+    let py_check = format!(
+        r#"
+import importlib.util, json, subprocess, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("build_corpus", {script:?})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+out_dir = Path({out:?})
+# Force ffmpeg failure in generate_media -> out_dir must NOT be created or partially populated (A23)
+orig_gen_media = mod.generate_media
+def fail_media(root):
+    raise subprocess.CalledProcessError(1, ["ffmpeg"])
+mod.generate_media = fail_media
+try:
+    mod.build_corpus(out_dir)
+    raise AssertionError("expected build_corpus to raise on ffmpeg failure")
+except subprocess.CalledProcessError:
+    pass
+assert not out_dir.exists(), f"out_dir should remain clean after failed staging: {{out_dir}}"
+
+# Verify _validate_bundled_spoken_clip rejects arbitrary unvalidated non-MP4 files (A20)
+with tempfile.TemporaryDirectory() as td:
+    fake_clip = Path(td) / "fake.mp4"
+    fake_clip.write_bytes(b"not an mp4 file at all 1234567890")
+    try:
+        mod._validate_bundled_spoken_clip(fake_clip)
+        raise AssertionError("expected _validate_bundled_spoken_clip to reject non-MP4")
+    except SystemExit as exc:
+        assert "not a valid MP4" in str(exc), f"unexpected error: {{exc}}"
+
+# Now disable /usr/bin/say to exercise bundled clip fallback (A20) and restore generate_media
+mod.generate_media = orig_gen_media
+mod.SAY_BIN = Path("/nonexistent/say")
+count, total_bytes = mod.build_corpus(out_dir)
+assert count == 25 and total_bytes > 0
+manifest = json.loads((out_dir / mod.MANIFEST_NAME).read_text())
+assert manifest["generator"] == mod.MANIFEST_GENERATOR
+assert len(manifest["files"]) == 25
+"#,
+        script = bc_script.display().to_string(),
+        out = stage_out.display().to_string(),
+    );
+    let stage_res = std::process::Command::new("uv")
+        .args(["run", "--with", "pillow", "python", "-c", &py_check])
+        .output()
+        .expect("run build_corpus staging & bundled clip test");
+    assert!(
+        stage_res.status.success(),
+        "build_corpus atomic staging + no-say bundled clip test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&stage_res.stdout),
+        String::from_utf8_lossy(&stage_res.stderr)
     );
 }

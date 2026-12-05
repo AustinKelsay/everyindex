@@ -455,6 +455,7 @@ fn sample_clef_scorecard(
             sync_elapsed_ms: 350,
             agent_sync_elapsed_ms: None,
             catalog_bytes: 163_840,
+            ..Default::default()
         },
         retrieval: None,
         clef: Some(ClefScorecard {
@@ -1317,5 +1318,119 @@ fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
     assert!(
         (recall_metric.delta - 0.0).abs() < 1e-6,
         "common-cohort clutter recall delta over shared c-pass must be 0.0, not +0.50: {recall_metric:?}"
+    );
+}
+
+#[test]
+fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
+    use organize_everything::eval::ClefCaseResult;
+
+    let make_case = |id: &str, expected_clutter: bool, flagged: bool, cat_ok: Option<bool>| {
+        ClefCaseResult {
+            id: id.to_string(),
+            item: format!("{id}.png"),
+            expected_clutter,
+            expected_category: cat_ok.map(|_| "debug".to_string()),
+            predicted_clutter: if flagged { "yes" } else { "no" }.to_string(),
+            clutter_yes_probability: if flagged { 0.95 } else { 0.05 },
+            clutter_confidence: 0.95,
+            flagged_clutter_at_threshold: flagged,
+            keeper_false_positive: !expected_clutter && flagged,
+            predicted_category: cat_ok.map(|ok| if ok { "debug" } else { "receipt" }.to_string()),
+            category_confidence: cat_ok.map(|_| 0.95),
+            category_correct: cat_ok,
+            latency_ms: 15.0,
+        }
+    };
+
+    let mut base = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
+    base.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-shared", true, true, Some(true)),
+        make_case("k-shared", false, false, Some(true)),
+    ];
+
+    // 1. Newly-evaluated clutter miss fails closed while preserving shared-cohort delta = 0.0 (S13/A24/G10).
+    let mut cand_clutter_miss = sample_clef_scorecard(0.5, 0, 1, 1.0, 0.0);
+    cand_clutter_miss.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-shared", true, true, Some(true)),
+        make_case("k-shared", false, false, Some(true)),
+        make_case("c-new-miss", true, false, Some(true)),
+    ];
+    let diff_miss = diff_scorecards(&cand_clutter_miss, &base, 0.05);
+    assert_eq!(diff_miss.status, DiffStatus::Regressed);
+    assert!(
+        diff_miss
+            .regressions
+            .iter()
+            .any(|r| r.contains("c-new-miss")),
+        "expected regression for newly evaluated missed clutter case: {:?}",
+        diff_miss.regressions
+    );
+    let shared_recall = diff_miss
+        .metrics
+        .iter()
+        .find(|m| m.metric == "clef.clutter_recall_at_threshold")
+        .unwrap();
+    assert!((shared_recall.delta - 0.0).abs() < 1e-6);
+
+    // 2. Newly-evaluated category miss fails closed (S13/A24/G10).
+    let mut cand_cat_miss = sample_clef_scorecard(1.0, 0, 2, 0.75, 0.0);
+    cand_cat_miss.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-shared", true, true, Some(true)),
+        make_case("k-shared", false, false, Some(true)),
+        make_case("k-new-cat-miss", false, false, Some(false)),
+    ];
+    let diff_cat = diff_scorecards(&cand_cat_miss, &base, 0.05);
+    assert_eq!(diff_cat.status, DiffStatus::Regressed);
+    assert!(
+        diff_cat
+            .regressions
+            .iter()
+            .any(|r| r.contains("k-new-cat-miss")),
+        "expected regression for newly evaluated category miss: {:?}",
+        diff_cat.regressions
+    );
+
+    // 3. Newly-evaluated keeper FP fails closed (S13/A24/G10).
+    let mut cand_fp = sample_clef_scorecard(1.0, 1, 2, 1.0, 0.5);
+    cand_fp.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-shared", true, true, Some(true)),
+        make_case("k-shared", false, false, Some(true)),
+        make_case("k-new-fp", false, true, Some(true)),
+    ];
+    let diff_fp = diff_scorecards(&cand_fp, &base, 0.05);
+    assert_eq!(diff_fp.status, DiffStatus::Regressed);
+    assert!(
+        diff_fp.regressions.iter().any(|r| r.contains("k-new-fp")),
+        "expected regression for newly evaluated keeper FP: {:?}",
+        diff_fp.regressions
+    );
+
+    // 4. Newly-evaluated PASSING case stays PASS!
+    let mut cand_pass = sample_clef_scorecard(1.0, 0, 2, 1.0, 0.0);
+    cand_pass.clef.as_mut().unwrap().case_results = vec![
+        make_case("c-shared", true, true, Some(true)),
+        make_case("k-shared", false, false, Some(true)),
+        make_case("c-new-ok", true, true, Some(true)),
+    ];
+    let diff_ok = diff_scorecards(&cand_pass, &base, 0.05);
+    assert_ne!(
+        diff_ok.status,
+        DiffStatus::Regressed,
+        "passing newly evaluated clef case must not regress: {diff_ok:#?}"
+    );
+
+    // 5. Missing candidate `case_results` against baseline with non-empty `case_results` fails closed (A16).
+    let mut cand_empty = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
+    cand_empty.clef.as_mut().unwrap().case_results.clear();
+    let diff_empty = diff_scorecards(&cand_empty, &base, 0.05);
+    assert_eq!(diff_empty.status, DiffStatus::Regressed);
+    assert!(
+        diff_empty
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("unverifiable coverage")),
+        "missing candidate case_results must record unverifiable coverage mismatch: {:?}",
+        diff_empty.coverage_mismatches
     );
 }

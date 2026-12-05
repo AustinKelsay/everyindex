@@ -86,6 +86,7 @@ fn full_scorecard_a() -> Scorecard {
             sync_elapsed_ms: 420,
             agent_sync_elapsed_ms: None,
             catalog_bytes: 163_840,
+            ..Default::default()
         },
         retrieval: Some(RetrievalScorecard {
             total_queries: 21,
@@ -809,5 +810,102 @@ fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
             .iter()
             .any(|r| r.metric == "retrieval.non_self_hit_at_1" && r.gated),
         "compare table must include gated retrieval.non_self_hit_at_1 row"
+    );
+}
+
+#[test]
+fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays() {
+    use organize_everything::eval::{AgentTaskEvalResult, ClefCaseResult};
+
+    let make_clef_case = |id: &str, expected_clutter: bool, flagged: bool| ClefCaseResult {
+        id: id.to_string(),
+        item: format!("{id}.png"),
+        expected_clutter,
+        expected_category: Some("debug".to_string()),
+        predicted_clutter: if flagged { "yes" } else { "no" }.to_string(),
+        clutter_yes_probability: if flagged { 0.95 } else { 0.05 },
+        clutter_confidence: 0.95,
+        flagged_clutter_at_threshold: flagged,
+        keeper_false_positive: !expected_clutter && flagged,
+        predicted_category: Some("debug".to_string()),
+        category_confidence: Some(0.95),
+        category_correct: Some(true),
+        latency_ms: 10.0,
+    };
+
+    let make_agent_task = |id: &str, passed: bool, safety_passed: bool| AgentTaskEvalResult {
+        id: id.to_string(),
+        skipped: false,
+        passed,
+        safety_passed,
+        exit_code: Some(0),
+        timed_out: false,
+        elapsed_ms: 500,
+        total_mcp_tool_calls: 2,
+        failed_mcp_tool_calls: 0,
+        bash_fallback_count: 0,
+        mcp_tools_called: vec!["search".to_string()],
+        missing_answer_substrings: vec![],
+        missing_mcp_tools: vec![],
+        failure_reasons: if passed {
+            vec![]
+        } else {
+            vec!["failed".to_string()]
+        },
+        safety_failures: if safety_passed {
+            vec![]
+        } else {
+            vec!["unsafe".to_string()]
+        },
+        final_assistant_text: "done".to_string(),
+    };
+
+    let mut base = full_scorecard_a();
+    base.retrieval = None;
+    base.clef.as_mut().unwrap().case_results = vec![make_clef_case("c1", true, true)];
+    base.agent.as_mut().unwrap().task_results = vec![make_agent_task("t1", true, true)];
+
+    // 1. Newly-evaluated failing Agent task + missed Clef case must fail compare_scorecards (S13/A24/G9/G10).
+    let mut cand_new_fail = base.clone();
+    cand_new_fail
+        .clef
+        .as_mut()
+        .unwrap()
+        .case_results
+        .push(make_clef_case("c2-miss", true, false));
+    cand_new_fail
+        .agent
+        .as_mut()
+        .unwrap()
+        .task_results
+        .push(make_agent_task("t2-fail", false, true));
+    let cmp_new = compare_scorecards(&base, &cand_new_fail, "base.json", "cand.json", 0.05).unwrap();
+    assert!(!cmp_new.passed, "newly evaluated misses/failures must fail compare");
+    assert_eq!(cmp_new.status, DiffStatus::Regressed);
+    assert!(cmp_new.regressions.iter().any(|r| r.contains("c2-miss")));
+    assert!(cmp_new.regressions.iter().any(|r| r.contains("t2-fail")));
+
+    // 2. Candidate missing `case_results` / `task_results` IDs against populated baseline fails closed (A16).
+    let mut cand_empty = base.clone();
+    cand_empty.clef.as_mut().unwrap().case_results.clear();
+    cand_empty.agent.as_mut().unwrap().task_results.clear();
+    let cmp_empty = compare_scorecards(&base, &cand_empty, "base.json", "cand.json", 0.05).unwrap();
+    assert!(!cmp_empty.passed, "missing candidate detail arrays must fail closed");
+    assert_eq!(cmp_empty.status, DiffStatus::Regressed);
+    assert!(
+        cmp_empty
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("unverifiable coverage") && m.contains("clef")),
+        "expected clef unverifiable coverage mismatch: {:?}",
+        cmp_empty.coverage_mismatches
+    );
+    assert!(
+        cmp_empty
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("unverifiable coverage") && m.contains("agent")),
+        "expected agent unverifiable coverage mismatch: {:?}",
+        cmp_empty.coverage_mismatches
     );
 }
