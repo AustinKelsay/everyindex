@@ -6,15 +6,17 @@ use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, ItemStatus, LocalFolderConnector, Source, SourceKind,
 };
 use crate::interpreter::{
-    AlignedSegmentTranscript, DEFAULT_KEYFRAME_MAX_DIM, Interpretation, InterpretationKind,
+    AlignedSegmentTranscript, DEFAULT_KEYFRAME_MAX_DIM, DecisionImage, DecisionInput,
+    DecisionInterpreter, DecisionQuestion, DecisionResult, Interpretation, InterpretationKind,
     InterpreterError, InterpreterSuite, MAX_SEGMENT_SAMPLE_FRAMES, SpeechInterpreter,
     VideoSegmentSpec, VisualEmbeddingInterpreter, align_transcript_to_segments,
     embedding_to_le_bytes, encode_base64, extract_audio_wav, extract_keyframe_jpeg,
     l2_normalize_embedding, probe_has_audio_stream, sample_segment_frames,
+    validate_decision_results,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -88,11 +90,93 @@ pub struct SyncReport {
     pub errors: Vec<SyncItemError>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionFilter {
+    pub question_key: String,
+    pub expected_outcome: Option<String>,
+    pub min_confidence: Option<f64>,
+    pub min_score: Option<f64>,
+    pub schema_version: Option<String>,
+    pub model_id: Option<String>,
+}
+
+impl DecisionFilter {
+    pub fn new(question_key: impl Into<String>) -> Self {
+        Self {
+            question_key: question_key.into(),
+            expected_outcome: None,
+            min_confidence: None,
+            min_score: None,
+            schema_version: None,
+            model_id: None,
+        }
+    }
+
+    pub fn with_outcome(mut self, outcome: impl Into<String>) -> Self {
+        self.expected_outcome = Some(outcome.into());
+        self
+    }
+
+    pub fn with_min_confidence(mut self, min_confidence: f64) -> Self {
+        self.min_confidence = Some(min_confidence);
+        self
+    }
+
+    pub fn with_min_score(mut self, min_score: f64) -> Self {
+        self.min_score = Some(min_score);
+        self
+    }
+
+    pub fn with_schema_version(mut self, schema_version: impl Into<String>) -> Self {
+        self.schema_version = Some(schema_version.into());
+        self
+    }
+
+    pub fn with_model_id(mut self, model_id: impl Into<String>) -> Self {
+        self.model_id = Some(model_id.into());
+        self
+    }
+
+    pub fn matches(&self, decision: &StoredDecision) -> bool {
+        if decision.question_key != self.question_key {
+            return false;
+        }
+        if let Some(ref expected) = self.expected_outcome
+            && &decision.outcome != expected
+        {
+            return false;
+        }
+        if let Some(min_conf) = self.min_confidence
+            && decision.confidence < min_conf
+        {
+            return false;
+        }
+        if let Some(min_score) = self.min_score {
+            match decision.score {
+                Some(val) if val >= min_score => {}
+                _ => return false,
+            }
+        }
+        if let Some(ref sv) = self.schema_version
+            && &decision.schema_version != sv
+        {
+            return false;
+        }
+        if let Some(ref mid) = self.model_id
+            && &decision.model_id != mid
+        {
+            return false;
+        }
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchQuery {
     pub text: Option<String>,
     pub image_path: Option<PathBuf>,
     pub source: Option<String>,
+    pub decision_filters: Vec<DecisionFilter>,
     pub limit: usize,
     pub max_snippet_chars: usize,
     pub min_visual_similarity: f32,
@@ -104,6 +188,7 @@ impl SearchQuery {
             text: Some(text.into()),
             image_path: None,
             source: None,
+            decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
             min_visual_similarity: 0.0,
@@ -115,6 +200,23 @@ impl SearchQuery {
             text: None,
             image_path: Some(path.into()),
             source: None,
+            decision_filters: Vec::new(),
+            limit: DEFAULT_SEARCH_LIMIT,
+            max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
+            min_visual_similarity: 0.0,
+        }
+    }
+
+    pub fn by_decision(filter: DecisionFilter) -> Self {
+        Self::from_decisions(vec![filter])
+    }
+
+    pub fn from_decisions(decision_filters: Vec<DecisionFilter>) -> Self {
+        Self {
+            text: None,
+            image_path: None,
+            source: None,
+            decision_filters,
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
             min_visual_similarity: 0.0,
@@ -123,6 +225,11 @@ impl SearchQuery {
 
     pub fn with_source(mut self, source: impl Into<String>) -> Self {
         self.source = Some(source.into());
+        self
+    }
+
+    pub fn with_decision_filter(mut self, filter: DecisionFilter) -> Self {
+        self.decision_filters.push(filter);
         self
     }
 
@@ -167,6 +274,7 @@ pub enum PeekView {
     Excerpts,
     Keyframe,
     Transcript,
+    Decisions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +329,10 @@ impl PeekRequest {
         self.with_view(PeekView::Transcript)
     }
 
+    pub fn with_decisions(self) -> Self {
+        self.with_view(PeekView::Decisions)
+    }
+
     pub fn with_keyframe_max_dim(mut self, max_dim: u32) -> Self {
         self.keyframe_max_dim = max_dim;
         self
@@ -266,6 +378,79 @@ pub struct PeekExcerpt {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredDecision {
+    pub id: i64,
+    pub item_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment_id: Option<i64>,
+    pub model_id: String,
+    pub question_key: String,
+    pub schema_version: String,
+    pub decision_type: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    pub confidence: f64,
+    pub probabilities: BTreeMap<String, f64>,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageOptions {
+    pub persist: bool,
+    pub primary_question_key: Option<String>,
+    pub expected_outcome: Option<String>,
+    pub min_confidence: Option<f64>,
+    pub min_score: Option<f64>,
+    pub top_k: Option<usize>,
+}
+
+impl Default for TriageOptions {
+    fn default() -> Self {
+        Self {
+            persist: true,
+            primary_question_key: None,
+            expected_outcome: None,
+            min_confidence: None,
+            min_score: None,
+            top_k: None,
+        }
+    }
+}
+
+impl TriageOptions {
+    pub fn with_persist(mut self, persist: bool) -> Self {
+        self.persist = persist;
+        self
+    }
+
+    pub fn with_primary_question(mut self, question_key: impl Into<String>) -> Self {
+        self.primary_question_key = Some(question_key.into());
+        self
+    }
+
+    pub fn with_expected_outcome(mut self, outcome: impl Into<String>) -> Self {
+        self.expected_outcome = Some(outcome.into());
+        self
+    }
+
+    pub fn with_min_confidence(mut self, min_confidence: f64) -> Self {
+        self.min_confidence = Some(min_confidence);
+        self
+    }
+
+    pub fn with_min_score(mut self, min_score: f64) -> Self {
+        self.min_score = Some(min_score);
+        self
+    }
+
+    pub fn with_top_k(mut self, top_k: usize) -> Self {
+        self.top_k = Some(top_k);
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeekTranscript {
     pub interpreter_name: String,
@@ -281,6 +466,166 @@ pub struct PeekTranscript {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriageTextInput {
+    pub id: String,
+    pub text: String,
+}
+
+impl TriageTextInput {
+    pub fn new(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageTextItem {
+    pub id: String,
+    pub text: String,
+    pub decisions: Vec<DecisionResult>,
+    pub priority_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageTextsReport {
+    pub evaluated: usize,
+    pub selected: Vec<TriageTextItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageMatchItem {
+    pub matched: Match,
+    pub decisions: Vec<DecisionResult>,
+    pub priority_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageMatchesReport {
+    pub evaluated: usize,
+    pub selected: Vec<TriageMatchItem>,
+}
+
+pub fn triage_texts(
+    messages: &[TriageTextInput],
+    questions: &[DecisionQuestion],
+    interpreter: &dyn DecisionInterpreter,
+    options: &TriageOptions,
+) -> Result<TriageTextsReport> {
+    if questions.is_empty() {
+        return Err(CatalogError::Interpreter(
+            InterpreterError::DecisionValidation {
+                question_key: String::new(),
+                message: "at least one DecisionQuestion is required for triage".to_string(),
+            },
+        ));
+    }
+
+    let mut ranked: Vec<(usize, TriageTextItem)> = Vec::new();
+    for (idx, msg) in messages.iter().enumerate() {
+        let input = DecisionInput::from_text(&msg.text);
+        let results = interpreter.evaluate(&input, questions)?;
+        validate_decision_results(questions, &results)?;
+
+        let primary = select_primary_decision(&results, options.primary_question_key.as_deref())
+            .ok_or_else(|| {
+                CatalogError::Interpreter(InterpreterError::DecisionValidation {
+                    question_key: options
+                        .primary_question_key
+                        .clone()
+                        .unwrap_or_default(),
+                    message: "primary question key not found in decision results".to_string(),
+                })
+            })?;
+
+        if !triage_options_accept(primary, options) {
+            continue;
+        }
+        let priority_score = compute_priority_score(primary, options.expected_outcome.as_deref());
+        ranked.push((
+            idx,
+            TriageTextItem {
+                id: msg.id.clone(),
+                text: msg.text.clone(),
+                decisions: results,
+                priority_score,
+            },
+        ));
+    }
+
+    ranked.sort_by(|(idx_a, a), (idx_b, b)| {
+        b.priority_score
+            .total_cmp(&a.priority_score)
+            .then_with(|| idx_a.cmp(idx_b))
+    });
+    if let Some(top_k) = options.top_k {
+        ranked.truncate(top_k);
+    }
+
+    Ok(TriageTextsReport {
+        evaluated: messages.len(),
+        selected: ranked.into_iter().map(|(_, item)| item).collect(),
+    })
+}
+
+fn select_primary_decision<'a>(
+    results: &'a [DecisionResult],
+    primary_key: Option<&str>,
+) -> Option<&'a DecisionResult> {
+    match primary_key {
+        Some(key) => results.iter().find(|r| r.question_key == key),
+        None => results.first(),
+    }
+}
+
+fn triage_options_accept(primary: &DecisionResult, options: &TriageOptions) -> bool {
+    if let Some(ref expected) = options.expected_outcome
+        && &primary.outcome != expected
+    {
+        return false;
+    }
+    if let Some(min_conf) = options.min_confidence
+        && primary.confidence < min_conf
+    {
+        return false;
+    }
+    if let Some(min_score) = options.min_score {
+        match primary.score {
+            Some(val) if val >= min_score => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn compute_priority_score(primary: &DecisionResult, expected_outcome: Option<&str>) -> f64 {
+    if let Some(score) = primary.score {
+        return score;
+    }
+    if primary.decision_type == "noul" {
+        if expected_outcome == Some("no") {
+            return primary
+                .probabilities
+                .get("no")
+                .copied()
+                .unwrap_or(primary.confidence);
+        }
+        return primary
+            .probabilities
+            .get("yes")
+            .copied()
+            .unwrap_or(primary.confidence);
+    }
+    if let Some(exp) = expected_outcome
+        && let Some(p) = primary.probabilities.get(exp)
+    {
+        return *p;
+    }
+    primary.confidence
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PeekResult {
     pub item_id: i64,
     pub locator: String,
@@ -297,6 +642,20 @@ pub struct PeekResult {
     pub keyframe: Option<PeekKeyframe>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<PeekTranscript>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<StoredDecision>,
+}
+
+struct DecisionCandidateRow {
+    item_id: i64,
+    segment_id: Option<i64>,
+    segment_index: Option<usize>,
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    item_locator: String,
+    relative_path: String,
+    source_name: String,
+    media_kind: ItemMediaKind,
 }
 
 struct ExistingItem {
@@ -1075,42 +1434,62 @@ impl Catalog {
     ) -> Result<Vec<Match>> {
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
+        let has_decision_filters = !query.decision_filters.is_empty();
+        let fetch_limit = if has_decision_filters {
+            (limit * 8).max(64)
+        } else {
+            limit
+        };
 
         // 1. Reference-image pure visual similarity search.
         if let Some(ref image_path) = query.image_path {
             let visual = visual.ok_or(CatalogError::VisualInterpreterRequired)?;
             let raw_embedding = visual.embed_image(image_path)?;
             let normalized = l2_normalize_embedding(raw_embedding, visual.dimension())?;
-            return self.search_visual_knn(
+            let hits = self.search_visual_knn(
                 &normalized,
                 query.source.as_deref(),
-                limit,
+                fetch_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,
-            );
+            )?;
+            return self.apply_decision_filters_to_matches(hits, &query.decision_filters, limit);
         }
 
-        let Some(ref raw_text) = query.text else {
+        let trimmed_text = query
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        // 2. Decision-only search without a text or image query.
+        let Some(raw_text) = trimmed_text else {
+            if has_decision_filters {
+                return self.search_by_decisions(
+                    &query.decision_filters,
+                    query.source.as_deref(),
+                    limit,
+                    max_snippet_chars,
+                );
+            }
             return Ok(Vec::new());
         };
-        if raw_text.trim().is_empty() {
-            return Ok(Vec::new());
-        }
 
-        // 2. Check whether we can run hybrid lexical + visual RRF search.
+        // 3. Check whether we can run hybrid lexical + visual RRF search.
         let has_embeddings = visual.is_some() && self.embedding_count()? > 0;
         if !has_embeddings {
-            return self.search_lexical_fts(
+            let hits = self.search_lexical_fts(
                 raw_text,
                 query.source.as_deref(),
-                limit,
+                fetch_limit,
                 max_snippet_chars,
                 false,
-            );
+            )?;
+            return self.apply_decision_filters_to_matches(hits, &query.decision_filters, limit);
         }
 
         let visual = visual.expect("checked is_some above");
-        let candidate_limit = (limit * 4).max(32);
+        let candidate_limit = (fetch_limit * 4).max(64);
 
         let lexical_hits = self.search_lexical_fts(
             raw_text,
@@ -1130,7 +1509,211 @@ impl Catalog {
             query.min_visual_similarity,
         )?;
 
-        Ok(fuse_rrf(lexical_hits, visual_hits, limit))
+        let fused = fuse_rrf(lexical_hits, visual_hits, fetch_limit);
+        self.apply_decision_filters_to_matches(fused, &query.decision_filters, limit)
+    }
+
+    fn apply_decision_filters_to_matches(
+        &self,
+        matches: Vec<Match>,
+        filters: &[DecisionFilter],
+        limit: usize,
+    ) -> Result<Vec<Match>> {
+        if filters.is_empty() {
+            return Ok(matches.into_iter().take(limit).collect());
+        }
+        let mut filtered = Vec::new();
+        for m in matches {
+            if self
+                .match_satisfies_decision_filters(m.item_id, m.segment_id, filters)?
+                .is_some()
+            {
+                filtered.push(m);
+                if filtered.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(filtered)
+    }
+
+    fn match_satisfies_decision_filters(
+        &self,
+        item_id: i64,
+        segment_id: Option<i64>,
+        filters: &[DecisionFilter],
+    ) -> Result<Option<Vec<StoredDecision>>> {
+        let mut matched = Vec::with_capacity(filters.len());
+        for filter in filters {
+            let Some(decision) = self.latest_decision_for_filter(item_id, segment_id, filter)?
+            else {
+                return Ok(None);
+            };
+            if !filter.matches(&decision) {
+                return Ok(None);
+            }
+            matched.push(decision);
+        }
+        Ok(Some(matched))
+    }
+
+    fn latest_decision_for_filter(
+        &self,
+        item_id: i64,
+        segment_id: Option<i64>,
+        filter: &DecisionFilter,
+    ) -> Result<Option<StoredDecision>> {
+        // Prefer segment-specific decision when segment_id is Some, falling back to item-level.
+        self.conn
+            .query_row(
+                "SELECT
+                     id, item_id, segment_id, model_name, question_key, schema_version,
+                     decision_type, answer, score, confidence, probabilities_json, created_at_ms
+                 FROM decisions
+                 WHERE item_id = ?1
+                   AND question_key = ?2
+                   AND (?3 IS NULL OR segment_id = ?3 OR segment_id IS NULL)
+                   AND (?3 IS NOT NULL OR segment_id IS NULL)
+                   AND (?4 IS NULL OR schema_version = ?4)
+                   AND (?5 IS NULL OR model_name = ?5)
+                 ORDER BY
+                   CASE WHEN segment_id IS NOT NULL THEN 0 ELSE 1 END ASC,
+                   created_at_ms DESC,
+                   id DESC
+                 LIMIT 1",
+                params![
+                    item_id,
+                    filter.question_key,
+                    segment_id,
+                    filter.schema_version,
+                    filter.model_id
+                ],
+                row_to_stored_decision,
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
+    fn search_by_decisions(
+        &self,
+        filters: &[DecisionFilter],
+        source: Option<&str>,
+        limit: usize,
+        max_snippet_chars: usize,
+    ) -> Result<Vec<Match>> {
+        if filters.is_empty() {
+            return Ok(Vec::new());
+        }
+        let anchor_key = &filters[0].question_key;
+        let sql = r#"
+            SELECT DISTINCT
+                decisions.item_id,
+                decisions.segment_id,
+                segments.segment_index,
+                segments.start_ms,
+                segments.end_ms,
+                items.locator,
+                items.relative_path,
+                sources.name,
+                items.media_kind
+            FROM decisions
+            JOIN items ON items.id = decisions.item_id
+            JOIN sources ON sources.id = items.source_id
+            LEFT JOIN segments ON segments.id = decisions.segment_id
+            WHERE decisions.question_key = ?1
+              AND items.status = 'active'
+              AND (?2 IS NULL OR sources.name = ?2)
+            ORDER BY decisions.item_id ASC, COALESCE(decisions.segment_id, -1) ASC
+        "#;
+
+        let mut stmt = self.conn.prepare(sql)?;
+        let candidate_rows: Vec<DecisionCandidateRow> = stmt
+            .query_map(params![anchor_key, source], |row| {
+                let media_str: String = row.get(8)?;
+                let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        8,
+                        rusqlite::types::Type::Text,
+                        Box::new(CatalogError::UnknownMediaKind(media_str)),
+                    )
+                })?;
+                Ok(DecisionCandidateRow {
+                    item_id: row.get(0)?,
+                    segment_id: row.get(1)?,
+                    segment_index: row.get::<_, Option<i64>>(2)?.map(|v| v as usize),
+                    start_ms: row.get(3)?,
+                    end_ms: row.get(4)?,
+                    item_locator: row.get(5)?,
+                    relative_path: row.get(6)?,
+                    source_name: row.get(7)?,
+                    media_kind,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        let mut matches = Vec::new();
+        for row in candidate_rows {
+            let DecisionCandidateRow {
+                item_id,
+                segment_id,
+                segment_index,
+                start_ms,
+                end_ms,
+                item_locator,
+                relative_path,
+                source_name,
+                media_kind,
+            } = row;
+            let Some(matched_decisions) =
+                self.match_satisfies_decision_filters(item_id, segment_id, filters)?
+            else {
+                continue;
+            };
+
+            let avg_conf = matched_decisions
+                .iter()
+                .map(|d| d.confidence)
+                .sum::<f64>()
+                / (matched_decisions.len() as f64);
+
+            let summary = matched_decisions
+                .iter()
+                .map(|d| format!("{}={} ({:.2})", d.question_key, d.outcome, d.confidence))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let raw_snippet = format!("{summary} — {relative_path}");
+            let snippet = truncate_chars(&raw_snippet, max_snippet_chars);
+
+            let locator = match (start_ms, end_ms) {
+                (Some(s), Some(e)) => format_segment_locator(&item_locator, s, e),
+                _ => item_locator,
+            };
+
+            matches.push(Match {
+                item_id,
+                segment_id,
+                segment_index,
+                start_ms,
+                end_ms,
+                locator,
+                relative_path,
+                source_name,
+                media_kind,
+                interpretation_kind: "decision".to_string(),
+                score: avg_conf,
+                snippet,
+            });
+        }
+
+        matches.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| a.item_id.cmp(&b.item_id))
+                .then_with(|| a.segment_id.cmp(&b.segment_id))
+        });
+        matches.truncate(limit);
+        Ok(matches)
     }
 
     fn embedding_count(&self) -> Result<usize> {
@@ -1459,6 +2042,7 @@ impl Catalog {
         let wants_excerpts = request.views.contains(&PeekView::Excerpts);
         let wants_keyframe = request.views.contains(&PeekView::Keyframe);
         let wants_transcript = request.views.contains(&PeekView::Transcript);
+        let wants_decisions = request.views.contains(&PeekView::Decisions);
 
         // Resolve Segment if segment_id, locator#start_ms-end_ms, or keyframe on video was requested.
         let resolved_segment = if let Some(seg_id) = request.segment_id {
@@ -1643,7 +2227,468 @@ impl Catalog {
             });
         }
 
+        if wants_decisions {
+            let seg_filter = resolved_segment.as_ref().map(|s| s.id);
+            result.decisions = self.load_stored_decisions(result.item_id, seg_filter)?;
+        }
+
         Ok(result)
+    }
+
+    pub fn store_decision(
+        &self,
+        item_id: i64,
+        segment_id: Option<i64>,
+        result: &DecisionResult,
+    ) -> Result<StoredDecision> {
+        let now = now_epoch_ms();
+        let probabilities_json = serde_json::to_string(&result.probabilities)
+            .unwrap_or_else(|_| "{}".to_string());
+
+        let existing_id: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM decisions
+                 WHERE item_id = ?1
+                   AND segment_id IS ?2
+                   AND question_key = ?3
+                   AND schema_version = ?4
+                   AND model_name = ?5",
+                params![
+                    item_id,
+                    segment_id,
+                    result.question_key,
+                    result.schema_version,
+                    result.model_id
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let id = if let Some(existing_id) = existing_id {
+            self.conn.execute(
+                "UPDATE decisions
+                 SET decision_type = ?1,
+                     answer = ?2,
+                     score = ?3,
+                     confidence = ?4,
+                     probabilities_json = ?5,
+                     created_at_ms = ?6
+                 WHERE id = ?7",
+                params![
+                    result.decision_type,
+                    result.outcome,
+                    result.score,
+                    result.confidence,
+                    probabilities_json,
+                    now,
+                    existing_id
+                ],
+            )?;
+            existing_id
+        } else {
+            self.conn.execute(
+                "INSERT INTO decisions (
+                     item_id, segment_id, model_name, question_key, schema_version,
+                     decision_type, answer, score, confidence, probabilities_json, created_at_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    item_id,
+                    segment_id,
+                    result.model_id,
+                    result.question_key,
+                    result.schema_version,
+                    result.decision_type,
+                    result.outcome,
+                    result.score,
+                    result.confidence,
+                    probabilities_json,
+                    now
+                ],
+            )?;
+            self.conn.last_insert_rowid()
+        };
+
+        Ok(StoredDecision {
+            id,
+            item_id,
+            segment_id,
+            model_id: result.model_id.clone(),
+            question_key: result.question_key.clone(),
+            schema_version: result.schema_version.clone(),
+            decision_type: result.decision_type.clone(),
+            outcome: result.outcome.clone(),
+            score: result.score,
+            confidence: result.confidence,
+            probabilities: result.probabilities.clone(),
+            created_at_ms: now,
+        })
+    }
+
+    pub fn evaluate_item_decisions(
+        &self,
+        locator: &str,
+        segment_id: Option<i64>,
+        questions: &[DecisionQuestion],
+        interpreter: &dyn DecisionInterpreter,
+    ) -> Result<Vec<StoredDecision>> {
+        let (item_id, resolved_segment, input) =
+            self.build_decision_input_for_locator(locator, segment_id)?;
+        let raw_results = interpreter.evaluate(&input, questions)?;
+        validate_decision_results(questions, &raw_results)?;
+
+        let seg_id = resolved_segment.map(|s| s.id);
+        let mut stored = Vec::with_capacity(raw_results.len());
+        for res in &raw_results {
+            stored.push(self.store_decision(item_id, seg_id, res)?);
+        }
+        Ok(stored)
+    }
+
+    pub fn list_decisions(
+        &self,
+        locator: &str,
+        segment_id: Option<i64>,
+    ) -> Result<Vec<StoredDecision>> {
+        let (base_locator, parsed_range) = parse_segment_locator(locator);
+        let item_id = self
+            .resolve_item_id(base_locator)?
+            .ok_or_else(|| CatalogError::ItemNotFound(locator.to_string()))?;
+
+        let resolved_seg_id = if let Some(seg_id) = segment_id {
+            Some(
+                self.load_segment_by_id(item_id, seg_id)?
+                    .ok_or_else(|| {
+                        CatalogError::SegmentNotFound(format!("segment_id={seg_id}"))
+                    })?
+                    .id,
+            )
+        } else if let Some((start_ms, end_ms)) = parsed_range {
+            Some(
+                self.load_segment_by_range(item_id, start_ms, end_ms)?
+                    .ok_or_else(|| {
+                        CatalogError::SegmentNotFound(format!("{start_ms}-{end_ms}"))
+                    })?
+                    .id,
+            )
+        } else {
+            None
+        };
+
+        self.load_stored_decisions(item_id, resolved_seg_id)
+    }
+
+    pub fn triage_texts(
+        messages: &[TriageTextInput],
+        questions: &[DecisionQuestion],
+        interpreter: &dyn DecisionInterpreter,
+        options: &TriageOptions,
+    ) -> Result<TriageTextsReport> {
+        triage_texts(messages, questions, interpreter, options)
+    }
+
+    pub fn triage_matches(
+        &self,
+        matches: &[Match],
+        questions: &[DecisionQuestion],
+        interpreter: &dyn DecisionInterpreter,
+        options: &TriageOptions,
+    ) -> Result<TriageMatchesReport> {
+        if questions.is_empty() {
+            return Err(CatalogError::Interpreter(
+                InterpreterError::DecisionValidation {
+                    question_key: String::new(),
+                    message: "at least one DecisionQuestion is required for triage".to_string(),
+                },
+            ));
+        }
+
+        let mut ranked: Vec<(usize, TriageMatchItem)> = Vec::new();
+        for (idx, m) in matches.iter().enumerate() {
+            let (item_id, resolved_seg, input) =
+                self.build_decision_input_for_locator(&m.locator, m.segment_id)?;
+            let results = interpreter.evaluate(&input, questions)?;
+            validate_decision_results(questions, &results)?;
+
+            let seg_id = resolved_seg.map(|s| s.id).or(m.segment_id);
+            if options.persist {
+                for res in &results {
+                    self.store_decision(item_id, seg_id, res)?;
+                }
+            }
+
+            let primary =
+                select_primary_decision(&results, options.primary_question_key.as_deref())
+                    .ok_or_else(|| {
+                        CatalogError::Interpreter(InterpreterError::DecisionValidation {
+                            question_key: options
+                                .primary_question_key
+                                .clone()
+                                .unwrap_or_default(),
+                            message: "primary question key not found in decision results"
+                                .to_string(),
+                        })
+                    })?;
+
+            if !triage_options_accept(primary, options) {
+                continue;
+            }
+            let priority_score =
+                compute_priority_score(primary, options.expected_outcome.as_deref());
+            ranked.push((
+                idx,
+                TriageMatchItem {
+                    matched: m.clone(),
+                    decisions: results,
+                    priority_score,
+                },
+            ));
+        }
+
+        ranked.sort_by(|(idx_a, a), (idx_b, b)| {
+            b.priority_score
+                .total_cmp(&a.priority_score)
+                .then_with(|| idx_a.cmp(idx_b))
+        });
+        if let Some(top_k) = options.top_k {
+            ranked.truncate(top_k);
+        }
+
+        Ok(TriageMatchesReport {
+            evaluated: matches.len(),
+            selected: ranked.into_iter().map(|(_, item)| item).collect(),
+        })
+    }
+
+    pub fn list_active_matches(
+        &self,
+        source: Option<&str>,
+        limit: usize,
+        max_snippet_chars: usize,
+    ) -> Result<Vec<Match>> {
+        let limit = limit.max(1);
+        let max_snippet_chars = max_snippet_chars.max(16);
+        let mut stmt = self.conn.prepare(
+            "SELECT
+                 items.id,
+                 items.locator,
+                 items.relative_path,
+                 sources.name,
+                 items.media_kind,
+                 (
+                     SELECT kind FROM interpretations
+                     WHERE item_id = items.id
+                     ORDER BY id ASC
+                     LIMIT 1
+                 ) AS first_kind,
+                 (
+                     SELECT content FROM interpretations
+                     WHERE item_id = items.id
+                     ORDER BY id ASC
+                     LIMIT 1
+                 ) AS first_content
+             FROM items
+             JOIN sources ON sources.id = items.source_id
+             WHERE items.status = 'active'
+               AND (?1 IS NULL OR sources.name = ?1)
+             ORDER BY items.id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![source, limit as i64], |row| {
+            let media_str: String = row.get(4)?;
+            let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Text,
+                    Box::new(CatalogError::UnknownMediaKind(media_str)),
+                )
+            })?;
+            let relative_path: String = row.get(2)?;
+            let first_kind: Option<String> = row.get(5)?;
+            let first_content: Option<String> = row.get(6)?;
+            let snippet = match first_content.as_deref() {
+                Some(text) if !text.trim().is_empty() => {
+                    format_compact_snippet(text, &relative_path, max_snippet_chars)
+                }
+                _ => truncate_chars(&relative_path, max_snippet_chars),
+            };
+            Ok(Match {
+                item_id: row.get(0)?,
+                segment_id: None,
+                segment_index: None,
+                start_ms: None,
+                end_ms: None,
+                locator: row.get(1)?,
+                relative_path,
+                source_name: row.get(3)?,
+                media_kind,
+                interpretation_kind: first_kind.unwrap_or_else(|| "item".to_string()),
+                score: 1.0,
+                snippet,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn match_for_locator(&self, locator: &str, max_snippet_chars: usize) -> Result<Match> {
+        let peeked = self.peek(&PeekRequest::new(locator).with_max_chars(max_snippet_chars))?;
+        let snippet = peeked
+            .excerpts
+            .first()
+            .map(|e| format_compact_snippet(&e.text, &peeked.relative_path, max_snippet_chars))
+            .unwrap_or_else(|| truncate_chars(&peeked.relative_path, max_snippet_chars));
+        let (segment_id, segment_index, start_ms, end_ms, resolved_locator) =
+            match &peeked.segment {
+                Some(seg) => (
+                    Some(seg.id),
+                    Some(seg.segment_index),
+                    Some(seg.start_ms),
+                    Some(seg.end_ms),
+                    seg.timestamp_locator.clone(),
+                ),
+                None => (None, None, None, None, peeked.locator.clone()),
+            };
+        Ok(Match {
+            item_id: peeked.item_id,
+            segment_id,
+            segment_index,
+            start_ms,
+            end_ms,
+            locator: resolved_locator,
+            relative_path: peeked.relative_path,
+            source_name: peeked.source_name,
+            media_kind: peeked.media_kind,
+            interpretation_kind: peeked
+                .excerpts
+                .first()
+                .map(|e| e.kind.clone())
+                .unwrap_or_else(|| "item".to_string()),
+            score: 1.0,
+            snippet,
+        })
+    }
+
+    fn build_decision_input_for_locator(
+        &self,
+        locator: &str,
+        segment_id: Option<i64>,
+    ) -> Result<(i64, Option<Segment>, DecisionInput)> {
+        let (base_locator, parsed_range) = parse_segment_locator(locator);
+        let mut item_row = self.load_item_for_peek(base_locator)?;
+        if item_row.is_none()
+            && let Ok(canonical) = std::fs::canonicalize(base_locator)
+        {
+            let canonical_str = canonical.to_string_lossy().into_owned();
+            if canonical_str != base_locator {
+                item_row = self.load_item_for_peek(&canonical_str)?;
+            }
+        }
+        let item = item_row.ok_or_else(|| CatalogError::ItemNotFound(locator.to_string()))?;
+
+        let resolved_segment = if let Some(seg_id) = segment_id {
+            Some(
+                self.load_segment_by_id(item.item_id, seg_id)?
+                    .ok_or_else(|| {
+                        CatalogError::SegmentNotFound(format!(
+                            "segment_id={seg_id} for item '{}'",
+                            item.locator
+                        ))
+                    })?,
+            )
+        } else if let Some((start_ms, end_ms)) = parsed_range {
+            Some(
+                self.load_segment_by_range(item.item_id, start_ms, end_ms)?
+                    .ok_or_else(|| {
+                        CatalogError::SegmentNotFound(format!(
+                            "{start_ms}-{end_ms} for item '{}'",
+                            item.locator
+                        ))
+                    })?,
+            )
+        } else {
+            None
+        };
+
+        let seg_filter = resolved_segment.as_ref().map(|s| s.id);
+        let mut stmt = self.conn.prepare(
+            "SELECT content
+             FROM interpretations
+             WHERE item_id = ?1
+               AND (?2 IS NULL OR segment_id IS NULL OR segment_id = ?2)
+             ORDER BY id ASC",
+        )?;
+        let texts: Vec<String> = stmt
+            .query_map(params![item.item_id, seg_filter], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        let mut input = DecisionInput::default();
+        let joined_text = texts
+            .into_iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        if !joined_text.is_empty() {
+            input = input.with_text(joined_text);
+        }
+
+        match item.media_kind {
+            ItemMediaKind::Image => {
+                let path = Path::new(&item.locator);
+                if path.is_file() {
+                    input = input.with_image(DecisionImage::from_path(path));
+                }
+            }
+            ItemMediaKind::Video => {
+                let path = Path::new(&item.locator);
+                if path.is_file() {
+                    let timestamp_ms = resolved_segment
+                        .as_ref()
+                        .map(|seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2)
+                        .unwrap_or(0);
+                    if let Ok(kf) =
+                        extract_keyframe_jpeg(path, timestamp_ms, DEFAULT_PEEK_KEYFRAME_MAX_DIM)
+                    {
+                        input = input.with_image(DecisionImage::from_bytes(kf.bytes, kf.mime_type));
+                    }
+                }
+            }
+            ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => {}
+        }
+
+        if input.is_empty() {
+            input = input.with_text(format!("{} ({})", item.relative_path, item.media_kind));
+        }
+
+        Ok((item.item_id, resolved_segment, input))
+    }
+
+    fn load_stored_decisions(
+        &self,
+        item_id: i64,
+        segment_id: Option<i64>,
+    ) -> Result<Vec<StoredDecision>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT
+                 id, item_id, segment_id, model_name, question_key, schema_version,
+                 decision_type, answer, score, confidence, probabilities_json, created_at_ms
+             FROM decisions
+             WHERE item_id = ?1
+               AND (?2 IS NULL OR segment_id IS NULL OR segment_id = ?2)
+             ORDER BY question_key ASC, created_at_ms DESC, id DESC",
+        )?;
+        let rows = stmt.query_map(params![item_id, segment_id], row_to_stored_decision)?;
+        let mut decisions = Vec::new();
+        for row in rows {
+            decisions.push(row?);
+        }
+        Ok(decisions)
     }
 
     fn load_segment_by_id(&self, item_id: i64, segment_id: i64) -> Result<Option<Segment>> {
@@ -1763,6 +2808,7 @@ impl Catalog {
                         excerpts: Vec::new(),
                         keyframe: None,
                         transcript: None,
+                        decisions: Vec::new(),
                     })
                 },
             )
@@ -1834,16 +2880,67 @@ impl Catalog {
 
 fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare("PRAGMA table_info(segments)")?;
-    let columns: Vec<String> = stmt
+    let seg_columns: Vec<String> = stmt
         .query_map([], |row| row.get::<_, String>(1))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !columns.iter().any(|c| c == "segment_index") {
+    drop(stmt);
+    if !seg_columns.iter().any(|c| c == "segment_index") {
         conn.execute(
             "ALTER TABLE segments ADD COLUMN segment_index INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
     }
+
+    let mut dec_stmt = conn.prepare("PRAGMA table_info(decisions)")?;
+    let dec_columns: Vec<String> = dec_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(dec_stmt);
+    if !dec_columns.iter().any(|c| c == "schema_version") {
+        conn.execute(
+            "ALTER TABLE decisions ADD COLUMN schema_version TEXT NOT NULL DEFAULT '1'",
+            [],
+        )?;
+    }
+    if !dec_columns.iter().any(|c| c == "score") {
+        conn.execute("ALTER TABLE decisions ADD COLUMN score REAL", [])?;
+    }
+    if !dec_columns.iter().any(|c| c == "probabilities_json") {
+        conn.execute(
+            "ALTER TABLE decisions ADD COLUMN probabilities_json TEXT NOT NULL DEFAULT '{}'",
+            [],
+        )?;
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_segments_item
+             ON segments(item_id, segment_index);
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
+             ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
+         CREATE INDEX IF NOT EXISTS idx_decisions_filter
+             ON decisions(question_key, answer, confidence);",
+    )?;
     Ok(())
+}
+
+fn row_to_stored_decision(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredDecision> {
+    let probs_json: String = row.get(10)?;
+    let probabilities: BTreeMap<String, f64> =
+        serde_json::from_str(&probs_json).unwrap_or_default();
+    Ok(StoredDecision {
+        id: row.get(0)?,
+        item_id: row.get(1)?,
+        segment_id: row.get(2)?,
+        model_id: row.get(3)?,
+        question_key: row.get(4)?,
+        schema_version: row.get(5)?,
+        decision_type: row.get(6)?,
+        outcome: row.get(7)?,
+        score: row.get(8)?,
+        confidence: row.get(9)?,
+        probabilities,
+        created_at_ms: row.get(11)?,
+    })
 }
 
 fn replace_item_segments(
