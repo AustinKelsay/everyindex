@@ -47,6 +47,7 @@ pub enum InterpretationKind {
     PdfText,
     Ocr,
     Transcript,
+    Metadata,
 }
 
 impl InterpretationKind {
@@ -56,6 +57,7 @@ impl InterpretationKind {
             InterpretationKind::PdfText => "pdf_text",
             InterpretationKind::Ocr => "ocr",
             InterpretationKind::Transcript => "transcript",
+            InterpretationKind::Metadata => "metadata",
         }
     }
 }

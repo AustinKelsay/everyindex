@@ -1,29 +1,47 @@
-//! Connectors provide the read/write boundary for Sources (local folders, cloud drives).
+//! Connectors provide the read/write boundary for Sources (local folders, Apple iCloud/Photos, rclone clouds).
 
+pub mod apple_photos;
+pub mod icloud;
 pub mod local;
+pub mod rclone;
 
+pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
+pub use icloud::IcloudDriveConnector;
 pub use local::LocalFolderConnector;
+pub use rclone::{RCLONE_SCHEME, RcloneConnector};
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     LocalFolder,
+    IcloudDrive,
+    ApplePhotos,
+    Rclone,
 }
 
 impl SourceKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             SourceKind::LocalFolder => "local_folder",
+            SourceKind::IcloudDrive => "icloud_drive",
+            SourceKind::ApplePhotos => "apple_photos",
+            SourceKind::Rclone => "rclone",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "local_folder" => Some(SourceKind::LocalFolder),
+        let normalized = value.trim().to_ascii_lowercase().replace('-', "_");
+        match normalized.as_str() {
+            "local" | "local_folder" => Some(SourceKind::LocalFolder),
+            "icloud" | "icloud_drive" => Some(SourceKind::IcloudDrive),
+            "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
+            "rclone" => Some(SourceKind::Rclone),
             _ => None,
         }
     }
@@ -121,6 +139,47 @@ pub struct ScannedItem {
     pub media_kind: ItemMediaKind,
     pub size_bytes: u64,
     pub modified_ns: i64,
+    /// True for evicted/dataless cloud-only placeholders that must never be bulk-downloaded.
+    pub cloud_only: bool,
+    /// Optional lightweight metadata text (e.g. cloud-only placeholder details or Apple Photos metadata).
+    pub metadata_note: Option<String>,
+    /// Optional deterministic hash/fingerprint computed without downloading remote bytes.
+    pub content_hash_hint: Option<String>,
+}
+
+/// Guard holding a local path for an Item so Interpreters and `peek` can inspect cloud Items
+/// without hoarding local copies (ADR 0002).
+///
+/// - `Borrowed`: points directly at an existing local file (never deleted on drop).
+/// - `Temporary`: points at a file fetched into an owned `TempDir` that is automatically deleted on drop.
+#[derive(Debug)]
+pub struct MaterializedItem {
+    path: PathBuf,
+    temp_guard: Option<TempDir>,
+}
+
+impl MaterializedItem {
+    pub fn borrowed(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            temp_guard: None,
+        }
+    }
+
+    pub fn temporary(path: PathBuf, temp_dir: TempDir) -> Self {
+        Self {
+            path,
+            temp_guard: Some(temp_dir),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn is_temporary(&self) -> bool {
+        self.temp_guard.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,18 +191,37 @@ pub struct FileSnapshot {
 
 #[derive(Debug, Error)]
 pub enum ConnectorError {
-    #[error("io error while scanning source: {0}")]
+    #[error("io error while accessing source: {0}")]
     Io(#[from] std::io::Error),
     #[error("walkdir error: {0}")]
     Walk(#[from] walkdir::Error),
-    #[error("source root does not exist or is not a directory: {0}")]
+    #[error("source root does not exist or is not valid: {0}")]
     InvalidRoot(String),
-    #[error("source item does not exist on disk: {0}")]
+    #[error("source item does not exist: {0}")]
     SourceMissing(String),
     #[error("destination path already exists: {0}")]
     DestinationExists(String),
+    #[error("item is cloud-only and not downloaded locally (refusing automatic download): {0}")]
+    CloudOnlyItem(String),
+    #[error("mutation not supported for this source: {0}")]
+    UnsupportedMutation(String),
+    #[error("invalid locator: {0}")]
+    InvalidLocator(String),
+    #[error("external connector command '{command}' failed: {message}")]
+    CommandFailed { command: String, message: String },
+    #[error("connector database error: {0}")]
+    Database(String),
 }
 
 pub trait Connector {
+    fn kind(&self) -> SourceKind;
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError>;
+    fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
+    fn inspect(&self, locator: &str) -> Result<FileSnapshot, ConnectorError>;
+    fn exists(&self, locator: &str) -> Result<bool, ConnectorError>;
+    fn move_within(
+        &self,
+        from_locator: &str,
+        to_locator: &str,
+    ) -> Result<FileSnapshot, ConnectorError>;
 }

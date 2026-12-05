@@ -9,6 +9,7 @@ use organize_everything::catalog::{
     DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, SearchQuery, TriageOptions, TriageTextInput,
     triage_texts,
 };
+use organize_everything::connector::{ApplePhotosConnector, IcloudDriveConnector, SourceKind};
 use organize_everything::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
@@ -90,8 +91,35 @@ struct Cli {
     )]
     clef_model: String,
 
+    /// Path or executable name for local `rclone` binary used by `--kind rclone` Sources
+    #[arg(long, global = true, env = "OE_RCLONE_BIN")]
+    rclone_bin: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliSourceKind {
+    #[value(name = "local", alias = "local-folder", alias = "local_folder")]
+    Local,
+    #[value(name = "icloud-drive", alias = "icloud_drive", alias = "icloud")]
+    IcloudDrive,
+    #[value(name = "apple-photos", alias = "apple_photos", alias = "photos")]
+    ApplePhotos,
+    #[value(name = "rclone")]
+    Rclone,
+}
+
+impl From<CliSourceKind> for SourceKind {
+    fn from(value: CliSourceKind) -> Self {
+        match value {
+            CliSourceKind::Local => SourceKind::LocalFolder,
+            CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
+            CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
+            CliSourceKind::Rclone => SourceKind::Rclone,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -268,10 +296,18 @@ enum PlanCommands {
         renames: Vec<String>,
         /// Propose archiving an Item into `--dest <DIR>`; repeatable
         #[arg(long = "archive", value_name = "SRC")]
-        archives: Vec<PathBuf>,
+        archives: Vec<String>,
+        /// Propose safely exporting/copying an Item (e.g. from Apple Photos) to a local file (`--export <SRC> <DST>`); repeatable
+        #[arg(
+            long = "export",
+            num_args = 2,
+            value_names = ["SRC", "DST"],
+            action = ArgAction::Append
+        )]
+        exports: Vec<String>,
         /// Destination directory for `--archive` Actions
         #[arg(long = "dest", value_name = "DIR")]
-        dest: Option<PathBuf>,
+        dest: Option<String>,
         /// Path to an ApprovalPolicy JSON or TOML file (defaults to confirm-all)
         #[arg(long)]
         policy: Option<PathBuf>,
@@ -304,13 +340,16 @@ enum PlanCommands {
 
 #[derive(Debug, Subcommand)]
 enum SourceCommands {
-    /// Register a local folder as a Source (indexed in place, never copied)
+    /// Register a local folder, Apple iCloud Drive, Apple Photos library, or rclone remote as a Source (indexed in place, never copied)
     Add {
-        /// Path to the local folder to register
-        path: PathBuf,
+        /// Root path or rclone remote spec (optional for `--kind icloud-drive` / `--kind apple-photos` to use macOS defaults)
+        root: Option<String>,
         /// Optional friendly name for this Source
         #[arg(long)]
         name: Option<String>,
+        /// Source connector kind (default: local)
+        #[arg(long, value_enum, default_value_t = CliSourceKind::Local)]
+        kind: CliSourceKind,
     },
     /// List registered Sources
     List,
@@ -521,11 +560,34 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
     let mut catalog = Catalog::open(&catalog_path)?;
+    if let Some(ref rclone_bin) = cli.rclone_bin {
+        catalog.set_rclone_bin(Some(rclone_bin.clone()));
+    }
 
     match &cli.command {
         Commands::Source { command } => match command {
-            SourceCommands::Add { path, name } => {
-                let source = catalog.register_local_source(path, name.as_deref())?;
+            SourceCommands::Add { root, name, kind } => {
+                let source_kind: SourceKind = (*kind).into();
+                let resolved_root = match root {
+                    Some(r) if !r.trim().is_empty() => r.clone(),
+                    _ => match source_kind {
+                        SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
+                            .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
+                            .to_string_lossy()
+                            .into_owned(),
+                        SourceKind::ApplePhotos => ApplePhotosConnector::default_root()
+                            .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
+                            .to_string_lossy()
+                            .into_owned(),
+                        SourceKind::LocalFolder => {
+                            return Err("local source requires a folder <ROOT> path".into());
+                        }
+                        SourceKind::Rclone => {
+                            return Err("rclone source requires a remote <ROOT> (e.g. `gdrive:Documents`)".into());
+                        }
+                    },
+                };
+                let source = catalog.register_source(source_kind, &resolved_root, name.as_deref())?;
                 if cli.json {
                     println!("{}", serde_json::to_string_pretty(&source)?);
                 } else {
@@ -859,6 +921,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 moves,
                 renames,
                 archives,
+                exports,
                 dest,
                 policy,
                 note,
@@ -879,6 +942,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 for [src, new_name] in renames.as_chunks::<2>().0 {
                     proposed.push(ProposedAction::rename(src, new_name)?);
+                }
+                for [src, dst] in exports.as_chunks::<2>().0 {
+                    proposed.push(ProposedAction::export(src, dst));
                 }
                 if !archives.is_empty() {
                     let archive_dir = dest.as_ref().ok_or(

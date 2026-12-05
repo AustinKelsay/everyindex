@@ -4,7 +4,7 @@
 //! while supporting opt-in auto-approve rules keyed by ActionKind, Source,
 //! destination prefix, and stored Decision confidence/outcome thresholds.
 
-use crate::action::{ActionApprovalStatus, ActionError, ActionKind, normalize_locator_path};
+use crate::action::{ActionApprovalStatus, ActionError, ActionKind, normalize_locator};
 use crate::catalog::StoredDecision;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -166,9 +166,16 @@ impl AutoApproveRule {
             return false;
         }
         if let Some(ref prefix) = self.destination_prefix {
-            let norm_prefix = normalize_locator_path(Path::new(prefix));
-            let norm_target = normalize_locator_path(Path::new(after_locator));
-            if !norm_target.starts_with(&norm_prefix) {
+            let norm_prefix = normalize_locator(prefix);
+            let norm_target = normalize_locator(after_locator);
+            if norm_prefix.starts_with("rclone://") || norm_prefix.starts_with("photos://") {
+                let prefix_trimmed = norm_prefix.trim_end_matches('/');
+                if norm_target != prefix_trimmed
+                    && !norm_target.starts_with(&format!("{prefix_trimmed}/"))
+                {
+                    return false;
+                }
+            } else if !Path::new(&norm_target).starts_with(Path::new(&norm_prefix)) {
                 return false;
             }
         }
