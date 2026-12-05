@@ -152,6 +152,16 @@ impl ClipstralSubprocessInterpreter {
         Self::from_command("uv", args, model_id)
     }
 
+    /// Appends `--preset <PRESET>` (e.g. `4bit`, `6bit`, `8bit`, `fp16`) for native Clipstral MLX helpers.
+    pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
+        let preset = preset.into();
+        if !preset.trim().is_empty() {
+            self.args.push("--preset".to_string());
+            self.args.push(preset);
+        }
+        self
+    }
+
     /// Parses a simple command string (supporting single/double quotes) into program + args.
     pub fn from_command_line(
         command_line: &str,
