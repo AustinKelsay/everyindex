@@ -36,11 +36,14 @@ CREATE INDEX IF NOT EXISTS idx_items_source_status ON items(source_id, status);
 CREATE TABLE IF NOT EXISTS segments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    segment_index INTEGER NOT NULL DEFAULT 0,
     start_ms INTEGER NOT NULL,
     end_ms INTEGER NOT NULL,
     keyframe_locator TEXT,
     UNIQUE(item_id, start_ms, end_ms)
 );
+
+CREATE INDEX IF NOT EXISTS idx_segments_item ON segments(item_id, segment_index);
 
 CREATE TABLE IF NOT EXISTS interpretations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,6 +72,8 @@ CREATE TABLE IF NOT EXISTS embeddings (
     interpreter_version TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_embeddings_item_segment ON embeddings(item_id, segment_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS vec_embeddings USING vec0(
     embedding float[1024]

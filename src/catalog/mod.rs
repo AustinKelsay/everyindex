@@ -5,11 +5,16 @@ mod schema;
 use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, ItemStatus, LocalFolderConnector, Source, SourceKind,
 };
-use crate::interpreter::{Interpretation, InterpreterSuite};
+use crate::interpreter::{
+    DEFAULT_KEYFRAME_MAX_DIM, Interpretation, InterpreterError, InterpreterSuite,
+    MAX_SEGMENT_SAMPLE_FRAMES, VideoSegmentSpec, VisualEmbeddingInterpreter,
+    embedding_to_le_bytes, encode_base64, extract_keyframe_jpeg, l2_normalize_embedding,
+    sample_segment_frames,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
@@ -17,6 +22,7 @@ use thiserror::Error;
 pub const DEFAULT_SEARCH_LIMIT: usize = 10;
 pub const DEFAULT_MAX_SNIPPET_CHARS: usize = 180;
 pub const DEFAULT_PEEK_MAX_CHARS: usize = 1000;
+pub const DEFAULT_PEEK_KEYFRAME_MAX_DIM: u32 = DEFAULT_KEYFRAME_MAX_DIM;
 
 static REGISTER_SQLITE_VEC: Once = Once::new();
 
@@ -55,6 +61,12 @@ pub enum CatalogError {
     SourceNotFound(String),
     #[error("item not found for locator: {0}")]
     ItemNotFound(String),
+    #[error("segment not found: {0}")]
+    SegmentNotFound(String),
+    #[error("visual embedding interpreter is required for image similarity search")]
+    VisualInterpreterRequired,
+    #[error("interpreter error: {0}")]
+    Interpreter(#[from] InterpreterError),
 }
 
 pub type Result<T> = std::result::Result<T, CatalogError>;
@@ -75,21 +87,36 @@ pub struct SyncReport {
     pub errors: Vec<SyncItemError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SearchQuery {
-    pub text: String,
+    pub text: Option<String>,
+    pub image_path: Option<PathBuf>,
     pub source: Option<String>,
     pub limit: usize,
     pub max_snippet_chars: usize,
+    pub min_visual_similarity: f32,
 }
 
 impl SearchQuery {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            text: text.into(),
+            text: Some(text.into()),
+            image_path: None,
             source: None,
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
+            min_visual_similarity: 0.0,
+        }
+    }
+
+    pub fn from_image(path: impl Into<PathBuf>) -> Self {
+        Self {
+            text: None,
+            image_path: Some(path.into()),
+            source: None,
+            limit: DEFAULT_SEARCH_LIMIT,
+            max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
+            min_visual_similarity: 0.0,
         }
     }
 
@@ -107,12 +134,23 @@ impl SearchQuery {
         self.max_snippet_chars = max_snippet_chars;
         self
     }
+
+    pub fn with_min_visual_similarity(mut self, min_visual_similarity: f32) -> Self {
+        self.min_visual_similarity = min_visual_similarity;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Match {
     pub item_id: i64,
     pub segment_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
     pub locator: String,
     pub relative_path: String,
     pub source_name: String,
@@ -122,20 +160,38 @@ pub struct Match {
     pub snippet: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeekView {
+    Excerpts,
+    Keyframe,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeekRequest {
     pub locator: String,
+    pub segment_id: Option<i64>,
     pub max_chars: usize,
     pub offset: usize,
+    pub views: Vec<PeekView>,
+    pub keyframe_max_dim: u32,
 }
 
 impl PeekRequest {
     pub fn new(locator: impl Into<String>) -> Self {
         Self {
             locator: locator.into(),
+            segment_id: None,
             max_chars: DEFAULT_PEEK_MAX_CHARS,
             offset: 0,
+            views: vec![PeekView::Excerpts],
+            keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
         }
+    }
+
+    pub fn with_segment_id(mut self, segment_id: i64) -> Self {
+        self.segment_id = Some(segment_id);
+        self
     }
 
     pub fn with_max_chars(mut self, max_chars: usize) -> Self {
@@ -147,6 +203,50 @@ impl PeekRequest {
         self.offset = offset;
         self
     }
+
+    pub fn with_view(mut self, view: PeekView) -> Self {
+        if !self.views.contains(&view) {
+            self.views.push(view);
+        }
+        self
+    }
+
+    pub fn with_keyframe(self) -> Self {
+        self.with_view(PeekView::Keyframe)
+    }
+
+    pub fn with_keyframe_max_dim(mut self, max_dim: u32) -> Self {
+        self.keyframe_max_dim = max_dim;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Segment {
+    pub id: i64,
+    pub item_id: i64,
+    pub segment_index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekSegment {
+    pub id: i64,
+    pub segment_index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub timestamp_locator: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekKeyframe {
+    pub timestamp_ms: i64,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub byte_len: usize,
+    pub data_base64: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,7 +270,11 @@ pub struct PeekResult {
     pub status: ItemStatus,
     pub size_bytes: u64,
     pub modified_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment: Option<PeekSegment>,
     pub excerpts: Vec<PeekExcerpt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyframe: Option<PeekKeyframe>,
 }
 
 struct ExistingItem {
@@ -183,6 +287,7 @@ struct ExistingItem {
 
 pub struct Catalog {
     conn: Connection,
+    visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
 }
 
 impl Catalog {
@@ -196,7 +301,23 @@ impl Catalog {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch(schema::SCHEMA_SQL)?;
-        Ok(Self { conn })
+        ensure_schema_migrations(&conn)?;
+        Ok(Self {
+            conn,
+            visual_interpreter: None,
+        })
+    }
+
+    pub fn with_visual_interpreter(
+        mut self,
+        visual: Box<dyn VisualEmbeddingInterpreter>,
+    ) -> Self {
+        self.visual_interpreter = Some(visual);
+        self
+    }
+
+    pub fn set_visual_interpreter(&mut self, visual: Option<Box<dyn VisualEmbeddingInterpreter>>) {
+        self.visual_interpreter = visual;
     }
 
     pub fn sqlite_vec_version(&self) -> Result<String> {
@@ -320,11 +441,23 @@ impl Catalog {
                     && existing.size_bytes == scanned.size_bytes
                     && existing.modified_ns == scanned.modified_ns
                 {
-                    self.conn.execute(
-                        "UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2",
-                        params![now, existing.id],
-                    )?;
-                    report.skipped += 1;
+                    if let Some(updated) = self.backfill_missing_visual_embeddings(
+                        existing.id,
+                        &scanned,
+                        interpreters,
+                        now,
+                        &mut report.errors,
+                    )? {
+                        if updated {
+                            report.updated += 1;
+                        } else {
+                            self.conn.execute(
+                                "UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2",
+                                params![now, existing.id],
+                            )?;
+                            report.skipped += 1;
+                        }
+                    }
                     continue;
                 }
 
@@ -347,7 +480,19 @@ impl Catalog {
                          WHERE id = ?4",
                         params![scanned.size_bytes as i64, scanned.modified_ns, now, existing.id],
                     )?;
-                    report.skipped += 1;
+                    if let Some(updated) = self.backfill_missing_visual_embeddings(
+                        existing.id,
+                        &scanned,
+                        interpreters,
+                        now,
+                        &mut report.errors,
+                    )? {
+                        if updated {
+                            report.updated += 1;
+                        } else {
+                            report.skipped += 1;
+                        }
+                    }
                     continue;
                 }
 
@@ -355,6 +500,37 @@ impl Catalog {
                     .interpret(Path::new(&scanned.locator), scanned.media_kind)
                 {
                     Ok(interp) => interp,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+
+                let video_segments = if scanned.media_kind == ItemMediaKind::Video {
+                    match interpreters.slice_video(Path::new(&scanned.locator)) {
+                        Ok(segs) => segs,
+                        Err(err) => {
+                            report.errors.push(SyncItemError {
+                                locator: scanned.locator,
+                                message: err.to_string(),
+                            });
+                            continue;
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
+
+                let computed_embeddings = match compute_visual_embeddings_for_item(
+                    Path::new(&scanned.locator),
+                    scanned.media_kind,
+                    &video_segments,
+                    interpreters.visual(),
+                ) {
+                    Ok(embs) => embs,
                     Err(err) => {
                         report.errors.push(SyncItemError {
                             locator: scanned.locator,
@@ -393,6 +569,24 @@ impl Catalog {
                     interpretation.as_ref(),
                     now,
                 )?;
+                let inserted_segments = if scanned.media_kind == ItemMediaKind::Video {
+                    replace_item_segments(&tx, existing.id, &video_segments)?
+                } else {
+                    Vec::new()
+                };
+                if let Some(visual) = interpreters.visual() {
+                    replace_item_embeddings(
+                        &tx,
+                        existing.id,
+                        visual.name(),
+                        visual.version(),
+                        &inserted_segments,
+                        &computed_embeddings,
+                        now,
+                    )?;
+                } else {
+                    clear_item_embeddings(&tx, existing.id)?;
+                }
                 tx.commit()?;
                 report.updated += 1;
             } else {
@@ -412,6 +606,37 @@ impl Catalog {
                     .interpret(Path::new(&scanned.locator), scanned.media_kind)
                 {
                     Ok(interp) => interp,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+
+                let video_segments = if scanned.media_kind == ItemMediaKind::Video {
+                    match interpreters.slice_video(Path::new(&scanned.locator)) {
+                        Ok(segs) => segs,
+                        Err(err) => {
+                            report.errors.push(SyncItemError {
+                                locator: scanned.locator,
+                                message: err.to_string(),
+                            });
+                            continue;
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
+
+                let computed_embeddings = match compute_visual_embeddings_for_item(
+                    Path::new(&scanned.locator),
+                    scanned.media_kind,
+                    &video_segments,
+                    interpreters.visual(),
+                ) {
+                    Ok(embs) => embs,
                     Err(err) => {
                         report.errors.push(SyncItemError {
                             locator: scanned.locator,
@@ -447,6 +672,22 @@ impl Catalog {
                     interpretation.as_ref(),
                     now,
                 )?;
+                let inserted_segments = if scanned.media_kind == ItemMediaKind::Video {
+                    replace_item_segments(&tx, item_id, &video_segments)?
+                } else {
+                    Vec::new()
+                };
+                if let Some(visual) = interpreters.visual() {
+                    replace_item_embeddings(
+                        &tx,
+                        item_id,
+                        visual.name(),
+                        visual.version(),
+                        &inserted_segments,
+                        &computed_embeddings,
+                        now,
+                    )?;
+                }
                 tx.commit()?;
                 report.indexed += 1;
             }
@@ -470,17 +711,246 @@ impl Catalog {
         Ok(report)
     }
 
-    pub fn search(&self, query: &SearchQuery) -> Result<Vec<Match>> {
-        let Some(fts_expr) = build_fts_query(&query.text) else {
-            return Ok(Vec::new());
+    /// Backfills visual embeddings for an already-indexed active Image or Video item
+    /// if a VisualEmbeddingInterpreter is active and embeddings for its `(name, version)` are absent.
+    /// Returns `Ok(None)` if an error occurred and was recorded in `errors`.
+    fn backfill_missing_visual_embeddings(
+        &mut self,
+        item_id: i64,
+        scanned: &crate::connector::ScannedItem,
+        interpreters: &InterpreterSuite,
+        now_ms: i64,
+        errors: &mut Vec<SyncItemError>,
+    ) -> Result<Option<bool>> {
+        let Some(visual) = interpreters.visual() else {
+            return Ok(Some(false));
         };
-        let limit = query.limit.max(1) as i64;
+        if !matches!(scanned.media_kind, ItemMediaKind::Image | ItemMediaKind::Video) {
+            return Ok(Some(false));
+        }
+
+        let existing_count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM embeddings
+             WHERE item_id = ?1 AND interpreter_name = ?2 AND interpreter_version = ?3",
+            params![item_id, visual.name(), visual.version()],
+            |row| row.get(0),
+        )?;
+        if existing_count > 0 {
+            return Ok(Some(false));
+        }
+
+        let (inserted_segments, video_specs) = if scanned.media_kind == ItemMediaKind::Video {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, segment_index, start_ms, end_ms
+                 FROM segments
+                 WHERE item_id = ?1
+                 ORDER BY segment_index ASC, start_ms ASC",
+            )?;
+            let rows: Vec<(i64, VideoSegmentSpec)> = stmt
+                .query_map(params![item_id], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        VideoSegmentSpec {
+                            segment_index: row.get::<_, i64>(1)? as usize,
+                            start_ms: row.get(2)?,
+                            end_ms: row.get(3)?,
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(stmt);
+
+            if rows.is_empty() {
+                let specs = match interpreters.slice_video(Path::new(&scanned.locator)) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        return Ok(None);
+                    }
+                };
+                let tx = self.conn.transaction()?;
+                let inserted = replace_item_segments(&tx, item_id, &specs)?;
+                tx.commit()?;
+                (inserted, specs)
+            } else {
+                let specs = rows.iter().map(|(_, spec)| *spec).collect();
+                (rows, specs)
+            }
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        let computed = match compute_visual_embeddings_for_item(
+            Path::new(&scanned.locator),
+            scanned.media_kind,
+            &video_specs,
+            Some(visual),
+        ) {
+            Ok(embs) => embs,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+
+        let tx = self.conn.transaction()?;
+        replace_item_embeddings(
+            &tx,
+            item_id,
+            visual.name(),
+            visual.version(),
+            &inserted_segments,
+            &computed,
+            now_ms,
+        )?;
+        tx.execute(
+            "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+            params![now_ms, item_id],
+        )?;
+        tx.commit()?;
+        Ok(Some(true))
+    }
+
+    pub fn search(&self, query: &SearchQuery) -> Result<Vec<Match>> {
+        self.search_inner(query, self.visual_interpreter.as_deref())
+    }
+
+    pub fn search_with_visual(
+        &self,
+        query: &SearchQuery,
+        visual: &dyn VisualEmbeddingInterpreter,
+    ) -> Result<Vec<Match>> {
+        self.search_inner(query, Some(visual))
+    }
+
+    fn search_inner(
+        &self,
+        query: &SearchQuery,
+        visual: Option<&dyn VisualEmbeddingInterpreter>,
+    ) -> Result<Vec<Match>> {
+        let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
 
+        // 1. Reference-image pure visual similarity search.
+        if let Some(ref image_path) = query.image_path {
+            let visual = visual.ok_or(CatalogError::VisualInterpreterRequired)?;
+            let raw_embedding = visual.embed_image(image_path)?;
+            let normalized = l2_normalize_embedding(raw_embedding, visual.dimension())?;
+            return self.search_visual_knn(
+                &normalized,
+                query.source.as_deref(),
+                limit,
+                max_snippet_chars,
+                query.min_visual_similarity,
+            );
+        }
+
+        let Some(ref raw_text) = query.text else {
+            return Ok(Vec::new());
+        };
+        if raw_text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // 2. Check whether we can run hybrid lexical + visual RRF search.
+        let has_embeddings = visual.is_some() && self.embedding_count()? > 0;
+        if !has_embeddings {
+            return self.search_lexical_fts(
+                raw_text,
+                query.source.as_deref(),
+                limit,
+                max_snippet_chars,
+                false,
+            );
+        }
+
+        let visual = visual.expect("checked is_some above");
+        let candidate_limit = (limit * 4).max(32);
+
+        let lexical_hits = self.search_lexical_fts(
+            raw_text,
+            query.source.as_deref(),
+            candidate_limit,
+            max_snippet_chars,
+            true,
+        )?;
+
+        let raw_text_emb = visual.embed_text(raw_text)?;
+        let normalized_text_emb = l2_normalize_embedding(raw_text_emb, visual.dimension())?;
+        let visual_hits = self.search_visual_knn(
+            &normalized_text_emb,
+            query.source.as_deref(),
+            candidate_limit,
+            max_snippet_chars,
+            query.min_visual_similarity,
+        )?;
+
+        Ok(fuse_rrf(lexical_hits, visual_hits, limit))
+    }
+
+    fn embedding_count(&self) -> Result<usize> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM embeddings", [], |row| row.get(0))?;
+        Ok(count.max(0) as usize)
+    }
+
+    fn search_lexical_fts(
+        &self,
+        raw_text: &str,
+        source: Option<&str>,
+        limit: usize,
+        max_snippet_chars: usize,
+        allow_or_fallback: bool,
+    ) -> Result<Vec<Match>> {
+        let Some(and_expr) = build_fts_query(raw_text, false) else {
+            return Ok(Vec::new());
+        };
+        let mut matches = self.run_fts_query(&and_expr, source, limit, max_snippet_chars)?;
+
+        if allow_or_fallback
+            && matches.len() < limit
+            && let Some(or_expr) = build_fts_query(raw_text, true)
+            && or_expr != and_expr
+        {
+            let mut seen: HashSet<(i64, Option<i64>)> = matches
+                .iter()
+                .map(|m| (m.item_id, m.segment_id))
+                .collect();
+            let or_matches = self.run_fts_query(&or_expr, source, limit, max_snippet_chars)?;
+            for m in or_matches {
+                if seen.insert((m.item_id, m.segment_id)) {
+                    matches.push(m);
+                    if matches.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(matches)
+    }
+
+    fn run_fts_query(
+        &self,
+        fts_expr: &str,
+        source: Option<&str>,
+        limit: usize,
+        max_snippet_chars: usize,
+    ) -> Result<Vec<Match>> {
         let sql = r#"
             SELECT
                 items.id,
                 interpretations.segment_id,
+                segments.segment_index,
+                segments.start_ms,
+                segments.end_ms,
                 items.locator,
                 items.relative_path,
                 sources.name,
@@ -492,6 +962,7 @@ impl Catalog {
             JOIN interpretations ON interpretations.id = interpretations_fts.rowid
             JOIN items ON items.id = interpretations.item_id
             JOIN sources ON sources.id = items.source_id
+            LEFT JOIN segments ON segments.id = interpretations.segment_id
             WHERE interpretations_fts MATCH ?1
               AND items.status = 'active'
               AND (?2 IS NULL OR sources.name = ?2)
@@ -500,28 +971,40 @@ impl Catalog {
         "#;
 
         let mut stmt = self.conn.prepare(sql)?;
-        let rows = stmt.query_map(params![fts_expr, query.source.as_deref(), limit], |row| {
-            let media_str: String = row.get(5)?;
+        let rows = stmt.query_map(params![fts_expr, source, limit as i64], |row| {
+            let media_str: String = row.get(8)?;
             let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
-                    5,
+                    8,
                     rusqlite::types::Type::Text,
                     Box::new(CatalogError::UnknownMediaKind(media_str)),
                 )
             })?;
-            let raw_rank: f64 = row.get(7)?;
-            let raw_snippet: String = row.get(8)?;
-            let relative_path: String = row.get(3)?;
+            let segment_id: Option<i64> = row.get(1)?;
+            let segment_index = row.get::<_, Option<i64>>(2)?.map(|v| v as usize);
+            let start_ms: Option<i64> = row.get(3)?;
+            let end_ms: Option<i64> = row.get(4)?;
+            let item_locator: String = row.get(5)?;
+            let locator = match (start_ms, end_ms) {
+                (Some(s), Some(e)) => format_segment_locator(&item_locator, s, e),
+                _ => item_locator,
+            };
+            let raw_rank: f64 = row.get(10)?;
+            let raw_snippet: String = row.get(11)?;
+            let relative_path: String = row.get(6)?;
             let snippet = format_compact_snippet(&raw_snippet, &relative_path, max_snippet_chars);
 
             Ok(Match {
                 item_id: row.get(0)?,
-                segment_id: row.get(1)?,
-                locator: row.get(2)?,
+                segment_id,
+                segment_index,
+                start_ms,
+                end_ms,
+                locator,
                 relative_path,
-                source_name: row.get(4)?,
+                source_name: row.get(7)?,
                 media_kind,
-                interpretation_kind: row.get(6)?,
+                interpretation_kind: row.get(9)?,
                 score: (-raw_rank).max(1e-6),
                 snippet,
             })
@@ -534,13 +1017,199 @@ impl Catalog {
         Ok(matches)
     }
 
+    fn search_visual_knn(
+        &self,
+        normalized_query: &[f32],
+        source: Option<&str>,
+        limit: usize,
+        max_snippet_chars: usize,
+        min_visual_similarity: f32,
+    ) -> Result<Vec<Match>> {
+        let total = self.embedding_count()?;
+        if total == 0 {
+            return Ok(Vec::new());
+        }
+        let k = (limit * 10).max(64).min(total) as i64;
+        let query_blob = embedding_to_le_bytes(normalized_query);
+
+        let sql = r#"
+            WITH knn AS (
+                SELECT rowid, distance
+                FROM vec_embeddings
+                WHERE embedding MATCH ?1
+                  AND k = ?2
+            )
+            SELECT
+                knn.distance,
+                embeddings.item_id,
+                embeddings.segment_id,
+                segments.segment_index,
+                segments.start_ms,
+                segments.end_ms,
+                items.locator,
+                items.relative_path,
+                sources.name,
+                items.media_kind,
+                (
+                    SELECT content FROM interpretations
+                    WHERE item_id = items.id
+                    ORDER BY id ASC
+                    LIMIT 1
+                ) AS first_interp
+            FROM knn
+            JOIN embeddings ON embeddings.id = knn.rowid
+            JOIN items ON items.id = embeddings.item_id
+            JOIN sources ON sources.id = items.source_id
+            LEFT JOIN segments ON segments.id = embeddings.segment_id
+            WHERE items.status = 'active'
+              AND (?3 IS NULL OR sources.name = ?3)
+            ORDER BY knn.distance ASC, embeddings.item_id ASC, COALESCE(embeddings.segment_id, -1) ASC
+        "#;
+
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![query_blob, k, source], |row| {
+            let l2_dist: f64 = row.get(0)?;
+            let cosine_sim = (1.0 - (l2_dist * l2_dist) / 2.0).clamp(-1.0, 1.0);
+            let item_id: i64 = row.get(1)?;
+            let segment_id: Option<i64> = row.get(2)?;
+            let segment_index = row.get::<_, Option<i64>>(3)?.map(|v| v as usize);
+            let start_ms: Option<i64> = row.get(4)?;
+            let end_ms: Option<i64> = row.get(5)?;
+            let item_locator: String = row.get(6)?;
+            let relative_path: String = row.get(7)?;
+            let source_name: String = row.get(8)?;
+            let media_str: String = row.get(9)?;
+            let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    9,
+                    rusqlite::types::Type::Text,
+                    Box::new(CatalogError::UnknownMediaKind(media_str)),
+                )
+            })?;
+            let first_interp: Option<String> = row.get(10)?;
+
+            let (locator, fallback_snippet) = match (segment_index, start_ms, end_ms) {
+                (Some(idx), Some(s), Some(e)) => (
+                    format_segment_locator(&item_locator, s, e),
+                    format!(
+                        "segment {} ({}-{}) in {}",
+                        idx,
+                        format_timestamp_ms(s),
+                        format_timestamp_ms(e),
+                        relative_path
+                    ),
+                ),
+                _ => (item_locator, format!("[visual] {relative_path}")),
+            };
+
+            let snippet = match first_interp.as_deref() {
+                Some(text) if !text.trim().is_empty() && segment_id.is_none() => {
+                    format_compact_snippet(text, &fallback_snippet, max_snippet_chars)
+                }
+                _ => truncate_chars(&fallback_snippet, max_snippet_chars),
+            };
+
+            Ok((
+                cosine_sim,
+                Match {
+                    item_id,
+                    segment_id,
+                    segment_index,
+                    start_ms,
+                    end_ms,
+                    locator,
+                    relative_path,
+                    source_name,
+                    media_kind,
+                    interpretation_kind: "visual".to_string(),
+                    score: cosine_sim,
+                    snippet,
+                },
+            ))
+        })?;
+
+        let mut matches = Vec::new();
+        let mut seen = HashSet::new();
+        let similarity_floor = f64::from(min_visual_similarity) + 1e-4;
+        for row in rows {
+            let (cosine_sim, m) = row?;
+            if cosine_sim <= similarity_floor {
+                continue;
+            }
+            if seen.insert((m.item_id, m.segment_id)) {
+                matches.push(m);
+                if matches.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(matches)
+    }
+
+    pub fn list_segments(&self, locator: &str) -> Result<Vec<Segment>> {
+        let item_id = self
+            .resolve_item_id(locator)?
+            .ok_or_else(|| CatalogError::ItemNotFound(locator.to_string()))?;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT id, item_id, segment_index, start_ms, end_ms
+             FROM segments
+             WHERE item_id = ?1
+             ORDER BY segment_index ASC, start_ms ASC",
+        )?;
+        let rows = stmt.query_map(params![item_id], |row| {
+            Ok(Segment {
+                id: row.get(0)?,
+                item_id: row.get(1)?,
+                segment_index: row.get::<_, i64>(2)? as usize,
+                start_ms: row.get(3)?,
+                end_ms: row.get(4)?,
+            })
+        })?;
+        let mut segments = Vec::new();
+        for row in rows {
+            segments.push(row?);
+        }
+        Ok(segments)
+    }
+
+    fn resolve_item_id(&self, locator: &str) -> Result<Option<i64>> {
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM items WHERE locator = ?1",
+                params![locator],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if found.is_some() {
+            return Ok(found);
+        }
+        if let Ok(canonical) = std::fs::canonicalize(locator) {
+            let canonical_str = canonical.to_string_lossy().into_owned();
+            if canonical_str != locator {
+                return self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM items WHERE locator = ?1",
+                        params![canonical_str],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(CatalogError::from);
+            }
+        }
+        Ok(None)
+    }
+
     pub fn peek(&self, request: &PeekRequest) -> Result<PeekResult> {
-        let mut item_row = self.load_item_for_peek(&request.locator)?;
+        let (base_locator, parsed_range) = parse_segment_locator(&request.locator);
+        let mut item_row = self.load_item_for_peek(base_locator)?;
         if item_row.is_none()
-            && let Ok(canonical) = std::fs::canonicalize(&request.locator)
+            && let Ok(canonical) = std::fs::canonicalize(base_locator)
         {
             let canonical_str = canonical.to_string_lossy().into_owned();
-            if canonical_str != request.locator {
+            if canonical_str != base_locator {
                 item_row = self.load_item_for_peek(&canonical_str)?;
             }
         }
@@ -548,44 +1217,180 @@ impl Catalog {
         let mut result =
             item_row.ok_or_else(|| CatalogError::ItemNotFound(request.locator.clone()))?;
 
-        let max_chars = request.max_chars.max(1);
-        let mut stmt = self.conn.prepare(
-            "SELECT interpreter_name, interpreter_version, kind, content
-             FROM interpretations
-             WHERE item_id = ?1
-             ORDER BY id ASC",
-        )?;
-        let rows = stmt.query_map(params![result.item_id], |row| {
-            let interpreter_name: String = row.get(0)?;
-            let interpreter_version: String = row.get(1)?;
-            let kind: String = row.get(2)?;
-            let content: String = row.get(3)?;
-            Ok((interpreter_name, interpreter_version, kind, content))
-        })?;
+        let wants_excerpts = request.views.contains(&PeekView::Excerpts);
+        let wants_keyframe = request.views.contains(&PeekView::Keyframe);
 
-        for row in rows {
-            let (interpreter_name, interpreter_version, kind, content) = row?;
-            let total_chars = content.chars().count();
-            let text: String = content
-                .chars()
-                .skip(request.offset)
-                .take(max_chars)
-                .collect();
-            let shown_chars = text.chars().count();
-            let truncated = request.offset.saturating_add(shown_chars) < total_chars;
+        // Resolve Segment if segment_id, locator#start_ms-end_ms, or keyframe on video was requested.
+        let resolved_segment = if let Some(seg_id) = request.segment_id {
+            let seg = self
+                .load_segment_by_id(result.item_id, seg_id)?
+                .ok_or_else(|| {
+                    CatalogError::SegmentNotFound(format!(
+                        "segment_id={seg_id} for item '{}'",
+                        result.locator
+                    ))
+                })?;
+            Some(seg)
+        } else if let Some((start_ms, end_ms)) = parsed_range {
+            let seg = self
+                .load_segment_by_range(result.item_id, start_ms, end_ms)?
+                .ok_or_else(|| {
+                    CatalogError::SegmentNotFound(format!(
+                        "{start_ms}-{end_ms} for item '{}'",
+                        result.locator
+                    ))
+                })?;
+            Some(seg)
+        } else if wants_keyframe && result.media_kind == ItemMediaKind::Video {
+            self.load_first_segment(result.item_id)?
+        } else {
+            None
+        };
 
-            result.excerpts.push(PeekExcerpt {
-                interpreter_name,
-                interpreter_version,
-                kind,
-                text,
-                offset: request.offset,
-                total_chars,
-                truncated,
+        if let Some(ref seg) = resolved_segment {
+            result.segment = Some(PeekSegment {
+                id: seg.id,
+                segment_index: seg.segment_index,
+                start_ms: seg.start_ms,
+                end_ms: seg.end_ms,
+                timestamp_locator: format_segment_locator(&result.locator, seg.start_ms, seg.end_ms),
+            });
+        }
+
+        if wants_excerpts {
+            let max_chars = request.max_chars.max(1);
+            let seg_filter = resolved_segment.as_ref().map(|s| s.id);
+            let mut stmt = self.conn.prepare(
+                "SELECT interpreter_name, interpreter_version, kind, content
+                 FROM interpretations
+                 WHERE item_id = ?1
+                   AND (?2 IS NULL OR segment_id IS NULL OR segment_id = ?2)
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map(params![result.item_id, seg_filter], |row| {
+                let interpreter_name: String = row.get(0)?;
+                let interpreter_version: String = row.get(1)?;
+                let kind: String = row.get(2)?;
+                let content: String = row.get(3)?;
+                Ok((interpreter_name, interpreter_version, kind, content))
+            })?;
+
+            for row in rows {
+                let (interpreter_name, interpreter_version, kind, content) = row?;
+                let total_chars = content.chars().count();
+                let text: String = content
+                    .chars()
+                    .skip(request.offset)
+                    .take(max_chars)
+                    .collect();
+                let shown_chars = text.chars().count();
+                let truncated = request.offset.saturating_add(shown_chars) < total_chars;
+
+                result.excerpts.push(PeekExcerpt {
+                    interpreter_name,
+                    interpreter_version,
+                    kind,
+                    text,
+                    offset: request.offset,
+                    total_chars,
+                    truncated,
+                });
+            }
+        }
+
+        if wants_keyframe && matches!(result.media_kind, ItemMediaKind::Video | ItemMediaKind::Image)
+        {
+            let timestamp_ms = match (&result.media_kind, &resolved_segment) {
+                (ItemMediaKind::Video, Some(seg)) => seg.start_ms + (seg.end_ms - seg.start_ms) / 2,
+                _ => 0,
+            };
+            let extracted = extract_keyframe_jpeg(
+                Path::new(&result.locator),
+                timestamp_ms,
+                request.keyframe_max_dim,
+            )?;
+            let byte_len = extracted.bytes.len();
+            result.keyframe = Some(PeekKeyframe {
+                timestamp_ms: extracted.timestamp_ms,
+                mime_type: extracted.mime_type,
+                width: extracted.width,
+                height: extracted.height,
+                byte_len,
+                data_base64: encode_base64(&extracted.bytes),
             });
         }
 
         Ok(result)
+    }
+
+    fn load_segment_by_id(&self, item_id: i64, segment_id: i64) -> Result<Option<Segment>> {
+        self.conn
+            .query_row(
+                "SELECT id, item_id, segment_index, start_ms, end_ms
+                 FROM segments
+                 WHERE item_id = ?1 AND id = ?2",
+                params![item_id, segment_id],
+                |row| {
+                    Ok(Segment {
+                        id: row.get(0)?,
+                        item_id: row.get(1)?,
+                        segment_index: row.get::<_, i64>(2)? as usize,
+                        start_ms: row.get(3)?,
+                        end_ms: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
+    fn load_segment_by_range(
+        &self,
+        item_id: i64,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<Option<Segment>> {
+        self.conn
+            .query_row(
+                "SELECT id, item_id, segment_index, start_ms, end_ms
+                 FROM segments
+                 WHERE item_id = ?1 AND start_ms = ?2 AND end_ms = ?3",
+                params![item_id, start_ms, end_ms],
+                |row| {
+                    Ok(Segment {
+                        id: row.get(0)?,
+                        item_id: row.get(1)?,
+                        segment_index: row.get::<_, i64>(2)? as usize,
+                        start_ms: row.get(3)?,
+                        end_ms: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
+    fn load_first_segment(&self, item_id: i64) -> Result<Option<Segment>> {
+        self.conn
+            .query_row(
+                "SELECT id, item_id, segment_index, start_ms, end_ms
+                 FROM segments
+                 WHERE item_id = ?1
+                 ORDER BY segment_index ASC, start_ms ASC
+                 LIMIT 1",
+                params![item_id],
+                |row| {
+                    Ok(Segment {
+                        id: row.get(0)?,
+                        item_id: row.get(1)?,
+                        segment_index: row.get::<_, i64>(2)? as usize,
+                        start_ms: row.get(3)?,
+                        end_ms: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(CatalogError::from)
     }
 
     fn load_item_for_peek(&self, locator: &str) -> Result<Option<PeekResult>> {
@@ -631,7 +1436,9 @@ impl Catalog {
                         status,
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
+                        segment: None,
                         excerpts: Vec::new(),
+                        keyframe: None,
                     })
                 },
             )
@@ -701,6 +1508,48 @@ impl Catalog {
     }
 }
 
+fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(segments)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|c| c == "segment_index") {
+        conn.execute(
+            "ALTER TABLE segments ADD COLUMN segment_index INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn replace_item_segments(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    segments: &[VideoSegmentSpec],
+) -> rusqlite::Result<Vec<(i64, VideoSegmentSpec)>> {
+    tx.execute(
+        "DELETE FROM vec_embeddings
+         WHERE rowid IN (SELECT id FROM embeddings WHERE item_id = ?1 AND segment_id IS NOT NULL)",
+        params![item_id],
+    )?;
+    tx.execute(
+        "DELETE FROM embeddings WHERE item_id = ?1 AND segment_id IS NOT NULL",
+        params![item_id],
+    )?;
+    tx.execute("DELETE FROM segments WHERE item_id = ?1", params![item_id])?;
+
+    let mut inserted = Vec::with_capacity(segments.len());
+    for seg in segments {
+        tx.execute(
+            "INSERT INTO segments (item_id, segment_index, start_ms, end_ms)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![item_id, seg.segment_index as i64, seg.start_ms, seg.end_ms],
+        )?;
+        inserted.push((tx.last_insert_rowid(), *seg));
+    }
+    Ok(inserted)
+}
+
 fn replace_item_interpretation(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
@@ -744,7 +1593,195 @@ fn replace_item_interpretation(
     Ok(())
 }
 
-fn build_fts_query(raw: &str) -> Option<String> {
+struct ComputedEmbedding {
+    segment_index: Option<usize>,
+    embedding: Vec<f32>,
+}
+
+struct FusedCandidate {
+    score: f64,
+    has_lexical: bool,
+    has_visual: bool,
+    item: Match,
+}
+
+fn compute_visual_embeddings_for_item(
+    path: &Path,
+    media_kind: ItemMediaKind,
+    video_segments: &[VideoSegmentSpec],
+    visual: Option<&dyn VisualEmbeddingInterpreter>,
+) -> std::result::Result<Vec<ComputedEmbedding>, InterpreterError> {
+    let Some(visual) = visual else {
+        return Ok(Vec::new());
+    };
+
+    match media_kind {
+        ItemMediaKind::Image => {
+            let raw = visual.embed_image(path)?;
+            let normalized = l2_normalize_embedding(raw, visual.dimension())?;
+            Ok(vec![ComputedEmbedding {
+                segment_index: None,
+                embedding: normalized,
+            }])
+        }
+        ItemMediaKind::Video => {
+            let mut results = Vec::with_capacity(video_segments.len());
+            for seg in video_segments {
+                let sampled = sample_segment_frames(
+                    path,
+                    seg.start_ms,
+                    seg.end_ms,
+                    MAX_SEGMENT_SAMPLE_FRAMES,
+                )?;
+                let raw = visual.embed_video_frames(&sampled.frame_paths)?;
+                drop(sampled);
+                let normalized = l2_normalize_embedding(raw, visual.dimension())?;
+                results.push(ComputedEmbedding {
+                    segment_index: Some(seg.segment_index),
+                    embedding: normalized,
+                });
+            }
+            Ok(results)
+        }
+        ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => Ok(Vec::new()),
+    }
+}
+
+fn clear_item_embeddings(tx: &rusqlite::Transaction<'_>, item_id: i64) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM vec_embeddings
+         WHERE rowid IN (SELECT id FROM embeddings WHERE item_id = ?1)",
+        params![item_id],
+    )?;
+    tx.execute("DELETE FROM embeddings WHERE item_id = ?1", params![item_id])?;
+    Ok(())
+}
+
+fn replace_item_embeddings(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    interpreter_name: &str,
+    interpreter_version: &str,
+    inserted_segments: &[(i64, VideoSegmentSpec)],
+    computed_embeddings: &[ComputedEmbedding],
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    clear_item_embeddings(tx, item_id)?;
+
+    let segment_id_by_index: HashMap<usize, i64> = inserted_segments
+        .iter()
+        .map(|(seg_id, spec)| (spec.segment_index, *seg_id))
+        .collect();
+
+    for computed in computed_embeddings {
+        let segment_id = computed
+            .segment_index
+            .and_then(|idx| segment_id_by_index.get(&idx).copied());
+        tx.execute(
+            "INSERT INTO embeddings (
+                 item_id, segment_id, interpreter_name, interpreter_version, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![item_id, segment_id, interpreter_name, interpreter_version, now_ms],
+        )?;
+        let embedding_id = tx.last_insert_rowid();
+        let blob = embedding_to_le_bytes(&computed.embedding);
+        tx.execute(
+            "INSERT INTO vec_embeddings (rowid, embedding) VALUES (?1, ?2)",
+            params![embedding_id, blob],
+        )?;
+    }
+
+    Ok(())
+}
+
+fn fuse_rrf(lexical_hits: Vec<Match>, visual_hits: Vec<Match>, limit: usize) -> Vec<Match> {
+    const RRF_K: f64 = 60.0;
+
+    let mut fused: HashMap<(i64, Option<i64>), FusedCandidate> = HashMap::new();
+
+    for (rank_zero, m) in lexical_hits.into_iter().enumerate() {
+        let contribution = 1.0 / (RRF_K + (rank_zero as f64) + 1.0);
+        let key = (m.item_id, m.segment_id);
+        fused
+            .entry(key)
+            .and_modify(|cand| {
+                cand.score += contribution;
+                cand.has_lexical = true;
+                if cand.item.snippet.starts_with("[visual]") {
+                    cand.item.snippet = m.snippet.clone();
+                }
+            })
+            .or_insert(FusedCandidate {
+                score: contribution,
+                has_lexical: true,
+                has_visual: false,
+                item: m,
+            });
+    }
+
+    for (rank_zero, m) in visual_hits.into_iter().enumerate() {
+        let contribution = 1.0 / (RRF_K + (rank_zero as f64) + 1.0);
+        let key = (m.item_id, m.segment_id);
+        fused
+            .entry(key)
+            .and_modify(|cand| {
+                cand.score += contribution;
+                cand.has_visual = true;
+            })
+            .or_insert(FusedCandidate {
+                score: contribution,
+                has_lexical: false,
+                has_visual: true,
+                item: m,
+            });
+    }
+
+    let mut ranked: Vec<Match> = fused
+        .into_values()
+        .map(|mut cand| {
+            cand.item.score = cand.score;
+            if cand.has_lexical && cand.has_visual {
+                cand.item.interpretation_kind = "hybrid".to_string();
+            }
+            cand.item
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.item_id.cmp(&b.item_id))
+            .then_with(|| a.segment_id.cmp(&b.segment_id))
+    });
+    ranked.truncate(limit);
+    ranked
+}
+
+pub(crate) fn format_segment_locator(item_locator: &str, start_ms: i64, end_ms: i64) -> String {
+    format!("{item_locator}#{start_ms}-{end_ms}")
+}
+
+fn parse_segment_locator(locator: &str) -> (&str, Option<(i64, i64)>) {
+    let Some((base, suffix)) = locator.rsplit_once('#') else {
+        return (locator, None);
+    };
+    let Some((start_str, end_str)) = suffix.split_once('-') else {
+        return (locator, None);
+    };
+    match (start_str.parse::<i64>(), end_str.parse::<i64>()) {
+        (Ok(start), Ok(end)) if start >= 0 && end >= start => (base, Some((start, end))),
+        _ => (locator, None),
+    }
+}
+
+fn format_timestamp_ms(ms: i64) -> String {
+    let total_secs = (ms.max(0) / 1000) as u64;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{mins:02}:{secs:02}")
+}
+
+fn build_fts_query(raw: &str, use_or: bool) -> Option<String> {
     let tokens: Vec<String> = raw
         .split_whitespace()
         .filter_map(|token| {
@@ -759,6 +1796,8 @@ fn build_fts_query(raw: &str) -> Option<String> {
         .collect();
     if tokens.is_empty() {
         None
+    } else if use_or && tokens.len() > 1 {
+        Some(tokens.join(" OR "))
     } else {
         Some(tokens.join(" "))
     }

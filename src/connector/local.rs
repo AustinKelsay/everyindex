@@ -24,6 +24,7 @@ impl LocalFolderConnector {
             "png" | "jpg" | "jpeg" | "webp" | "heic" | "tiff" | "tif" | "bmp" | "gif" => {
                 Some(ItemMediaKind::Image)
             }
+            "mov" | "mp4" | "m4v" | "mkv" | "webm" => Some(ItemMediaKind::Video),
             _ => None,
         }
     }
