@@ -16,6 +16,7 @@ use organize_everything::interpreter::{
     OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
     WhisperCliSpeechInterpreter,
 };
+use organize_everything::mcp::{McpServer, build_mcp_client_config, privacy_boundary_notice};
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -241,6 +242,27 @@ enum Commands {
         #[arg(long, conflicts_with = "plan")]
         action: Option<i64>,
     },
+    /// Run the standard MCP stdio server or print MCP client setup with the Privacy boundary notice
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum McpCommands {
+    /// Serve the Catalog and Action interface over standard MCP JSON-RPC 2.0 stdio transport
+    Serve {
+        /// Optional path to an ApprovalPolicy JSON or TOML file (defaults to confirm-all)
+        #[arg(long)]
+        policy: Option<PathBuf>,
+    },
+    /// Print the explicit Privacy boundary warning and copy-paste MCP client JSON configuration
+    Setup {
+        /// Optional path to an ApprovalPolicy JSON or TOML file to include in the generated args
+        #[arg(long)]
+        policy: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -452,6 +474,36 @@ fn load_triage_messages(source: &str) -> Result<Vec<TriageTextInput>, Box<dyn st
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    // Handle `oe mcp setup` without requiring or creating a Catalog SQLite file.
+    if let Commands::Mcp {
+        command: McpCommands::Setup { ref policy },
+    } = cli.command
+    {
+        let command = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string))
+            .unwrap_or_else(|| "oe".to_string());
+        let snippet = build_mcp_client_config(
+            &command,
+            cli.catalog.as_deref(),
+            policy.as_deref(),
+        );
+        if cli.json {
+            let payload = serde_json::json!({
+                "privacy_boundary_notice": privacy_boundary_notice(),
+                "mcpServers": snippet["mcpServers"]
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        } else {
+            println!("=== PRIVACY BOUNDARY WARNING (ADR 0006) ===");
+            println!("{}", privacy_boundary_notice());
+            println!();
+            println!("Add this snippet to your MCP client configuration:");
+            println!("{}", serde_json::to_string_pretty(&snippet)?);
+        }
+        return Ok(());
+    }
+
     // Handle message-list triage without requiring a Catalog SQLite file.
     if let Commands::Triage {
         messages: Some(ref msg_source),
@@ -1015,6 +1067,29 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Commands::Mcp { command } => match command {
+            McpCommands::Setup { .. } => unreachable!("handled prior to opening Catalog"),
+            McpCommands::Serve { policy } => {
+                if let Some(visual) = build_visual_interpreter(&cli)? {
+                    catalog.set_visual_interpreter(Some(visual));
+                }
+                let approval_policy = match policy {
+                    Some(policy_path) => ApprovalPolicy::load_from_path(policy_path)?,
+                    None => ApprovalPolicy::confirm_all(),
+                };
+                let decision_interpreter =
+                    OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
+
+                eprintln!("organize-everything MCP server ready on stdio.");
+                eprintln!("{}", privacy_boundary_notice());
+
+                let mut server = McpServer::new(catalog, approval_policy)
+                    .with_decision_interpreter(Box::new(decision_interpreter));
+                let stdin = std::io::stdin();
+                let stdout = std::io::stdout();
+                server.serve_stdio(stdin.lock(), stdout.lock())?;
+            }
+        },
     }
 
     Ok(())

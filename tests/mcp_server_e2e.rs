@@ -1,0 +1,1154 @@
+use organize_everything::action::{
+    ActionKind, ApprovalPolicy, AutoApproveRule, DecisionRequirement,
+};
+use organize_everything::catalog::Catalog;
+use organize_everything::interpreter::{
+    DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, DecisionResult,
+    InterpreterError, InterpreterSuite,
+};
+use organize_everything::mcp::{
+    MAX_MCP_PEEK_CHARS, MAX_MCP_SEARCH_LIMIT, MAX_MCP_SNIPPET_CHARS, MCP_PROTOCOL_VERSION,
+    McpServer, privacy_boundary_notice,
+};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::process::{Command, Stdio};
+use tempfile::TempDir;
+
+fn send_stdio_requests(server: &mut McpServer, messages: &[Value]) -> Vec<Value> {
+    let mut input = String::new();
+    for msg in messages {
+        input.push_str(&serde_json::to_string(msg).unwrap());
+        input.push('\n');
+    }
+    let mut output = Vec::new();
+    server
+        .serve_stdio(Cursor::new(input.as_bytes()), &mut output)
+        .unwrap();
+    let stdout = String::from_utf8(output).unwrap();
+    stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn mcp_initialize_includes_privacy_boundary_and_tools_list_exposes_seven_annotated_tools() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
+
+    let responses = send_stdio_requests(
+        &mut server,
+        &[
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": { "name": "test-agent", "version": "0.1.0" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "ping"
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/list"
+            }),
+        ],
+    );
+
+    // Notification must not emit a response, so exactly 3 responses for 4 messages.
+    assert_eq!(responses.len(), 3, "responses: {responses:#?}");
+
+    // 1. initialize
+    let init = &responses[0];
+    assert_eq!(init["jsonrpc"], "2.0");
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+    assert_eq!(init["result"]["serverInfo"]["name"], "organize-everything");
+    let instructions = init["result"]["instructions"]
+        .as_str()
+        .expect("initialize result must include Privacy boundary instructions");
+    assert_eq!(instructions, privacy_boundary_notice());
+    let lower = instructions.to_lowercase();
+    assert!(lower.contains("privacy boundary"), "notice: {instructions}");
+    assert!(lower.contains("local"), "notice: {instructions}");
+    assert!(lower.contains("cloud"), "notice: {instructions}");
+
+    // 2. ping
+    assert_eq!(responses[1]["id"], 2);
+    assert!(responses[1]["result"].is_object());
+
+    // 3. tools/list
+    assert_eq!(responses[2]["id"], 3);
+    let tools = responses[2]["result"]["tools"]
+        .as_array()
+        .expect("tools/list must return tools array");
+    assert_eq!(tools.len(), 7, "expected 7 MCP tools, got: {tools:#?}");
+
+    let expected: [(&str, bool, bool); 7] = [
+        ("search", true, false),
+        ("peek", true, false),
+        ("triage", true, false),
+        ("propose_action_plan", true, false),
+        ("execute_action_plan", false, false),
+        ("action_status", true, false),
+        ("undo_action", false, false),
+    ];
+
+    for (name, read_only, destructive) in expected {
+        let tool = tools
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("missing tool '{name}' in tools/list"));
+        assert!(
+            tool["inputSchema"].is_object(),
+            "tool '{name}' missing inputSchema"
+        );
+        let ann = &tool["annotations"];
+        assert_eq!(
+            ann["readOnlyHint"], read_only,
+            "unexpected readOnlyHint for '{name}': {ann}"
+        );
+        assert_eq!(
+            ann["destructiveHint"], destructive,
+            "unexpected destructiveHint for '{name}': {ann}"
+        );
+        assert!(
+            ann["idempotentHint"].is_boolean(),
+            "tool '{name}' missing boolean idempotentHint: {ann}"
+        );
+        assert_eq!(
+            ann["openWorldHint"], false,
+            "local Catalog/Action tool '{name}' should have openWorldHint=false: {ann}"
+        );
+    }
+}
+
+fn call_tool(server: &mut McpServer, id: i64, name: &str, arguments: Value) -> (Value, bool) {
+    let resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": arguments
+            }
+        }))
+        .expect("tools/call must return a JSON-RPC response");
+    assert!(
+        resp.get("error").is_none(),
+        "unexpected JSON-RPC error for tool '{name}': {resp}"
+    );
+    let result = &resp["result"];
+    let is_error = result["isError"].as_bool().unwrap_or(false);
+    let text = result["content"][0]["text"]
+        .as_str()
+        .expect("tools/call must return text content");
+    let parsed = serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.into()));
+    (parsed, is_error)
+}
+
+#[test]
+fn mcp_search_and_peek_enforce_strict_bounded_payload_clamping_and_decision_filters() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let docs_dir = tmp.path().join("Docs");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+
+    // Create 60 docs matching "zephyr" with long bodies (> MAX_MCP_PEEK_CHARS) to test clamping.
+    let long_body = format!(
+        "zephyr architecture dossier {}",
+        "alpha beta gamma delta ".repeat(400)
+    );
+    assert!(long_body.chars().count() > MAX_MCP_PEEK_CHARS + 500);
+    for i in 0..60 {
+        std::fs::write(
+            docs_dir.join(format!("doc_{i:02}.md")),
+            format!("Record {i:02}: {long_body}"),
+        )
+        .unwrap();
+    }
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&docs_dir, Some("docs"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    // Attach a stored Decision to doc_00.md to test search decision filtering + peek decisions view.
+    let doc0_locator = std::fs::canonicalize(docs_dir.join("doc_00.md"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let doc0_match = catalog.match_for_locator(&doc0_locator, 80).unwrap();
+    let decision = DecisionResult::noul("clutter", "1", "clef-flash", 0.94).unwrap();
+    catalog
+        .store_decision(doc0_match.item_id, None, &decision)
+        .unwrap();
+
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
+
+    // 1. Search requesting huge limit and snippet size MUST be clamped to hard upper bounds.
+    let (search_payload, is_error) = call_tool(
+        &mut server,
+        10,
+        "search",
+        json!({
+            "query": "zephyr",
+            "source": "docs",
+            "limit": 10000,
+            "max_snippet_chars": 999999
+        }),
+    );
+    assert!(!is_error, "search failed: {search_payload}");
+    let matches = search_payload["matches"].as_array().unwrap();
+    assert_eq!(
+        matches.len(),
+        MAX_MCP_SEARCH_LIMIT,
+        "search must clamp limit to MAX_MCP_SEARCH_LIMIT"
+    );
+    assert_eq!(search_payload["applied_limit"], MAX_MCP_SEARCH_LIMIT);
+    assert_eq!(
+        search_payload["applied_max_snippet_chars"],
+        MAX_MCP_SNIPPET_CHARS
+    );
+    assert_eq!(search_payload["clamped"], true);
+    for m in matches {
+        let snippet = m["snippet"].as_str().unwrap();
+        assert!(
+            snippet.chars().count() <= MAX_MCP_SNIPPET_CHARS + 3,
+            "snippet exceeded clamped upper bound: len={}",
+            snippet.chars().count()
+        );
+    }
+
+    // 2. Search with structured Decision filter returns only doc_00.md.
+    let (filtered_payload, is_error) = call_tool(
+        &mut server,
+        11,
+        "search",
+        json!({
+            "source": "docs",
+            "decisions": [
+                {
+                    "question_key": "clutter",
+                    "expected_outcome": "yes",
+                    "min_confidence": 0.90
+                }
+            ]
+        }),
+    );
+    assert!(!is_error, "decision search failed: {filtered_payload}");
+    let filtered_matches = filtered_payload["matches"].as_array().unwrap();
+    assert_eq!(filtered_matches.len(), 1);
+    assert_eq!(filtered_matches[0]["locator"], doc0_locator);
+
+    // 3. Peek requesting max_chars = 1_000_000 MUST clamp to MAX_MCP_PEEK_CHARS and include decisions view.
+    let (peek_payload, is_error) = call_tool(
+        &mut server,
+        12,
+        "peek",
+        json!({
+            "locator": doc0_locator,
+            "views": ["excerpts", "decisions"],
+            "max_chars": 1_000_000,
+            "offset": 0
+        }),
+    );
+    assert!(!is_error, "peek failed: {peek_payload}");
+    assert_eq!(peek_payload["applied_max_chars"], MAX_MCP_PEEK_CHARS);
+    let excerpts = peek_payload["excerpts"].as_array().unwrap();
+    assert_eq!(excerpts.len(), 1);
+    let excerpt_text = excerpts[0]["text"].as_str().unwrap();
+    assert_eq!(excerpt_text.chars().count(), MAX_MCP_PEEK_CHARS);
+    assert_eq!(excerpts[0]["truncated"], true);
+
+    let decisions = peek_payload["decisions"].as_array().unwrap();
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0]["question_key"], "clutter");
+    assert_eq!(decisions[0]["outcome"], "yes");
+}
+
+struct KeywordDecisionStub;
+
+impl DecisionInterpreter for KeywordDecisionStub {
+    fn model_id(&self) -> &str {
+        "clef-flash-stub"
+    }
+
+    fn evaluate(
+        &self,
+        input: &DecisionInput,
+        questions: &[DecisionQuestion],
+    ) -> Result<Vec<DecisionResult>, InterpreterError> {
+        let mut out = Vec::with_capacity(questions.len());
+        let text = input.text.as_deref().unwrap_or("").to_lowercase();
+        for q in questions {
+            match &q.kind {
+                DecisionQuestionKind::Noul => {
+                    let yes_prob = if text.contains("panic") || text.contains("debug") {
+                        0.93
+                    } else {
+                        0.12
+                    };
+                    out.push(DecisionResult::noul(
+                        &q.key,
+                        &q.schema_version,
+                        self.model_id(),
+                        yes_prob,
+                    )?);
+                }
+                _ => {
+                    return Err(InterpreterError::DecisionValidation {
+                        question_key: q.key.clone(),
+                        message: "stub only implements noul".to_string(),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[test]
+fn mcp_triage_evaluates_messages_and_catalog_matches_defaulting_to_read_only() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let dir = tmp.path().join("Desktop");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let clutter_path = dir.join("panic_trace.log");
+    let keeper_path = dir.join("tax_return.md");
+    std::fs::write(&clutter_path, "panic: temporary debug stack trace").unwrap();
+    std::fs::write(&keeper_path, "2026 annual tax filing receipt").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog.register_local_source(&dir, Some("desktop")).unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let clutter_locator = std::fs::canonicalize(&clutter_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all())
+        .with_decision_interpreter(Box::new(KeywordDecisionStub));
+
+    // 1. Triage a list of text messages without touching the Catalog.
+    let (msg_report, is_error) = call_tool(
+        &mut server,
+        20,
+        "triage",
+        json!({
+            "messages": [
+                { "id": "m1", "text": "debug trace from test run" },
+                { "id": "m2", "text": "important contract PDF" }
+            ],
+            "question": "clutter",
+            "instructions": "Is this temporary debug clutter?",
+            "kind": "noul",
+            "expected_outcome": "yes",
+            "min_confidence": 0.8
+        }),
+    );
+    assert!(!is_error, "message triage failed: {msg_report}");
+    assert_eq!(msg_report["evaluated"], 2);
+    let selected = msg_report["selected"].as_array().unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["id"], "m1");
+
+    // 2. Triage Catalog Matches with default persist=false (read-only).
+    let (ro_report, is_error) = call_tool(
+        &mut server,
+        21,
+        "triage",
+        json!({
+            "source": "desktop",
+            "all": true,
+            "question": "clutter",
+            "instructions": "Is this temporary debug clutter?",
+            "expected_outcome": "yes",
+            "min_confidence": 0.85
+        }),
+    );
+    assert!(!is_error, "catalog triage (read-only) failed: {ro_report}");
+    assert_eq!(ro_report["evaluated"], 2);
+    assert_eq!(ro_report["selected"].as_array().unwrap().len(), 1);
+    assert_eq!(ro_report["selected"][0]["matched"]["locator"], clutter_locator);
+
+    // Verify default persist=false did NOT write decisions into SQLite.
+    let (peek_before, is_error) = call_tool(
+        &mut server,
+        22,
+        "peek",
+        json!({
+            "locator": clutter_locator,
+            "views": ["decisions"]
+        }),
+    );
+    assert!(!is_error);
+    assert_eq!(
+        peek_before
+            .get("decisions")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len),
+        0,
+        "default triage must not persist decisions when persist is omitted/false"
+    );
+
+    // 3. Triage with explicit persist=true stores the Decision in SQLite.
+    let (_persist_report, is_error) = call_tool(
+        &mut server,
+        23,
+        "triage",
+        json!({
+            "locators": [clutter_locator],
+            "question": "clutter",
+            "instructions": "Is this temporary debug clutter?",
+            "persist": true
+        }),
+    );
+    assert!(!is_error);
+
+    let (peek_after, is_error) = call_tool(
+        &mut server,
+        24,
+        "peek",
+        json!({
+            "locator": clutter_locator,
+            "views": ["decisions"]
+        }),
+    );
+    assert!(!is_error);
+    assert_eq!(peek_after["decisions"].as_array().unwrap().len(), 1);
+    assert_eq!(peek_after["decisions"][0]["outcome"], "yes");
+}
+
+#[test]
+fn mcp_propose_rejects_permanent_delete_and_auto_approve_policy_executes_and_undoes() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let desktop = tmp.path().join("Desktop");
+    let archive = tmp.path().join("Archive");
+    std::fs::create_dir_all(&desktop).unwrap();
+
+    let clutter_file = desktop.join("temp_debug.log");
+    std::fs::write(&clutter_file, "temporary debug output from failed run").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&desktop, Some("desktop"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    let clutter_locator = std::fs::canonicalize(&clutter_file)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let item_id = catalog.match_for_locator(&clutter_locator, 80).unwrap().item_id;
+    let dec = DecisionResult::noul("clutter", "1", "clef-flash", 0.96).unwrap();
+    catalog.store_decision(item_id, None, &dec).unwrap();
+
+    let policy = ApprovalPolicy::with_auto_rules(vec![
+        AutoApproveRule::new("archive-desktop-clutter")
+            .with_action_kind(ActionKind::Archive)
+            .with_source_name("desktop")
+            .with_destination_prefix(&archive)
+            .with_decision(
+                DecisionRequirement::new("clutter")
+                    .with_expected_outcome("yes")
+                    .with_min_confidence(0.85),
+            ),
+    ]);
+
+    let mut server = McpServer::new(catalog, policy);
+
+    // 1. Permanent deletion verbs MUST be rejected over MCP propose_action_plan.
+    for verb in ["delete", "rm", "purge", "permanent_delete"] {
+        let (err_val, is_error) = call_tool(
+            &mut server,
+            30,
+            "propose_action_plan",
+            json!({
+                "actions": [
+                    {
+                        "kind": verb,
+                        "before_locator": clutter_locator
+                    }
+                ]
+            }),
+        );
+        assert!(
+            is_error,
+            "expected permanent delete verb '{verb}' to be rejected, got: {err_val}"
+        );
+        let msg = err_val.as_str().unwrap_or("").to_lowercase();
+        assert!(
+            msg.contains("permanent deletion") || msg.contains("forbidden"),
+            "unexpected rejection message for '{verb}': {msg}"
+        );
+    }
+    assert!(clutter_file.exists(), "file must remain untouched after rejected delete");
+
+    // 2. Propose an archive action matching the Approval policy auto-approve rule.
+    let (staged, is_error) = call_tool(
+        &mut server,
+        31,
+        "propose_action_plan",
+        json!({
+            "note": "Archive high-confidence clutter",
+            "actions": [
+                {
+                    "kind": "archive",
+                    "before_locator": clutter_locator,
+                    "archive_dir": archive.to_string_lossy()
+                }
+            ]
+        }),
+    );
+    assert!(!is_error, "propose_action_plan failed: {staged}");
+    assert_eq!(staged["status"], "staged");
+    assert_eq!(staged["all_auto_approved"], true);
+    let plan_id = staged["id"].as_str().unwrap().to_string();
+    assert!(clutter_file.exists(), "proposing must not mutate disk");
+
+    // 3. Execute WITHOUT approved_by_owner=true succeeds because the Approval policy auto-approved it.
+    let (exec_report, is_error) = call_tool(
+        &mut server,
+        32,
+        "execute_action_plan",
+        json!({
+            "plan_id": plan_id,
+            "approved_by_owner": false
+        }),
+    );
+    assert!(!is_error, "auto-approved execute failed: {exec_report}");
+    assert_eq!(exec_report["auto_approved"], true);
+    assert_eq!(exec_report["executed_count"], 1);
+    assert!(!clutter_file.exists());
+    let archived_path = archive.join("temp_debug.log");
+    assert!(archived_path.exists());
+
+    // 4. Inspect action_status for the plan and journal entry.
+    let (status, is_error) = call_tool(
+        &mut server,
+        33,
+        "action_status",
+        json!({
+            "plan_id": plan_id
+        }),
+    );
+    assert!(!is_error, "action_status failed: {status}");
+    assert_eq!(status["plan"]["status"], "executed");
+    let entries = status["journal_entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    let action_id = entries[0]["id"].as_i64().unwrap();
+
+    // 5. Undo by specific action_id restores original file.
+    let (undo_report, is_error) = call_tool(
+        &mut server,
+        34,
+        "undo_action",
+        json!({
+            "action_id": action_id
+        }),
+    );
+    assert!(!is_error, "undo_action failed: {undo_report}");
+    assert_eq!(undo_report["restored_count"], 1);
+    assert!(clutter_file.exists());
+    assert!(!archived_path.exists());
+}
+
+fn oe_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_oe"))
+}
+
+#[test]
+fn oe_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+
+    // 1. Human-readable `oe mcp setup`
+    let human_out = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "mcp",
+            "setup",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        human_out.status.success(),
+        "oe mcp setup failed: {}",
+        String::from_utf8_lossy(&human_out.stderr)
+    );
+    let human_stdout = String::from_utf8(human_out.stdout).unwrap();
+    assert!(
+        human_stdout.contains(privacy_boundary_notice()),
+        "human setup output must include canonical Privacy boundary notice:\n{human_stdout}"
+    );
+    // Extract the JSON snippet starting at the first '{' and verify it parses as valid MCP config.
+    let json_start = human_stdout
+        .find('{')
+        .expect("human setup output must include a copy-paste JSON config snippet");
+    let snippet: Value = serde_json::from_str(&human_stdout[json_start..])
+        .expect("copy-paste MCP config snippet must be valid JSON");
+    let entry = &snippet["mcpServers"]["organize-everything"];
+    assert!(entry["command"].is_string(), "snippet: {snippet}");
+    let args = entry["args"].as_array().unwrap();
+    assert!(args.iter().any(|v| v == "mcp"));
+    assert!(args.iter().any(|v| v == "serve"));
+
+    // 2. Machine-readable `oe mcp setup --json`
+    let json_out = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "mcp",
+            "setup",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        json_out.status.success(),
+        "oe mcp setup --json failed: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let setup_json: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(setup_json["privacy_boundary_notice"], privacy_boundary_notice());
+    assert!(
+        setup_json["mcpServers"]["organize-everything"]["command"].is_string(),
+        "setup_json: {setup_json}"
+    );
+}
+
+#[test]
+fn oe_mcp_serve_stdio_end_to_end_search_peek_propose_approve_status_and_undo() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Inbox");
+    let organized_dir = source_dir.join("Organized");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    let report_path = source_dir.join("q4_budget_memo.md");
+    std::fs::write(
+        &report_path,
+        "Confidential Q4 budget allocation memo for Project Borealis launch.",
+    )
+    .unwrap();
+
+    // Index the fixture Source using the CLI before connecting over MCP stdio.
+    let add_status = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "source",
+            "add",
+            source_dir.to_str().unwrap(),
+            "--name",
+            "inbox",
+        ])
+        .output()
+        .unwrap();
+    assert!(add_status.status.success());
+
+    let sync_status = oe_bin()
+        .args(["--catalog", catalog_path.to_str().unwrap(), "sync"])
+        .output()
+        .unwrap();
+    assert!(sync_status.status.success());
+
+    let canonical_report = std::fs::canonicalize(&report_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let moved_target = std::fs::canonicalize(&source_dir)
+        .unwrap()
+        .join("Organized")
+        .join("q4_budget_memo.md");
+
+    // Spawn real `oe mcp serve` subprocess with piped stdin/stdout/stderr.
+    let mut child = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "mcp",
+            "serve",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+
+    let send_and_recv = |stdin: &mut std::process::ChildStdin,
+                         reader: &mut BufReader<std::process::ChildStdout>,
+                         req: Value|
+     -> Value {
+        let line = serde_json::to_string(&req).unwrap();
+        writeln!(stdin, "{line}").unwrap();
+        stdin.flush().unwrap();
+
+        let mut resp_line = String::new();
+        let n = reader.read_line(&mut resp_line).unwrap();
+        assert!(n > 0, "unexpected EOF on oe mcp serve stdout");
+        serde_json::from_str::<Value>(&resp_line).unwrap_or_else(|err| {
+            panic!("stdout line was not valid JSON-RPC ({err}): {resp_line:?}")
+        })
+    };
+
+    let parse_tool_payload = |resp: &Value| -> (Value, bool) {
+        assert!(
+            resp.get("error").is_none(),
+            "unexpected JSON-RPC error: {resp}"
+        );
+        let is_err = resp["result"]["isError"].as_bool().unwrap_or(false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        let val = serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.into()));
+        (val, is_err)
+    };
+
+    // 1. initialize
+    let init_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": { "name": "e2e-harness", "version": "1.0" }
+            }
+        }),
+    );
+    assert_eq!(init_resp["id"], 1);
+    assert_eq!(init_resp["result"]["instructions"], privacy_boundary_notice());
+
+    // 2. notifications/initialized (must produce NO output)
+    writeln!(
+        stdin,
+        "{}",
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    // 3. tools/list (ensures notification did not emit an off-by-one response)
+    let list_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    );
+    assert_eq!(list_resp["id"], 2);
+    assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 7);
+
+    // 4. search -> finds fixture doc
+    let search_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": { "query": "Project Borealis" }
+            }
+        }),
+    );
+    let (search_val, is_err) = parse_tool_payload(&search_resp);
+    assert!(!is_err, "search failed: {search_val}");
+    let matches = search_val["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1);
+    let matched_locator = matches[0]["locator"].as_str().unwrap().to_string();
+    assert_eq!(matched_locator, canonical_report);
+
+    // 5. peek -> inspects bounded excerpt
+    let peek_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "peek",
+                "arguments": {
+                    "locator": matched_locator,
+                    "views": ["excerpts"],
+                    "max_chars": 64
+                }
+            }
+        }),
+    );
+    let (peek_val, is_err) = parse_tool_payload(&peek_resp);
+    assert!(!is_err, "peek failed: {peek_val}");
+    let excerpt = peek_val["excerpts"][0]["text"].as_str().unwrap();
+    assert!(excerpt.contains("Q4 budget"));
+    assert!(excerpt.chars().count() <= 64);
+
+    // 6. propose_action_plan with permanent delete MUST be rejected over MCP stdio.
+    let del_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_action_plan",
+                "arguments": {
+                    "actions": [
+                        { "kind": "delete", "before_locator": matched_locator }
+                    ]
+                }
+            }
+        }),
+    );
+    let (del_val, is_err) = parse_tool_payload(&del_resp);
+    assert!(is_err, "delete must be rejected over MCP: {del_val}");
+    assert!(report_path.exists());
+
+    // 7. propose_action_plan with reversible move -> stages without mutating disk.
+    let propose_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_action_plan",
+                "arguments": {
+                    "note": "File Q4 memo into Organized",
+                    "actions": [
+                        {
+                            "kind": "move",
+                            "before_locator": matched_locator,
+                            "after_locator": moved_target.to_string_lossy()
+                        }
+                    ]
+                }
+            }
+        }),
+    );
+    let (plan_val, is_err) = parse_tool_payload(&propose_resp);
+    assert!(!is_err, "propose_action_plan failed: {plan_val}");
+    assert_eq!(plan_val["status"], "staged");
+    assert_eq!(plan_val["requires_confirmation"], true);
+    let plan_id = plan_val["id"].as_str().unwrap().to_string();
+    assert!(report_path.exists(), "propose must never mutate disk");
+    assert!(!moved_target.exists());
+
+    // 8. execute_action_plan WITHOUT approval fails safely under confirm-all policy!
+    let unapproved_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "execute_action_plan",
+                "arguments": {
+                    "plan_id": plan_id,
+                    "approved_by_owner": false
+                }
+            }
+        }),
+    );
+    let (unapproved_val, is_err) = parse_tool_payload(&unapproved_resp);
+    assert!(is_err, "unapproved execute must fail safely: {unapproved_val}");
+    assert!(report_path.exists(), "unapproved execute must leave file untouched");
+    assert!(!moved_target.exists());
+
+    // Confirm plan is still staged via action_status.
+    let staged_status_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "action_status",
+                "arguments": { "plan_id": plan_id }
+            }
+        }),
+    );
+    let (staged_status, is_err) = parse_tool_payload(&staged_status_resp);
+    assert!(!is_err);
+    assert_eq!(staged_status["plan"]["status"], "staged");
+
+    // 9. execute_action_plan WITH approved_by_owner: true succeeds and moves the file.
+    let approved_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "execute_action_plan",
+                "arguments": {
+                    "plan_id": plan_id,
+                    "approved_by_owner": true
+                }
+            }
+        }),
+    );
+    let (exec_val, is_err) = parse_tool_payload(&approved_resp);
+    assert!(!is_err, "approved execute failed: {exec_val}");
+    assert_eq!(exec_val["executed_count"], 1);
+    assert_eq!(exec_val["approved_by_owner"], true);
+    assert!(!report_path.exists());
+    assert!(moved_target.exists());
+    assert!(organized_dir.exists());
+
+    // 10. action_status reports executed plan and journal entry.
+    let exec_status_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "action_status",
+                "arguments": { "plan_id": plan_id }
+            }
+        }),
+    );
+    let (exec_status, is_err) = parse_tool_payload(&exec_status_resp);
+    assert!(!is_err);
+    assert_eq!(exec_status["plan"]["status"], "executed");
+    let journal = exec_status["journal_entries"].as_array().unwrap();
+    assert_eq!(journal.len(), 1);
+    assert_eq!(journal[0]["before_locator"], canonical_report);
+    assert_eq!(
+        journal[0]["after_locator"],
+        moved_target.to_string_lossy().as_ref()
+    );
+
+    // 11. undo_action (no args -> most recent plan) restores file on disk and in Catalog search.
+    let undo_resp = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "undo_action",
+                "arguments": {}
+            }
+        }),
+    );
+    let (undo_val, is_err) = parse_tool_payload(&undo_resp);
+    assert!(!is_err, "undo_action failed: {undo_val}");
+    assert_eq!(undo_val["restored_count"], 1);
+    assert!(report_path.exists(), "file must be restored at original path");
+    assert!(!moved_target.exists(), "moved file must no longer exist");
+
+    // 12. search confirms the Catalog points back to the original locator.
+    let post_undo_search = send_and_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": { "query": "Project Borealis" }
+            }
+        }),
+    );
+    let (post_val, is_err) = parse_tool_payload(&post_undo_search);
+    assert!(!is_err);
+    assert_eq!(post_val["matches"][0]["locator"], canonical_report);
+
+    // Close stdin cleanly and verify exit status + Privacy boundary notice on stderr.
+    drop(stdin);
+    let exit = child.wait().unwrap();
+    assert!(exit.success(), "oe mcp serve exited with {exit}");
+
+    let mut stderr_text = String::new();
+    stderr.read_to_string(&mut stderr_text).unwrap();
+    assert!(
+        stderr_text.contains(privacy_boundary_notice()),
+        "oe mcp serve must print Privacy boundary notice to stderr, got:\n{stderr_text}"
+    );
+}
+
+#[test]
+fn mcp_handles_jsonrpc_errors_cleanly_and_oe_mcp_serve_loads_policy_file() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let desktop = tmp.path().join("Desktop");
+    let archive = tmp.path().join("Archive");
+    std::fs::create_dir_all(&desktop).unwrap();
+
+    let note_path = desktop.join("scratch.txt");
+    std::fs::write(&note_path, "ephemeral scratch note for policy check").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&desktop, Some("desktop"))
+        .unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    let canonical_note = std::fs::canonicalize(&note_path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    drop(catalog);
+
+    // Write a TOML ApprovalPolicy file that auto-approves archiving from "desktop" into Archive.
+    let policy_path = tmp.path().join("policy.toml");
+    std::fs::write(
+        &policy_path,
+        format!(
+            "mode = \"auto_rules\"\n\n[[auto_approve_rules]]\nname = \"auto-archive-desktop\"\naction_kind = \"archive\"\nsource_name = \"desktop\"\ndestination_prefix = \"{}\"\n",
+            archive.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let mut child = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "mcp",
+            "serve",
+            "--policy",
+            policy_path.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    // 1. Malformed JSON -> -32700 Parse error
+    writeln!(stdin, "{{not valid json").unwrap();
+    // 2. Unknown JSON-RPC method -> -32601 Method not found
+    writeln!(
+        stdin,
+        "{}",
+        json!({ "jsonrpc": "2.0", "id": 100, "method": "resources/nonexistent" })
+    )
+    .unwrap();
+    // 3. Unknown tool name -> -32602 Invalid params
+    writeln!(
+        stdin,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "tools/call",
+            "params": { "name": "permanent_destroy", "arguments": {} }
+        })
+    )
+    .unwrap();
+    // 4. Propose an archive action matching the loaded TOML policy.
+    writeln!(
+        stdin,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 102,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_action_plan",
+                "arguments": {
+                    "actions": [
+                        {
+                            "kind": "archive",
+                            "before_locator": canonical_note,
+                            "archive_dir": archive.to_string_lossy()
+                        }
+                    ]
+                }
+            }
+        })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let read_next = |reader: &mut BufReader<std::process::ChildStdout>| -> Value {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).unwrap();
+        assert!(n > 0, "unexpected EOF");
+        serde_json::from_str(&line).unwrap()
+    };
+
+    let parse_err = read_next(&mut reader);
+    assert_eq!(parse_err["error"]["code"], -32700);
+
+    let method_err = read_next(&mut reader);
+    assert_eq!(method_err["id"], 100);
+    assert_eq!(method_err["error"]["code"], -32601);
+
+    let tool_err = read_next(&mut reader);
+    assert_eq!(tool_err["id"], 101);
+    assert_eq!(tool_err["error"]["code"], -32602);
+
+    let staged_resp = read_next(&mut reader);
+    assert_eq!(staged_resp["id"], 102);
+    let staged_text = staged_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let staged: Value = serde_json::from_str(staged_text).unwrap();
+    assert_eq!(staged["all_auto_approved"], true);
+    let plan_id = staged["id"].as_str().unwrap().to_string();
+
+    // 5. Execute without approved_by_owner=true succeeds via the loaded --policy file.
+    writeln!(
+        stdin,
+        "{}",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 103,
+            "method": "tools/call",
+            "params": {
+                "name": "execute_action_plan",
+                "arguments": { "plan_id": plan_id }
+            }
+        })
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+
+    let exec_resp = read_next(&mut reader);
+    assert_eq!(exec_resp["id"], 103);
+    assert_eq!(exec_resp["result"]["isError"], false);
+    assert!(!note_path.exists());
+    assert!(archive.join("scratch.txt").exists());
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
