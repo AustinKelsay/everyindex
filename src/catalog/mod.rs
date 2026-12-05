@@ -3,7 +3,8 @@
 mod schema;
 
 use crate::connector::{
-    Connector, ConnectorError, ItemMediaKind, ItemStatus, LocalFolderConnector, Source, SourceKind,
+    ApplePhotosConnector, Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind,
+    ItemStatus, LocalFolderConnector, RcloneConnector, ScannedItem, Source, SourceKind,
 };
 use crate::interpreter::{
     AlignedSegmentTranscript, DEFAULT_KEYFRAME_MAX_DIM, DecisionImage, DecisionInput,
@@ -671,6 +672,7 @@ pub(crate) struct CatalogItemRecord {
     pub id: i64,
     pub source_id: i64,
     pub source_name: String,
+    pub source_kind: SourceKind,
     pub source_root: String,
     pub locator: String,
     pub relative_path: String,
@@ -694,6 +696,7 @@ pub(crate) struct ItemLocatorUpdate<'a> {
 pub struct Catalog {
     conn: Connection,
     visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
+    rclone_bin: Option<PathBuf>,
 }
 
 impl Catalog {
@@ -711,7 +714,27 @@ impl Catalog {
         Ok(Self {
             conn,
             visual_interpreter: None,
+            rclone_bin: None,
         })
+    }
+
+    pub fn with_rclone_bin(mut self, bin: impl Into<PathBuf>) -> Self {
+        self.rclone_bin = Some(bin.into());
+        self
+    }
+
+    pub fn set_rclone_bin(&mut self, bin: Option<PathBuf>) {
+        self.rclone_bin = bin;
+    }
+
+    pub fn rclone_bin(&self) -> PathBuf {
+        if let Some(ref bin) = self.rclone_bin {
+            return bin.clone();
+        }
+        std::env::var_os("OE_RCLONE_BIN")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("rclone"))
     }
 
     pub fn with_visual_interpreter(
@@ -739,6 +762,7 @@ impl Catalog {
                 items.id,
                 items.source_id,
                 sources.name,
+                sources.kind,
                 sources.root_locator,
                 items.locator,
                 items.relative_path,
@@ -751,10 +775,18 @@ impl Catalog {
              WHERE items.locator = ?1";
 
         let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<CatalogItemRecord> {
-            let status_str: String = row.get(9)?;
+            let kind_str: String = row.get(3)?;
+            let source_kind = SourceKind::parse(&kind_str).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(CatalogError::UnknownSourceKind(kind_str)),
+                )
+            })?;
+            let status_str: String = row.get(10)?;
             let status = ItemStatus::parse(&status_str).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(
-                    9,
+                    10,
                     rusqlite::types::Type::Text,
                     Box::new(CatalogError::UnknownItemStatus(status_str)),
                 )
@@ -763,12 +795,13 @@ impl Catalog {
                 id: row.get(0)?,
                 source_id: row.get(1)?,
                 source_name: row.get(2)?,
-                source_root: row.get(3)?,
-                locator: row.get(4)?,
-                relative_path: row.get(5)?,
-                size_bytes: row.get::<_, i64>(6)? as u64,
-                modified_ns: row.get(7)?,
-                content_hash: row.get(8)?,
+                source_kind,
+                source_root: row.get(4)?,
+                locator: row.get(5)?,
+                relative_path: row.get(6)?,
+                size_bytes: row.get::<_, i64>(7)? as u64,
+                modified_ns: row.get(8)?,
+                content_hash: row.get(9)?,
                 status,
             })
         };
@@ -802,6 +835,7 @@ impl Catalog {
                     items.id,
                     items.source_id,
                     sources.name,
+                    sources.kind,
                     sources.root_locator,
                     items.locator,
                     items.relative_path,
@@ -814,10 +848,18 @@ impl Catalog {
                  WHERE items.id = ?1",
                 params![item_id],
                 |row| {
-                    let status_str: String = row.get(9)?;
+                    let kind_str: String = row.get(3)?;
+                    let source_kind = SourceKind::parse(&kind_str).ok_or_else(|| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            3,
+                            rusqlite::types::Type::Text,
+                            Box::new(CatalogError::UnknownSourceKind(kind_str)),
+                        )
+                    })?;
+                    let status_str: String = row.get(10)?;
                     let status = ItemStatus::parse(&status_str).ok_or_else(|| {
                         rusqlite::Error::FromSqlConversionFailure(
-                            9,
+                            10,
                             rusqlite::types::Type::Text,
                             Box::new(CatalogError::UnknownItemStatus(status_str)),
                         )
@@ -826,12 +868,13 @@ impl Catalog {
                         id: row.get(0)?,
                         source_id: row.get(1)?,
                         source_name: row.get(2)?,
-                        source_root: row.get(3)?,
-                        locator: row.get(4)?,
-                        relative_path: row.get(5)?,
-                        size_bytes: row.get::<_, i64>(6)? as u64,
-                        modified_ns: row.get(7)?,
-                        content_hash: row.get(8)?,
+                        source_kind,
+                        source_root: row.get(4)?,
+                        locator: row.get(5)?,
+                        relative_path: row.get(6)?,
+                        size_bytes: row.get::<_, i64>(7)? as u64,
+                        modified_ns: row.get(8)?,
+                        content_hash: row.get(9)?,
                         status,
                     })
                 },
@@ -840,15 +883,87 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
+    pub(crate) fn load_source_for_item(&self, item_id: i64) -> Result<Option<Source>> {
+        self.conn
+            .query_row(
+                "SELECT sources.id, sources.name, sources.kind, sources.root_locator,
+                        sources.created_at_ms, sources.last_synced_at_ms
+                 FROM items
+                 JOIN sources ON sources.id = items.source_id
+                 WHERE items.id = ?1",
+                params![item_id],
+                row_to_source,
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
+    pub(crate) fn connector_for_source(&self, source: &Source) -> Result<Box<dyn Connector>> {
+        match source.kind {
+            SourceKind::LocalFolder => Ok(Box::new(LocalFolderConnector::new(&source.root_locator))),
+            SourceKind::IcloudDrive => Ok(Box::new(IcloudDriveConnector::new(&source.root_locator))),
+            SourceKind::ApplePhotos => Ok(Box::new(ApplePhotosConnector::new(&source.root_locator))),
+            SourceKind::Rclone => Ok(Box::new(
+                RcloneConnector::new(&source.root_locator).with_binary(self.rclone_bin()),
+            )),
+        }
+    }
+
     pub(crate) fn load_item_decisions(&self, item_id: i64) -> Result<Vec<StoredDecision>> {
         self.load_stored_decisions(item_id, None)
     }
 
     pub(crate) fn find_matching_source_for_locator(&self, locator: &str) -> Result<Option<Source>> {
-        let target = Path::new(locator);
         let sources = self.list_sources()?;
+
+        if let Some((lib_name, _uuid)) = ApplePhotosConnector::parse_locator(locator) {
+            for src in sources {
+                if src.kind == SourceKind::ApplePhotos
+                    && ApplePhotosConnector::library_name_for_root(Path::new(&src.root_locator))
+                        == lib_name
+                {
+                    return Ok(Some(src));
+                }
+            }
+            return Ok(None);
+        }
+
+        if let Some((remote, rel_path)) = RcloneConnector::parse_locator(locator) {
+            let mut best: Option<(usize, Source)> = None;
+            for src in sources {
+                if src.kind != SourceKind::Rclone {
+                    continue;
+                }
+                let Some((src_remote, src_sub)) =
+                    RcloneConnector::split_remote_root(&src.root_locator)
+                else {
+                    continue;
+                };
+                if src_remote != remote {
+                    continue;
+                }
+                let matches_prefix = src_sub.is_empty()
+                    || rel_path == src_sub
+                    || rel_path.starts_with(&format!("{src_sub}/"));
+                if matches_prefix {
+                    let score = src_sub.len();
+                    if best.as_ref().is_none_or(|(best_len, _)| score >= *best_len) {
+                        best = Some((score, src));
+                    }
+                }
+            }
+            return Ok(best.map(|(_, src)| src));
+        }
+
+        let target = Path::new(locator);
         let mut best: Option<(usize, Source)> = None;
         for src in sources {
+            if !matches!(
+                src.kind,
+                SourceKind::LocalFolder | SourceKind::IcloudDrive | SourceKind::ApplePhotos
+            ) {
+                continue;
+            }
             let root = Path::new(&src.root_locator);
             if target.starts_with(root) {
                 let len = src.root_locator.len();
@@ -922,7 +1037,137 @@ impl Catalog {
         folder_path: impl AsRef<Path>,
         name: Option<&str>,
     ) -> Result<Source> {
-        let raw_path = folder_path.as_ref();
+        self.register_directory_source(SourceKind::LocalFolder, folder_path.as_ref(), name, "local")
+    }
+
+    pub fn register_icloud_source(
+        &self,
+        folder_path: impl AsRef<Path>,
+        name: Option<&str>,
+    ) -> Result<Source> {
+        self.register_directory_source(
+            SourceKind::IcloudDrive,
+            folder_path.as_ref(),
+            name,
+            "icloud-drive",
+        )
+    }
+
+    pub fn register_apple_photos_source(
+        &self,
+        library_path: impl AsRef<Path>,
+        name: Option<&str>,
+    ) -> Result<Source> {
+        let raw_path = library_path.as_ref();
+        if !raw_path.exists() {
+            return Err(CatalogError::InvalidSourcePath {
+                path: raw_path.display().to_string(),
+                reason: "Photos library path does not exist".to_string(),
+            });
+        }
+        let canonical = std::fs::canonicalize(raw_path)?;
+        if !canonical.is_dir() {
+            return Err(CatalogError::InvalidSourcePath {
+                path: canonical.display().to_string(),
+                reason: "Photos library path is not a directory bundle".to_string(),
+            });
+        }
+        let db_path = canonical.join("database").join("Photos.sqlite");
+        if !db_path.is_file() {
+            return Err(CatalogError::InvalidSourcePath {
+                path: canonical.display().to_string(),
+                reason: format!(
+                    "expected Apple Photos database at '{}'",
+                    db_path.display()
+                ),
+            });
+        }
+
+        let root_locator = canonical.to_string_lossy().into_owned();
+        if let Some(existing) = self.find_source_by_root(&root_locator)? {
+            return Ok(existing);
+        }
+
+        let derived_name = match name {
+            Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
+            _ => ApplePhotosConnector::library_name_for_root(&canonical),
+        };
+
+        let now = now_epoch_ms();
+        self.conn.execute(
+            "INSERT INTO sources (name, kind, root_locator, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                derived_name,
+                SourceKind::ApplePhotos.as_str(),
+                root_locator,
+                now
+            ],
+        )?;
+
+        let id = self.conn.last_insert_rowid();
+        Ok(Source {
+            id,
+            name: derived_name,
+            kind: SourceKind::ApplePhotos,
+            root_locator,
+            created_at_ms: now,
+            last_synced_at_ms: None,
+        })
+    }
+
+    pub fn register_rclone_source(
+        &self,
+        remote_root: &str,
+        name: Option<&str>,
+    ) -> Result<Source> {
+        let normalized = RcloneConnector::normalize_root(remote_root)?;
+        if let Some(existing) = self.find_source_by_root(&normalized)? {
+            return Ok(existing);
+        }
+
+        let derived_name = match name {
+            Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
+            _ => RcloneConnector::default_source_name(&normalized),
+        };
+
+        let now = now_epoch_ms();
+        self.conn.execute(
+            "INSERT INTO sources (name, kind, root_locator, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
+            params![derived_name, SourceKind::Rclone.as_str(), normalized, now],
+        )?;
+
+        let id = self.conn.last_insert_rowid();
+        Ok(Source {
+            id,
+            name: derived_name,
+            kind: SourceKind::Rclone,
+            root_locator: normalized,
+            created_at_ms: now,
+            last_synced_at_ms: None,
+        })
+    }
+
+    pub fn register_source(
+        &self,
+        kind: SourceKind,
+        root: &str,
+        name: Option<&str>,
+    ) -> Result<Source> {
+        match kind {
+            SourceKind::LocalFolder => self.register_local_source(Path::new(root), name),
+            SourceKind::IcloudDrive => self.register_icloud_source(Path::new(root), name),
+            SourceKind::ApplePhotos => self.register_apple_photos_source(Path::new(root), name),
+            SourceKind::Rclone => self.register_rclone_source(root, name),
+        }
+    }
+
+    fn register_directory_source(
+        &self,
+        kind: SourceKind,
+        raw_path: &Path,
+        name: Option<&str>,
+        fallback_name: &str,
+    ) -> Result<Source> {
         if !raw_path.exists() {
             return Err(CatalogError::InvalidSourcePath {
                 path: raw_path.display().to_string(),
@@ -947,21 +1192,21 @@ impl Catalog {
             _ => canonical
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "local".to_string()),
+                .filter(|n| !n.is_empty() && n != "com~apple~CloudDocs")
+                .unwrap_or_else(|| fallback_name.to_string()),
         };
 
         let now = now_epoch_ms();
         self.conn.execute(
             "INSERT INTO sources (name, kind, root_locator, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
-            params![derived_name, SourceKind::LocalFolder.as_str(), root_locator, now],
+            params![derived_name, kind.as_str(), root_locator, now],
         )?;
 
         let id = self.conn.last_insert_rowid();
         Ok(Source {
             id,
             name: derived_name,
-            kind: SourceKind::LocalFolder,
+            kind,
             root_locator,
             created_at_ms: now,
             last_synced_at_ms: None,
@@ -1007,7 +1252,7 @@ impl Catalog {
         source: &Source,
         interpreters: &InterpreterSuite,
     ) -> Result<SyncReport> {
-        let connector = LocalFolderConnector::new(&source.root_locator);
+        let connector = self.connector_for_source(source)?;
         let scanned_items = connector.scan()?;
         let existing_items = self.load_existing_items(source.id)?;
 
@@ -1026,6 +1271,105 @@ impl Catalog {
         for scanned in scanned_items {
             seen_locators.insert(scanned.locator.clone());
 
+            // Evicted / cloud-only items are cataloged by metadata only — NEVER materialized or downloaded.
+            if scanned.cloud_only {
+                let content_hash = scanned.content_hash_hint.clone().unwrap_or_else(|| {
+                    LocalFolderConnector::hash_str(&format!(
+                        "cloud-only:{}:{}:{}",
+                        scanned.locator, scanned.size_bytes, scanned.modified_ns
+                    ))
+                });
+                let metadata_interp = Interpretation {
+                    interpreter_name: "connector_metadata".to_string(),
+                    interpreter_version: "1".to_string(),
+                    kind: InterpretationKind::Metadata,
+                    content: scanned.metadata_note.clone().unwrap_or_else(|| {
+                        format!(
+                            "cloud_only placeholder (not downloaded locally): {}",
+                            scanned.relative_path
+                        )
+                    }),
+                };
+
+                if let Some(existing) = existing_items.get(&scanned.locator) {
+                    if existing.status == ItemStatus::Active
+                        && existing.size_bytes == scanned.size_bytes
+                        && existing.modified_ns == scanned.modified_ns
+                        && existing.content_hash == content_hash
+                    {
+                        self.conn.execute(
+                            "UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2",
+                            params![now, existing.id],
+                        )?;
+                        report.skipped += 1;
+                        continue;
+                    }
+
+                    let tx = self.conn.transaction()?;
+                    tx.execute(
+                        "UPDATE items
+                         SET relative_path = ?1,
+                             media_kind = ?2,
+                             size_bytes = ?3,
+                             modified_ns = ?4,
+                             content_hash = ?5,
+                             status = 'active',
+                             last_seen_at_ms = ?6,
+                             indexed_at_ms = ?6
+                         WHERE id = ?7",
+                        params![
+                            scanned.relative_path,
+                            scanned.media_kind.as_str(),
+                            scanned.size_bytes as i64,
+                            scanned.modified_ns,
+                            content_hash,
+                            now,
+                            existing.id
+                        ],
+                    )?;
+                    replace_item_interpretation(
+                        &tx,
+                        existing.id,
+                        &scanned.relative_path,
+                        Some(&metadata_interp),
+                        now,
+                    )?;
+                    clear_item_embeddings(&tx, existing.id)?;
+                    tx.commit()?;
+                    report.updated += 1;
+                } else {
+                    let tx = self.conn.transaction()?;
+                    tx.execute(
+                        "INSERT INTO items (
+                             source_id, locator, relative_path, media_kind,
+                             size_bytes, modified_ns, content_hash, status,
+                             first_seen_at_ms, last_seen_at_ms, indexed_at_ms
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'active', ?8, ?8, ?8)",
+                        params![
+                            source.id,
+                            scanned.locator,
+                            scanned.relative_path,
+                            scanned.media_kind.as_str(),
+                            scanned.size_bytes as i64,
+                            scanned.modified_ns,
+                            content_hash,
+                            now
+                        ],
+                    )?;
+                    let item_id = tx.last_insert_rowid();
+                    replace_item_interpretation(
+                        &tx,
+                        item_id,
+                        &scanned.relative_path,
+                        Some(&metadata_interp),
+                        now,
+                    )?;
+                    tx.commit()?;
+                    report.indexed += 1;
+                }
+                continue;
+            }
+
             if let Some(existing) = existing_items.get(&scanned.locator) {
                 if existing.status == ItemStatus::Active
                     && existing.size_bytes == scanned.size_bytes
@@ -1034,6 +1378,7 @@ impl Catalog {
                     if let Some(updated) = self.backfill_unchanged_active_item(
                         existing.id,
                         &scanned,
+                        connector.as_ref(),
                         interpreters,
                         now,
                         &mut report.errors,
@@ -1051,8 +1396,19 @@ impl Catalog {
                     continue;
                 }
 
-                let content_hash = match LocalFolderConnector::hash_file(Path::new(&scanned.locator))
-                {
+                let materialized = match connector.materialize(&scanned.locator) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+                let local_path = materialized.path();
+
+                let content_hash = match LocalFolderConnector::hash_file(local_path) {
                     Ok(h) => h,
                     Err(err) => {
                         report.errors.push(SyncItemError {
@@ -1064,6 +1420,7 @@ impl Catalog {
                 };
 
                 if existing.status == ItemStatus::Active && existing.content_hash == content_hash {
+                    drop(materialized);
                     self.conn.execute(
                         "UPDATE items
                          SET size_bytes = ?1, modified_ns = ?2, last_seen_at_ms = ?3
@@ -1073,6 +1430,7 @@ impl Catalog {
                     if let Some(updated) = self.backfill_unchanged_active_item(
                         existing.id,
                         &scanned,
+                        connector.as_ref(),
                         interpreters,
                         now,
                         &mut report.errors,
@@ -1086,9 +1444,7 @@ impl Catalog {
                     continue;
                 }
 
-                let interpretation = match interpreters
-                    .interpret(Path::new(&scanned.locator), scanned.media_kind)
-                {
+                let mut interpretation = match interpreters.interpret(local_path, scanned.media_kind) {
                     Ok(interp) => interp,
                     Err(err) => {
                         report.errors.push(SyncItemError {
@@ -1098,12 +1454,24 @@ impl Catalog {
                         continue;
                     }
                 };
+                if interpretation
+                    .as_ref()
+                    .is_none_or(|i| i.content.trim().is_empty())
+                    && let Some(ref note) = scanned.metadata_note
+                {
+                    interpretation = Some(Interpretation {
+                        interpreter_name: "connector_metadata".to_string(),
+                        interpreter_version: "1".to_string(),
+                        kind: InterpretationKind::Metadata,
+                        content: note.clone(),
+                    });
+                }
 
                 let media_segments = if matches!(
                     scanned.media_kind,
                     ItemMediaKind::Video | ItemMediaKind::Audio
                 ) {
-                    match interpreters.slice_video(Path::new(&scanned.locator)) {
+                    match interpreters.slice_video(local_path) {
                         Ok(segs) => segs,
                         Err(err) => {
                             report.errors.push(SyncItemError {
@@ -1118,7 +1486,7 @@ impl Catalog {
                 };
 
                 let computed_embeddings = match compute_visual_embeddings_for_item(
-                    Path::new(&scanned.locator),
+                    local_path,
                     scanned.media_kind,
                     &media_segments,
                     interpreters.visual(),
@@ -1134,7 +1502,7 @@ impl Catalog {
                 };
 
                 let computed_transcripts = match compute_transcripts_for_item(
-                    Path::new(&scanned.locator),
+                    local_path,
                     scanned.media_kind,
                     &media_segments,
                     interpreters.speech(),
@@ -1148,6 +1516,9 @@ impl Catalog {
                         continue;
                     }
                 };
+
+                // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
+                drop(materialized);
 
                 let tx = self.conn.transaction()?;
                 tx.execute(
@@ -1214,8 +1585,19 @@ impl Catalog {
                 tx.commit()?;
                 report.updated += 1;
             } else {
-                let content_hash = match LocalFolderConnector::hash_file(Path::new(&scanned.locator))
-                {
+                let materialized = match connector.materialize(&scanned.locator) {
+                    Ok(m) => m,
+                    Err(err) => {
+                        report.errors.push(SyncItemError {
+                            locator: scanned.locator,
+                            message: err.to_string(),
+                        });
+                        continue;
+                    }
+                };
+                let local_path = materialized.path();
+
+                let content_hash = match LocalFolderConnector::hash_file(local_path) {
                     Ok(h) => h,
                     Err(err) => {
                         report.errors.push(SyncItemError {
@@ -1226,9 +1608,7 @@ impl Catalog {
                     }
                 };
 
-                let interpretation = match interpreters
-                    .interpret(Path::new(&scanned.locator), scanned.media_kind)
-                {
+                let mut interpretation = match interpreters.interpret(local_path, scanned.media_kind) {
                     Ok(interp) => interp,
                     Err(err) => {
                         report.errors.push(SyncItemError {
@@ -1238,12 +1618,24 @@ impl Catalog {
                         continue;
                     }
                 };
+                if interpretation
+                    .as_ref()
+                    .is_none_or(|i| i.content.trim().is_empty())
+                    && let Some(ref note) = scanned.metadata_note
+                {
+                    interpretation = Some(Interpretation {
+                        interpreter_name: "connector_metadata".to_string(),
+                        interpreter_version: "1".to_string(),
+                        kind: InterpretationKind::Metadata,
+                        content: note.clone(),
+                    });
+                }
 
                 let media_segments = if matches!(
                     scanned.media_kind,
                     ItemMediaKind::Video | ItemMediaKind::Audio
                 ) {
-                    match interpreters.slice_video(Path::new(&scanned.locator)) {
+                    match interpreters.slice_video(local_path) {
                         Ok(segs) => segs,
                         Err(err) => {
                             report.errors.push(SyncItemError {
@@ -1258,7 +1650,7 @@ impl Catalog {
                 };
 
                 let computed_embeddings = match compute_visual_embeddings_for_item(
-                    Path::new(&scanned.locator),
+                    local_path,
                     scanned.media_kind,
                     &media_segments,
                     interpreters.visual(),
@@ -1274,7 +1666,7 @@ impl Catalog {
                 };
 
                 let computed_transcripts = match compute_transcripts_for_item(
-                    Path::new(&scanned.locator),
+                    local_path,
                     scanned.media_kind,
                     &media_segments,
                     interpreters.speech(),
@@ -1288,6 +1680,9 @@ impl Catalog {
                         continue;
                     }
                 };
+
+                // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
+                drop(materialized);
 
                 let tx = self.conn.transaction()?;
                 tx.execute(
@@ -1374,15 +1769,31 @@ impl Catalog {
     fn backfill_unchanged_active_item(
         &mut self,
         item_id: i64,
-        scanned: &crate::connector::ScannedItem,
+        scanned: &ScannedItem,
+        connector: &dyn Connector,
         interpreters: &InterpreterSuite,
         now_ms: i64,
         errors: &mut Vec<SyncItemError>,
     ) -> Result<Option<bool>> {
-        let visual_res =
-            self.backfill_missing_visual_embeddings(item_id, scanned, interpreters, now_ms, errors)?;
-        let speech_res =
-            self.backfill_missing_transcripts(item_id, scanned, interpreters, now_ms, errors)?;
+        if scanned.cloud_only {
+            return Ok(Some(false));
+        }
+        let visual_res = self.backfill_missing_visual_embeddings(
+            item_id,
+            scanned,
+            connector,
+            interpreters,
+            now_ms,
+            errors,
+        )?;
+        let speech_res = self.backfill_missing_transcripts(
+            item_id,
+            scanned,
+            connector,
+            interpreters,
+            now_ms,
+            errors,
+        )?;
         match (visual_res, speech_res) {
             (None, _) | (_, None) => Ok(None),
             (Some(v), Some(s)) => Ok(Some(v || s)),
@@ -1395,7 +1806,8 @@ impl Catalog {
     fn backfill_missing_transcripts(
         &mut self,
         item_id: i64,
-        scanned: &crate::connector::ScannedItem,
+        scanned: &ScannedItem,
+        connector: &dyn Connector,
         interpreters: &InterpreterSuite,
         now_ms: i64,
         errors: &mut Vec<SyncItemError>,
@@ -1423,7 +1835,19 @@ impl Catalog {
             return Ok(Some(false));
         }
 
-        let has_audio = match probe_has_audio_stream(Path::new(&scanned.locator)) {
+        let materialized = match connector.materialize(&scanned.locator) {
+            Ok(m) => m,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+        let local_path = materialized.path();
+
+        let has_audio = match probe_has_audio_stream(local_path) {
             Ok(flag) => flag,
             Err(err) => {
                 errors.push(SyncItemError {
@@ -1459,7 +1883,7 @@ impl Catalog {
             drop(stmt);
 
             if rows.is_empty() {
-                let specs = match interpreters.slice_video(Path::new(&scanned.locator)) {
+                let specs = match interpreters.slice_video(local_path) {
                     Ok(s) => s,
                     Err(err) => {
                         errors.push(SyncItemError {
@@ -1480,7 +1904,7 @@ impl Catalog {
         };
 
         let computed_transcripts = match compute_transcripts_for_item(
-            Path::new(&scanned.locator),
+            local_path,
             scanned.media_kind,
             &segment_specs,
             Some(speech),
@@ -1494,6 +1918,7 @@ impl Catalog {
                 return Ok(None);
             }
         };
+        drop(materialized);
 
         if computed_transcripts.is_empty() {
             return Ok(Some(false));
@@ -1524,7 +1949,8 @@ impl Catalog {
     fn backfill_missing_visual_embeddings(
         &mut self,
         item_id: i64,
-        scanned: &crate::connector::ScannedItem,
+        scanned: &ScannedItem,
+        connector: &dyn Connector,
         interpreters: &InterpreterSuite,
         now_ms: i64,
         errors: &mut Vec<SyncItemError>,
@@ -1545,6 +1971,18 @@ impl Catalog {
         if existing_count > 0 {
             return Ok(Some(false));
         }
+
+        let materialized = match connector.materialize(&scanned.locator) {
+            Ok(m) => m,
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return Ok(None);
+            }
+        };
+        let local_path = materialized.path();
 
         let (inserted_segments, video_specs) = if scanned.media_kind == ItemMediaKind::Video {
             let mut stmt = self.conn.prepare(
@@ -1568,7 +2006,7 @@ impl Catalog {
             drop(stmt);
 
             if rows.is_empty() {
-                let specs = match interpreters.slice_video(Path::new(&scanned.locator)) {
+                let specs = match interpreters.slice_video(local_path) {
                     Ok(s) => s,
                     Err(err) => {
                         errors.push(SyncItemError {
@@ -1591,7 +2029,7 @@ impl Catalog {
         };
 
         let computed = match compute_visual_embeddings_for_item(
-            Path::new(&scanned.locator),
+            local_path,
             scanned.media_kind,
             &video_specs,
             Some(visual),
@@ -1605,6 +2043,7 @@ impl Catalog {
                 return Ok(None);
             }
         };
+        drop(materialized);
 
         let tx = self.conn.transaction()?;
         replace_item_embeddings(
@@ -2420,11 +2859,17 @@ impl Catalog {
                 (ItemMediaKind::Video, Some(seg)) => seg.start_ms + (seg.end_ms - seg.start_ms) / 2,
                 _ => 0,
             };
+            let source = self
+                .load_source_for_item(result.item_id)?
+                .ok_or_else(|| CatalogError::SourceNotFound(result.source_name.clone()))?;
+            let connector = self.connector_for_source(&source)?;
+            let materialized = connector.materialize(&result.locator)?;
             let extracted = extract_keyframe_jpeg(
-                Path::new(&result.locator),
+                materialized.path(),
                 timestamp_ms,
                 request.keyframe_max_dim,
             )?;
+            drop(materialized);
             let byte_len = extracted.bytes.len();
             result.keyframe = Some(PeekKeyframe {
                 timestamp_ms: extracted.timestamp_ms,
@@ -2849,23 +3294,33 @@ impl Catalog {
 
         match item.media_kind {
             ItemMediaKind::Image => {
-                let path = Path::new(&item.locator);
-                if path.is_file() {
-                    input = input.with_image(DecisionImage::from_path(path));
+                if let Some(source) = self.load_source_for_item(item.item_id)?
+                    && let Ok(connector) = self.connector_for_source(&source)
+                    && let Ok(materialized) = connector.materialize(&item.locator)
+                    && let Ok(bytes) = std::fs::read(materialized.path())
+                {
+                    let mime = infer_image_mime_type(materialized.path());
+                    drop(materialized);
+                    input = input.with_image(DecisionImage::from_bytes(bytes, mime));
                 }
             }
             ItemMediaKind::Video => {
-                let path = Path::new(&item.locator);
-                if path.is_file() {
+                if let Some(source) = self.load_source_for_item(item.item_id)?
+                    && let Ok(connector) = self.connector_for_source(&source)
+                    && let Ok(materialized) = connector.materialize(&item.locator)
+                {
                     let timestamp_ms = resolved_segment
                         .as_ref()
                         .map(|seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2)
                         .unwrap_or(0);
-                    if let Ok(kf) =
-                        extract_keyframe_jpeg(path, timestamp_ms, DEFAULT_PEEK_KEYFRAME_MAX_DIM)
-                    {
+                    if let Ok(kf) = extract_keyframe_jpeg(
+                        materialized.path(),
+                        timestamp_ms,
+                        DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+                    ) {
                         input = input.with_image(DecisionImage::from_bytes(kf.bytes, kf.mime_type));
                     }
+                    drop(materialized);
                 }
             }
             ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => {}
@@ -3639,6 +4094,23 @@ fn row_to_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<Source> {
         created_at_ms: row.get(4)?,
         last_synced_at_ms: row.get(5)?,
     })
+}
+
+fn infer_image_mime_type(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("heic") => "image/heic",
+        Some("tiff" | "tif") => "image/tiff",
+        Some("bmp") => "image/bmp",
+        _ => "image/png",
+    }
 }
 
 pub(crate) fn now_epoch_ms() -> i64 {

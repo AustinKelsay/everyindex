@@ -1,4 +1,7 @@
-use crate::connector::{Connector, ConnectorError, FileSnapshot, ItemMediaKind, ScannedItem};
+use crate::connector::{
+    Connector, ConnectorError, FileSnapshot, ItemMediaKind, MaterializedItem, ScannedItem,
+    SourceKind,
+};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
@@ -43,6 +46,12 @@ impl LocalFolderConnector {
         }
         let digest = hasher.finalize();
         Ok(hex_encode(&digest))
+    }
+
+    pub fn hash_str(input: &str) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(input.as_bytes());
+        hex_encode(&hasher.finalize())
     }
 
     pub fn path_exists(path: &Path) -> bool {
@@ -177,6 +186,10 @@ fn copy_across_devices(from: &Path, to: &Path) -> Result<(), ConnectorError> {
 }
 
 impl Connector for LocalFolderConnector {
+    fn kind(&self) -> SourceKind {
+        SourceKind::LocalFolder
+    }
+
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
         if !self.root.is_dir() {
             return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
@@ -218,11 +231,45 @@ impl Connector for LocalFolderConnector {
                 media_kind,
                 size_bytes,
                 modified_ns,
+                cloud_only: false,
+                metadata_note: None,
+                content_hash_hint: None,
             });
         }
 
         items.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Ok(items)
+    }
+
+    fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
+        let path = Path::new(locator);
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_file() => Ok(MaterializedItem::borrowed(path)),
+            Ok(_) => Err(ConnectorError::SourceMissing(format!(
+                "{} (not a regular file)",
+                path.display()
+            ))),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Err(ConnectorError::SourceMissing(path.display().to_string()))
+            }
+            Err(err) => Err(ConnectorError::Io(err)),
+        }
+    }
+
+    fn inspect(&self, locator: &str) -> Result<FileSnapshot, ConnectorError> {
+        Self::inspect_item(Path::new(locator))
+    }
+
+    fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
+        Ok(Self::path_exists(Path::new(locator)))
+    }
+
+    fn move_within(
+        &self,
+        from_locator: &str,
+        to_locator: &str,
+    ) -> Result<FileSnapshot, ConnectorError> {
+        Self::move_item(Path::new(from_locator), Path::new(to_locator))
     }
 }
 
