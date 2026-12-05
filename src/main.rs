@@ -1,9 +1,12 @@
 use clap::{Parser, Subcommand};
 use organize_everything::catalog::{
-    Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_MAX_CHARS, DEFAULT_SEARCH_LIMIT, PeekRequest,
-    SearchQuery,
+    Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
+    DEFAULT_SEARCH_LIMIT, PeekRequest, SearchQuery,
 };
-use organize_everything::interpreter::InterpreterSuite;
+use organize_everything::interpreter::{
+    ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
+    InterpreterSuite, VisualEmbeddingInterpreter,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -21,6 +24,27 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Enable the local Clipstral MLX visual embedding helper for images and video Segments
+    #[arg(long, global = true, env = "OE_VISUAL")]
+    visual: bool,
+
+    /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
+    #[arg(long, global = true, env = "OE_CLIPSTRAL_CMD")]
+    clipstral_cmd: Option<String>,
+
+    /// Path to the disposable Python Clipstral helper script (default: helpers/clipstral/clipstral_embed.py)
+    #[arg(long, global = true, env = "OE_CLIPSTRAL_HELPER")]
+    clipstral_helper: Option<PathBuf>,
+
+    /// Clipstral MLX model ID or local path
+    #[arg(
+        long,
+        global = true,
+        env = "OE_CLIPSTRAL_MODEL",
+        default_value = DEFAULT_CLIPSTRAL_MODEL
+    )]
+    clipstral_model: String,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -37,11 +61,18 @@ enum Commands {
         /// Sync only the named Source
         #[arg(long)]
         source: Option<String>,
+        /// Video Segment window duration in seconds (default 30, max 60 matching Clipstral)
+        #[arg(long)]
+        segment_window_secs: Option<u64>,
     },
-    /// Search the Catalog and return compact Matches
+    /// Search the Catalog and return compact Matches (lexical, hybrid RRF visual, or reference image)
     Search {
-        /// Search query text
-        query: String,
+        /// Natural-language search query text
+        #[arg(required_unless_present = "image")]
+        query: Option<String>,
+        /// Reference image path for visual similarity search across Images and video Segments
+        #[arg(long, conflicts_with = "query")]
+        image: Option<PathBuf>,
         /// Restrict matches to a named Source
         #[arg(long)]
         source: Option<String>,
@@ -52,10 +83,19 @@ enum Commands {
         #[arg(long, default_value_t = DEFAULT_MAX_SNIPPET_CHARS)]
         max_snippet_chars: usize,
     },
-    /// Inspect a single Match locator with bounded text/OCR excerpts and metadata
+    /// Inspect a single Match locator (or locator#start_ms-end_ms) with bounded excerpts or keyframe
     Peek {
-        /// Item locator (path returned by search)
+        /// Item locator or Segment timestamp locator (path or path#start_ms-end_ms)
         locator: String,
+        /// Explicit Segment ID to inspect on a video Item
+        #[arg(long)]
+        segment: Option<i64>,
+        /// Extract a bounded representative JPEG keyframe for a video Segment or Image
+        #[arg(long)]
+        keyframe: bool,
+        /// Maximum width/height in pixels for extracted keyframes
+        #[arg(long, default_value_t = DEFAULT_PEEK_KEYFRAME_MAX_DIM)]
+        keyframe_max_dim: u32,
         /// Maximum excerpt characters to return per Interpretation
         #[arg(long, default_value_t = DEFAULT_PEEK_MAX_CHARS)]
         max_chars: usize,
@@ -92,14 +132,48 @@ fn default_catalog_path() -> PathBuf {
     PathBuf::from("catalog.sqlite")
 }
 
+fn resolve_default_helper_script() -> PathBuf {
+    let relative = PathBuf::from("helpers/clipstral/clipstral_embed.py");
+    if relative.is_file() {
+        return relative;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    relative
+}
+
+fn build_visual_interpreter(
+    cli: &Cli,
+) -> Result<Option<Box<dyn VisualEmbeddingInterpreter>>, Box<dyn std::error::Error>> {
+    if let Some(ref cmd) = cli.clipstral_cmd {
+        let interp = ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?;
+        return Ok(Some(Box::new(interp)));
+    }
+    if cli.visual || cli.clipstral_helper.is_some() {
+        let script = cli
+            .clipstral_helper
+            .clone()
+            .unwrap_or_else(resolve_default_helper_script);
+        let interp = ClipstralSubprocessInterpreter::for_uv_helper(&script, &cli.clipstral_model);
+        return Ok(Some(Box::new(interp)));
+    }
+    Ok(None)
+}
+
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let catalog_path = cli.catalog.unwrap_or_else(default_catalog_path);
+    let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
     let mut catalog = Catalog::open(&catalog_path)?;
 
-    match cli.command {
+    match &cli.command {
         Commands::Source { command } => match command {
             SourceCommands::Add { path, name } => {
-                let source = catalog.register_local_source(&path, name.as_deref())?;
+                let source = catalog.register_local_source(path, name.as_deref())?;
                 if cli.json {
                     println!("{}", serde_json::to_string_pretty(&source)?);
                 } else {
@@ -126,10 +200,24 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         },
-        Commands::Sync { source } => {
-            let interpreters = InterpreterSuite::native();
+        Commands::Sync {
+            source,
+            segment_window_secs,
+        } => {
+            let mut interpreters = InterpreterSuite::native();
+            if let Some(secs) = segment_window_secs {
+                let window_ms = (*secs as i64).saturating_mul(1000);
+                interpreters = interpreters.with_video_segment_window_ms(window_ms);
+            } else {
+                interpreters =
+                    interpreters.with_video_segment_window_ms(DEFAULT_VIDEO_SEGMENT_WINDOW_MS);
+            }
+            if let Some(visual) = build_visual_interpreter(&cli)? {
+                interpreters = interpreters.with_visual(visual);
+            }
+
             let reports = match source {
-                Some(name) => vec![catalog.sync_source(&name, &interpreters)?],
+                Some(name) => vec![catalog.sync_source(name, &interpreters)?],
                 None => catalog.sync_all_sources(&interpreters)?,
             };
             if cli.json {
@@ -153,16 +241,28 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Search {
             query,
+            image,
             source,
             limit,
             max_snippet_chars,
         } => {
-            let mut q = SearchQuery::new(query)
-                .with_limit(limit)
-                .with_max_snippet_chars(max_snippet_chars);
+            if let Some(visual) = build_visual_interpreter(&cli)? {
+                catalog.set_visual_interpreter(Some(visual));
+            }
+            let mut q = match (query, image) {
+                (Some(text), None) => SearchQuery::new(text),
+                (None, Some(img_path)) => SearchQuery::from_image(img_path),
+                _ => {
+                    return Err("provide either a search <QUERY> or --image <PATH>".into());
+                }
+            }
+            .with_limit(*limit)
+            .with_max_snippet_chars(*max_snippet_chars);
+
             if let Some(src) = source {
                 q = q.with_source(src);
             }
+
             let matches = catalog.search(&q)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&matches)?);
@@ -170,21 +270,41 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 println!("No matches.");
             } else {
                 for m in matches {
+                    let ts_suffix = match (m.start_ms, m.end_ms) {
+                        (Some(s), Some(e)) => format!(" [{s}ms..{e}ms]"),
+                        _ => String::new(),
+                    };
                     println!(
-                        "[{:.2}] ({}:{}) {} — {}",
-                        m.score, m.source_name, m.interpretation_kind, m.locator, m.snippet
+                        "[{:.4}] ({}:{}) {}{} — {}",
+                        m.score,
+                        m.source_name,
+                        m.interpretation_kind,
+                        m.locator,
+                        ts_suffix,
+                        m.snippet
                     );
                 }
             }
         }
         Commands::Peek {
             locator,
+            segment,
+            keyframe,
+            keyframe_max_dim,
             max_chars,
             offset,
         } => {
-            let req = PeekRequest::new(locator)
-                .with_max_chars(max_chars)
-                .with_offset(offset);
+            let mut req = PeekRequest::new(locator)
+                .with_max_chars(*max_chars)
+                .with_offset(*offset)
+                .with_keyframe_max_dim(*keyframe_max_dim);
+            if let Some(seg_id) = segment {
+                req = req.with_segment_id(*seg_id);
+            }
+            if *keyframe {
+                req = req.with_keyframe();
+            }
+
             let result = catalog.peek(&req)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
@@ -197,6 +317,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     result.status,
                     result.size_bytes
                 );
+                if let Some(seg) = &result.segment {
+                    println!(
+                        "segment: id={} index={} range={}ms..{}ms locator={}",
+                        seg.id, seg.segment_index, seg.start_ms, seg.end_ms, seg.timestamp_locator
+                    );
+                }
+                if let Some(kf) = &result.keyframe {
+                    println!(
+                        "keyframe: {}x{} {} @ {}ms ({} bytes; pass --json for base64 payload)",
+                        kf.width, kf.height, kf.mime_type, kf.timestamp_ms, kf.byte_len
+                    );
+                }
                 for ex in result.excerpts {
                     println!(
                         "--- {} ({}@{}) [offset={}, total_chars={}, truncated={}] ---",

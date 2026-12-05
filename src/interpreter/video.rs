@@ -1,0 +1,412 @@
+//! Video Segment slicing via ffprobe/ffmpeg within Clipstral's <=60s window.
+
+use crate::interpreter::InterpreterError;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tempfile::TempDir;
+
+/// Default bounded Segment window (30 seconds).
+pub const DEFAULT_VIDEO_SEGMENT_WINDOW_MS: i64 = 30_000;
+
+/// Maximum bounded Segment window matching Clipstral's ~1-minute training envelope.
+pub const MAX_VIDEO_SEGMENT_WINDOW_MS: i64 = 60_000;
+
+/// Minimum sensible Segment window (1 second).
+pub const MIN_VIDEO_SEGMENT_WINDOW_MS: i64 = 1_000;
+
+/// Maximum evenly spaced frames sampled per Segment for Clipstral video embedding.
+pub const MAX_SEGMENT_SAMPLE_FRAMES: usize = 16;
+
+/// Temporary directory holding sampled video Segment frames; cleans up automatically on Drop (ADR 0002).
+pub struct SampledFrames {
+    _temp_dir: TempDir,
+    pub frame_paths: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VideoSegmentSpec {
+    pub segment_index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// Clamps a requested Segment window into the valid Clipstral envelope `[1s, 60s]`.
+pub fn clamp_segment_window_ms(window_ms: i64) -> i64 {
+    window_ms.clamp(MIN_VIDEO_SEGMENT_WINDOW_MS, MAX_VIDEO_SEGMENT_WINDOW_MS)
+}
+
+/// Computes bounded, non-overlapping Segment coordinates for a video of `duration_ms`.
+pub fn plan_segments(duration_ms: i64, window_ms: i64) -> Vec<VideoSegmentSpec> {
+    let duration_ms = duration_ms.max(0);
+    if duration_ms == 0 {
+        return Vec::new();
+    }
+    let window_ms = clamp_segment_window_ms(window_ms);
+    let mut segments = Vec::new();
+    let mut start_ms = 0i64;
+    let mut segment_index = 0usize;
+
+    while start_ms < duration_ms {
+        let end_ms = (start_ms + window_ms).min(duration_ms);
+        segments.push(VideoSegmentSpec {
+            segment_index,
+            start_ms,
+            end_ms,
+        });
+        start_ms = end_ms;
+        segment_index += 1;
+    }
+
+    segments
+}
+
+/// Probes the total media duration in milliseconds using `ffprobe`.
+pub fn probe_duration_ms(path: &Path) -> Result<i64, InterpreterError> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke ffprobe: {err}"),
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!("ffprobe exited with status {}", output.status)
+            } else {
+                stderr
+            },
+        });
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let seconds: f64 = raw
+        .parse()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to parse ffprobe duration '{raw}': {err}"),
+        })?;
+
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("invalid video duration from ffprobe: {seconds}"),
+        });
+    }
+
+    Ok((seconds * 1000.0).round() as i64)
+}
+
+/// Probes a video Item and returns its bounded Segment specifications.
+pub fn slice_video_segments(
+    path: &Path,
+    window_ms: i64,
+) -> Result<Vec<VideoSegmentSpec>, InterpreterError> {
+    let duration_ms = probe_duration_ms(path)?;
+    Ok(plan_segments(duration_ms, window_ms))
+}
+
+/// Samples up to `max_frames` (capped at 16) evenly spaced JPEG frames from `[start_ms, end_ms]`
+/// into an auto-cleaned temporary directory so zero raw media copies persist (ADR 0002).
+pub fn sample_segment_frames(
+    path: &Path,
+    start_ms: i64,
+    end_ms: i64,
+    max_frames: usize,
+) -> Result<SampledFrames, InterpreterError> {
+    let temp_dir = tempfile::Builder::new()
+        .prefix("oe-segment-frames-")
+        .tempdir()?;
+
+    let target_frames = max_frames.clamp(1, MAX_SEGMENT_SAMPLE_FRAMES);
+    let duration_ms = (end_ms - start_ms).max(1);
+    let start_sec = (start_ms.max(0) as f64) / 1000.0;
+    let dur_sec = (duration_ms as f64) / 1000.0;
+    let fps = (target_frames as f64 / dur_sec).max(0.05);
+
+    let out_pattern = temp_dir.path().join("frame_%02d.jpg");
+    let vf = format!("fps={fps:.6},scale='min(512,iw)':-2");
+
+    let output = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            &format!("{start_sec:.3}"),
+            "-t",
+            &format!("{dur_sec:.3}"),
+            "-i",
+        ])
+        .arg(path)
+        .args([
+            "-vf",
+            &vf,
+            "-frames:v",
+            &target_frames.to_string(),
+            "-q:v",
+            "4",
+        ])
+        .arg(&out_pattern)
+        .output()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke ffmpeg for frame sampling: {err}"),
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!("ffmpeg frame sampling exited with status {}", output.status)
+            } else {
+                stderr
+            },
+        });
+    }
+
+    let mut frame_paths = collect_sorted_frames(temp_dir.path())?;
+
+    // Fallback for ultra-short or sparse clips: extract a single frame at the segment midpoint.
+    if frame_paths.is_empty() {
+        let mid_sec = (start_ms.max(0) + duration_ms / 2) as f64 / 1000.0;
+        let fallback_frame = temp_dir.path().join("frame_01.jpg");
+        let fb_out = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                &format!("{mid_sec:.3}"),
+                "-i",
+            ])
+            .arg(path)
+            .args([
+                "-vf",
+                "scale='min(512,iw)':-2",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "4",
+            ])
+            .arg(&fallback_frame)
+            .output()
+            .map_err(|err| InterpreterError::VideoProcessing {
+                path: path.display().to_string(),
+                message: format!("failed to invoke ffmpeg for midpoint fallback frame: {err}"),
+            })?;
+        if !fb_out.status.success() {
+            let stderr = String::from_utf8_lossy(&fb_out.stderr).trim().to_string();
+            return Err(InterpreterError::VideoProcessing {
+                path: path.display().to_string(),
+                message: if stderr.is_empty() {
+                    format!("ffmpeg fallback exited with status {}", fb_out.status)
+                } else {
+                    stderr
+                },
+            });
+        }
+        frame_paths = collect_sorted_frames(temp_dir.path())?;
+    }
+
+    if frame_paths.is_empty() {
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!(
+                "ffmpeg produced 0 frames for segment [{start_ms}ms, {end_ms}ms]"
+            ),
+        });
+    }
+
+    frame_paths.truncate(target_frames);
+    Ok(SampledFrames {
+        _temp_dir: temp_dir,
+        frame_paths,
+    })
+}
+
+fn collect_sorted_frames(dir: &Path) -> Result<Vec<PathBuf>, InterpreterError> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+/// Default maximum width/height in pixels for bounded keyframe previews returned by `peek`.
+pub const DEFAULT_KEYFRAME_MAX_DIM: u32 = 512;
+
+/// Hard upper bound on keyframe dimensions returned by `peek` to protect Agent context windows.
+pub const MAX_KEYFRAME_MAX_DIM: u32 = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractedKeyframe {
+    pub timestamp_ms: i64,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+/// Extracts a single bounded JPEG keyframe at `timestamp_ms` directly over stdout (no temp files).
+pub fn extract_keyframe_jpeg(
+    path: &Path,
+    timestamp_ms: i64,
+    max_dim: u32,
+) -> Result<ExtractedKeyframe, InterpreterError> {
+    let clamped_dim = max_dim.clamp(32, MAX_KEYFRAME_MAX_DIM);
+    let ts_ms = timestamp_ms.max(0);
+    let ts_sec = (ts_ms as f64) / 1000.0;
+    let vf = format!(
+        "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
+    );
+
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", &format!("{ts_sec:.3}"), "-i"])
+        .arg(path)
+        .args([
+            "-vf",
+            &vf,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "4",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke ffmpeg for keyframe extraction: {err}"),
+        })?;
+
+    if !output.status.success() || output.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!(
+                    "ffmpeg keyframe extraction produced no data (status {})",
+                    output.status
+                )
+            } else {
+                stderr
+            },
+        });
+    }
+
+    let (width, height) = parse_jpeg_dimensions(&output.stdout).ok_or_else(|| {
+        InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: "failed to parse JPEG dimensions from extracted keyframe".to_string(),
+        }
+    })?;
+
+    Ok(ExtractedKeyframe {
+        timestamp_ms: ts_ms,
+        mime_type: "image/jpeg".to_string(),
+        width,
+        height,
+        bytes: output.stdout,
+    })
+}
+
+/// Parses `(width, height)` from a JPEG byte stream by locating its SOF marker.
+fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 1 < data.len() {
+        if data[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < data.len() && data[i] == 0xFF {
+            i += 1;
+        }
+        if i >= data.len() {
+            break;
+        }
+        let marker = data[i];
+        i += 1;
+
+        // Standalone markers with no payload length.
+        if matches!(marker, 0xD8 | 0xD9 | 0x01 | 0xD0..=0xD7) {
+            continue;
+        }
+        if i + 2 > data.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([data[i], data[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > data.len() {
+            break;
+        }
+
+        // Start Of Frame markers (baseline, extended, progressive, etc., excluding DHT/DAC/JPG).
+        if matches!(
+            marker,
+            0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCA | 0xCB | 0xCD | 0xCE | 0xCF
+        ) && seg_len >= 7
+        {
+            let height = u16::from_be_bytes([data[i + 3], data[i + 4]]) as u32;
+            let width = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
+            return Some((width, height));
+        }
+
+        i += seg_len;
+    }
+    None
+}
+
+/// Standard RFC 4648 base64 encoder with `=` padding.
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() {
+            input[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < input.len() {
+            input[i + 2] as u32
+        } else {
+            0
+        };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < input.len() {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}

@@ -1,0 +1,11 @@
+[project]
+name = "oe-clipstral-helper"
+version = "0.1.0"
+description = "Disposable local Clipstral MLX embedding helper for organize-everything (ADR 0007)"
+requires-python = ">=3.11"
+dependencies = [
+    "mlx>=0.22",
+    "mlx-vlm>=0.1.25",
+    "numpy>=1.26",
+    "pillow>=10.0",
+]

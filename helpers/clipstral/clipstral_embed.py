@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "mlx>=0.22",
+#   "mlx-vlm>=0.1.25",
+#   "numpy>=1.26",
+#   "pillow>=10.0",
+# ]
+# ///
+"""Disposable local Clipstral (MLX) embedding helper for organize-everything (ADR 0007).
+
+Speaks a narrow JSON-lines (NDJSON) protocol over stdin/stdout so the Rust core stays
+completely decoupled and this directory can be deleted once native Rust/Ollama Clipstral
+support lands.
+
+Protocol (one JSON object per line on stdin -> one JSON object per line on stdout):
+  {"op": "ping"}
+  {"op": "embed_text", "text": "..."}
+  {"op": "embed_image", "path": "/abs/path/to/image.png"}
+  {"op": "embed_video_frames", "frames": ["/tmp/f01.jpg", ...]}
+
+Success response:
+  {"ok": true, "embedding": [1024 floats]}   (or {"ok": true, "model": "...", "dim": 1024} for ping)
+
+Error response:
+  {"ok": false, "error": "message"}
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import math
+import os
+import sys
+from typing import Any
+
+DEFAULT_MODEL_ID = "notnotsamuel/mistral-multimodal-embed-1B-MLX"
+EMBEDDING_DIM = 1024
+
+
+def _l2_normalize(values: list[float]) -> list[float]:
+    if len(values) != EMBEDDING_DIM:
+        raise ValueError(
+            f"expected {EMBEDDING_DIM}-dim embedding, got {len(values)}"
+        )
+    norm_sq = 0.0
+    for v in values:
+        if not math.isfinite(v):
+            raise ValueError("embedding contains non-finite value")
+        norm_sq += v * v
+    if norm_sq <= 1e-12:
+        raise ValueError("embedding has zero L2 norm")
+    inv_norm = 1.0 / math.sqrt(norm_sq)
+    return [float(v * inv_norm) for v in values]
+
+
+def _to_flat_float_list(tensor_or_array: Any) -> list[float]:
+    if hasattr(tensor_or_array, "tolist"):
+        raw = tensor_or_array.tolist()
+    else:
+        raw = list(tensor_or_array)
+    # Squeeze batch dimension [[...]] -> [...]
+    while isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list):
+        raw = raw[0]
+    return [float(x) for x in raw]
+
+
+def _extract_attr_or_key(obj: Any, names: tuple[str, ...]) -> Any:
+    for name in names:
+        if hasattr(obj, name):
+            val = getattr(obj, name)
+            if val is not None:
+                return val
+        if isinstance(obj, dict) and obj.get(name) is not None:
+            return obj[name]
+    return obj
+
+
+class ClipstralMlxEngine:
+    """Lazy-loading Clipstral MLX embedding runner."""
+
+    def __init__(self, model_id: str) -> None:
+        self.model_id = model_id
+        self._model: Any = None
+        self._processor: Any = None
+
+    def _ensure_loaded(self) -> tuple[Any, Any]:
+        if self._model is not None and self._processor is not None:
+            return self._model, self._processor
+        try:
+            from mlx_vlm import load  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "mlx-vlm is not installed. Run via `uv run --project helpers/clipstral "
+                "helpers/clipstral/clipstral_embed.py` on Apple Silicon."
+            ) from exc
+
+        model, processor = load(self.model_id, trust_remote_code=False)
+        self._model = model
+        self._processor = processor
+        return model, processor
+
+    def embed_text(self, text: str) -> list[float]:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("embed_text requires non-empty 'text'")
+        model, processor = self._ensure_loaded()
+        inputs = processor(text=[text])
+        if hasattr(model, "get_text_features"):
+            out = model.get_text_features(**inputs)
+        else:
+            out = model(**inputs)
+        vec = _extract_attr_or_key(out, ("text_embeds", "text_features", "embeddings"))
+        return _l2_normalize(_to_flat_float_list(vec))
+
+    def embed_image(self, path: str) -> list[float]:
+        if not path or not os.path.isfile(path):
+            raise FileNotFoundError(f"image path does not exist: {path}")
+        from PIL import Image  # type: ignore[import-not-found]
+
+        model, processor = self._ensure_loaded()
+        with Image.open(path) as img:
+            rgb = img.convert("RGB")
+            inputs = processor(images=[rgb])
+        if hasattr(model, "get_image_features"):
+            out = model.get_image_features(**inputs)
+        else:
+            out = model(**inputs)
+        vec = _extract_attr_or_key(out, ("image_embeds", "image_features", "embeddings"))
+        return _l2_normalize(_to_flat_float_list(vec))
+
+    def embed_video_frames(self, frame_paths: list[str]) -> list[float]:
+        if not frame_paths:
+            raise ValueError("embed_video_frames requires at least one frame path")
+        for p in frame_paths:
+            if not os.path.isfile(p):
+                raise FileNotFoundError(f"video frame path does not exist: {p}")
+
+        from PIL import Image  # type: ignore[import-not-found]
+
+        model, processor = self._ensure_loaded()
+        frames = []
+        for p in frame_paths[:16]:
+            with Image.open(p) as img:
+                frames.append(img.convert("RGB"))
+
+        # Prefer Clipstral's native spatio-temporal video encoder when supported by mlx-vlm.
+        if hasattr(model, "get_video_features"):
+            inputs = processor(videos=[frames])
+            pixel_key = (
+                "video_pixel_values"
+                if "video_pixel_values" in inputs
+                else "pixel_values"
+            )
+            out = model.get_video_features(inputs[pixel_key])
+            vec = _extract_attr_or_key(
+                out, ("video_embeds", "video_features", "embeddings")
+            )
+            return _l2_normalize(_to_flat_float_list(vec))
+
+        # Secondary path: direct processor(videos=...) -> model(**inputs).video_embeds
+        try:
+            inputs = processor(videos=[frames])
+            out = model(**inputs)
+            vec = _extract_attr_or_key(
+                out, ("video_embeds", "video_features", "embeddings")
+            )
+            return _l2_normalize(_to_flat_float_list(vec))
+        except Exception:
+            # Graceful fallback: embed frames individually and L2-normalize the mean vector.
+            accum = [0.0] * EMBEDDING_DIM
+            for frame in frames:
+                inputs = processor(images=[frame])
+                out = model(**inputs)
+                vec = _l2_normalize(
+                    _to_flat_float_list(
+                        _extract_attr_or_key(
+                            out, ("image_embeds", "image_features", "embeddings")
+                        )
+                    )
+                )
+                for idx, val in enumerate(vec):
+                    accum[idx] += val
+            return _l2_normalize(accum)
+
+
+def handle_request(engine: ClipstralMlxEngine, req: dict[str, Any]) -> dict[str, Any]:
+    op = req.get("op")
+    if op == "ping":
+        return {"ok": True, "model": engine.model_id, "dim": EMBEDDING_DIM}
+    if op == "embed_text":
+        return {"ok": True, "embedding": engine.embed_text(req.get("text", ""))}
+    if op == "embed_image":
+        return {"ok": True, "embedding": engine.embed_image(req.get("path", ""))}
+    if op == "embed_video_frames":
+        frames = req.get("frames")
+        if not isinstance(frames, list):
+            raise ValueError("embed_video_frames requires a list of frame paths")
+        return {"ok": True, "embedding": engine.embed_video_frames(frames)}
+    raise ValueError(f"unsupported op: {op!r}")
+
+
+def run_self_check(model_id: str) -> int:
+    mlx_installed = importlib.util.find_spec("mlx") is not None
+    mlx_vlm_installed = importlib.util.find_spec("mlx_vlm") is not None
+    pil_installed = importlib.util.find_spec("PIL") is not None
+    payload = {
+        "ok": True,
+        "protocol": "ndjson-v1",
+        "model": model_id,
+        "dim": EMBEDDING_DIM,
+        "ops": ["ping", "embed_text", "embed_image", "embed_video_frames"],
+        "deps": {
+            "mlx": mlx_installed,
+            "mlx_vlm": mlx_vlm_installed,
+            "pillow": pil_installed,
+        },
+    }
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="clipstral_embed.py",
+        description=(
+            "Disposable local Clipstral MLX embedding helper for organize-everything.\n"
+            f"Default model: {DEFAULT_MODEL_ID}\n"
+            "NDJSON stdin/stdout ops: ping, embed_text, embed_image, embed_video_frames."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--model",
+        default=os.environ.get("OE_CLIPSTRAL_MODEL", DEFAULT_MODEL_ID),
+        help=f"MLX Clipstral model repo or local path (default: {DEFAULT_MODEL_ID})",
+    )
+    parser.add_argument(
+        "--self-check",
+        action="store_true",
+        help="Validate helper CLI, protocol contract, and optional MLX dependency status without loading weights",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Process a single JSON request from stdin and exit",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.self_check:
+        return run_self_check(args.model)
+
+    engine = ClipstralMlxEngine(args.model)
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            if not isinstance(req, dict):
+                raise ValueError("request must be a JSON object")
+            resp = handle_request(engine, req)
+        except Exception as exc:  # noqa: BLE001
+            resp = {"ok": False, "error": str(exc)}
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
+        if args.once:
+            break
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,12 +1,26 @@
 //! Interpreters extract structured Interpretations from Items and Segments locally.
 
+pub mod clipstral;
 pub mod ocr;
 pub mod pdf;
 pub mod text;
+pub mod video;
+pub mod visual;
 
+pub use clipstral::{ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL};
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
 pub use text::PlainTextInterpreter;
+pub use video::{
+    DEFAULT_KEYFRAME_MAX_DIM, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, ExtractedKeyframe,
+    MAX_SEGMENT_SAMPLE_FRAMES, MAX_VIDEO_SEGMENT_WINDOW_MS, SampledFrames, VideoSegmentSpec,
+    clamp_segment_window_ms, encode_base64, extract_keyframe_jpeg, sample_segment_frames,
+    slice_video_segments,
+};
+pub use visual::{
+    CLIPSTRAL_EMBEDDING_DIM, VisualEmbeddingInterpreter, embedding_to_le_bytes,
+    l2_normalize_embedding,
+};
 
 use crate::connector::ItemMediaKind;
 use serde::{Deserialize, Serialize};
@@ -54,6 +68,10 @@ pub enum InterpreterError {
     PdfExtraction { path: String, message: String },
     #[error("ocr failed for '{path}': {message}")]
     OcrFailed { path: String, message: String },
+    #[error("video processing failed for '{path}': {message}")]
+    VideoProcessing { path: String, message: String },
+    #[error("visual embedding failed: {message}")]
+    VisualEmbedding { message: String },
 }
 
 pub trait OcrInterpreter: Send + Sync {
@@ -72,6 +90,8 @@ pub struct InterpreterSuite {
     text: PlainTextInterpreter,
     ocr: Box<dyn OcrInterpreter>,
     pdf: Box<dyn PdfInterpreter>,
+    visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
+    video_segment_window_ms: i64,
 }
 
 impl InterpreterSuite {
@@ -87,7 +107,31 @@ impl InterpreterSuite {
             text: PlainTextInterpreter::new(),
             ocr,
             pdf,
+            visual: None,
+            video_segment_window_ms: DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
         }
+    }
+
+    pub fn with_visual(mut self, visual: Box<dyn VisualEmbeddingInterpreter>) -> Self {
+        self.visual = Some(visual);
+        self
+    }
+
+    pub fn visual(&self) -> Option<&dyn VisualEmbeddingInterpreter> {
+        self.visual.as_deref()
+    }
+
+    pub fn with_video_segment_window_ms(mut self, window_ms: i64) -> Self {
+        self.video_segment_window_ms = clamp_segment_window_ms(window_ms);
+        self
+    }
+
+    pub fn video_segment_window_ms(&self) -> i64 {
+        self.video_segment_window_ms
+    }
+
+    pub fn slice_video(&self, path: &Path) -> Result<Vec<VideoSegmentSpec>, InterpreterError> {
+        slice_video_segments(path, self.video_segment_window_ms)
     }
 
     pub fn interpret(
