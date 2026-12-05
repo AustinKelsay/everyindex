@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text.
 
-**Status:** ready-for-agent
+**Status:** done (merged `d1470fb`, code-review fixes `e4f00f1`)
 
-- [ ] Videos and screen recordings are sliced into bounded **Segments** (within Clipstral's ~1-minute window) with `(start_ms, end_ms)` timestamps recorded in the **Catalog**
-- [ ] Natural-language visual queries retrieve matching images and specific video **Segments** alongside lexical hits in unified `search`
-- [ ] Passing a reference image path to `search` returns visually similar **Items** and **Segments**
-- [ ] `peek` on a video **Segment** **Match** returns a bounded representative keyframe plus timestamp locator without returning the raw video file
-- [ ] Deterministic stub-Interpreter tests verify **Segment** alignment and ranking, and a local Apple Silicon integration check verifies real Clipstral embeddings
+- [x] Videos and screen recordings are sliced into bounded **Segments** (within Clipstral's ~1-minute window) with `(start_ms, end_ms)` timestamps recorded in the **Catalog**
+- [x] Natural-language visual queries retrieve matching images and specific video **Segments** alongside lexical hits in unified `search`
+- [x] Passing a reference image path to `search` returns visually similar **Items** and **Segments**
+- [x] `peek` on a video **Segment** **Match** returns a bounded representative keyframe plus timestamp locator without returning the raw video file
+- [x] Deterministic stub-Interpreter tests verify **Segment** alignment and ranking, and a local Apple Silicon integration check verifies real Clipstral embeddings

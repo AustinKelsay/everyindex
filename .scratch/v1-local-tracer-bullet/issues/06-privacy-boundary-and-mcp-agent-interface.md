@@ -4,9 +4,9 @@
 
 **Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 05: Action plans, Approval policy, and Action journal undo.
 
-**Status:** ready-for-agent
+**Status:** done (merged `794fcc5`, code-review fixes `e4f00f1`)
 
-- [ ] MCP server exposes `search`, `peek`, `triage`, `propose_action_plan`, `action_status`, and `undo_action` with strict bounded payload sizes matching ADR 0004
-- [ ] Setup and MCP connection commands print a clear **Privacy boundary** warning encouraging local or privacy-preserving cloud providers and explaining what leaves the machine if a non-private cloud LLM is attached
-- [ ] Unapproved **Action plans** proposed over MCP remain staged until approved under the **Owner**'s **Approval policy**
-- [ ] End-to-end integration test drives a full `search` -> `peek` -> `propose` -> approve -> `undo` cycle over the MCP protocol against a fixture **Source**
+- [x] MCP server exposes `search`, `peek`, `triage`, `propose_action_plan`, `action_status`, and `undo_action` with strict bounded payload sizes matching ADR 0004
+- [x] Setup and MCP connection commands print a clear **Privacy boundary** warning encouraging local or privacy-preserving cloud providers and explaining what leaves the machine if a non-private cloud LLM is attached
+- [x] Unapproved **Action plans** proposed over MCP remain staged until approved under the **Owner**'s **Approval policy**
+- [x] End-to-end integration test drives a full `search` -> `peek` -> `propose` -> approve -> `undo` cycle over the MCP protocol against a fixture **Source**

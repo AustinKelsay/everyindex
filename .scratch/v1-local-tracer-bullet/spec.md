@@ -1,6 +1,6 @@
 # Spec: Local Multimodal Catalog & Agent Action Interface (v1)
 
-**Status:** ready-for-agent (all six v1 open questions resolved in `.scratch/open-questions/map.md` and ADRs `0001`–`0009`)
+**Status:** done (implemented on branch `feat/v1-local-tracer-bullet` through `e4f00f1`; all 7 tracer-bullet tickets merged, two-axis code review completed and addressed)
 
 ## Problem Statement
 

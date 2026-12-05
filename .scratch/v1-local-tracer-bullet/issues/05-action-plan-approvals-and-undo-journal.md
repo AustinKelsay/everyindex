@@ -4,11 +4,11 @@
 
 **Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 04: Clef Decision model triage and filtering.
 
-**Status:** ready-for-agent
+**Status:** done (merged `e390dc6`, code-review fixes `e4f00f1`)
 
-- [ ] Proposing an **Action plan** produces a reviewable preview of every planned rename/move/archive without touching disk
-- [ ] Default **Approval policy** requires explicit **Owner** confirmation before execution; configurable rules can opt specific low-risk or high-confidence **Decision**-backed **Actions** into auto-approval
-- [ ] Permanent deletion is rejected at the **Action** boundary
-- [ ] Pre-flight verification aborts cleanly if a source **Item** moved/changed since indexing or if a destination path already exists
-- [ ] Executed **Actions** update the **Catalog** and append to the **Action journal**, and quick `undo` restores original paths while refusing to silently overwrite newly created files
-- [ ] Automated safety tests verify every invariant above end-to-end on temporary directories
+- [x] Proposing an **Action plan** produces a reviewable preview of every planned rename/move/archive without touching disk
+- [x] Default **Approval policy** requires explicit **Owner** confirmation before execution; configurable rules can opt specific low-risk or high-confidence **Decision**-backed **Actions** into auto-approval
+- [x] Permanent deletion is rejected at the **Action** boundary
+- [x] Pre-flight verification aborts cleanly if a source **Item** moved/changed since indexing or if a destination path already exists
+- [x] Executed **Actions** update the **Catalog** and append to the **Action journal**, and quick `undo` restores original paths while refusing to silently overwrite newly created files
+- [x] Automated safety tests verify every invariant above end-to-end on temporary directories

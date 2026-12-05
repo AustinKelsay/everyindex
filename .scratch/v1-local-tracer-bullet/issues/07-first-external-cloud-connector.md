@@ -4,10 +4,10 @@
 
 **Blocked by:** 01: Local folder indexing, OCR, and Search/Peek for text; 05: Action plans, Approval policy, and Action journal undo.
 
-**Status:** ready-for-agent
+**Status:** done (merged `8d08ad1`, code-review fixes `e4f00f1`)
 
-- [ ] External cloud **Source** enumerates **Items** and streams lightweight previews/bytes to local **Interpreters** without retaining full local duplicates after indexing
-- [ ] Unified `search` returns **Matches** seamlessly across both local Mac and cloud **Sources** with clear **Source** locators
-- [ ] `peek` works on cloud **Matches** without forcing a full bulk download of the library
-- [ ] Reversible **Actions** (including moving/copying an **Item** onto the local Mac or reorganizing within the cloud **Source**) go through the same **Action plan**, **Approval policy**, and **Action journal** undo flow
-- [ ] Contract tests verify the **Connector** against a mock/sandboxed remote plus documented manual smoke checks against a real test folder
+- [x] External cloud **Source** enumerates **Items** and streams lightweight previews/bytes to local **Interpreters** without retaining full local duplicates after indexing
+- [x] Unified `search` returns **Matches** seamlessly across both local Mac and cloud **Sources** with clear **Source** locators
+- [x] `peek` works on cloud **Matches** without forcing a full bulk download of the library
+- [x] Reversible **Actions** (including moving/copying an **Item** onto the local Mac or reorganizing within the cloud **Source**) go through the same **Action plan**, **Approval policy**, and **Action journal** undo flow
+- [x] Contract tests verify the **Connector** against a mock/sandboxed remote plus documented manual smoke checks against a real test folder

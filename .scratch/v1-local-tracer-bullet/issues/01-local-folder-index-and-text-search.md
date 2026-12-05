@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done (merged `520db0c`, code-review fixes `e4f00f1`)
 
-- [ ] Registering a local folder indexes supported text, PDF, and image **Items** in place while storing only locators and **Interpretations** in the **Catalog**
-- [ ] Re-running sync skips unchanged **Items**, updates modified **Items**, and marks removed/moved **Items** as stale
-- [ ] `search` returns compact **Matches** (locator, **Source**, score, short snippet) without dumping full file contents
-- [ ] `peek` returns bounded text/OCR excerpts and metadata for a chosen **Match**
-- [ ] Automated end-to-end tests verify indexing, incremental re-sync, `search`, and `peek` against a temporary local fixture folder
+- [x] Registering a local folder indexes supported text, PDF, and image **Items** in place while storing only locators and **Interpretations** in the **Catalog**
+- [x] Re-running sync skips unchanged **Items**, updates modified **Items**, and marks removed/moved **Items** as stale
+- [x] `search` returns compact **Matches** (locator, **Source**, score, short snippet) without dumping full file contents
+- [x] `peek` returns bounded text/OCR excerpts and metadata for a chosen **Match**
+- [x] Automated end-to-end tests verify indexing, incremental re-sync, `search`, and `peek` against a temporary local fixture folder
