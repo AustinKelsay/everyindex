@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
 #import <Vision/Vision.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,26 @@ int oe_vision_ocr_file(const char *path, char **out_text, char **out_error) {
         }
 
         NSURL *url = [NSURL fileURLWithPath:nsPath];
+
+        // Apple Vision requires both image dimensions to be > 2 pixels; skip tiny images cleanly.
+        CGImageSourceRef imageSource = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+        if (imageSource != NULL) {
+            CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, NULL);
+            if (props != NULL) {
+                NSNumber *widthNum = (__bridge NSNumber *)CFDictionaryGetValue(props, kCGImagePropertyPixelWidth);
+                NSNumber *heightNum = (__bridge NSNumber *)CFDictionaryGetValue(props, kCGImagePropertyPixelHeight);
+                if (widthNum != nil && heightNum != nil &&
+                    ([widthNum integerValue] < 3 || [heightNum integerValue] < 3)) {
+                    CFRelease(props);
+                    CFRelease(imageSource);
+                    *out_text = strdup("");
+                    return 0;
+                }
+                CFRelease(props);
+            }
+            CFRelease(imageSource);
+        }
+
         VNRecognizeTextRequest *request = [[VNRecognizeTextRequest alloc] init];
         request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
         request.usesLanguageCorrection = YES;

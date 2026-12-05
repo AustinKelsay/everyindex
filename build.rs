@@ -8,5 +8,6 @@ fn main() {
             .compile("oe_apple_vision_ocr");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=Vision");
+        println!("cargo:rustc-link-lib=framework=ImageIO");
     }
 }
