@@ -2,10 +2,13 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
-#   "mlx>=0.22",
+#   "huggingface-hub>=0.25",
+#   "mlx>=0.32.4",
 #   "mlx-vlm>=0.1.25",
 #   "numpy>=1.26",
+#   "opencv-python>=4.10",
 #   "pillow>=10.0",
+#   "tokenizers>=0.21",
 # ]
 # ///
 """Disposable local Clipstral (MLX) embedding helper for organize-everything (ADR 0007).
@@ -30,14 +33,19 @@ Error response:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import math
 import os
+from pathlib import Path
 import sys
 from typing import Any
 
 DEFAULT_MODEL_ID = "notnotsamuel/mistral-multimodal-embed-1B-MLX"
+DEFAULT_PRESET = "4bit"
+DEFAULT_IMAGE_SIZE = 448
+DEFAULT_FRAME_BATCH = 4
 EMBEDDING_DIM = 1024
 
 
@@ -80,16 +88,83 @@ def _extract_attr_or_key(obj: Any, names: tuple[str, ...]) -> Any:
 
 
 class ClipstralMlxEngine:
-    """Lazy-loading Clipstral MLX embedding runner."""
+    """Lazy-loading Clipstral MLX embedding runner.
 
-    def __init__(self, model_id: str) -> None:
+    Supports both:
+    - Native `notnotsamuel/mistral-multimodal-embed-1B-MLX` repos (`clipstral.py` + `preprocess.py` + `weights/<preset>.safetensors`)
+    - Standard `mlx_vlm` repos as a fallback.
+    """
+
+    def __init__(
+        self,
+        model_id: str,
+        preset: str = DEFAULT_PRESET,
+        image_size: int = DEFAULT_IMAGE_SIZE,
+        frame_batch: int = DEFAULT_FRAME_BATCH,
+    ) -> None:
         self.model_id = model_id
+        self.preset = preset
+        self.image_size = image_size
+        self.frame_batch = frame_batch
+        self._backend: str | None = None
         self._model: Any = None
         self._processor: Any = None
+        self._root: Path | None = None
+        self._preprocess: Any = None
 
-    def _ensure_loaded(self) -> tuple[Any, Any]:
-        if self._model is not None and self._processor is not None:
-            return self._model, self._processor
+    def _resolve_snapshot_dir(self) -> Path:
+        local = Path(self.model_id)
+        if local.is_dir():
+            return local.resolve()
+        from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
+
+        patterns = [
+            "*.py",
+            "*.json",
+            "*.txt",
+            f"weights/{self.preset}.safetensors",
+            "*.safetensors",
+        ]
+        with contextlib.redirect_stdout(sys.stderr):
+            try:
+                snap = snapshot_download(
+                    self.model_id,
+                    allow_patterns=patterns,
+                    local_files_only=True,
+                )
+            except Exception:
+                snap = snapshot_download(
+                    self.model_id,
+                    allow_patterns=patterns,
+                )
+        return Path(snap).resolve()
+
+    def _ensure_loaded(self) -> None:
+        if self._model is not None and self._backend is not None:
+            return
+
+        snap_dir = self._resolve_snapshot_dir()
+        if (snap_dir / "clipstral.py").is_file() and (snap_dir / "preprocess.py").is_file():
+            import mlx.core as mx  # type: ignore[import-not-found]
+
+            if mx.metal.is_available():
+                mx.set_default_device(mx.gpu)
+
+            snap_str = str(snap_dir)
+            if snap_str not in sys.path:
+                sys.path.insert(0, snap_str)
+            with contextlib.redirect_stdout(sys.stderr):
+                import clipstral as clipstral_mod  # type: ignore[import-not-found]
+                import preprocess as preprocess_mod  # type: ignore[import-not-found]
+
+                model = clipstral_mod.load(snap_dir, self.preset)
+
+            self._backend = "native_clipstral_mlx"
+            self._model = model
+            self._root = snap_dir
+            self._preprocess = preprocess_mod
+            return
+
         try:
             from mlx_vlm import load  # type: ignore[import-not-found]
         except ImportError as exc:
@@ -98,36 +173,57 @@ class ClipstralMlxEngine:
                 "helpers/clipstral/clipstral_embed.py` on Apple Silicon."
             ) from exc
 
-        model, processor = load(self.model_id, trust_remote_code=False)
+        with contextlib.redirect_stdout(sys.stderr):
+            model, processor = load(str(snap_dir), trust_remote_code=False)
+        self._backend = "mlx_vlm"
         self._model = model
         self._processor = processor
-        return model, processor
+        self._root = snap_dir
 
     def embed_text(self, text: str) -> list[float]:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("embed_text requires non-empty 'text'")
-        model, processor = self._ensure_loaded()
-        inputs = processor(text=[text])
-        if hasattr(model, "get_text_features"):
-            out = model.get_text_features(**inputs)
+        self._ensure_loaded()
+        if self._backend == "native_clipstral_mlx":
+            import mlx.core as mx  # type: ignore[import-not-found]
+            import numpy as np
+
+            inputs = {
+                key: mx.array(val)
+                for key, val in self._preprocess.tokenize([text], self._root).items()
+            }
+            out = np.asarray(self._model.get_text_features(**inputs))
+            return _l2_normalize(_to_flat_float_list(out))
+
+        inputs = self._processor(text=[text])
+        if hasattr(self._model, "get_text_features"):
+            out = self._model.get_text_features(**inputs)
         else:
-            out = model(**inputs)
+            out = self._model(**inputs)
         vec = _extract_attr_or_key(out, ("text_embeds", "text_features", "embeddings"))
         return _l2_normalize(_to_flat_float_list(vec))
 
     def embed_image(self, path: str) -> list[float]:
         if not path or not os.path.isfile(path):
             raise FileNotFoundError(f"image path does not exist: {path}")
+        self._ensure_loaded()
+        if self._backend == "native_clipstral_mlx":
+            import mlx.core as mx  # type: ignore[import-not-found]
+            import numpy as np
+
+            pixels = mx.array(self._preprocess.image_pixels(Path(path), self.image_size))
+            out = np.asarray(self._model.get_image_features([pixels]))
+            return _l2_normalize(_to_flat_float_list(out))
+
         from PIL import Image  # type: ignore[import-not-found]
 
-        model, processor = self._ensure_loaded()
         with Image.open(path) as img:
             rgb = img.convert("RGB")
-            inputs = processor(images=[rgb])
-        if hasattr(model, "get_image_features"):
-            out = model.get_image_features(**inputs)
+            inputs = self._processor(images=[rgb])
+        if hasattr(self._model, "get_image_features"):
+            out = self._model.get_image_features(**inputs)
         else:
-            out = model(**inputs)
+            out = self._model(**inputs)
         vec = _extract_attr_or_key(out, ("image_embeds", "image_features", "embeddings"))
         return _l2_normalize(_to_flat_float_list(vec))
 
@@ -138,42 +234,54 @@ class ClipstralMlxEngine:
             if not os.path.isfile(p):
                 raise FileNotFoundError(f"video frame path does not exist: {p}")
 
+        self._ensure_loaded()
+        selected_paths = [Path(p) for p in frame_paths[:16]]
+        if self._backend == "native_clipstral_mlx":
+            import mlx.core as mx  # type: ignore[import-not-found]
+            import numpy as np
+
+            frames_arr = mx.array(
+                self._preprocess.frame_pixels(selected_paths, self.image_size)
+            )
+            out = np.asarray(
+                self._model.get_video_features(
+                    [frames_arr], frame_batch=self.frame_batch
+                )
+            )
+            return _l2_normalize(_to_flat_float_list(out))
+
         from PIL import Image  # type: ignore[import-not-found]
 
-        model, processor = self._ensure_loaded()
         frames = []
-        for p in frame_paths[:16]:
+        for p in selected_paths:
             with Image.open(p) as img:
                 frames.append(img.convert("RGB"))
 
-        # Prefer Clipstral's native spatio-temporal video encoder when supported by mlx-vlm.
-        if hasattr(model, "get_video_features"):
-            inputs = processor(videos=[frames])
+        if hasattr(self._model, "get_video_features"):
+            inputs = self._processor(videos=[frames])
             pixel_key = (
                 "video_pixel_values"
                 if "video_pixel_values" in inputs
                 else "pixel_values"
             )
-            out = model.get_video_features(inputs[pixel_key])
+            out = self._model.get_video_features(inputs[pixel_key])
             vec = _extract_attr_or_key(
                 out, ("video_embeds", "video_features", "embeddings")
             )
             return _l2_normalize(_to_flat_float_list(vec))
 
-        # Secondary path: direct processor(videos=...) -> model(**inputs).video_embeds
         try:
-            inputs = processor(videos=[frames])
-            out = model(**inputs)
+            inputs = self._processor(videos=[frames])
+            out = self._model(**inputs)
             vec = _extract_attr_or_key(
                 out, ("video_embeds", "video_features", "embeddings")
             )
             return _l2_normalize(_to_flat_float_list(vec))
         except Exception:
-            # Graceful fallback: embed frames individually and L2-normalize the mean vector.
             accum = [0.0] * EMBEDDING_DIM
             for frame in frames:
-                inputs = processor(images=[frame])
-                out = model(**inputs)
+                inputs = self._processor(images=[frame])
+                out = self._model(**inputs)
                 vec = _l2_normalize(
                     _to_flat_float_list(
                         _extract_attr_or_key(
@@ -239,6 +347,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"MLX Clipstral model repo or local path (default: {DEFAULT_MODEL_ID})",
     )
     parser.add_argument(
+        "--preset",
+        default=os.environ.get("OE_CLIPSTRAL_PRESET", DEFAULT_PRESET),
+        help=f"Weight preset for native Clipstral MLX repos (4bit, 6bit, 8bit, fp16; default: {DEFAULT_PRESET})",
+    )
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="Validate helper CLI, protocol contract, and optional MLX dependency status without loading weights",
@@ -256,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_check:
         return run_self_check(args.model)
 
-    engine = ClipstralMlxEngine(args.model)
+    engine = ClipstralMlxEngine(args.model, preset=args.preset)
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
