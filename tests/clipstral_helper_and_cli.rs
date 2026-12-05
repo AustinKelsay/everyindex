@@ -454,3 +454,150 @@ fn real_apple_silicon_clipstral_mlx_embeddings() {
         "expected Clipstral text 'red square' to score higher on red image ({sim_red}) than blue image ({sim_blue})"
     );
 }
+
+#[test]
+fn custom_clipstral_cmd_does_not_inject_preset_and_preset_change_invalidates_sync_cache() {
+    // 1. Version identity checks on ClipstralSubprocessInterpreter.
+    let raw = ClipstralSubprocessInterpreter::from_command("python3", vec![], "my-model");
+    assert_eq!(raw.version(), "my-model");
+    let raw_8bit = ClipstralSubprocessInterpreter::from_command("python3", vec![], "my-model")
+        .with_preset("8bit");
+    assert_eq!(raw_8bit.version(), "my-model@8bit");
+    let helper_default = ClipstralSubprocessInterpreter::for_uv_helper(
+        helper_script_path(),
+        DEFAULT_CLIPSTRAL_MODEL,
+    );
+    assert_eq!(
+        helper_default.version(),
+        format!("{DEFAULT_CLIPSTRAL_MODEL}@4bit")
+    );
+    let helper_8bit = ClipstralSubprocessInterpreter::for_uv_helper(
+        helper_script_path(),
+        DEFAULT_CLIPSTRAL_MODEL,
+    )
+    .with_preset("8bit");
+    assert_eq!(
+        helper_8bit.version(),
+        format!("{DEFAULT_CLIPSTRAL_MODEL}@8bit")
+    );
+
+    // 2. Strict custom --clipstral-cmd stub that FAILS if unexpected `--preset` is injected.
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let folder = tmp.path().join("Pics");
+    std::fs::create_dir_all(&folder).unwrap();
+    generate_color_png(&folder.join("red.png"), "red");
+
+    let strict_stub = tmp.path().join("strict_no_preset_stub.py");
+    std::fs::write(
+        &strict_stub,
+        r#"#!/usr/bin/env python3
+import json, sys
+if "--preset" in sys.argv[1:]:
+    sys.stderr.write(f"unexpected --preset in argv: {sys.argv}\n")
+    sys.exit(2)
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    vec = [1.0] + [0.0] * 1023
+    sys.stdout.write(json.dumps({"ok": True, "embedding": vec}) + "\n")
+    sys.stdout.flush()
+"#,
+    )
+    .unwrap();
+
+    let add = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "source",
+            "add",
+            folder.to_str().unwrap(),
+            "--name",
+            "pics",
+        ])
+        .output()
+        .unwrap();
+    assert!(add.status.success());
+
+    let strict_cmd = format!("python3 {}", strict_stub.display());
+    let sync_no_preset = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "--clipstral-cmd",
+            &strict_cmd,
+            "sync",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        sync_no_preset.status.success(),
+        "custom --clipstral-cmd without --clipstral-preset must NOT receive --preset 4bit; stderr={}",
+        String::from_utf8_lossy(&sync_no_preset.stderr)
+    );
+
+    // 3. Switching --clipstral-preset 4bit -> 8bit triggers incremental re-embedding (updated = 1)!
+    let preset_stub = write_python_protocol_stub(tmp.path());
+    let preset_cmd = format!("python3 {}", preset_stub.display());
+
+    let sync_4bit = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "--clipstral-cmd",
+            &preset_cmd,
+            "--clipstral-preset",
+            "4bit",
+            "sync",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(sync_4bit.status.success());
+    let rep_4bit: Value = serde_json::from_slice(&sync_4bit.stdout).unwrap();
+    assert_eq!(rep_4bit[0]["updated"], 1, "switching to 4bit must re-embed");
+
+    // Re-running same preset 4bit skips cleanly.
+    let sync_4bit_again = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "--clipstral-cmd",
+            &preset_cmd,
+            "--clipstral-preset",
+            "4bit",
+            "sync",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(sync_4bit_again.status.success());
+    let rep_4bit_again: Value = serde_json::from_slice(&sync_4bit_again.stdout).unwrap();
+    assert_eq!(rep_4bit_again[0]["updated"], 0);
+    assert_eq!(rep_4bit_again[0]["skipped"], 1);
+
+    // Switching 4bit -> 8bit re-embeds automatically!
+    let sync_8bit = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "--clipstral-cmd",
+            &preset_cmd,
+            "--clipstral-preset",
+            "8bit",
+            "sync",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(sync_8bit.status.success());
+    let rep_8bit: Value = serde_json::from_slice(&sync_8bit.stdout).unwrap();
+    assert_eq!(
+        rep_8bit[0]["updated"], 1,
+        "switching 4bit -> 8bit must invalidate cached visual version and re-embed"
+    );
+}

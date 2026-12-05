@@ -118,6 +118,7 @@ pub struct ClipstralSubprocessInterpreter {
     program: String,
     args: Vec<String>,
     model_id: String,
+    version: String,
     worker: Mutex<Option<WorkerProcess>>,
 }
 
@@ -127,10 +128,13 @@ impl ClipstralSubprocessInterpreter {
         args: Vec<String>,
         model_id: impl Into<String>,
     ) -> Self {
+        let model_id = model_id.into();
+        let version = model_id.clone();
         Self {
             program: program.into(),
             args,
-            model_id: model_id.into(),
+            model_id,
+            version,
             worker: Mutex::new(None),
         }
     }
@@ -149,15 +153,19 @@ impl ClipstralSubprocessInterpreter {
         args.push(script.to_string_lossy().into_owned());
         args.push("--model".to_string());
         args.push(model_id.clone());
-        Self::from_command("uv", args, model_id)
+        let mut interp = Self::from_command("uv", args, model_id);
+        interp.version = format!("{}@4bit", interp.model_id);
+        interp
     }
 
     /// Appends `--preset <PRESET>` (e.g. `4bit`, `6bit`, `8bit`, `fp16`) for native Clipstral MLX helpers.
     pub fn with_preset(mut self, preset: impl Into<String>) -> Self {
         let preset = preset.into();
-        if !preset.trim().is_empty() {
+        let trimmed = preset.trim();
+        if !trimmed.is_empty() {
             self.args.push("--preset".to_string());
-            self.args.push(preset);
+            self.args.push(trimmed.to_string());
+            self.version = format!("{}@{}", self.model_id, trimmed);
         }
         self
     }
@@ -242,7 +250,7 @@ impl VisualEmbeddingInterpreter for ClipstralSubprocessInterpreter {
     }
 
     fn version(&self) -> &str {
-        &self.model_id
+        &self.version
     }
 
     fn embed_text(&self, text: &str) -> Result<Vec<f32>, InterpreterError> {

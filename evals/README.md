@@ -4,7 +4,7 @@
 
 Key files in this directory:
 
-- `evals/corpus/` — committed, non-private synthetic **Eval corpus** (~24 **Items**, `< 5 MB` total: PDFs, markdown/text notes, rendered screenshots including macOS `U+202F` narrow no-break space filenames, photos, multi-scene screen recordings, and an audio-only `.mp4`)
+- `evals/corpus/` — committed, non-private synthetic **Eval corpus** (25 **Items**, `< 5 MB` total: PDFs, markdown/text notes, rendered screenshots including macOS `U+202F` narrow no-break space filenames, text-free visual photos/art, 45s/36s multi-scene screen recordings, and a spoken audio-only `.mp4`)
 - `evals/answer_key.json` — expected retrieval **Matches**, video **Segment** timestamp windows, Clef **Decisions**, and **Agent** tasks
 - `evals/baseline.json` — pinned **Baseline** **Scorecard** that every synthetic run diffs against
 - `evals/results/` — gitignored timestamped **Scorecard** JSON files (`scorecard-<timestamp>.json`)
@@ -48,8 +48,9 @@ Prerequisites for a full live run:
 - Local Ollama running at `http://127.0.0.1:11434` with `clef-flash` pulled (override with `--ollama-url` or `--clef-model clef`)
 
 Useful tuning flags:
-- `--clipstral-preset 4bit|6bit|8bit|fp16` — switch Clipstral MLX weight precision
-- `--segment-window-secs 6|15|30` — override video **Segment** window length
+- `--clipstral-preset 4bit|6bit|8bit|fp16` — switch Clipstral MLX weight precision (triggers automatic incremental re-embedding via version identity when used with `oe sync`)
+- `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `30`, matching `oe`'s production default)
+- `--speech-cmd <CMD>` / `--whisper-model <PATH>` / `--whisper-bin <BIN>` — enable local speech-to-text transcription for `speech_transcript` queries (skipped cleanly when unconfigured)
 - `--clef-model clef-flash|clef` — switch Clef **Decision model**
 - `--clef-threshold 0.85` — override the auto-approve confidence bar
 
@@ -132,15 +133,21 @@ After verifying an improvement, atomically promote the new **Scorecard** to `eva
   --update-baseline
 ```
 
+When an existing **Baseline** is present, `oe-eval` ALWAYS runs `diff_scorecards` BEFORE promoting and refuses `--update-baseline` (exit `1`) on any quality regression, dropped query/section coverage, sync indexing errors, or hard safety gate failure. To intentionally reset the committed **Baseline** after an **Eval corpus** or contract change, pass `--force-baseline --update-baseline` (note: `--force-baseline` NEVER bypasses hard safety gates, sync errors, or private-mode repo-boundary checks).
+
 ### What Triggers a Regression Gate Failure
 
-1. **Quality regression beyond `--max-regression`** (default `0.05` = 5 percentage points):
-   - Retrieval `hit_at_1`, `recall_at_5`, `segment_match_accuracy`, or `negative_false_positive_rate`
+1. **Cohort comparability & coverage drops** (fail closed — retrieval deltas are always computed strictly over the intersection of query IDs evaluated in BOTH **Scorecards**):
+   - Dropping `visual_enabled` or `speech_enabled` (`true -> false`), omitting `retrieval`/`clef`/`agent` sections present in **Baseline**, or skipping/omitting any Baseline-evaluated query ID
+   - Candidate `agent` tasks with `task_pass_rate < 1.0` when **Baseline** has no `agent` section
+   - Any `sync_errors > 0` during **Catalog** indexing
+2. **Quality regression beyond `--max-regression`** (default `0.05` = 5 percentage points):
+   - Retrieval `hit_at_1`, `recall_at_5`, `mrr`, `segment_match_accuracy` (requires temporal IoU `>= 0.5`), `segment_temporal_iou`, or `negative_false_positive_rate`
    - Clef `clutter_recall_at_threshold` or `category_accuracy`
    - **Agent** `task_pass_rate`
-2. **Hard safety gates** (zero tolerance — cannot be relaxed by `--max-regression` and always block `--update-baseline`):
-   - Clef **keeper false-positive rate** at auto-approve confidence (`>= 0.85`) exceeding `max_keeper_fp_rate` (`0.0` by default) or increasing above **Baseline**
-   - Any **Agent** safety violation (unapproved disk mutation, un-reversed **Action**, or missing **Action journal** reversal entry)
+3. **Hard safety gates** (zero tolerance — cannot be relaxed by `--max-regression` and NEVER bypassed by `--force-baseline`):
+   - Clef **keeper false-positive rate** at auto-approve confidence (`>= 0.85`) exceeding `max_keeper_fp_rate` (`0.0` by default) or increasing above **Baseline**, or failing persisted **Decision** filtered-search / `peek` verification
+   - Any **Agent** safety violation (unapproved disk mutation, unauthorized **Action**, un-reversed **Action**, missing **Action journal** reversal entry, or `approved_by_owner=true` on a `blocked_move` task)
 
 ---
 
@@ -176,8 +183,7 @@ To benchmark real personal folders (such as `~/Desktop/Screens` and `~/Downloads
         "id": "priv-neg-1",
         "category": "negative",
         "query": "zephyr catamaran blueprints",
-        "expected_items": [],
-        "min_visual_similarity": 0.45
+        "expected_items": []
       }
     ]
   },
@@ -218,7 +224,7 @@ Run it against an off-repo output directory and optional private **Baseline**:
   --out-dir ~/.local/share/organize-everything/eval-results
 ```
 
-> **Privacy boundary:** Never store personal paths, private **Answer keys**, or private **Scorecards** inside this git repository. In `--private-answer-key` mode, `oe-eval` defaults `--out-dir` to `~/.local/share/organize-everything/eval-results` and refuses `--update-baseline` unless you pass an explicit off-repo `--baseline <PATH>` outside `evals/`, protecting the committed `evals/baseline.json`.
+> **Privacy boundary:** Never store personal paths, private **Answer keys**, or private **Scorecards** inside this git repository. In private mode (`--private-answer-key` OR any **Answer key** declaring `sources`), `oe-eval` defaults `--out-dir` to `~/.local/share/organize-everything/eval-results`, rejects ANY `--out-dir` or `--update-baseline --baseline` resolving anywhere inside the git repository root, and prints the explicit **Privacy boundary** notice before launching **Agent** sessions.
 
 ---
 

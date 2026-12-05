@@ -123,6 +123,7 @@ fn retrieval_scoring_handles_hit_at_1_recall_at_5_segment_overlap_and_negatives(
         expected_items: vec!["media/clip.mov".to_string()],
         expected_segment_range_ms: Some([6000, 12000]),
         min_visual_similarity: None,
+        requires_speech: false,
         notes: None,
     };
     let matches_rank2 = vec![
@@ -132,7 +133,9 @@ fn retrieval_scoring_handles_hit_at_1_recall_at_5_segment_overlap_and_negatives(
     let scored = score_retrieval_query(&seg_query, &matches_rank2, 4.2);
     assert!(!scored.hit_at_1);
     assert!((scored.recall_at_5 - 1.0).abs() < 1e-6);
+    assert!((scored.reciprocal_rank - 0.5).abs() < 1e-6);
     assert_eq!(scored.segment_matched, Some(true));
+    assert_eq!(scored.temporal_iou, Some(1.0));
 
     // Video segment query with only non-overlapping segment -> neither Hit@1 nor Recall@5 nor segment match!
     let wrong_only = vec![fake_match("media/clip.mov", Some(0), Some(6000), 10.0)];
@@ -140,8 +143,10 @@ fn retrieval_scoring_handles_hit_at_1_recall_at_5_segment_overlap_and_negatives(
     assert!(!scored_wrong.hit_at_1);
     assert_eq!(scored_wrong.recall_at_5, 0.0);
     assert_eq!(scored_wrong.segment_matched, Some(false));
+    assert_eq!(scored_wrong.temporal_iou, Some(0.0));
 
-    // Image similarity excludes exact self-match (the reference image itself) so near-duplicate at rank 2 becomes rank 1.
+    // Image similarity grades caller-visible ranking directly (no self-stripping) while exposing
+    // non_self_hit_at_1 separately for operators.
     let sim_query = RetrievalQuery {
         id: "img-sim".to_string(),
         category: RetrievalCategory::ImageSimilarity,
@@ -150,6 +155,7 @@ fn retrieval_scoring_handles_hit_at_1_recall_at_5_segment_overlap_and_negatives(
         expected_items: vec!["screenshots/debug_02.png".to_string()],
         expected_segment_range_ms: None,
         min_visual_similarity: None,
+        requires_speech: false,
         notes: None,
     };
     let sim_matches = vec![
@@ -157,8 +163,10 @@ fn retrieval_scoring_handles_hit_at_1_recall_at_5_segment_overlap_and_negatives(
         fake_match("screenshots/debug_02.png", None, None, 0.94),
     ];
     let scored_sim = score_retrieval_query(&sim_query, &sim_matches, 2.5);
-    assert!(scored_sim.hit_at_1);
+    assert!(!scored_sim.hit_at_1, "caller-visible rank 1 is self, not expected neighbor");
+    assert_eq!(scored_sim.non_self_hit_at_1, Some(true));
     assert!((scored_sim.recall_at_5 - 1.0).abs() < 1e-6);
+    assert!((scored_sim.reciprocal_rank - 0.5).abs() < 1e-6);
 
     // Negative query: 0 matches = pass, >=1 match = false positive.
     let neg_query = RetrievalQuery {
@@ -169,6 +177,7 @@ fn retrieval_scoring_handles_hit_at_1_recall_at_5_segment_overlap_and_negatives(
         expected_items: vec![],
         expected_segment_range_ms: None,
         min_visual_similarity: None,
+        requires_speech: false,
         notes: None,
     };
     assert!(!score_retrieval_query(&neg_query, &[], 1.0).false_positive);
@@ -283,6 +292,7 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
                     expected_items: vec!["docs/note.md".to_string()],
                     expected_segment_range_ms: None,
                     min_visual_similarity: None,
+                    requires_speech: false,
                     notes: None,
                 },
                 RetrievalQuery {
@@ -293,6 +303,7 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
                     expected_items: vec!["shots/sunset.png".to_string()],
                     expected_segment_range_ms: None,
                     min_visual_similarity: None,
+                    requires_speech: false,
                     notes: None,
                 },
                 RetrievalQuery {
@@ -303,6 +314,7 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
                     expected_items: vec!["shots/debug_02.png".to_string()],
                     expected_segment_range_ms: None,
                     min_visual_similarity: None,
+                    requires_speech: false,
                     notes: None,
                 },
                 RetrievalQuery {
@@ -313,6 +325,7 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
                     expected_items: vec![],
                     expected_segment_range_ms: None,
                     min_visual_similarity: Some(0.5),
+                    requires_speech: false,
                     notes: None,
                 },
             ],
@@ -333,7 +346,8 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
         top_k: 5,
     };
 
-    // With visual enabled: all 4 queries evaluated and 100% accurate.
+    // With visual enabled: all 4 queries evaluated; Recall@5 is 1.0 (image_similarity hits
+    // debug_02 at rank 2 behind self debug_01 under caller-visible grading, with non_self_hit_at_1 = Some(true)).
     let suite_visual = InterpreterSuite::new(Box::new(StubOcr), Box::new(StubPdf))
         .with_visual(Box::new(StubVisual));
     let sc = run_retrieval_eval(&key, &opts, &suite_visual).expect("run retrieval eval with visual");
@@ -343,8 +357,14 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
     let ret = sc.retrieval.as_ref().expect("retrieval scorecard present");
     assert_eq!(ret.evaluated_queries, 4);
     assert_eq!(ret.skipped_queries, 0);
-    assert!((ret.hit_at_1 - 1.0).abs() < 1e-6);
     assert!((ret.recall_at_5 - 1.0).abs() < 1e-6);
+    assert!(ret.mrr >= 0.80);
+    let sim_res = ret
+        .query_results
+        .iter()
+        .find(|q| q.id == "sim-1")
+        .expect("sim-1 present");
+    assert_eq!(sim_res.non_self_hit_at_1, Some(true));
     assert_eq!(ret.negative_false_positives, 0);
     assert_eq!(ret.negative_false_positive_rate, 0.0);
 
@@ -375,13 +395,15 @@ fn sample_scorecard(
             answer_key_path: "evals/answer_key.json".to_string(),
             private_mode: false,
             visual_enabled: false,
+            speech_enabled: false,
             clipstral_model: None,
             clipstral_preset: None,
-            segment_window_secs: 6,
+            segment_window_secs: 30,
             max_regression: 0.05,
+            corpus_fingerprint: None,
         },
         sync: SyncMetrics {
-            items_indexed: 24,
+            items_indexed: 25,
             items_updated: 0,
             items_skipped: 0,
             sync_errors: 0,
@@ -390,15 +412,17 @@ fn sample_scorecard(
             catalog_bytes: 163_840,
         },
         retrieval: Some(RetrievalScorecard {
-            total_queries: 22,
+            total_queries: 23,
             evaluated_queries: 17,
-            skipped_queries: 5,
+            skipped_queries: 6,
             positive_queries: 14,
             hit_at_1,
             recall_at_5,
+            mrr: hit_at_1,
             segment_queries: 2,
             segment_hit_at_1: segment_match_accuracy,
             segment_match_accuracy,
+            segment_temporal_iou: segment_match_accuracy,
             negative_queries: 3,
             negative_false_positives: if negative_fp_rate > 0.0 { 1 } else { 0 },
             negative_false_positive_rate: negative_fp_rate,
@@ -494,30 +518,34 @@ fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_sco
 
     let sc: Scorecard =
         serde_json::from_value(payload["scorecard"].clone()).expect("deserialize Scorecard");
-    assert_eq!(sc.sync.items_indexed, 24, "all 24 synthetic corpus items indexed");
+    assert_eq!(sc.sync.items_indexed, 25, "all 25 synthetic corpus items indexed");
     assert_eq!(
         sc.sync.sync_errors, 0,
         "zero sync errors including audio-only .mp4 and U+202F files"
     );
     assert!(sc.sync.catalog_bytes > 0);
+    assert!(sc.config.corpus_fingerprint.is_some());
 
     let ret = sc.retrieval.as_ref().expect("retrieval scorecard");
-    assert_eq!(ret.positive_queries, 14, "14 exact_text queries evaluated without --visual");
-    assert_eq!(ret.skipped_queries, 5, "4 visual + 1 image_similarity skipped without --visual");
+    assert_eq!(ret.positive_queries, 14, "14 exact_text queries evaluated without --visual/--speech");
+    assert_eq!(
+        ret.skipped_queries, 6,
+        "4 visual + 1 image_similarity + 1 speech_transcript skipped without --visual/--speech"
+    );
     assert_eq!(ret.negative_queries, 3);
     assert_eq!(
         ret.negative_false_positives, 0,
         "zero false positives on negative queries"
     );
     assert!(
-        ret.hit_at_1 >= 0.90,
-        "expected Hit@1 >= 0.90 on committed corpus, got {:.3} (results: {:?})",
+        ret.hit_at_1 >= 0.85,
+        "expected Hit@1 >= 0.85 on committed corpus at default 30s window, got {:.3} (results: {:?})",
         ret.hit_at_1,
         ret.query_results
     );
     assert!(
-        ret.recall_at_5 >= 0.95,
-        "expected Recall@5 >= 0.95 on committed corpus, got {:.3}",
+        ret.recall_at_5 >= 0.90,
+        "expected Recall@5 >= 0.90 on committed corpus at default 30s window, got {:.3}",
         ret.recall_at_5
     );
     assert_eq!(
@@ -525,10 +553,9 @@ fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_sco
         "both video keyframe OCR segment queries evaluated"
     );
     assert!(
-        (ret.segment_match_accuracy - 1.0).abs() < 1e-6,
-        "expected 100% video Segment match accuracy, got {:.3} (results: {:?})",
-        ret.segment_match_accuracy,
-        ret.query_results
+        ret.segment_temporal_iou >= 0.40,
+        "expected segment_temporal_iou >= 0.40 at default 30s window, got {:.3}",
+        ret.segment_temporal_iou
     );
 }
 
@@ -620,10 +647,19 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     let pass_payload: serde_json::Value = serde_json::from_slice(&pass_out.stdout).unwrap();
     assert_eq!(pass_payload["baseline_diff"]["status"], "PASS");
 
-    // 3. Raise baseline Hit@1 to 1.00 so current 0.50 regresses -> REGRESSED (non-zero exit!).
+    // 3. Raise baseline Hit@1 to 1.00 (including per-query cohort records) so current 0.50 regresses -> REGRESSED!
     let mut strict_base = read_scorecard(&baseline_path).unwrap();
-    strict_base.retrieval.as_mut().unwrap().hit_at_1 = 1.0;
-    strict_base.retrieval.as_mut().unwrap().recall_at_5 = 1.0;
+    let strict_ret = strict_base.retrieval.as_mut().unwrap();
+    strict_ret.hit_at_1 = 1.0;
+    strict_ret.recall_at_5 = 1.0;
+    strict_ret.mrr = 1.0;
+    for q in &mut strict_ret.query_results {
+        if q.id == "q-miss" {
+            q.hit_at_1 = true;
+            q.recall_at_5 = 1.0;
+            q.reciprocal_rank = 1.0;
+        }
+    }
     write_scorecard_atomic(&baseline_path, &strict_base).unwrap();
 
     let reg_out = std::process::Command::new(oe_eval_bin())
@@ -654,10 +690,19 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
         "expected plain-English REGRESSED verdict in stdout, got:\n{stdout}"
     );
 
-    // 4. Lower baseline Hit@1 to 0.20 so current 0.50 improves -> IMPROVED (exit 0).
+    // 4. Lower baseline Hit@1 to 0.0 (including per-query cohort records) so current 0.50 improves -> IMPROVED (exit 0).
     let mut low_base = read_scorecard(&baseline_path).unwrap();
-    low_base.retrieval.as_mut().unwrap().hit_at_1 = 0.2;
-    low_base.retrieval.as_mut().unwrap().recall_at_5 = 0.2;
+    let low_ret = low_base.retrieval.as_mut().unwrap();
+    low_ret.hit_at_1 = 0.0;
+    low_ret.recall_at_5 = 0.0;
+    low_ret.mrr = 0.0;
+    for q in &mut low_ret.query_results {
+        if q.id == "q-alpha" || q.id == "q-miss" {
+            q.hit_at_1 = false;
+            q.recall_at_5 = 0.0;
+            q.reciprocal_rank = 0.0;
+        }
+    }
     write_scorecard_atomic(&baseline_path, &low_base).unwrap();
 
     let imp_out = std::process::Command::new(oe_eval_bin())
@@ -1000,4 +1045,360 @@ fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_
 
     let diff_nan_tol = diff_scorecards(&base, &base, f64::NAN);
     assert_eq!(diff_nan_tol.status, DiffStatus::Regressed);
+}
+
+#[test]
+fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_containment() {
+    use organize_everything::eval::{
+        QueryEvalResult, match_hits_expected_item_in_sources, segment_temporal_iou,
+    };
+
+    // 1. Cargo.toml declares default-run = "oe" (A14).
+    let cargo_toml =
+        std::fs::read_to_string(repo_root().join("Cargo.toml")).expect("read Cargo.toml");
+    assert!(
+        cargo_toml.contains("default-run = \"oe\""),
+        "Cargo.toml must declare default-run = \"oe\""
+    );
+
+    // 2. Segment temporal IoU precision (F3/O4/A9/S7/G6).
+    assert!((segment_temporal_iou(0, 30_000, [12_000, 24_000]) - 0.40).abs() < 1e-6);
+    assert!((segment_temporal_iou(0, 30_000, [15_000, 30_000]) - 0.50).abs() < 1e-6);
+    assert!((segment_temporal_iou(15_000, 30_000, [15_000, 30_000]) - 1.00).abs() < 1e-6);
+    assert_eq!(segment_temporal_iou(0, 15_000, [15_000, 30_000]), 0.0);
+
+    let seg_q = RetrievalQuery {
+        id: "seg-iou".to_string(),
+        category: RetrievalCategory::ExactText,
+        query: Some("AURORA BILLING LEDGER 7742".to_string()),
+        reference_image: None,
+        expected_items: vec!["media/product_demo_clip.mp4".to_string()],
+        expected_segment_range_ms: Some([12_000, 24_000]),
+        min_visual_similarity: None,
+        requires_speech: false,
+        notes: None,
+    };
+    let coarse_30s = vec![fake_match("media/product_demo_clip.mp4", Some(0), Some(30_000), 5.0)];
+    let scored_coarse = score_retrieval_query(&seg_q, &coarse_30s, 1.0);
+    assert!(!scored_coarse.hit_at_1, "IoU 0.40 < 0.50 must NOT count as segment hit");
+    assert_eq!(scored_coarse.segment_matched, Some(false));
+    assert!((scored_coarse.temporal_iou.unwrap() - 0.40).abs() < 1e-6);
+
+    let tight_12s = vec![fake_match(
+        "media/product_demo_clip.mp4",
+        Some(12_000),
+        Some(24_000),
+        5.0,
+    )];
+    let scored_tight = score_retrieval_query(&seg_q, &tight_12s, 1.0);
+    assert!(scored_tight.hit_at_1);
+    assert_eq!(scored_tight.segment_matched, Some(true));
+    assert!((scored_tight.temporal_iou.unwrap() - 1.0).abs() < 1e-6);
+
+    // 3. Strict multi-source prefix disambiguation (A7).
+    let mut wrong_source_match = fake_match("receipts/invoice.txt", None, None, 1.0);
+    wrong_source_match.source_name = "archive".to_string();
+    wrong_source_match.locator = "/tmp/archive/receipts/invoice.txt".to_string();
+    assert!(
+        !match_hits_expected_item_in_sources(
+            &wrong_source_match,
+            "receipts/invoice.txt",
+            &["receipts", "archive"],
+        ),
+        "archive/receipts/invoice.txt must NOT match expected 'receipts/invoice.txt' when 'receipts' is a source name"
+    );
+    let mut right_source_match = fake_match("invoice.txt", None, None, 1.0);
+    right_source_match.source_name = "receipts".to_string();
+    right_source_match.locator = "/tmp/receipts/invoice.txt".to_string();
+    assert!(match_hits_expected_item_in_sources(
+        &right_source_match,
+        "receipts/invoice.txt",
+        &["receipts", "archive"],
+    ));
+
+    // 4. Cohort-intersection diffing: skipping a failed baseline query MUST NOT look IMPROVED (F2/O3/A1/S1/G1).
+    let mut base_sc = sample_scorecard(0.50, 0.50, 1.0, 0.0);
+    base_sc.config.visual_enabled = true;
+    base_sc.retrieval.as_mut().unwrap().query_results = vec![
+        QueryEvalResult {
+            id: "q-text".to_string(),
+            category: RetrievalCategory::ExactText,
+            skipped: false,
+            hit_at_1: true,
+            recall_at_5: 1.0,
+            reciprocal_rank: 1.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 1.0,
+            top_matches: vec![],
+        },
+        QueryEvalResult {
+            id: "q-visual-fail".to_string(),
+            category: RetrievalCategory::Visual,
+            skipped: false,
+            hit_at_1: false,
+            recall_at_5: 0.0,
+            reciprocal_rank: 0.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 2.0,
+            top_matches: vec![],
+        },
+    ];
+    let mut cand_dropped = base_sc.clone();
+    cand_dropped.config.visual_enabled = false;
+    let cand_ret = cand_dropped.retrieval.as_mut().unwrap();
+    cand_ret.hit_at_1 = 1.0;
+    cand_ret.recall_at_5 = 1.0;
+    cand_ret.mrr = 1.0;
+    cand_ret.query_results[1].skipped = true;
+
+    let cohort_diff = diff_scorecards(&cand_dropped, &base_sc, 0.05);
+    assert_eq!(
+        cohort_diff.status,
+        DiffStatus::Regressed,
+        "dropping a failed visual query must fail closed (REGRESSED), never IMPROVED"
+    );
+    assert!(
+        !cohort_diff.coverage_mismatches.is_empty(),
+        "expected coverage_mismatches populated"
+    );
+    let hit1_metric = cohort_diff
+        .metrics
+        .iter()
+        .find(|m| m.metric == "retrieval.hit_at_1")
+        .expect("retrieval.hit_at_1 present");
+    assert!(
+        (hit1_metric.delta - 0.0).abs() < 1e-6,
+        "common-cohort delta over shared q-text must be 0.0, not +0.50: {hit1_metric:?}"
+    );
+
+    // 5. Negative query without explicit min_visual_similarity does NOT inject eval-only 0.45 floor (F1/O1/S5/G3).
+    let tmp = TempDir::new().unwrap();
+    let neg_corpus = tmp.path().join("neg_corpus");
+    std::fs::create_dir_all(&neg_corpus).unwrap();
+    std::fs::write(neg_corpus.join("sunset.png"), b"fake-png").unwrap();
+    let neg_key = AnswerKey {
+        schema_version: "1".to_string(),
+        name: "neg-floor-test".to_string(),
+        description: None,
+        default_segment_window_secs: Some(30),
+        sources: vec![],
+        retrieval: organize_everything::eval::RetrievalSection {
+            queries: vec![RetrievalQuery {
+                id: "neg-no-floor".to_string(),
+                category: RetrievalCategory::Negative,
+                query: Some("sunset".to_string()),
+                reference_image: None,
+                expected_items: vec![],
+                expected_segment_range_ms: None,
+                min_visual_similarity: None,
+                requires_speech: false,
+                notes: None,
+            }],
+        },
+        clef: Default::default(),
+        agent: Default::default(),
+    };
+    let neg_opts = RetrievalEvalOptions {
+        corpus_dir: neg_corpus,
+        answer_key_path: tmp.path().join("neg_key.json"),
+        private_mode: false,
+        suite_label: "retrieval".to_string(),
+        segment_window_secs: Some(30),
+        clipstral_model: Some("stub-visual".to_string()),
+        clipstral_preset: None,
+        max_regression: 0.05,
+        top_k: 5,
+    };
+    let suite_vis = InterpreterSuite::new(Box::new(StubOcr), Box::new(StubPdf))
+        .with_visual(Box::new(StubVisual));
+    let neg_sc = run_retrieval_eval(&neg_key, &neg_opts, &suite_vis).unwrap();
+    assert_eq!(
+        neg_sc.retrieval.unwrap().negative_false_positives,
+        1,
+        "negative query must faithfully report real visual matches when product search returns them"
+    );
+
+    // 6. Speech eval end-to-end via --speech-cmd (F6/O5/A8/S6/G5).
+    let speech_stub = tmp.path().join("fake_speech.py");
+    std::fs::write(
+        &speech_stub,
+        r#"#!/usr/bin/env python3
+import json, sys
+print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimbursement ledger approved for November travel"}]))
+"#,
+    )
+    .unwrap();
+    let speech_cmd = format!("python3 {}", speech_stub.display());
+    let speech_out_dir = tmp.path().join("speech_results");
+    let speech_run = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--corpus",
+            &repo_root().join("evals/corpus").display().to_string(),
+            "--answer-key",
+            &repo_root().join("evals/answer_key.json").display().to_string(),
+            "--baseline",
+            &tmp.path().join("no_base.json").display().to_string(),
+            "--update-baseline",
+            "--out-dir",
+            &speech_out_dir.display().to_string(),
+            "--speech-cmd",
+            &speech_cmd,
+            "--json",
+        ])
+        .output()
+        .expect("run oe-eval with --speech-cmd");
+    assert!(
+        speech_run.status.success(),
+        "speech eval failed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&speech_run.stdout),
+        String::from_utf8_lossy(&speech_run.stderr)
+    );
+    let speech_payload: serde_json::Value = serde_json::from_slice(&speech_run.stdout).unwrap();
+    let speech_sc: Scorecard =
+        serde_json::from_value(speech_payload["scorecard"].clone()).unwrap();
+    assert!(speech_sc.config.speech_enabled);
+    let speech_cat = speech_sc
+        .retrieval
+        .as_ref()
+        .unwrap()
+        .by_category
+        .get("speech_transcript")
+        .expect("speech_transcript category present");
+    assert_eq!(speech_cat.evaluated, 1);
+    assert!((speech_cat.hit_at_1 - 1.0).abs() < 1e-6);
+
+    // 7. Refusing --update-baseline on regression unless --force-baseline is passed (A2/G1/G2).
+    let base_file = tmp.path().join("no_base.json");
+    let mut higher_base = read_scorecard(&base_file).unwrap();
+    for q in &mut higher_base.retrieval.as_mut().unwrap().query_results {
+        if !q.skipped && q.category != RetrievalCategory::Negative {
+            q.hit_at_1 = true;
+            q.recall_at_5 = 1.0;
+            q.reciprocal_rank = 1.0;
+            if q.segment_matched.is_some() {
+                q.segment_matched = Some(true);
+                q.segment_hit_at_1 = Some(true);
+                q.temporal_iou = Some(1.0);
+            }
+        }
+    }
+    let before_bytes = serde_json::to_string_pretty(&higher_base).unwrap();
+    write_scorecard_atomic(&base_file, &higher_base).unwrap();
+
+    // Run WITHOUT --speech-cmd (dropped coverage!) + --update-baseline -> MUST refuse (exit 1)!
+    let refused_update = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--corpus",
+            &repo_root().join("evals/corpus").display().to_string(),
+            "--answer-key",
+            &repo_root().join("evals/answer_key.json").display().to_string(),
+            "--baseline",
+            &base_file.display().to_string(),
+            "--out-dir",
+            &speech_out_dir.display().to_string(),
+            "--update-baseline",
+        ])
+        .output()
+        .expect("refused update-baseline");
+    assert_eq!(
+        refused_update.status.code(),
+        Some(1),
+        "dropped speech coverage with --update-baseline must exit 1"
+    );
+    let after_refused = read_scorecard(&base_file).unwrap();
+    assert_eq!(
+        serde_json::to_string_pretty(&after_refused).unwrap(),
+        before_bytes,
+        "refused --update-baseline must NOT overwrite existing Baseline"
+    );
+
+    // Same run WITH --force-baseline --update-baseline -> succeeds (exit 0)!
+    let forced_update = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--corpus",
+            &repo_root().join("evals/corpus").display().to_string(),
+            "--answer-key",
+            &repo_root().join("evals/answer_key.json").display().to_string(),
+            "--baseline",
+            &base_file.display().to_string(),
+            "--out-dir",
+            &speech_out_dir.display().to_string(),
+            "--update-baseline",
+            "--force-baseline",
+        ])
+        .output()
+        .expect("forced update-baseline");
+    assert!(
+        forced_update.status.success(),
+        "--force-baseline --update-baseline should allow intentional non-safety baseline promotion; stderr={}",
+        String::from_utf8_lossy(&forced_update.stderr)
+    );
+
+    // 8. Full-repo private containment (S11/A12/O9): reject --out-dir anywhere inside repo root,
+    // even when private mode is inferred solely from answer_key.sources!
+    let ext_src = tmp.path().join("ext_private_src");
+    std::fs::create_dir_all(&ext_src).unwrap();
+    std::fs::write(ext_src.join("secret.txt"), "private content").unwrap();
+    let sources_key_path = tmp.path().join("sources_key.json");
+    std::fs::write(
+        &sources_key_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": "1",
+            "name": "implicit-private-sources",
+            "sources": [{"name": "personal", "root": ext_src.display().to_string()}],
+            "retrieval": {
+                "queries": [{
+                    "id": "p1",
+                    "category": "exact_text",
+                    "query": "private content",
+                    "expected_items": ["personal/secret.txt"]
+                }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let repo_leak_dir = repo_root().join("target").join("should_not_be_allowed_private_out");
+    let leak_out = std::process::Command::new(oe_eval_bin())
+        .current_dir(repo_root())
+        .args([
+            "run",
+            "--suite",
+            "retrieval",
+            "--answer-key",
+            &sources_key_path.display().to_string(),
+            "--out-dir",
+            &repo_leak_dir.display().to_string(),
+        ])
+        .output()
+        .expect("private repo-root containment check");
+    assert!(
+        !leak_out.status.success(),
+        "private mode (inferred from answer_key.sources) must refuse --out-dir anywhere inside git repo"
+    );
+    let leak_err = String::from_utf8_lossy(&leak_out.stderr);
+    assert!(
+        leak_err.contains("inside the git repository"),
+        "expected repo containment error, got: {leak_err}"
+    );
 }

@@ -22,6 +22,7 @@ fn full_scorecard_a() -> Scorecard {
             skipped: 0,
             hit_at_1: 0.90,
             recall_at_5: 0.95,
+            mrr: 0.92,
             false_positives: 0,
             latency_p50_ms: 1.50,
             latency_p95_ms: 3.20,
@@ -35,6 +36,7 @@ fn full_scorecard_a() -> Scorecard {
             skipped: 0,
             hit_at_1: 0.50,
             recall_at_5: 0.75,
+            mrr: 0.625,
             false_positives: 0,
             latency_p50_ms: 18.00,
             latency_p95_ms: 24.50,
@@ -48,6 +50,7 @@ fn full_scorecard_a() -> Scorecard {
             skipped: 0,
             hit_at_1: 0.0,
             recall_at_5: 0.0,
+            mrr: 0.0,
             false_positives: 0,
             latency_p50_ms: 1.20,
             latency_p95_ms: 2.10,
@@ -63,16 +66,18 @@ fn full_scorecard_a() -> Scorecard {
             answer_key_path: "evals/answer_key.json".to_string(),
             private_mode: false,
             visual_enabled: true,
+            speech_enabled: false,
             clipstral_model: Some("mlx-community/clipstral-v1".to_string()),
             clipstral_preset: Some("4bit".to_string()),
-            segment_window_secs: 6,
+            segment_window_secs: 30,
             max_regression: 0.05,
+            corpus_fingerprint: None,
         },
         sync: SyncMetrics {
-            items_indexed: 24,
+            items_indexed: 25,
             items_updated: 0,
             items_skipped: 0,
-            sync_errors: 1,
+            sync_errors: 0,
             sync_error_details: vec![],
             sync_elapsed_ms: 420,
             catalog_bytes: 163_840,
@@ -84,9 +89,11 @@ fn full_scorecard_a() -> Scorecard {
             positive_queries: 18,
             hit_at_1: 0.80,
             recall_at_5: 0.90,
+            mrr: 0.84,
             segment_queries: 3,
             segment_hit_at_1: 0.667,
             segment_match_accuracy: 1.00,
+            segment_temporal_iou: 0.80,
             negative_queries: 3,
             negative_false_positives: 0,
             negative_false_positive_rate: 0.00,
@@ -109,6 +116,8 @@ fn full_scorecard_a() -> Scorecard {
             category_correct: 16,
             category_total: 18,
             category_accuracy: 0.889,
+            decision_filter_verified: true,
+            decision_filter_matches: 5,
             p50_latency_ms: 42.50,
             p95_latency_ms: 88.00,
             total_elapsed_ms: 910,
@@ -457,14 +466,19 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     let rendered_only_b = format_comparison_terminal(&cmp_only_b);
     assert!(rendered_only_b.contains("only in B"), "rendered:\n{rendered_only_b}");
 
-    // Case 2: A has retrieval + clef + agent; B has retrieval only.
+    // Case 2: A has retrieval + clef + agent; B has retrieval only (dropped sections -> fails closed!).
     let mut b_ret_only = full_scorecard_a();
     b_ret_only.clef = None;
     b_ret_only.agent = None;
     let a_full = full_scorecard_a();
 
     let cmp_only_a = compare_scorecards(&a_full, &b_ret_only, "a.json", "b.json", 0.05).unwrap();
-    assert!(cmp_only_a.passed);
+    assert!(
+        !cmp_only_a.passed,
+        "dropping baseline clef/agent sections must fail closed"
+    );
+    assert_eq!(cmp_only_a.status, DiffStatus::Regressed);
+    assert!(!cmp_only_a.coverage_mismatches.is_empty());
     assert_eq!(
         cmp_only_a
             .sections
@@ -476,6 +490,7 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     );
     let rendered_only_a = format_comparison_terminal(&cmp_only_a);
     assert!(rendered_only_a.contains("only in A"), "rendered:\n{rendered_only_a}");
+    assert!(rendered_only_a.contains("[COVERAGE]"), "rendered:\n{rendered_only_a}");
 
     // Case 3: Neither A nor B has clef or agent (retrieval-only vs retrieval-only).
     let cmp_neither =
@@ -634,5 +649,71 @@ fn compare_fails_cleanly_on_missing_or_malformed_files_and_invalid_max_regressio
     assert!(
         stderr_neg.contains("max-regression") || stderr_neg.contains("max_regression"),
         "expected helpful tolerance error, got: {stderr_neg}"
+    );
+}
+
+#[test]
+fn compare_computes_common_cohort_deltas_and_never_marks_dropped_coverage_as_improved() {
+    use organize_everything::eval::{QueryEvalResult, RetrievalCategory};
+
+    let mut a = full_scorecard_a();
+    a.clef = None;
+    a.agent = None;
+    a.retrieval.as_mut().unwrap().query_results = vec![
+        QueryEvalResult {
+            id: "q1".to_string(),
+            category: RetrievalCategory::ExactText,
+            skipped: false,
+            hit_at_1: true,
+            recall_at_5: 1.0,
+            reciprocal_rank: 1.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 1.2,
+            top_matches: vec![],
+        },
+        QueryEvalResult {
+            id: "q2-vis-fail".to_string(),
+            category: RetrievalCategory::Visual,
+            skipped: false,
+            hit_at_1: false,
+            recall_at_5: 0.0,
+            reciprocal_rank: 0.0,
+            segment_matched: None,
+            segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
+            false_positive: false,
+            latency_ms: 10.0,
+            top_matches: vec![],
+        },
+    ];
+
+    let mut b = a.clone();
+    b.config.visual_enabled = false;
+    let rb = b.retrieval.as_mut().unwrap();
+    rb.hit_at_1 = 1.0;
+    rb.recall_at_5 = 1.0;
+    rb.mrr = 1.0;
+    rb.query_results[1].skipped = true;
+
+    let cmp = compare_scorecards(&a, &b, "with-visual.json", "no-visual.json", 0.05).unwrap();
+    assert!(!cmp.passed, "dropping visual query must fail compare");
+    assert_eq!(cmp.status, DiffStatus::Regressed);
+    assert!(!cmp.coverage_mismatches.is_empty());
+
+    let ret_sec = cmp.sections.iter().find(|s| s.id == "retrieval").unwrap();
+    let hit1_row = ret_sec
+        .rows
+        .iter()
+        .find(|r| r.metric == "retrieval.hit_at_1")
+        .unwrap();
+    assert!(
+        (hit1_row.delta.unwrap() - 0.0).abs() < 1e-6,
+        "common-cohort delta on shared q1 must be 0.0, got {:?}",
+        hit1_row
     );
 }

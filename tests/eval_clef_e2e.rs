@@ -438,10 +438,12 @@ fn sample_clef_scorecard(
             answer_key_path: "evals/answer_key.json".to_string(),
             private_mode: false,
             visual_enabled: false,
+            speech_enabled: false,
             clipstral_model: None,
             clipstral_preset: None,
-            segment_window_secs: 6,
+            segment_window_secs: 30,
             max_regression: 0.05,
+            corpus_fingerprint: None,
         },
         sync: SyncMetrics {
             items_indexed: 24,
@@ -467,6 +469,8 @@ fn sample_clef_scorecard(
             category_correct: (category_accuracy * 18.0).round() as usize,
             category_total: 18,
             category_accuracy,
+            decision_filter_verified: true,
+            decision_filter_matches: (clutter_recall * 6.0).round() as usize + keeper_fp_count,
             p50_latency_ms: 42.5,
             p95_latency_ms: 88.0,
             total_elapsed_ms: 910,
@@ -1169,5 +1173,82 @@ fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and
             .as_array()
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
+    use organize_everything::eval::evaluate_hard_gates;
+
+    let tmp = TempDir::new().unwrap();
+    let corpus = tmp.path().join("corpus");
+    std::fs::create_dir_all(&corpus).unwrap();
+    std::fs::write(corpus.join("clutter_a.txt"), "CLUTTER_A temporary speed check").unwrap();
+    std::fs::write(corpus.join("keeper_a.txt"), "KEEPER_A important tax filing").unwrap();
+
+    let key_path = tmp.path().join("clef_verify_key.json");
+    std::fs::write(
+        &key_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": "1",
+            "name": "clef-decision-filter-verify",
+            "clef": {
+                "auto_approve_threshold": 0.85,
+                "max_keeper_fp_rate": 0.0,
+                "clutter_question": {
+                    "key": "clutter",
+                    "schema_version": "1",
+                    "instructions": "Is this clutter?",
+                    "kind": {"type": "noul"}
+                },
+                "cases": [
+                    {"id": "c1", "item": "clutter_a.txt", "expected_clutter": true},
+                    {"id": "k1", "item": "keeper_a.txt", "expected_clutter": false}
+                ]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let key = AnswerKey::load(&key_path).unwrap();
+
+    let (url, handle) = spawn_mock_clef_server(2, |req| {
+        let model = req["model"].as_str().unwrap_or("clef-flash");
+        let state = req["state"].as_str().unwrap_or("");
+        if state.contains("CLUTTER_A") {
+            mock_systemone_answer(model, 0.94, "debug")
+        } else {
+            mock_systemone_answer(model, 0.05, "reference")
+        }
+    });
+    let decision_interp =
+        organize_everything::interpreter::OllamaClefInterpreter::new(&url, "clef-flash");
+    let opts = ClefEvalOptions {
+        corpus_dir: corpus,
+        answer_key_path: key_path,
+        private_mode: false,
+        suite_label: "clef".to_string(),
+        segment_window_secs: Some(30),
+        auto_approve_threshold: Some(0.85),
+        max_keeper_fp_rate: Some(0.0),
+        max_regression: 0.05,
+    };
+    let sc = run_clef_eval(&key, &opts, &InterpreterSuite::native(), &decision_interp).unwrap();
+    handle.join().unwrap();
+
+    let clef = sc.clef.as_ref().unwrap();
+    assert!(
+        clef.decision_filter_verified,
+        "persisted Decision filter + peek verification must pass"
+    );
+    assert_eq!(clef.decision_filter_matches, 1);
+    assert!(evaluate_hard_gates(&sc).is_empty());
+
+    // Tampering decision_filter_verified=false trips the hard safety gate.
+    let mut broken = sc.clone();
+    broken.clef.as_mut().unwrap().decision_filter_verified = false;
+    assert!(
+        !evaluate_hard_gates(&broken).is_empty(),
+        "decision_filter_verified=false must fail hard gate"
     );
 }

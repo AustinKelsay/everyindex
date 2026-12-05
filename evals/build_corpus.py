@@ -21,9 +21,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from typing import Sequence
@@ -730,12 +730,79 @@ def render_red_sports_car(path: Path) -> None:
     save_png(img, path)
 
 
+def render_ocean_lighthouse(path: Path) -> None:
+    """Purely visual (text-free) red-and-white striped lighthouse shining a yellow beam over blue ocean."""
+    img = Image.new("RGB", (CANVAS_W, CANVAS_H))
+    draw = ImageDraw.Draw(img)
+
+    # Deep twilight navy sky gradient
+    for y in range(0, 390):
+        t = y / 390.0
+        r = int(12 + 20 * t)
+        g = int(22 + 38 * t)
+        b = int(58 + 56 * t)
+        draw.line([(0, y), (CANVAS_W, y)], fill=(r, g, b))
+
+    # Pale moon in upper-left sky
+    draw.ellipse([(110, 62), (186, 138)], fill=(244, 246, 224))
+
+    # Glowing yellow lighthouse beam sweeping across the right sky
+    beam_pts = [(480, 175), (960, 80), (960, 275), (480, 195)]
+    draw.polygon(beam_pts, fill=(248, 226, 120))
+    inner_beam_pts = [(480, 180), (960, 130), (960, 225), (480, 190)]
+    draw.polygon(inner_beam_pts, fill=(255, 245, 175))
+
+    # Ocean water with wave bands
+    for y in range(390, CANVAS_H):
+        t = (y - 390) / (CANVAS_H - 390)
+        r = int(14 + 10 * (1 - t))
+        g = int(56 + 34 * (1 - t))
+        b = int(128 + 48 * (1 - t))
+        draw.line([(0, y), (CANVAS_W, y)], fill=(r, g, b))
+
+    for row in range(6):
+        wy = 415 + row * 30
+        for wx in range((row % 2) * 50, CANVAS_W, 110):
+            draw.arc([(wx, wy), (wx + 80, wy + 22)], start=195, end=345, fill=(140, 204, 246), width=3)
+
+    # Dark rocky peninsula supporting the lighthouse
+    draw.polygon(
+        [(260, 445), (345, 375), (440, 355), (535, 365), (610, 405), (660, 455), (240, 455)],
+        fill=(44, 48, 56),
+    )
+
+    # Red-and-white horizontally striped lighthouse tower
+    stripes = [
+        (360, 322, (218, 36, 42)),
+        (322, 286, (248, 248, 250)),
+        (286, 252, (218, 36, 42)),
+        (252, 220, (248, 248, 250)),
+    ]
+    for y_bot, y_top, color in stripes:
+        t_bot = (360 - y_bot) / 140.0
+        t_top = (360 - y_top) / 140.0
+        hw_bot = int(46 - 14 * t_bot)
+        hw_top = int(46 - 14 * t_top)
+        draw.polygon(
+            [(460 - hw_bot, y_bot), (460 + hw_bot, y_bot), (460 + hw_top, y_top), (460 - hw_top, y_top)],
+            fill=color,
+        )
+
+    # Lantern room + red conical cap
+    draw.rectangle([(424, 206), (496, 220)], fill=(32, 36, 44))
+    draw.rectangle([(432, 166), (488, 206)], fill=(255, 242, 150), outline=(32, 36, 44), width=3)
+    draw.polygon([(422, 166), (498, 166), (460, 128)], fill=(208, 30, 38))
+
+    save_png(img, path)
+
+
 def generate_photos(root: Path) -> None:
     photos = root / "photos"
     photos.mkdir(parents=True, exist_ok=True)
     render_sunset_mountain(photos / "sunset_mountain_landscape.png")
     render_qr_terminal_demo(photos / "qr_code_terminal_demo.png")
     render_red_sports_car(photos / "red_sports_car_poster.png")
+    render_ocean_lighthouse(photos / "ocean_lighthouse_art.png")
 
 
 # ---------------------------------------------------------------------------
@@ -783,11 +850,11 @@ def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Pat
         for idx, (img, dur_secs) in enumerate(slides):
             slide_path = td_path / f"slide_{idx:02d}.png"
             img.save(slide_path, format="PNG")
-            cmd.extend(["-loop", "1", "-framerate", "5", "-t", str(dur_secs), "-i", str(slide_path)])
+            cmd.extend(["-loop", "1", "-framerate", "2", "-t", str(dur_secs), "-i", str(slide_path)])
             filter_inputs.append(f"[{idx}:v]")
 
         filter_complex = (
-            f"{''.join(filter_inputs)}concat=n={len(slides)}:v=1:a=0,fps=5,format=yuv420p[v]"
+            f"{''.join(filter_inputs)}concat=n={len(slides)}:v=1:a=0,fps=2,format=yuv420p[v]"
         )
         cmd.extend([
             "-filter_complex",
@@ -797,9 +864,9 @@ def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Pat
             "-c:v",
             "libx264",
             "-preset",
-            "medium",
+            "ultrafast",
             "-crf",
-            "26",
+            "28",
             "-movflags",
             "+faststart",
             "-fflags",
@@ -813,8 +880,47 @@ def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Pat
         subprocess.run(cmd, check=True)
 
 
-def encode_audio_only_mp4(out_path: Path, duration_secs: int = 3) -> None:
+def encode_audio_only_mp4(
+    out_path: Path,
+    spoken_text: str = "Quarterly reimbursement ledger approved for November travel. Reference forty two.",
+    fallback_duration_secs: int = 5,
+) -> None:
+    """Generates a tiny spoken AAC audio-only .mp4 using macOS /usr/bin/say (or sine fallback)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    say_bin = Path("/usr/bin/say")
+    if say_bin.is_file():
+        with tempfile.TemporaryDirectory(prefix="oe-eval-say-") as td:
+            aiff_path = Path(td) / "speech.aiff"
+            subprocess.run([str(say_bin), "-o", str(aiff_path), spoken_text], check=True)
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(aiff_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "32k",
+                "-movflags",
+                "+faststart",
+                "-fflags",
+                "+bitexact",
+                "-flags:a",
+                "+bitexact",
+                "-metadata",
+                "creation_time=2026-11-18T16:22:56Z",
+                str(out_path),
+            ]
+            subprocess.run(cmd, check=True)
+            return
+
     cmd = [
         "ffmpeg",
         "-y",
@@ -823,7 +929,7 @@ def encode_audio_only_mp4(out_path: Path, duration_secs: int = 3) -> None:
         "-f",
         "lavfi",
         "-i",
-        f"sine=frequency=440:sample_rate=16000:duration={duration_secs}",
+        f"sine=frequency=440:sample_rate=16000:duration={fallback_duration_secs}",
         "-vn",
         "-c:a",
         "aac",
@@ -846,31 +952,31 @@ def generate_media(root: Path) -> None:
     media = root / "media"
     media.mkdir(parents=True, exist_ok=True)
 
-    # 18-second multi-scene macOS Screen Recording with U+202F narrow no-break space
-    # 0-6s: Green healthy screen
-    # 6-12s: Red FAILED CANARY 503 ERROR screen
-    # 12-18s: Blue ROLLBACK COMPLETE screen
+    # 45-second multi-scene macOS Screen Recording with U+202F narrow no-break space
+    # 0-15s: Green staging deploy healthy screen
+    # 15-30s: Dark crimson FAILED CANARY 503 ERROR screen with glowing yellow bar graph (no color/chart words on slide)
+    # 30-45s: Blue ROLLBACK COMPLETE screen
     screen_rec_slides = [
         (
             render_video_slide(
                 bg=(18, 72, 46),
                 accent=(22, 128, 72),
-                heading="CLUSTER HEALTHY — ALL SERVICES 200 OK",
+                heading="STAGING DEPLOY — ALL SERVICES 200 OK",
                 subheading="checkout-gateway-v3  |  Zero Errors  |  p99 42 ms",
-                footer="Scene 1 (0s - 6s)  |  Baseline Traffic Nominal",
+                footer="Scene 1 (0s - 15s)  |  Baseline Traffic Nominal",
             ),
-            6,
+            15,
         ),
         (
             render_video_slide(
                 bg=(132, 18, 28),
                 accent=(198, 28, 38),
                 heading="FAILED CANARY 503 ERROR",
-                subheading="CHECKOUT GATEWAY INCIDENT 5039  |  18.4% ERRORS",
-                footer="Scene 2 (6s - 12s)  |  CRITICAL RED ALERT SPIKE",
+                subheading="CHECKOUT GATEWAY INCIDENT 5039  |  18.4% TIMEOUTS",
+                footer="Scene 2 (15s - 30s)  |  HTTP STATUS 503",
                 with_error_bars=True,
             ),
-            6,
+            15,
         ),
         (
             render_video_slide(
@@ -878,9 +984,9 @@ def generate_media(root: Path) -> None:
                 accent=(32, 88, 176),
                 heading="ROLLBACK COMPLETE — TRAFFIC RESTORED",
                 subheading="checkout-gateway-v3 Active  |  Error Rate 0.00%",
-                footer="Scene 3 (12s - 18s)  |  Incident Mitigated Safely",
+                footer="Scene 3 (30s - 45s)  |  Incident Mitigated Safely",
             ),
-            6,
+            15,
         ),
     ]
     encode_slides_video(
@@ -888,52 +994,119 @@ def generate_media(root: Path) -> None:
         media / f"Screen Recording 2026-11-18 at 4.22.56{NARROW_NO_BREAK_SPACE}PM.mov",
     )
 
-    # 12-second product demo clip: 0-6s welcome banner, 6-12s QR pairing code 847291
+    # 36-second product demo clip: 0-12s dashboard, 12-24s AURORA BILLING LEDGER 7742, 24-36s export complete
     demo_slides = [
         (
             render_video_slide(
                 bg=(28, 30, 62),
                 accent=(74, 58, 168),
                 heading="WELCOME TO ORGANIZE EVERYTHING",
-                subheading="LOCAL PRIVATE AGENT CATALOG & ACTION JOURNAL",
-                footer="Scene 1 (0s - 6s)  |  Apple Silicon Native Indexing",
+                subheading="LOCAL PRIVATE AGENT CATALOG DASHBOARD",
+                footer="Scene 1 (0s - 12s)  |  Apple Silicon Native Indexing",
             ),
-            6,
+            12,
         ),
         (
             render_video_slide(
                 bg=(22, 28, 38),
                 accent=(20, 120, 138),
-                heading="DEVICE PAIRING — QR PAIRING CODE 847291",
-                subheading="QR PAIRING CODE 847291",
-                footer="Scene 2 (6s - 12s)  |  Scan to connect local Agent",
-                with_qr_seed="QR-PAIRING-847291",
+                heading="AURORA BILLING LEDGER 7742",
+                subheading="QUARTERLY LEDGER SYNC — REF 7742",
+                footer="Scene 2 (12s - 24s)  |  Verified Financial Snapshot",
+                with_qr_seed="AURORA-BILLING-7742",
             ),
-            6,
+            12,
+        ),
+        (
+            render_video_slide(
+                bg=(24, 54, 48),
+                accent=(30, 132, 104),
+                heading="EXPORT COMPLETE — ARCHIVE VERIFIED",
+                subheading="ALL RECORDS SYNCED WITH ZERO ERRORS",
+                footer="Scene 3 (24s - 36s)  |  Export Finished",
+            ),
+            12,
         ),
     ]
     encode_slides_video(demo_slides, media / "product_demo_clip.mp4")
 
-    # 3-second audio-only .mp4 verifying zero-error sync when no video stream exists
-    encode_audio_only_mp4(media / "telegram_voice_export.mp4", duration_secs=3)
+    # Spoken audio-only .mp4 verifying zero-error sync AND real speech transcription evals
+    encode_audio_only_mp4(
+        media / "telegram_voice_export.mp4",
+        spoken_text="Quarterly reimbursement ledger approved for November travel. Reference forty two.",
+    )
 
 
 # ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
 
+MANIFEST_NAME = ".oe_eval_corpus_manifest.json"
+
+
+def _expected_corpus_rel_paths() -> list[str]:
+    return sorted([
+        "docs/acme_invoice_4821.pdf",
+        "docs/architecture_notes.md",
+        "docs/dental_receipt_oct2026.pdf",
+        "docs/grocery_list.txt",
+        "docs/project_roadmap.md",
+        "docs/q4_canary_postmortem.pdf",
+        "screenshots/Conference Schedule Austin 2026.png",
+        "screenshots/GTD Weekly Goals Dashboard.png",
+        "screenshots/Receipt Scan 2026-10-14.png",
+        f"screenshots/Screenshot 2026-11-18 at 9.42.10{NARROW_NO_BREAK_SPACE}AM.png",
+        f"screenshots/Screenshot 2026-11-25 at 1.07.51{NARROW_NO_BREAK_SPACE}PM.png",
+        f"screenshots/Screenshot 2026-11-26 at 2.15.04{NARROW_NO_BREAK_SPACE}PM.png",
+        "screenshots/Tax Summary 2025 Reference.png",
+        "screenshots/Whiteboard Architecture Diagram.png",
+        "screenshots/debug_stacktrace_tmp_01.png",
+        "screenshots/debug_stacktrace_tmp_02.png",
+        "screenshots/empty_terminal_tab.png",
+        "screenshots/wifi_disconnected_popup.png",
+        "photos/ocean_lighthouse_art.png",
+        "photos/qr_code_terminal_demo.png",
+        "photos/red_sports_car_poster.png",
+        "photos/sunset_mountain_landscape.png",
+        f"media/Screen Recording 2026-11-18 at 4.22.56{NARROW_NO_BREAK_SPACE}PM.mov",
+        "media/product_demo_clip.mp4",
+        "media/telegram_voice_export.mp4",
+    ])
+
+
 def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
-    if clean and out_dir.exists():
-        shutil.rmtree(out_dir)
+    """Generates corpus files safely without ever deleting unrelated files in out_dir."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / MANIFEST_NAME
+    new_rel_paths = _expected_corpus_rel_paths()
+    new_rel_set = set(new_rel_paths)
+
+    if clean and manifest_path.is_file():
+        try:
+            old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            old_files = old_manifest.get("files", []) if isinstance(old_manifest, dict) else []
+        except (OSError, json.JSONDecodeError):
+            old_files = []
+        resolved_out = out_dir.resolve()
+        for rel in old_files:
+            if not isinstance(rel, str) or rel in new_rel_set:
+                continue
+            candidate = (out_dir / rel).resolve()
+            if resolved_out in candidate.parents and candidate.is_file():
+                candidate.unlink()
 
     generate_documents(out_dir)
     generate_screenshots(out_dir)
     generate_photos(out_dir)
     generate_media(out_dir)
 
-    files = sorted(p for p in out_dir.rglob("*") if p.is_file())
-    total_bytes = sum(p.stat().st_size for p in files)
+    manifest_path.write_text(
+        json.dumps({"schema_version": "1", "files": new_rel_paths}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    files = [out_dir / rel for rel in new_rel_paths]
+    total_bytes = sum(p.stat().st_size for p in files if p.is_file())
     return len(files), total_bytes
 
 

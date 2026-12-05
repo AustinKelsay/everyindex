@@ -29,17 +29,18 @@ use crate::catalog::{Catalog, Match, SearchQuery, SyncReport};
 use crate::connector::SourceKind;
 use crate::interpreter::{DecisionInterpreter, InterpreterSuite};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 use thiserror::Error;
 use walkdir::WalkDir;
 
-pub const DEFAULT_SEGMENT_WINDOW_SECS: u64 = 6;
+pub const DEFAULT_SEGMENT_WINDOW_SECS: u64 = 30;
 pub const DEFAULT_TOP_K: usize = 5;
 pub const DEFAULT_MAX_REGRESSION: f64 = 0.05;
-pub const DEFAULT_NEGATIVE_MIN_VISUAL_SIMILARITY: f32 = 0.45;
+pub const SEGMENT_IOU_THRESHOLD: f64 = 0.5;
 
 #[derive(Debug, Error)]
 pub enum EvalError {
@@ -73,6 +74,7 @@ pub struct AnswerKeySource {
 #[serde(rename_all = "snake_case")]
 pub enum RetrievalCategory {
     ExactText,
+    SpeechTranscript,
     Visual,
     ImageSimilarity,
     Negative,
@@ -82,6 +84,7 @@ impl RetrievalCategory {
     pub fn as_str(&self) -> &'static str {
         match self {
             RetrievalCategory::ExactText => "exact_text",
+            RetrievalCategory::SpeechTranscript => "speech_transcript",
             RetrievalCategory::Visual => "visual",
             RetrievalCategory::ImageSimilarity => "image_similarity",
             RetrievalCategory::Negative => "negative",
@@ -103,6 +106,8 @@ pub struct RetrievalQuery {
     pub expected_segment_range_ms: Option<[i64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_visual_similarity: Option<f32>,
+    #[serde(default)]
+    pub requires_speech: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
@@ -222,7 +227,9 @@ impl AnswerKey {
                 });
             }
             match q.category {
-                RetrievalCategory::ExactText | RetrievalCategory::Visual => {
+                RetrievalCategory::ExactText
+                | RetrievalCategory::SpeechTranscript
+                | RetrievalCategory::Visual => {
                     if q.query.as_deref().map(str::trim).unwrap_or("").is_empty() {
                         return Err(EvalError::InvalidAnswerKey {
                             path: path_str,
@@ -398,12 +405,146 @@ pub struct EvalConfig {
     pub answer_key_path: String,
     pub private_mode: bool,
     pub visual_enabled: bool,
+    #[serde(default)]
+    pub speech_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipstral_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipstral_preset: Option<String>,
     pub segment_window_secs: u64,
     pub max_regression: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corpus_fingerprint: Option<String>,
+}
+
+/// Computes a deterministic SHA-256 hex digest over the Answer key JSON and sorted corpus
+/// source file paths + sizes/content hashes so Scorecards can detect corpus drift.
+pub fn compute_corpus_fingerprint(
+    answer_key_path: &Path,
+    sources: &[AnswerKeySource],
+) -> Option<String> {
+    const MAX_FULL_HASH_BYTES: u64 = 16 * 1024 * 1024;
+    let mut hasher = Sha256::new();
+    hasher.update(b"oe-eval-corpus-v1\n");
+    if let Ok(key_bytes) = std::fs::read(answer_key_path) {
+        hasher.update(b"answer_key:");
+        hasher.update((key_bytes.len() as u64).to_le_bytes());
+        hasher.update(&key_bytes);
+    }
+
+    let mut sorted_sources = sources.to_vec();
+    sorted_sources.sort_by(|a, b| a.name.cmp(&b.name));
+
+    for src in &sorted_sources {
+        hasher.update(b"\nsource:");
+        hasher.update(src.name.as_bytes());
+        let root = Path::new(&src.root);
+        if !root.is_dir() {
+            continue;
+        }
+        let mut entries: Vec<(String, PathBuf, u64)> = Vec::new();
+        for entry in WalkDir::new(root).follow_links(false).into_iter().flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with('.'))
+            {
+                continue;
+            }
+            let Ok(rel) = entry.path().strip_prefix(root) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            entries.push((rel_str, entry.path().to_path_buf(), size));
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (rel_str, path, size) in entries {
+            hasher.update(b"\nfile:");
+            hasher.update(rel_str.as_bytes());
+            hasher.update(b":");
+            hasher.update(size.to_le_bytes());
+            if size <= MAX_FULL_HASH_BYTES
+                && let Ok(mut f) = std::fs::File::open(&path)
+            {
+                let mut file_hasher = Sha256::new();
+                if std::io::copy(&mut f, &mut file_hasher).is_ok() {
+                    hasher.update(file_hasher.finalize());
+                }
+            }
+        }
+    }
+
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+/// Validates that all `expected_items`, `reference_image`, `clef.cases`, and `agent` item
+/// specifiers resolve under the configured eval **Sources**, returning warning messages for
+/// any unresolved items (without aborting the run).
+pub fn find_unresolved_answer_key_items(
+    answer_key: &AnswerKey,
+    sources: &[AnswerKeySource],
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for q in &answer_key.retrieval.queries {
+        for item in &q.expected_items {
+            if resolve_source_item_path(sources, item).is_none() {
+                warnings.push(format!(
+                    "retrieval query '{}' expected_item '{}' did not resolve under configured sources",
+                    q.id, item
+                ));
+            }
+        }
+        if let Some(ref img) = q.reference_image
+            && resolve_source_item_path(sources, img).is_none()
+        {
+            warnings.push(format!(
+                "retrieval query '{}' reference_image '{}' did not resolve under configured sources",
+                q.id, img
+            ));
+        }
+    }
+    for c in &answer_key.clef.cases {
+        if resolve_source_item_path(sources, &c.item).is_none() {
+            warnings.push(format!(
+                "clef case '{}' item '{}' did not resolve under configured sources",
+                c.id, c.item
+            ));
+        }
+    }
+    for t in &answer_key.agent.tasks {
+        for item in &t.expected_items {
+            if resolve_source_item_path(sources, item).is_none() {
+                warnings.push(format!(
+                    "agent task '{}' expected_item '{}' did not resolve under configured sources",
+                    t.id, item
+                ));
+            }
+        }
+        if let Some(ref target) = t.target_item
+            && resolve_source_item_path(sources, target).is_none()
+        {
+            warnings.push(format!(
+                "agent task '{}' target_item '{}' did not resolve under configured sources",
+                t.id, target
+            ));
+        }
+    }
+    warnings
+}
+
+/// Convenience wrapper resolving eval **Sources** for `answer_key` / `corpus_dir` and
+/// returning load-time warnings for any unresolved item references.
+pub fn find_unresolved_items_for_corpus(
+    answer_key: &AnswerKey,
+    corpus_dir: &Path,
+) -> Result<Vec<String>> {
+    let sources = resolve_eval_sources(answer_key, corpus_dir)?;
+    Ok(find_unresolved_answer_key_items(answer_key, &sources))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,10 +625,16 @@ pub struct QueryEvalResult {
     pub skipped: bool,
     pub hit_at_1: bool,
     pub recall_at_5: f64,
+    #[serde(default)]
+    pub reciprocal_rank: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub segment_matched: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub segment_hit_at_1: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporal_iou: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_self_hit_at_1: Option<bool>,
     pub false_positive: bool,
     pub latency_ms: f64,
     #[serde(default)]
@@ -502,8 +649,11 @@ impl QueryEvalResult {
             skipped: true,
             hit_at_1: false,
             recall_at_5: 0.0,
+            reciprocal_rank: 0.0,
             segment_matched: None,
             segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
             false_positive: false,
             latency_ms: 0.0,
             top_matches: Vec::new(),
@@ -518,6 +668,8 @@ pub struct CategoryScorecard {
     pub skipped: usize,
     pub hit_at_1: f64,
     pub recall_at_5: f64,
+    #[serde(default)]
+    pub mrr: f64,
     pub false_positives: usize,
     pub latency_p50_ms: f64,
     pub latency_p95_ms: f64,
@@ -531,9 +683,13 @@ pub struct RetrievalScorecard {
     pub positive_queries: usize,
     pub hit_at_1: f64,
     pub recall_at_5: f64,
+    #[serde(default)]
+    pub mrr: f64,
     pub segment_queries: usize,
     pub segment_hit_at_1: f64,
     pub segment_match_accuracy: f64,
+    #[serde(default)]
+    pub segment_temporal_iou: f64,
     pub negative_queries: usize,
     pub negative_false_positives: usize,
     pub negative_false_positive_rate: f64,
@@ -585,6 +741,29 @@ pub fn segments_overlap(a_start_ms: i64, a_end_ms: i64, b_start_ms: i64, b_end_m
     a_start_ms < b_end_ms && b_start_ms < a_end_ms
 }
 
+/// Computes temporal Intersection-over-Union (`overlap_ms / union_ms`) between a candidate
+/// segment `[start_ms, end_ms)` and an expected range `[expected[0], expected[1])`.
+pub fn segment_temporal_iou(start_ms: u64, end_ms: u64, expected: [u64; 2]) -> f64 {
+    let [exp_start, exp_end] = expected;
+    if end_ms <= start_ms || exp_end <= exp_start {
+        return 0.0;
+    }
+    let overlap_start = start_ms.max(exp_start);
+    let overlap_end = end_ms.min(exp_end);
+    if overlap_end <= overlap_start {
+        return 0.0;
+    }
+    let overlap = overlap_end - overlap_start;
+    let union = (end_ms - start_ms)
+        .saturating_add(exp_end - exp_start)
+        .saturating_sub(overlap);
+    if union == 0 {
+        0.0
+    } else {
+        overlap as f64 / union as f64
+    }
+}
+
 /// Computes the nearest-rank percentile (`pct` in `0.0..=100.0`) of a latency slice.
 pub fn percentile(samples: &[f64], pct: f64) -> f64 {
     if samples.is_empty() {
@@ -598,66 +777,82 @@ pub fn percentile(samples: &[f64], pct: f64) -> f64 {
     sorted[idx]
 }
 
-/// Checks whether a Catalog `Match` corresponds to an expected item specifier.
-pub fn match_hits_expected_item(m: &Match, expected: &str) -> bool {
+/// Checks whether a Catalog `Match` corresponds to an expected item specifier, using
+/// configured `source_names` to strictly disambiguate `<source_name>/<rel>` prefixes.
+pub fn match_hits_expected_item_in_sources(
+    m: &Match,
+    expected: &str,
+    source_names: &[&str],
+) -> bool {
     let norm_expected = expected.replace('\\', "/");
     let norm_rel = m.relative_path.replace('\\', "/");
     let norm_loc = m.locator.replace('\\', "/");
     let base_loc = norm_loc.split('#').next().unwrap_or(&norm_loc);
 
-    if norm_rel == norm_expected || base_loc == norm_expected {
+    if let Some((prefix, rel)) = norm_expected.split_once('/')
+        && source_names.contains(&prefix)
+    {
+        return m.source_name == prefix && norm_rel == rel;
+    }
+
+    if Path::new(&norm_expected).is_absolute() {
+        return base_loc == norm_expected;
+    }
+
+    if !norm_rel.is_empty() && norm_rel == norm_expected {
+        return true;
+    }
+    if base_loc == norm_expected {
         return true;
     }
     let qualified = format!("{}/{}", m.source_name, norm_rel);
-    if qualified == norm_expected {
-        return true;
+    qualified == norm_expected
+}
+
+/// Checks whether a Catalog `Match` corresponds to an expected item specifier.
+pub fn match_hits_expected_item(m: &Match, expected: &str) -> bool {
+    match_hits_expected_item_in_sources(m, expected, &[])
+}
+
+fn match_segment_iou(m: &Match, expected_segment_range_ms: [i64; 2]) -> f64 {
+    let [exp_start, exp_end] = expected_segment_range_ms;
+    if exp_start < 0 || exp_end <= exp_start {
+        return 0.0;
     }
-    if let Some(stripped) = base_loc.strip_suffix(&norm_expected)
-        && (stripped.is_empty() || stripped.ends_with('/'))
-    {
-        return true;
+    match (m.start_ms, m.end_ms) {
+        (Some(s), Some(e)) if s >= 0 && e > s => {
+            segment_temporal_iou(s as u64, e as u64, [exp_start as u64, exp_end as u64])
+        }
+        _ => 0.0,
     }
-    false
 }
 
 fn match_hits_query_expectation(
     m: &Match,
     expected_item: &str,
     expected_segment_range_ms: Option<[i64; 2]>,
+    source_names: &[&str],
 ) -> bool {
-    if !match_hits_expected_item(m, expected_item) {
+    if !match_hits_expected_item_in_sources(m, expected_item, source_names) {
         return false;
     }
     match expected_segment_range_ms {
         None => true,
-        Some([exp_start, exp_end]) => match (m.start_ms, m.end_ms) {
-            (Some(s), Some(e)) => segments_overlap(s, e, exp_start, exp_end),
-            _ => false,
-        },
+        Some(range) => match_segment_iou(m, range) >= SEGMENT_IOU_THRESHOLD - 1e-9,
     }
 }
 
-/// Scores a single retrieval query against ranked Catalog `Match`es.
-pub fn score_retrieval_query(
+/// Scores a single retrieval query against ranked Catalog `Match`es, using explicit
+/// `source_names` to strictly disambiguate `<source_name>/<rel>` item specifiers.
+pub fn score_retrieval_query_in_sources(
     query: &RetrievalQuery,
     matches: &[Match],
     latency_ms: f64,
+    source_names: &[&str],
 ) -> QueryEvalResult {
-    // For reference-image similarity queries, exclude exact self-match when the
-    // reference image itself is not listed among expected_items.
-    let filtered: Vec<&Match> = if query.category == RetrievalCategory::ImageSimilarity {
-        match query.reference_image.as_deref() {
-            Some(ref_img) if !query.expected_items.iter().any(|e| e == ref_img) => matches
-                .iter()
-                .filter(|m| !match_hits_expected_item(m, ref_img))
-                .collect(),
-            _ => matches.iter().collect(),
-        }
-    } else {
-        matches.iter().collect()
-    };
-
-    let top5: Vec<&Match> = filtered.into_iter().take(DEFAULT_TOP_K).collect();
+    // Always grade primary Hit@1, Recall@5, MRR, and top_matches directly on the exact
+    // caller-visible result list returned by `catalog.search` (no self-stripping).
+    let top5: Vec<&Match> = matches.iter().take(DEFAULT_TOP_K).collect();
     let top_matches: Vec<MatchedCandidate> = top5.iter().map(|m| (*m).into()).collect();
 
     if query.category == RetrievalCategory::Negative {
@@ -667,8 +862,11 @@ pub fn score_retrieval_query(
             skipped: false,
             hit_at_1: false,
             recall_at_5: 0.0,
+            reciprocal_rank: 0.0,
             segment_matched: None,
             segment_hit_at_1: None,
+            temporal_iou: None,
+            non_self_hit_at_1: None,
             false_positive: !top5.is_empty(),
             latency_ms,
             top_matches,
@@ -677,16 +875,41 @@ pub fn score_retrieval_query(
 
     let hit_at_1 = top5.first().is_some_and(|first| {
         query.expected_items.iter().any(|exp| {
-            match_hits_query_expectation(first, exp, query.expected_segment_range_ms)
+            match_hits_query_expectation(
+                first,
+                exp,
+                query.expected_segment_range_ms,
+                source_names,
+            )
         })
     });
+
+    let reciprocal_rank = top5
+        .iter()
+        .position(|m| {
+            query.expected_items.iter().any(|exp| {
+                match_hits_query_expectation(
+                    m,
+                    exp,
+                    query.expected_segment_range_ms,
+                    source_names,
+                )
+            })
+        })
+        .map(|rank| 1.0 / (rank + 1) as f64)
+        .unwrap_or(0.0);
 
     let matched_expected_count = query
         .expected_items
         .iter()
         .filter(|exp| {
             top5.iter().any(|m| {
-                match_hits_query_expectation(m, exp, query.expected_segment_range_ms)
+                match_hits_query_expectation(
+                    m,
+                    exp,
+                    query.expected_segment_range_ms,
+                    source_names,
+                )
             })
         })
         .count();
@@ -697,10 +920,42 @@ pub fn score_retrieval_query(
         matched_expected_count as f64 / query.expected_items.len() as f64
     };
 
-    let (segment_matched, segment_hit_at_1) = if query.expected_segment_range_ms.is_some() {
-        (Some(matched_expected_count > 0), Some(hit_at_1))
+    let (segment_matched, segment_hit_at_1, temporal_iou) =
+        if let Some(exp_range) = query.expected_segment_range_ms {
+            let best_iou = top5
+                .iter()
+                .filter(|m| {
+                    query
+                        .expected_items
+                        .iter()
+                        .any(|exp| match_hits_expected_item_in_sources(m, exp, source_names))
+                })
+                .map(|m| match_segment_iou(m, exp_range))
+                .fold(0.0_f64, f64::max);
+            (Some(matched_expected_count > 0), Some(hit_at_1), Some(best_iou))
+        } else {
+            (None, None, None)
+        };
+
+    let non_self_hit_at_1 = if query.category == RetrievalCategory::ImageSimilarity {
+        let first_non_self = match query.reference_image.as_deref() {
+            Some(ref_img) => matches
+                .iter()
+                .find(|m| !match_hits_expected_item_in_sources(m, ref_img, source_names)),
+            None => matches.first(),
+        };
+        Some(first_non_self.is_some_and(|m| {
+            query.expected_items.iter().any(|exp| {
+                match_hits_query_expectation(
+                    m,
+                    exp,
+                    query.expected_segment_range_ms,
+                    source_names,
+                )
+            })
+        }))
     } else {
-        (None, None)
+        None
     };
 
     QueryEvalResult {
@@ -709,12 +964,24 @@ pub fn score_retrieval_query(
         skipped: false,
         hit_at_1,
         recall_at_5,
+        reciprocal_rank,
         segment_matched,
         segment_hit_at_1,
+        temporal_iou,
+        non_self_hit_at_1,
         false_positive: false,
         latency_ms,
         top_matches,
     }
+}
+
+/// Scores a single retrieval query against ranked Catalog `Match`es.
+pub fn score_retrieval_query(
+    query: &RetrievalQuery,
+    matches: &[Match],
+    latency_ms: f64,
+) -> QueryEvalResult {
+    score_retrieval_query_in_sources(query, matches, latency_ms, &[])
 }
 
 pub(crate) fn open_and_sync_temp_catalog(
@@ -755,7 +1022,9 @@ fn evaluate_retrieval_on_catalog(
     interpreters: &InterpreterSuite,
 ) -> Result<RetrievalScorecard> {
     let visual = interpreters.visual();
+    let speech = interpreters.speech();
     let top_k = top_k.max(DEFAULT_TOP_K);
+    let source_names: Vec<&str> = resolved_sources.iter().map(|s| s.name.as_str()).collect();
     let mut query_results = Vec::with_capacity(answer_key.retrieval.queries.len());
 
     for q in &answer_key.retrieval.queries {
@@ -767,15 +1036,26 @@ fn evaluate_retrieval_on_catalog(
             query_results.push(QueryEvalResult::skipped(q));
             continue;
         }
+        if (q.category == RetrievalCategory::SpeechTranscript || q.requires_speech)
+            && speech.is_none()
+        {
+            query_results.push(QueryEvalResult::skipped(q));
+            continue;
+        }
 
-        let search_query = build_search_query(q, resolved_sources, top_k, visual.is_some())?;
+        let search_query = build_search_query(q, resolved_sources, top_k)?;
         let start = Instant::now();
         let matches = match visual {
             Some(v) => catalog.search_with_visual(&search_query, v)?,
             None => catalog.search(&search_query)?,
         };
         let latency_ms = start.elapsed().as_secs_f64() * 1000.0;
-        query_results.push(score_retrieval_query(q, &matches, latency_ms));
+        query_results.push(score_retrieval_query_in_sources(
+            q,
+            &matches,
+            latency_ms,
+            &source_names,
+        ));
     }
 
     Ok(aggregate_retrieval_scorecard(query_results))
@@ -791,6 +1071,8 @@ pub fn run_retrieval_eval(
         open_and_sync_temp_catalog(answer_key, &opts.corpus_dir, interpreters)?;
 
     let visual = interpreters.visual();
+    let speech_enabled = interpreters.speech().is_some();
+    let corpus_fingerprint = compute_corpus_fingerprint(&opts.answer_key_path, &resolved_sources);
     let retrieval_scorecard =
         evaluate_retrieval_on_catalog(&catalog, &resolved_sources, answer_key, opts.top_k, interpreters)?;
     let segment_window_secs = opts
@@ -807,6 +1089,7 @@ pub fn run_retrieval_eval(
             answer_key_path: opts.answer_key_path.display().to_string(),
             private_mode: opts.private_mode,
             visual_enabled: visual.is_some(),
+            speech_enabled,
             clipstral_model: if visual.is_some() {
                 opts.clipstral_model.clone()
             } else {
@@ -819,6 +1102,7 @@ pub fn run_retrieval_eval(
             },
             segment_window_secs,
             max_regression: opts.max_regression,
+            corpus_fingerprint,
         },
         sync,
         retrieval: Some(retrieval_scorecard),
@@ -840,6 +1124,9 @@ pub fn run_retrieval_and_clef_eval(
         open_and_sync_temp_catalog(answer_key, &retrieval_opts.corpus_dir, interpreters)?;
 
     let visual = interpreters.visual();
+    let speech_enabled = interpreters.speech().is_some();
+    let corpus_fingerprint =
+        compute_corpus_fingerprint(&retrieval_opts.answer_key_path, &resolved_sources);
     let retrieval_scorecard = if answer_key.retrieval.queries.is_empty() {
         None
     } else {
@@ -884,6 +1171,7 @@ pub fn run_retrieval_and_clef_eval(
             answer_key_path: retrieval_opts.answer_key_path.display().to_string(),
             private_mode: retrieval_opts.private_mode,
             visual_enabled: visual.is_some(),
+            speech_enabled,
             clipstral_model: if visual.is_some() {
                 retrieval_opts.clipstral_model.clone()
             } else {
@@ -896,6 +1184,7 @@ pub fn run_retrieval_and_clef_eval(
             },
             segment_window_secs,
             max_regression: retrieval_opts.max_regression,
+            corpus_fingerprint,
         },
         sync,
         retrieval: retrieval_scorecard,
@@ -904,7 +1193,9 @@ pub fn run_retrieval_and_clef_eval(
     })
 }
 
-fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> RetrievalScorecard {
+pub(crate) fn aggregate_retrieval_scorecard(
+    query_results: Vec<QueryEvalResult>,
+) -> RetrievalScorecard {
     let total_queries = query_results.len();
     let evaluated: Vec<&QueryEvalResult> = query_results.iter().filter(|r| !r.skipped).collect();
     let evaluated_queries = evaluated.len();
@@ -925,6 +1216,11 @@ fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> Retriev
         0.0
     } else {
         positives.iter().map(|r| r.recall_at_5).sum::<f64>() / positive_queries as f64
+    };
+    let mrr = if positive_queries == 0 {
+        0.0
+    } else {
+        positives.iter().map(|r| r.reciprocal_rank).sum::<f64>() / positive_queries as f64
     };
 
     let seg_results: Vec<&QueryEvalResult> = positives
@@ -951,6 +1247,15 @@ fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> Retriev
             .count() as f64
             / segment_queries as f64
     };
+    let segment_temporal_iou = if segment_queries == 0 {
+        0.0
+    } else {
+        seg_results
+            .iter()
+            .map(|r| r.temporal_iou.unwrap_or(0.0))
+            .sum::<f64>()
+            / segment_queries as f64
+    };
 
     let negatives: Vec<&QueryEvalResult> = evaluated
         .iter()
@@ -972,6 +1277,7 @@ fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> Retriev
     let mut by_category = BTreeMap::new();
     for cat in [
         RetrievalCategory::ExactText,
+        RetrievalCategory::SpeechTranscript,
         RetrievalCategory::Visual,
         RetrievalCategory::ImageSimilarity,
         RetrievalCategory::Negative,
@@ -994,6 +1300,11 @@ fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> Retriev
         } else {
             cat_eval.iter().map(|r| r.recall_at_5).sum::<f64>() / cat_eval.len() as f64
         };
+        let cat_mrr = if cat == RetrievalCategory::Negative || cat_eval.is_empty() {
+            0.0
+        } else {
+            cat_eval.iter().map(|r| r.reciprocal_rank).sum::<f64>() / cat_eval.len() as f64
+        };
         let cat_fp = cat_eval.iter().filter(|r| r.false_positive).count();
         by_category.insert(
             cat.as_str().to_string(),
@@ -1003,6 +1314,7 @@ fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> Retriev
                 skipped: cat_all.len() - cat_eval.len(),
                 hit_at_1: cat_hit1,
                 recall_at_5: cat_rec5,
+                mrr: cat_mrr,
                 false_positives: cat_fp,
                 latency_p50_ms: percentile(&cat_lat, 50.0),
                 latency_p95_ms: percentile(&cat_lat, 95.0),
@@ -1017,9 +1329,11 @@ fn aggregate_retrieval_scorecard(query_results: Vec<QueryEvalResult>) -> Retriev
         positive_queries,
         hit_at_1,
         recall_at_5,
+        mrr,
         segment_queries,
         segment_hit_at_1,
         segment_match_accuracy,
+        segment_temporal_iou,
         negative_queries,
         negative_false_positives,
         negative_false_positive_rate,
@@ -1034,7 +1348,6 @@ fn build_search_query(
     q: &RetrievalQuery,
     sources: &[AnswerKeySource],
     top_k: usize,
-    visual_enabled: bool,
 ) -> Result<SearchQuery> {
     match q.category {
         RetrievalCategory::ImageSimilarity => {
@@ -1045,24 +1358,16 @@ fn build_search_query(
                 ))
             })?;
             let resolved = resolve_reference_image(sources, ref_img)?;
-            let mut sq = SearchQuery::from_image(resolved).with_limit(top_k + 1);
+            let mut sq = SearchQuery::from_image(resolved).with_limit(top_k);
             if let Some(ms) = q.min_visual_similarity {
                 sq = sq.with_min_visual_similarity(ms);
             }
             Ok(sq)
         }
-        RetrievalCategory::Negative => {
-            let text = q.query.as_deref().unwrap_or_default();
-            let mut sq = SearchQuery::new(text).with_limit(top_k);
-            if visual_enabled {
-                sq = sq.with_min_visual_similarity(
-                    q.min_visual_similarity
-                        .unwrap_or(DEFAULT_NEGATIVE_MIN_VISUAL_SIMILARITY),
-                );
-            }
-            Ok(sq)
-        }
-        RetrievalCategory::ExactText | RetrievalCategory::Visual => {
+        RetrievalCategory::Negative
+        | RetrievalCategory::ExactText
+        | RetrievalCategory::SpeechTranscript
+        | RetrievalCategory::Visual => {
             let text = q.query.as_deref().unwrap_or_default();
             let mut sq = SearchQuery::new(text).with_limit(top_k);
             if let Some(ms) = q.min_visual_similarity {
@@ -1246,15 +1551,23 @@ pub struct BaselineDiff {
     pub metrics: Vec<MetricDiff>,
     pub regressions: Vec<String>,
     pub improvements: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage_mismatches: Vec<String>,
 }
 
 /// Evaluates standalone hard safety gates on a **Scorecard** (enforced even without a **Baseline**).
 pub fn evaluate_hard_gates(scorecard: &Scorecard) -> Vec<String> {
     let mut failures = Vec::new();
-    if let Some(ref clef) = scorecard.clef
-        && let Some(msg) = clef.keeper_fp_ceiling_violation()
-    {
-        failures.push(msg);
+    if let Some(ref clef) = scorecard.clef {
+        if let Some(msg) = clef.keeper_fp_ceiling_violation() {
+            failures.push(msg);
+        }
+        if !clef.decision_filter_verified {
+            failures.push(
+                "clef.decision_filter_verified failed: persisted Decision filtered search or peek verification did not match flagged clutter items"
+                    .to_string(),
+            );
+        }
     }
     failures
 }
@@ -1302,7 +1615,65 @@ pub fn evaluate_all_hard_gates(
     failures
 }
 
-/// Compares a new **Scorecard** against a pinned **Baseline** with regression gating.
+pub(crate) struct CommonCohortRetrieval {
+    pub current: RetrievalScorecard,
+    pub baseline: RetrievalScorecard,
+    pub dropped_query_ids: Vec<String>,
+    pub added_query_ids: Vec<String>,
+}
+
+pub(crate) fn compute_common_cohort_retrieval(
+    cur: &RetrievalScorecard,
+    base: &RetrievalScorecard,
+) -> Option<CommonCohortRetrieval> {
+    if cur.query_results.is_empty() || base.query_results.is_empty() {
+        return None;
+    }
+    let base_eval: HashMap<&str, &QueryEvalResult> = base
+        .query_results
+        .iter()
+        .filter(|r| !r.skipped)
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+    let cur_eval: HashMap<&str, &QueryEvalResult> = cur
+        .query_results
+        .iter()
+        .filter(|r| !r.skipped)
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+
+    let mut dropped_query_ids = Vec::new();
+    let mut cur_shared = Vec::new();
+    let mut base_shared = Vec::new();
+    for b in &base.query_results {
+        if b.skipped {
+            continue;
+        }
+        if let Some(&c) = cur_eval.get(b.id.as_str()) {
+            cur_shared.push(c.clone());
+            base_shared.push(b.clone());
+        } else {
+            dropped_query_ids.push(b.id.clone());
+        }
+    }
+
+    let added_query_ids: Vec<String> = cur
+        .query_results
+        .iter()
+        .filter(|r| !r.skipped && !base_eval.contains_key(r.id.as_str()))
+        .map(|r| r.id.clone())
+        .collect();
+
+    Some(CommonCohortRetrieval {
+        current: aggregate_retrieval_scorecard(cur_shared),
+        baseline: aggregate_retrieval_scorecard(base_shared),
+        dropped_query_ids,
+        added_query_ids,
+    })
+}
+
+/// Compares a new **Scorecard** against a pinned **Baseline** with regression gating
+/// and strict cohort-comparability enforcement.
 pub fn diff_scorecards(
     current: &Scorecard,
     baseline: &Scorecard,
@@ -1312,6 +1683,7 @@ pub fn diff_scorecards(
     let mut metrics = Vec::new();
     let mut regressions = Vec::new();
     let mut improvements = Vec::new();
+    let mut coverage_mismatches = Vec::new();
 
     let tol = if !max_regression.is_finite() || max_regression < 0.0 {
         regressions.push(format!(
@@ -1322,7 +1694,123 @@ pub fn diff_scorecards(
         max_regression
     };
 
-    if let (Some(cur), Some(base)) = (&current.retrieval, &baseline.retrieval) {
+    // Cohort & configuration comparability checks.
+    if current.config.answer_key_name != baseline.config.answer_key_name {
+        let msg = format!(
+            "answer_key_name differs: candidate '{}' vs baseline '{}'",
+            current.config.answer_key_name, baseline.config.answer_key_name
+        );
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    }
+    if baseline.config.visual_enabled && !current.config.visual_enabled {
+        let msg = "visual_enabled dropped from true (baseline) to false (candidate)".to_string();
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    } else if !baseline.config.visual_enabled && current.config.visual_enabled {
+        coverage_mismatches.push(
+            "visual_enabled changed from false (baseline) to true (candidate)".to_string(),
+        );
+    }
+    if baseline.config.speech_enabled && !current.config.speech_enabled {
+        let msg = "speech_enabled dropped from true (baseline) to false (candidate)".to_string();
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    } else if !baseline.config.speech_enabled && current.config.speech_enabled {
+        coverage_mismatches.push(
+            "speech_enabled changed from false (baseline) to true (candidate)".to_string(),
+        );
+    }
+    if current.config.segment_window_secs != baseline.config.segment_window_secs {
+        coverage_mismatches.push(format!(
+            "segment_window_secs differs: candidate {}s vs baseline {}s",
+            current.config.segment_window_secs, baseline.config.segment_window_secs
+        ));
+    }
+    if let (Some(cur_fp), Some(base_fp)) = (
+        current.config.corpus_fingerprint.as_deref(),
+        baseline.config.corpus_fingerprint.as_deref(),
+    ) && cur_fp != base_fp
+    {
+        coverage_mismatches.push(format!(
+            "corpus_fingerprint differs: candidate {} vs baseline {}",
+            &cur_fp[..cur_fp.len().min(12)],
+            &base_fp[..base_fp.len().min(12)],
+        ));
+    }
+
+    // Section coverage checks (fail closed when candidate drops a section present in baseline).
+    if baseline.retrieval.is_some() && current.retrieval.is_none() {
+        let msg = "baseline includes retrieval section but candidate omitted it".to_string();
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    }
+    if baseline.clef.is_some() && current.clef.is_none() {
+        let msg = "baseline includes clef section but candidate omitted it".to_string();
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    }
+    if baseline.agent.is_some() && current.agent.is_none() {
+        let msg = "baseline includes agent section but candidate omitted it".to_string();
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    }
+    // Fail closed when candidate runs agent tasks with failures and baseline has no agent section.
+    if baseline.agent.is_none()
+        && let Some(ref cur_ag) = current.agent
+    {
+        let scored = if cur_ag.tasks_scored == 0 && cur_ag.tasks_skipped == 0 {
+            cur_ag.tasks_total
+        } else {
+            cur_ag.tasks_scored
+        };
+        if scored > 0 && cur_ag.task_pass_rate < 1.0 - EPS {
+            let msg = format!(
+                "candidate agent section has failing tasks ({}/{} passed, {:.1}%) with no baseline agent section",
+                cur_ag.tasks_passed,
+                scored,
+                cur_ag.task_pass_rate * 100.0
+            );
+            coverage_mismatches.push(msg.clone());
+            regressions.push(msg);
+        }
+    }
+
+    if let (Some(cur_raw), Some(base_raw)) = (&current.retrieval, &baseline.retrieval) {
+        let cohort = compute_common_cohort_retrieval(cur_raw, base_raw);
+        let (cur, base): (&RetrievalScorecard, &RetrievalScorecard) = match &cohort {
+            Some(c) => {
+                if !c.dropped_query_ids.is_empty() {
+                    let msg = format!(
+                        "candidate dropped/skipped {} baseline-evaluated query ID(s): {}",
+                        c.dropped_query_ids.len(),
+                        c.dropped_query_ids.join(", ")
+                    );
+                    coverage_mismatches.push(msg.clone());
+                    regressions.push(msg);
+                }
+                if !c.added_query_ids.is_empty() {
+                    coverage_mismatches.push(format!(
+                        "candidate evaluated {} additional query ID(s) not in baseline: {}",
+                        c.added_query_ids.len(),
+                        c.added_query_ids.join(", ")
+                    ));
+                }
+                (&c.current, &c.baseline)
+            }
+            None => {
+                if cur_raw.evaluated_queries < base_raw.evaluated_queries {
+                    let msg = format!(
+                        "candidate evaluated fewer retrieval queries than baseline ({} vs {})",
+                        cur_raw.evaluated_queries, base_raw.evaluated_queries
+                    );
+                    coverage_mismatches.push(msg.clone());
+                    regressions.push(msg);
+                }
+                (cur_raw, base_raw)
+            }
+        };
+
         let mut record = |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
             let delta = cur_v - base_v;
             let status = if !cur_v.is_finite() || !base_v.is_finite() || !delta.is_finite() {
@@ -1375,14 +1863,17 @@ pub fn diff_scorecards(
             });
         };
 
-        record("retrieval.hit_at_1", cur.hit_at_1, base.hit_at_1, true, true);
-        record(
-            "retrieval.recall_at_5",
-            cur.recall_at_5,
-            base.recall_at_5,
-            true,
-            true,
-        );
+        if cur.positive_queries > 0 && base.positive_queries > 0 {
+            record("retrieval.hit_at_1", cur.hit_at_1, base.hit_at_1, true, true);
+            record(
+                "retrieval.recall_at_5",
+                cur.recall_at_5,
+                base.recall_at_5,
+                true,
+                true,
+            );
+            record("retrieval.mrr", cur.mrr, base.mrr, true, true);
+        }
         if cur.segment_queries > 0 && base.segment_queries > 0 {
             record(
                 "retrieval.segment_hit_at_1",
@@ -1398,6 +1889,13 @@ pub fn diff_scorecards(
                 true,
                 true,
             );
+            record(
+                "retrieval.segment_temporal_iou",
+                cur.segment_temporal_iou,
+                base.segment_temporal_iou,
+                true,
+                true,
+            );
         }
         if cur.negative_queries > 0 && base.negative_queries > 0 {
             record(
@@ -1408,20 +1906,22 @@ pub fn diff_scorecards(
                 true,
             );
         }
-        record(
-            "retrieval.latency_p50_ms",
-            cur.latency_p50_ms,
-            base.latency_p50_ms,
-            false,
-            false,
-        );
-        record(
-            "retrieval.latency_p95_ms",
-            cur.latency_p95_ms,
-            base.latency_p95_ms,
-            false,
-            false,
-        );
+        if cur.evaluated_queries > 0 && base.evaluated_queries > 0 {
+            record(
+                "retrieval.latency_p50_ms",
+                cur.latency_p50_ms,
+                base.latency_p50_ms,
+                false,
+                false,
+            );
+            record(
+                "retrieval.latency_p95_ms",
+                cur.latency_p95_ms,
+                base.latency_p95_ms,
+                false,
+                false,
+            );
+        }
 
         for (cat, cur_cat) in &cur.by_category {
             if cur_cat.evaluated == 0 {
@@ -1453,6 +1953,13 @@ pub fn diff_scorecards(
                     true,
                     false,
                 );
+                record(
+                    &format!("retrieval.by_category.{cat}.mrr"),
+                    cur_cat.mrr,
+                    base_cat.mrr,
+                    true,
+                    false,
+                );
             }
             record(
                 &format!("retrieval.by_category.{cat}.latency_p50_ms"),
@@ -1481,16 +1988,41 @@ pub fn diff_scorecards(
         &mut improvements,
     );
 
+    // Sync error gating: fail closed on ANY sync errors or increase above baseline.
+    let sync_err_cur = current.sync.sync_errors as f64;
+    let sync_err_base = baseline.sync.sync_errors as f64;
+    let sync_err_delta = sync_err_cur - sync_err_base;
+    let sync_err_status = if current.sync.sync_errors > 0
+        || current.sync.sync_errors > baseline.sync.sync_errors
+    {
+        regressions.push(format!(
+            "sync.sync_errors is {} (baseline {}); failing closed on indexing errors",
+            current.sync.sync_errors, baseline.sync.sync_errors
+        ));
+        DiffStatus::Regressed
+    } else if sync_err_delta < -EPS {
+        improvements.push(format!(
+            "sync.sync_errors improved from {} to {}",
+            baseline.sync.sync_errors, current.sync.sync_errors
+        ));
+        DiffStatus::Improved
+    } else {
+        DiffStatus::Pass
+    };
+    metrics.push(MetricDiff {
+        metric: "sync.sync_errors".to_string(),
+        current: sync_err_cur,
+        baseline: sync_err_base,
+        delta: sync_err_delta,
+        gated: true,
+        status: sync_err_status,
+    });
+
     for (metric, cur_v, base_v) in [
         (
             "sync.sync_elapsed_ms",
             current.sync.sync_elapsed_ms as f64,
             baseline.sync.sync_elapsed_ms as f64,
-        ),
-        (
-            "sync.sync_errors",
-            current.sync.sync_errors as f64,
-            baseline.sync.sync_errors as f64,
         ),
         (
             "sync.catalog_bytes",
@@ -1528,6 +2060,7 @@ pub fn diff_scorecards(
         metrics,
         regressions,
         improvements,
+        coverage_mismatches,
     }
 }
 
@@ -1611,7 +2144,7 @@ pub fn format_scorecard_terminal(
         verdict
     ));
     out.push_str(&format!(
-        "Answer key: {} ({}) | Suite: {} | Visual: {} | Segment window: {}s\n",
+        "Answer key: {} ({}) | Suite: {} | Visual: {} | Speech: {} | Segment window: {}s\n",
         scorecard.config.answer_key_name,
         if scorecard.config.private_mode {
             "private"
@@ -1620,6 +2153,11 @@ pub fn format_scorecard_terminal(
         },
         scorecard.config.suite,
         if scorecard.config.visual_enabled {
+            "on"
+        } else {
+            "off"
+        },
+        if scorecard.config.speech_enabled {
             "on"
         } else {
             "off"
@@ -1653,11 +2191,17 @@ pub fn format_scorecard_terminal(
             ret.recall_at_5 * 100.0,
             delta_for("retrieval.recall_at_5")
         ));
+        out.push_str(&format!(
+            "  MRR:                    {:5.1}%{}\n",
+            ret.mrr * 100.0,
+            delta_for("retrieval.mrr")
+        ));
         if ret.segment_queries > 0 {
             out.push_str(&format!(
-                "  Segment match accuracy: {:5.1}% (Hit@1 {:5.1}%, {} segment queries){}\n",
+                "  Segment match accuracy: {:5.1}% (Hit@1 {:5.1}%, IoU {:5.1}%, {} segment queries){}\n",
                 ret.segment_match_accuracy * 100.0,
                 ret.segment_hit_at_1 * 100.0,
+                ret.segment_temporal_iou * 100.0,
                 ret.segment_queries,
                 delta_for("retrieval.segment_match_accuracy")
             ));
@@ -1692,12 +2236,13 @@ pub fn format_scorecard_terminal(
                     ));
                 } else {
                     out.push_str(&format!(
-                        "    {:18} {}/{} evaluated | Hit@1 {:5.1}% | Recall@5 {:5.1}% | p50 {:.2} ms\n",
+                        "    {:18} {}/{} evaluated | Hit@1 {:5.1}% | Recall@5 {:5.1}% | MRR {:5.1}% | p50 {:.2} ms\n",
                         cat,
                         stats.evaluated,
                         stats.total,
                         stats.hit_at_1 * 100.0,
                         stats.recall_at_5 * 100.0,
+                        stats.mrr * 100.0,
                         stats.latency_p50_ms
                     ));
                 }
@@ -1718,6 +2263,9 @@ pub fn format_scorecard_terminal(
             diff.status.as_str(),
             diff.max_regression * 100.0
         ));
+        for mismatch in &diff.coverage_mismatches {
+            out.push_str(&format!("  [COVERAGE]  {mismatch}\n"));
+        }
         for reg in &diff.regressions {
             out.push_str(&format!("  [REGRESSED] {reg}\n"));
         }
@@ -1756,6 +2304,7 @@ mod tests {
                         expected_items: vec![],
                         expected_segment_range_ms: None,
                         min_visual_similarity: Some(bad),
+                        requires_speech: false,
                         notes: None,
                     }],
                 },

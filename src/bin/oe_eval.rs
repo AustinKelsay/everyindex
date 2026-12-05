@@ -3,15 +3,18 @@ use organize_everything::eval::{
     AgentEvalOptions, AnswerKey, ClefEvalOptions, DEFAULT_AGENT_TIMEOUT_SECS,
     DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
     RetrievalEvalOptions, compare_scorecards, diff_scorecards, evaluate_all_hard_gates,
-    expand_tilde, format_comparison_terminal, format_scorecard_terminal, has_hard_safety_failure,
-    read_scorecard, run_agent_eval, run_agent_eval_scorecard, run_clef_eval,
-    run_retrieval_and_clef_eval, run_retrieval_eval, utc_timestamp_filename,
-    write_scorecard_atomic,
+    expand_tilde, find_unresolved_items_for_corpus, format_comparison_terminal,
+    format_scorecard_terminal, has_hard_safety_failure, read_scorecard, run_agent_eval,
+    run_agent_eval_scorecard, run_clef_eval, run_retrieval_and_clef_eval, run_retrieval_eval,
+    utc_timestamp_filename, write_scorecard_atomic,
 };
 use organize_everything::interpreter::{
-    ClipstralSubprocessInterpreter, DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_OLLAMA_URL,
-    InterpreterSuite, OllamaClefInterpreter, VisualEmbeddingInterpreter,
+    ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
+    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER_BIN, InterpreterSuite,
+    OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
+    WhisperCliSpeechInterpreter,
 };
+use organize_everything::mcp::privacy_boundary_notice;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -70,9 +73,13 @@ struct RunArgs {
     #[arg(long)]
     out_dir: Option<PathBuf>,
 
-    /// Atomically promote the new Scorecard to the --baseline path
+    /// Atomically promote the new Scorecard to the --baseline path (refused on regressions or sync errors unless --force-baseline is set; hard safety gates can never be bypassed)
     #[arg(long)]
     update_baseline: bool,
+
+    /// Allow --update-baseline to overwrite an existing Baseline despite quality regression or coverage changes (NEVER bypasses hard safety gates, sync errors, or private-mode repo containment)
+    #[arg(long)]
+    force_baseline: bool,
 
     /// Enable local Clipstral MLX visual embeddings for visual & reference-image queries
     #[arg(long, env = "OE_VISUAL")]
@@ -93,6 +100,18 @@ struct RunArgs {
     /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
     #[arg(long, env = "OE_CLIPSTRAL_PRESET")]
     clipstral_preset: Option<String>,
+
+    /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
+    #[arg(long, env = "OE_SPEECH_CMD")]
+    speech_cmd: Option<String>,
+
+    /// Path to a local whisper.cpp GGML model file for on-host speech transcription via whisper-cli
+    #[arg(long, env = "OE_WHISPER_MODEL")]
+    whisper_model: Option<PathBuf>,
+
+    /// Path or executable name for local whisper-cli
+    #[arg(long, env = "OE_WHISPER_BIN", default_value = DEFAULT_WHISPER_BIN)]
+    whisper_bin: PathBuf,
 
     /// Video Segment window duration in seconds (overrides answer_key.default_segment_window_secs)
     #[arg(long)]
@@ -251,30 +270,72 @@ fn resolve_path_for_containment(path: &Path) -> std::io::Result<PathBuf> {
     Ok(resolved)
 }
 
-fn is_inside_repo_evals_dir(path: &Path) -> std::io::Result<bool> {
-    if lexical_normalize(path) == Path::new("evals/baseline.json") {
-        return Ok(true);
-    }
-    let resolved = resolve_path_for_containment(path)?;
+fn detect_repo_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut push_if_new = |candidate: PathBuf| {
+        if let Ok(resolved) = resolve_path_for_containment(&candidate)
+            && !roots.contains(&resolved)
+        {
+            roots.push(resolved);
+        }
+    };
 
-    let cwd_evals = resolve_path_for_containment(&std::env::current_dir()?.join("evals"))?;
-    if resolved == cwd_evals || resolved.starts_with(&cwd_evals) {
-        return Ok(true);
-    }
-
-    if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(5) {
-            let evals_dir = ancestor.join("evals");
-            if evals_dir.is_dir() && ancestor.join("Cargo.toml").is_file() {
-                let repo_evals = resolve_path_for_containment(&evals_dir)?;
-                if resolved == repo_evals || resolved.starts_with(&repo_evals) {
-                    return Ok(true);
-                }
+    if let Ok(cwd) = std::env::current_dir() {
+        for ancestor in cwd.ancestors() {
+            if ancestor.join(".git").exists() {
+                push_if_new(ancestor.to_path_buf());
+                break;
             }
         }
     }
 
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(6) {
+            if ancestor.join(".git").exists()
+                || (ancestor.join("Cargo.toml").is_file() && ancestor.join("evals").is_dir())
+            {
+                push_if_new(ancestor.to_path_buf());
+                break;
+            }
+        }
+    }
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if manifest_dir.is_dir() && manifest_dir.join("Cargo.toml").is_file() {
+        push_if_new(manifest_dir.to_path_buf());
+    }
+
+    roots
+}
+
+fn is_inside_repo_root(path: &Path) -> std::io::Result<bool> {
+    let norm = lexical_normalize(path);
+    if norm == Path::new("evals/baseline.json") || norm.starts_with("evals") {
+        return Ok(true);
+    }
+    let resolved = resolve_path_for_containment(path)?;
+    for root in detect_repo_roots() {
+        if resolved == root || resolved.starts_with(&root) {
+            return Ok(true);
+        }
+    }
     Ok(false)
+}
+
+fn build_speech_interpreter(
+    speech_cmd: Option<&str>,
+    whisper_model: Option<&PathBuf>,
+    whisper_bin: &Path,
+) -> Result<Option<Box<dyn SpeechInterpreter>>, Box<dyn std::error::Error>> {
+    if let Some(cmd) = speech_cmd {
+        let interp = CommandSpeechInterpreter::from_command_line(cmd)?;
+        return Ok(Some(Box::new(interp)));
+    }
+    if let Some(model_path) = whisper_model {
+        let interp = WhisperCliSpeechInterpreter::new(model_path).with_binary(whisper_bin);
+        return Ok(Some(Box::new(interp)));
+    }
+    Ok(None)
 }
 
 fn build_visual_interpreter(
@@ -315,11 +376,15 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 baseline,
                 out_dir,
                 update_baseline,
+                force_baseline,
                 visual,
                 clipstral_cmd,
                 clipstral_helper,
                 clipstral_model,
                 clipstral_preset,
+                speech_cmd,
+                whisper_model,
+                whisper_bin,
                 segment_window_secs,
                 ollama_url,
                 clef_model,
@@ -342,25 +407,35 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 .into());
             }
 
-            let private_mode = private_answer_key.is_some();
-            let effective_answer_key_path = private_answer_key.unwrap_or(answer_key);
+            let effective_answer_key_path = private_answer_key.clone().unwrap_or(answer_key);
+            let key = AnswerKey::load(&effective_answer_key_path)?;
+            let private_mode = private_answer_key.is_some() || !key.sources.is_empty();
+
             let effective_out_dir = match out_dir {
                 Some(dir) => dir,
                 None if private_mode => resolve_default_private_out_dir()?,
                 None => PathBuf::from("evals/results"),
             };
 
+            if private_mode && is_inside_repo_root(&effective_out_dir)? {
+                return Err(format!(
+                    "refusing private-mode --out-dir '{}' because it resolves inside the git repository (use an off-repo path such as ~/.local/share/organize-everything/eval-results)",
+                    effective_out_dir.display()
+                )
+                .into());
+            }
+
             if private_mode && update_baseline {
                 match baseline.as_ref() {
                     None => {
                         return Err(
-                            "refusing --update-baseline in --private-answer-key mode without an explicit --baseline <PATH> (protects committed evals/baseline.json)"
+                            "refusing --update-baseline in private mode without an explicit off-repo --baseline <PATH> (protects committed evals/baseline.json)"
                                 .into(),
                         );
                     }
-                    Some(base_path) if is_inside_repo_evals_dir(base_path)? => {
+                    Some(base_path) if is_inside_repo_root(base_path)? => {
                         return Err(format!(
-                            "refusing --update-baseline in --private-answer-key mode for '{}' because it resolves inside the repository's evals/ directory (protects committed evals/baseline.json)",
+                            "refusing --update-baseline in private mode for '{}' because it resolves inside the git repository (use an off-repo path outside the repository)",
                             base_path.display()
                         )
                         .into());
@@ -388,10 +463,27 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 Some(baseline.unwrap_or_else(|| PathBuf::from("evals/baseline.json")))
             };
 
-            let key = AnswerKey::load(&effective_answer_key_path)?;
+            // Warn on stderr if any expected_items / case items do not resolve under configured sources.
+            if let Ok(warnings) = find_unresolved_items_for_corpus(&key, &corpus) {
+                for warning in warnings {
+                    eprintln!("warning: {warning}");
+                }
+            }
+
             let effective_segment_secs = segment_window_secs
                 .or(key.default_segment_window_secs)
                 .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
+
+            let visual_requested = visual || clipstral_cmd.is_some() || clipstral_helper.is_some();
+            let effective_recorded_preset = if !visual_requested {
+                None
+            } else if clipstral_cmd.is_some() {
+                clipstral_preset.clone()
+            } else {
+                clipstral_preset
+                    .clone()
+                    .or_else(|| Some("4bit".to_string()))
+            };
 
             let mut interpreters = InterpreterSuite::native()
                 .with_video_segment_window_ms((effective_segment_secs as i64).saturating_mul(1000));
@@ -406,8 +498,17 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             {
                 interpreters = interpreters.with_visual(vis);
             }
+            if let Some(speech) =
+                build_speech_interpreter(speech_cmd.as_deref(), whisper_model.as_ref(), &whisper_bin)?
+            {
+                interpreters = interpreters.with_speech(speech);
+            }
 
             let run_agent = matches!(suite, EvalSuite::Agent) || with_agent;
+            if run_agent && private_mode {
+                eprintln!("Privacy boundary: {}", privacy_boundary_notice());
+            }
+
             let effective_oe_bin = oe_bin.unwrap_or_else(resolve_default_oe_bin);
             let suite_label = if with_agent && suite != EvalSuite::Agent {
                 format!("{}+agent", suite.as_str())
@@ -421,11 +522,14 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 private_mode,
                 suite_label: suite_label.clone(),
                 segment_window_secs: Some(effective_segment_secs),
-                visual_enabled: visual || clipstral_cmd.is_some() || clipstral_helper.is_some(),
+                visual_enabled: visual_requested,
                 clipstral_cmd: clipstral_cmd.clone(),
                 clipstral_helper: clipstral_helper.clone(),
                 clipstral_model: Some(clipstral_model.clone()),
                 clipstral_preset: clipstral_preset.clone(),
+                speech_cmd: speech_cmd.clone(),
+                whisper_model: whisper_model.clone(),
+                whisper_bin: Some(whisper_bin.clone()),
                 pi_bin,
                 pi_model,
                 oe_bin: effective_oe_bin,
@@ -442,7 +546,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         suite_label,
                         segment_window_secs: Some(effective_segment_secs),
                         clipstral_model: Some(clipstral_model),
-                        clipstral_preset,
+                        clipstral_preset: effective_recorded_preset,
                         max_regression,
                         top_k: DEFAULT_TOP_K,
                     };
@@ -475,7 +579,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         suite_label,
                         segment_window_secs: Some(effective_segment_secs),
                         clipstral_model: Some(clipstral_model),
-                        clipstral_preset,
+                        clipstral_preset: effective_recorded_preset,
                         max_regression,
                         top_k: DEFAULT_TOP_K,
                     };
@@ -505,6 +609,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             ));
             write_scorecard_atomic(&scorecard_path, &scorecard)?;
 
+            // Always diff against existing Baseline BEFORE deciding whether to promote.
             let baseline_diff = match effective_baseline_path.as_ref() {
                 Some(path) if path.is_file() => {
                     let base = read_scorecard(path)?;
@@ -516,8 +621,42 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             let safety_failed = has_hard_safety_failure(&scorecard);
             let hard_gate_failures = evaluate_all_hard_gates(&scorecard, baseline_diff.as_ref());
             let hard_gate_blocked = !hard_gate_failures.is_empty();
+            let sync_errors_blocked = scorecard.sync.sync_errors > 0;
+            let diff_regressed = baseline_diff
+                .as_ref()
+                .is_some_and(|d| d.status == DiffStatus::Regressed);
+
+            let mut baseline_refusal_reasons = Vec::new();
+            if hard_gate_blocked {
+                baseline_refusal_reasons.extend(hard_gate_failures.clone());
+            }
+            if sync_errors_blocked {
+                baseline_refusal_reasons.push(format!(
+                    "sync encountered {} indexing error(s) (must be 0 to promote Baseline)",
+                    scorecard.sync.sync_errors
+                ));
+            }
+            if diff_regressed
+                && !force_baseline
+                && let Some(ref diff) = baseline_diff
+            {
+                if diff.regressions.is_empty() {
+                    baseline_refusal_reasons.push(
+                        "candidate regressed against existing Baseline (pass --force-baseline to override non-safety regressions)"
+                            .to_string(),
+                    );
+                } else {
+                    for r in &diff.regressions {
+                        if !baseline_refusal_reasons.contains(r) {
+                            baseline_refusal_reasons.push(r.clone());
+                        }
+                    }
+                }
+            }
+            let baseline_promotion_blocked = !baseline_refusal_reasons.is_empty();
+
             let baseline_updated = if update_baseline
-                && !hard_gate_blocked
+                && !baseline_promotion_blocked
                 && let Some(ref base_path) = effective_baseline_path
             {
                 write_scorecard_atomic(base_path, &scorecard)?;
@@ -539,6 +678,10 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 if !hard_gate_failures.is_empty() {
                     payload["hard_gate_failures"] = serde_json::to_value(&hard_gate_failures)?;
                 }
+                if update_baseline && baseline_promotion_blocked {
+                    payload["baseline_refusal_reasons"] =
+                        serde_json::to_value(&baseline_refusal_reasons)?;
+                }
                 if let Some(ref base_path) = baseline_updated {
                     payload["baseline_updated"] =
                         serde_json::Value::String(base_path.display().to_string());
@@ -552,23 +695,21 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 println!("Saved Scorecard: {}", scorecard_path.display());
                 if let Some(ref base_path) = baseline_updated {
                     println!("Updated Baseline: {}", base_path.display());
-                } else if update_baseline && hard_gate_blocked {
+                } else if update_baseline && baseline_promotion_blocked {
                     eprintln!(
-                        "Refused --update-baseline because hard gate(s) failed: {}",
-                        hard_gate_failures.join("; ")
+                        "Refused --update-baseline: {}",
+                        baseline_refusal_reasons.join("; ")
                     );
                 }
             }
 
-            if update_baseline && hard_gate_blocked {
+            if update_baseline {
+                if baseline_updated.is_some() {
+                    return Ok(ExitCode::SUCCESS);
+                }
                 return Ok(ExitCode::from(1));
             }
-            if hard_gate_blocked
-                || (!update_baseline
-                    && baseline_diff
-                        .as_ref()
-                        .is_some_and(|d| d.status == DiffStatus::Regressed))
-            {
+            if hard_gate_blocked || sync_errors_blocked || diff_regressed {
                 return Ok(ExitCode::from(2));
             }
             Ok(ExitCode::SUCCESS)

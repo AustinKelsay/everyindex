@@ -3,6 +3,7 @@ name = "organize-everything"
 version = "0.1.0"
 edition = "2024"
 description = "Local, private, agent-first Catalog and Action interface"
+default-run = "oe"
 
 [lib]
 name = "organize_everything"

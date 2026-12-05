@@ -5,8 +5,8 @@
 //! & safety, and Latency & Size metrics.
 
 use crate::eval::{
-    BaselineDiff, DiffStatus, EvalError, Result, Scorecard, diff_scorecards, evaluate_hard_gates,
-    has_hard_safety_failure,
+    BaselineDiff, DiffStatus, EvalError, Result, Scorecard, compute_common_cohort_retrieval,
+    diff_scorecards, evaluate_hard_gates, has_hard_safety_failure,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -54,6 +54,8 @@ pub struct ScorecardSummary {
     pub answer_key_name: String,
     pub private_mode: bool,
     pub visual_enabled: bool,
+    #[serde(default)]
+    pub speech_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipstral_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +66,8 @@ pub struct ScorecardSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_model: Option<String>,
     pub items_indexed: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corpus_fingerprint: Option<String>,
 }
 
 impl From<&Scorecard> for ScorecardSummary {
@@ -74,12 +78,14 @@ impl From<&Scorecard> for ScorecardSummary {
             answer_key_name: sc.config.answer_key_name.clone(),
             private_mode: sc.config.private_mode,
             visual_enabled: sc.config.visual_enabled,
+            speech_enabled: sc.config.speech_enabled,
             clipstral_model: sc.config.clipstral_model.clone(),
             clipstral_preset: sc.config.clipstral_preset.clone(),
             segment_window_secs: sc.config.segment_window_secs,
             clef_model: sc.clef.as_ref().map(|c| c.model_id.clone()),
             pi_model: sc.agent.as_ref().and_then(|a| a.pi_model.clone()),
             items_indexed: sc.sync.items_indexed,
+            corpus_fingerprint: sc.config.corpus_fingerprint.clone(),
         }
     }
 }
@@ -124,6 +130,8 @@ pub struct ScorecardComparison {
     pub safety_failed: bool,
     #[serde(default)]
     pub hard_gate_failures: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage_mismatches: Vec<String>,
     #[serde(default)]
     pub regressions: Vec<String>,
     #[serde(default)]
@@ -238,11 +246,21 @@ pub fn compare_scorecards(
 
     let mut sections = Vec::new();
 
-    // 1. Retrieval section
+    // 1. Retrieval section (using common-cohort query intersection when both have query_results)
     let ret_presence = section_presence(scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref());
     if ret_presence != SectionPresence::Neither {
-        let ra = scorecard_a.retrieval.as_ref();
-        let rb = scorecard_b.retrieval.as_ref();
+        let common_cohort = match (scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref()) {
+            (Some(a_raw), Some(b_raw)) => compute_common_cohort_retrieval(b_raw, a_raw),
+            _ => None,
+        };
+        let ra = match &common_cohort {
+            Some(c) => Some(&c.baseline),
+            None => scorecard_a.retrieval.as_ref(),
+        };
+        let rb = match &common_cohort {
+            Some(c) => Some(&c.current),
+            None => scorecard_b.retrieval.as_ref(),
+        };
         let mut rows = vec![
             build_row(
                 "retrieval.hit_at_1",
@@ -263,6 +281,17 @@ pub fn compare_scorecards(
                 true,
                 ra.map(|r| r.recall_at_5),
                 rb.map(|r| r.recall_at_5),
+                &diff,
+                false,
+            ),
+            build_row(
+                "retrieval.mrr",
+                "MRR",
+                MetricUnit::Percent,
+                true,
+                true,
+                ra.map(|r| r.mrr),
+                rb.map(|r| r.mrr),
                 &diff,
                 false,
             ),
@@ -294,6 +323,19 @@ pub fn compare_scorecards(
                     .map(|r| r.segment_match_accuracy),
                 rb.filter(|r| r.segment_queries > 0)
                     .map(|r| r.segment_match_accuracy),
+                &diff,
+                false,
+            ));
+            rows.push(build_row(
+                "retrieval.segment_temporal_iou",
+                "Segment temporal IoU",
+                MetricUnit::Percent,
+                true,
+                true,
+                ra.filter(|r| r.segment_queries > 0)
+                    .map(|r| r.segment_temporal_iou),
+                rb.filter(|r| r.segment_queries > 0)
+                    .map(|r| r.segment_temporal_iou),
                 &diff,
                 false,
             ));
@@ -333,7 +375,13 @@ pub fn compare_scorecards(
             all_cats.extend(r.by_category.keys().cloned());
         }
 
-        let preferred_order = ["exact_text", "visual", "image_similarity", "negative"];
+        let preferred_order = [
+            "exact_text",
+            "speech_transcript",
+            "visual",
+            "image_similarity",
+            "negative",
+        ];
         let mut ordered_cats: Vec<String> = Vec::new();
         for p in preferred_order {
             if all_cats.remove(p) {
@@ -562,11 +610,12 @@ pub fn compare_scorecards(
             "Sync errors",
             MetricUnit::Count,
             false,
-            false,
+            true,
             Some(scorecard_a.sync.sync_errors as f64),
             Some(scorecard_b.sync.sync_errors as f64),
             &diff,
-            false,
+            scorecard_b.sync.sync_errors > 0
+                || scorecard_b.sync.sync_errors > scorecard_a.sync.sync_errors,
         ),
         build_row(
             "sync.catalog_bytes",
@@ -679,6 +728,7 @@ pub fn compare_scorecards(
         max_regression,
         safety_failed,
         hard_gate_failures,
+        coverage_mismatches: diff.coverage_mismatches.clone(),
         regressions: diff.regressions.clone(),
         improvements: diff.improvements.clone(),
         sections,
@@ -696,6 +746,11 @@ fn format_summary_line(summary: &ScorecardSummary) -> String {
             }
         } else {
             "visual=off".to_string()
+        },
+        if summary.speech_enabled {
+            "speech=on".to_string()
+        } else {
+            "speech=off".to_string()
         },
         format!("segment={}s", summary.segment_window_secs),
         format!("indexed={}", summary.items_indexed),
@@ -846,6 +901,9 @@ pub fn format_comparison_terminal(cmp: &ScorecardComparison) -> String {
         "\nVerdict: {} ({exit_hint})\n",
         cmp.status.as_str()
     ));
+    for mismatch in &cmp.coverage_mismatches {
+        out.push_str(&format!("  [COVERAGE]  {mismatch}\n"));
+    }
     for reg in &cmp.regressions {
         out.push_str(&format!("  [REGRESSED] {reg}\n"));
     }

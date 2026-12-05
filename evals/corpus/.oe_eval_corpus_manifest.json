@@ -1,0 +1,30 @@
+{
+  "schema_version": "1",
+  "files": [
+    "docs/acme_invoice_4821.pdf",
+    "docs/architecture_notes.md",
+    "docs/dental_receipt_oct2026.pdf",
+    "docs/grocery_list.txt",
+    "docs/project_roadmap.md",
+    "docs/q4_canary_postmortem.pdf",
+    "media/Screen Recording 2026-11-18 at 4.22.56\u202fPM.mov",
+    "media/product_demo_clip.mp4",
+    "media/telegram_voice_export.mp4",
+    "photos/ocean_lighthouse_art.png",
+    "photos/qr_code_terminal_demo.png",
+    "photos/red_sports_car_poster.png",
+    "photos/sunset_mountain_landscape.png",
+    "screenshots/Conference Schedule Austin 2026.png",
+    "screenshots/GTD Weekly Goals Dashboard.png",
+    "screenshots/Receipt Scan 2026-10-14.png",
+    "screenshots/Screenshot 2026-11-18 at 9.42.10\u202fAM.png",
+    "screenshots/Screenshot 2026-11-25 at 1.07.51\u202fPM.png",
+    "screenshots/Screenshot 2026-11-26 at 2.15.04\u202fPM.png",
+    "screenshots/Tax Summary 2025 Reference.png",
+    "screenshots/Whiteboard Architecture Diagram.png",
+    "screenshots/debug_stacktrace_tmp_01.png",
+    "screenshots/debug_stacktrace_tmp_02.png",
+    "screenshots/empty_terminal_tab.png",
+    "screenshots/wifi_disconnected_popup.png"
+  ]
+}

@@ -5,11 +5,11 @@
 //! clutter recall and keeper false-positive rate at the configured auto-approve confidence
 //! threshold (`>= 0.85` by default).
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, DecisionFilter, PeekRequest, PeekView, SearchQuery};
 use crate::eval::{
     AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
-    EvalError, MetricDiff, Result, Scorecard, open_and_sync_temp_catalog, percentile,
-    resolve_source_item_path, utc_timestamp_iso8601,
+    EvalError, MetricDiff, Result, Scorecard, compute_corpus_fingerprint,
+    open_and_sync_temp_catalog, percentile, resolve_source_item_path, utc_timestamp_iso8601,
 };
 use crate::interpreter::{
     DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, InterpreterSuite,
@@ -209,6 +209,10 @@ pub struct ClefCaseResult {
     pub latency_ms: f64,
 }
 
+fn default_decision_filter_verified() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClefScorecard {
     pub model_id: String,
@@ -224,6 +228,10 @@ pub struct ClefScorecard {
     pub category_correct: usize,
     pub category_total: usize,
     pub category_accuracy: f64,
+    #[serde(default = "default_decision_filter_verified")]
+    pub decision_filter_verified: bool,
+    #[serde(default)]
+    pub decision_filter_matches: usize,
     pub p50_latency_ms: f64,
     pub p95_latency_ms: f64,
     pub total_elapsed_ms: u64,
@@ -313,9 +321,15 @@ pub fn evaluate_clef_on_catalog(
     let mut keeper_false_positives_at_threshold = 0usize;
     let mut category_total = 0usize;
     let mut category_correct = 0usize;
+    let mut flagged_locators = HashSet::new();
+    let mut keeper_locators = HashSet::new();
 
     for case in &clef.cases {
         let locator = resolve_case_locator(sources, &case.item)?;
+        let norm_loc = normalize_locator_key(&locator);
+        if !case.expected_clutter {
+            keeper_locators.insert(norm_loc.clone());
+        }
         let item_start = Instant::now();
         let decisions =
             catalog.evaluate_item_decisions(&locator, None, &questions, decision_interpreter)?;
@@ -346,6 +360,9 @@ pub fn evaluate_clef_on_catalog(
 
         let flagged_clutter_at_threshold =
             clutter_decision.outcome == "yes" && clutter_decision.confidence >= auto_approve_threshold;
+        if flagged_clutter_at_threshold {
+            flagged_locators.insert(norm_loc);
+        }
 
         let keeper_false_positive = if case.expected_clutter {
             clutter_total += 1;
@@ -399,6 +416,37 @@ pub fn evaluate_clef_on_catalog(
         });
     }
 
+    // End-to-end persisted-Decision filtered-search + peek verification on the real Catalog path.
+    let decision_filter = DecisionFilter::new(&clutter_question.key)
+        .with_outcome("yes")
+        .with_min_confidence(auto_approve_threshold);
+    let filter_query = SearchQuery::from_decisions(vec![decision_filter])
+        .with_limit(clef.cases.len().max(50));
+    let filtered_matches = catalog.search(&filter_query)?;
+    let returned_locators: HashSet<String> = filtered_matches
+        .iter()
+        .map(|m| normalize_locator_key(&m.locator))
+        .collect();
+    let filter_matches_expected = returned_locators == flagged_locators
+        && (keeper_false_positives_at_threshold > 0
+            || returned_locators.is_disjoint(&keeper_locators));
+    let peek_verified = match filtered_matches.first() {
+        Some(first) => {
+            let peek_req = PeekRequest::new(&first.locator).with_view(PeekView::Decisions);
+            match catalog.peek(&peek_req) {
+                Ok(peeked) => peeked.decisions.iter().any(|d| {
+                    d.question_key == clutter_question.key
+                        && d.outcome == "yes"
+                        && d.confidence >= auto_approve_threshold - 1e-9
+                }),
+                Err(_) => false,
+            }
+        }
+        None => flagged_locators.is_empty(),
+    };
+    let decision_filter_verified = filter_matches_expected && peek_verified;
+    let decision_filter_matches = filtered_matches.len();
+
     let total_elapsed_ms = suite_start.elapsed().as_millis() as u64;
     let clutter_recall_at_threshold = if clutter_total == 0 {
         0.0
@@ -430,6 +478,8 @@ pub fn evaluate_clef_on_catalog(
         category_correct,
         category_total,
         category_accuracy,
+        decision_filter_verified,
+        decision_filter_matches,
         p50_latency_ms: percentile(&latencies, 50.0),
         p95_latency_ms: percentile(&latencies, 95.0),
         total_elapsed_ms,
@@ -460,6 +510,7 @@ pub fn run_clef_eval(
         .segment_window_secs
         .or(answer_key.default_segment_window_secs)
         .unwrap_or(DEFAULT_SEGMENT_WINDOW_SECS);
+    let corpus_fingerprint = compute_corpus_fingerprint(&opts.answer_key_path, &resolved_sources);
 
     Ok(Scorecard {
         schema_version: "1".to_string(),
@@ -470,16 +521,26 @@ pub fn run_clef_eval(
             answer_key_path: opts.answer_key_path.display().to_string(),
             private_mode: opts.private_mode,
             visual_enabled: interpreters.visual().is_some(),
+            speech_enabled: interpreters.speech().is_some(),
             clipstral_model: None,
             clipstral_preset: None,
             segment_window_secs,
             max_regression: opts.max_regression,
+            corpus_fingerprint,
         },
         sync,
         retrieval: None,
         clef: Some(clef_scorecard),
         agent: None,
     })
+}
+
+fn normalize_locator_key(raw: &str) -> String {
+    let base = raw.split('#').next().unwrap_or(raw);
+    let canonical = std::fs::canonicalize(base)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| base.to_string());
+    canonical.replace('\\', "/")
 }
 
 fn resolve_case_locator(sources: &[AnswerKeySource], item: &str) -> Result<String> {
@@ -514,6 +575,12 @@ pub(crate) fn diff_clef_scorecards(
     } else {
         false
     };
+    if !cur.decision_filter_verified {
+        regressions.push(
+            "clef.decision_filter_verified failed: persisted Decision filtered search or peek check did not match flagged clutter items"
+                .to_string(),
+        );
+    }
 
     let Some(base) = baseline else {
         return;
@@ -700,6 +767,11 @@ pub(crate) fn format_clef_terminal(
             delta_for("clef.category_accuracy"),
         ));
     }
+    out.push_str(&format!(
+        "  Decision filter check:  {} ({} filtered matches)\n",
+        if clef.decision_filter_verified { "PASS" } else { "FAIL" },
+        clef.decision_filter_matches,
+    ));
     out.push_str(&format!(
         "  Decision latency:       p50 {:.2} ms | p95 {:.2} ms | Total: {} ms | Evaluated: {}\n",
         clef.p50_latency_ms, clef.p95_latency_ms, clef.total_elapsed_ms, clef.evaluated_count,
