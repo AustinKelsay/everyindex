@@ -43,8 +43,6 @@ CREATE TABLE IF NOT EXISTS segments (
     UNIQUE(item_id, start_ms, end_ms)
 );
 
-CREATE INDEX IF NOT EXISTS idx_segments_item ON segments(item_id, segment_index);
-
 CREATE TABLE IF NOT EXISTS interpretations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -85,9 +83,12 @@ CREATE TABLE IF NOT EXISTS decisions (
     segment_id INTEGER REFERENCES segments(id) ON DELETE CASCADE,
     model_name TEXT NOT NULL,
     question_key TEXT NOT NULL,
+    schema_version TEXT NOT NULL DEFAULT '1',
     decision_type TEXT NOT NULL,
     answer TEXT NOT NULL,
+    score REAL,
     confidence REAL NOT NULL,
+    probabilities_json TEXT NOT NULL DEFAULT '{}',
     created_at_ms INTEGER NOT NULL
 );
 

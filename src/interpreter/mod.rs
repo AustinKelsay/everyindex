@@ -1,6 +1,7 @@
 //! Interpreters extract structured Interpretations from Items and Segments locally.
 
 pub mod clipstral;
+pub mod decision;
 pub mod ocr;
 pub mod pdf;
 pub mod text;
@@ -8,6 +9,11 @@ pub mod video;
 pub mod visual;
 
 pub use clipstral::{ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL};
+pub use decision::{
+    DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionImage,
+    DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, DecisionResult,
+    OllamaClefInterpreter, format_score_outcome, validate_decision_results,
+};
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
 pub use text::PlainTextInterpreter;
@@ -72,6 +78,13 @@ pub enum InterpreterError {
     VideoProcessing { path: String, message: String },
     #[error("visual embedding failed: {message}")]
     VisualEmbedding { message: String },
+    #[error("decision evaluation failed: {message}")]
+    DecisionEvaluation { message: String },
+    #[error("decision validation failed for '{question_key}': {message}")]
+    DecisionValidation {
+        question_key: String,
+        message: String,
+    },
 }
 
 pub trait OcrInterpreter: Send + Sync {
