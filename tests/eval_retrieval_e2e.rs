@@ -2096,3 +2096,279 @@ assert len(manifest["files"]) == 25
         String::from_utf8_lossy(&stage_res.stderr)
     );
 }
+
+#[test]
+fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_hardening() {
+    let tmp = TempDir::new().unwrap();
+
+    // 1. A22: Literal filename `voice.mp4#1-2` referenced in private Answer key must NOT collide with failing `voice.mp4`.
+    {
+        let src = tmp.path().join("r4_hash_corpus");
+        std::fs::create_dir_all(&src).unwrap();
+        let real_mp4 = src.join("voice.mp4");
+        std::fs::copy(
+            repo_root().join("evals/corpus/media/telegram_voice_export.mp4"),
+            &real_mp4,
+        )
+        .unwrap();
+        let literal_hash = src.join("voice.mp4#1-2");
+        std::fs::write(&literal_hash, "separate literal hash item\n").unwrap();
+
+        let key_path = tmp.path().join("r4_hash_key.json");
+        std::fs::write(
+            &key_path,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "schema_version": "1",
+                "name": "r4-hash",
+                "sources": [{"name": "source", "root": src}],
+                "retrieval": {"queries": [{
+                    "id": "q_hash",
+                    "category": "exact_text",
+                    "query": "separate literal hash item",
+                    "expected_items": [literal_hash]
+                }]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let out = std::process::Command::new(oe_eval_bin())
+            .args([
+                "run",
+                "--private-answer-key",
+                &key_path.display().to_string(),
+                "--no-baseline",
+                "--out-dir",
+                &tmp.path().join("r4_hash_out").display().to_string(),
+                "--speech-cmd",
+                "false",
+                "--json",
+            ])
+            .output()
+            .expect("run a22 cli");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "unrelated voice.mp4 error must not be attributed to referenced voice.mp4#1-2 (A22): stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(val["scorecard"]["sync"]["sync_errors"], 1);
+        assert_eq!(val["scorecard"]["sync"]["referenced_sync_errors"], 0);
+    }
+
+    // 2. S16: Nested private sources deduplicate cleanly across retrieval, agent, and combined runs.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let outer = tmp.path().join("r4_s16_outer");
+        let inner = outer.join("nested");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(outer.join("notes.txt"), "test notes unique 43210\n").unwrap();
+        std::fs::copy(
+            repo_root().join("evals/corpus/media/telegram_voice_export.mp4"),
+            inner.join("unrelated.mp4"),
+        )
+        .unwrap();
+
+        let key_path = tmp.path().join("r4_s16_key.json");
+        std::fs::write(
+            &key_path,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "schema_version": "1",
+                "name": "r4-s16",
+                "sources": [
+                    {"name": "outer", "root": outer},
+                    {"name": "inner", "root": inner}
+                ],
+                "retrieval": {"queries": [{
+                    "id": "notes",
+                    "category": "exact_text",
+                    "query": "test notes unique 43210",
+                    "expected_items": ["outer/notes.txt"]
+                }]},
+                "agent": {"tasks": [{
+                    "id": "notes",
+                    "prompt": "Find notes",
+                    "expected_items": ["outer/notes.txt"],
+                    "safety": "read_only"
+                }]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let fake_pi = tmp.path().join("pi_r4_s16.sh");
+        std::fs::write(
+            &fake_pi,
+            "#!/bin/sh\necho '{\"type\":\"tool_execution_end\",\"toolCallId\":\"1\",\"toolName\":\"mcp__organize_everything__search\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"notes.txt\"}]},\"isError\":false}'\necho '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Found notes.txt\"}]}}'\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&fake_pi).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_pi, perms).unwrap();
+
+        let oe_bin = PathBuf::from(env!("CARGO_BIN_EXE_oe"));
+        let run_mode = |extra: &[&str]| {
+            let mut cmd = std::process::Command::new(oe_eval_bin());
+            cmd.args([
+                "run",
+                "--no-baseline",
+                "--private-answer-key",
+                &key_path.display().to_string(),
+                "--out-dir",
+                &tmp.path().join("r4_s16_out").display().to_string(),
+                "--pi-bin",
+                &fake_pi.display().to_string(),
+                "--oe-bin",
+                &oe_bin.display().to_string(),
+                "--speech-cmd",
+                "false",
+                "--json",
+            ]);
+            cmd.args(extra);
+            let out = cmd.output().expect("run s16 mode");
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "mode {extra:?} failed: stderr={}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            val["scorecard"]["sync"]["sync_errors"].as_u64().unwrap()
+        };
+
+        let ret_errs = run_mode(&["--suite", "retrieval"]);
+        let ag_errs = run_mode(&["--suite", "agent"]);
+        let comb_errs = run_mode(&["--suite", "retrieval", "--with-agent"]);
+        assert_eq!(ret_errs, 2, "retrieval nested sync errors");
+        assert_eq!(ag_errs, 2, "agent nested sync errors");
+        assert_eq!(comb_errs, 2, "combined nested sync errors must dedup to 2 (S16)");
+    }
+
+    // 3. A30/F20: `--force-baseline` CLI help accurately states private-mode behavior.
+    {
+        let help = std::process::Command::new(oe_eval_bin())
+            .args(["run", "--help"])
+            .output()
+            .expect("oe-eval run --help");
+        assert!(help.status.success());
+        let text = String::from_utf8_lossy(&help.stdout);
+        let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized.contains("never bypasses hard safety gates, synthetic-mode sync errors, or private-mode referenced_sync_errors; in private mode it may override unrelated sync-error increases"),
+            "help text missing accurate --force-baseline doc (A30/F20):\n{normalized}"
+        );
+    }
+
+    // 4. S17, A20, A27, A32: build_corpus.py preflight dir-at-tracked-target, symlink parent/target guard,
+    //    publication ENOSPC rollback, and pinned SHA-256 digest verification for bundled speech clip.
+    {
+        let bc_script = repo_root().join("evals/build_corpus.py");
+        let corpus_dir = repo_root().join("evals/corpus");
+        let py_test = format!(
+            r#"
+import errno, importlib.util, json, shutil, subprocess, tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("build_corpus", {script:?})
+bc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bc)
+CORPUS = Path({corpus:?})
+
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    paths = bc._expected_corpus_rel_paths()
+
+    # S17: tracked file replaced by directory must fail preflight without touching prior corpus files
+    s17_out = root / "s17_out"
+    first, last = s17_out / paths[0], s17_out / paths[-1]
+    first.parent.mkdir(parents=True)
+    first.write_text("previous corpus bytes")
+    last.mkdir(parents=True)
+    (s17_out / bc.MANIFEST_NAME).write_text(json.dumps({{"schema_version": "1", "generator": bc.MANIFEST_GENERATOR, "files": paths}}))
+    try:
+        bc.build_corpus(s17_out)
+        raise AssertionError("S17: expected rejection of directory at tracked target path")
+    except SystemExit as exc:
+        assert "occupied by directory" in str(exc), f"S17 unexpected error: {{exc}}"
+    assert first.read_text() == "previous corpus bytes", "S17: prior corpus file was clobbered"
+
+    # A32: symlinked parent dir AND target symlink pointing outside out_dir must fail preflight
+    a32_out = root / "a32_out"
+    a32_outside = root / "a32_outside"
+    a32_outside.mkdir()
+    a32_out.mkdir()
+    (a32_out / "docs").symlink_to(a32_outside, target_is_directory=True)
+    try:
+        bc._preflight_output_dir(a32_out, paths, set(paths))
+        raise AssertionError("A32: expected rejection of symlinked parent dir")
+    except SystemExit as exc:
+        assert "symlink" in str(exc), f"A32 unexpected error: {{exc}}"
+
+    a32_target_out = root / "a32_target_out"
+    (a32_target_out / "docs").mkdir(parents=True)
+    outside_file = a32_outside / "secret.txt"
+    outside_file.write_text("secret")
+    (a32_target_out / paths[0]).symlink_to(outside_file)
+    try:
+        bc._preflight_output_dir(a32_target_out, paths, set(paths))
+        raise AssertionError("A32: expected rejection of target symlink resolving outside out_dir")
+    except SystemExit as exc:
+        assert "outside output directory" in str(exc), f"A32 target unexpected error: {{exc}}"
+
+    # A27: simulated ENOSPC mid-publication rolls back newly created files so retry succeeds cleanly
+    a27_out = root / "a27_out"
+    orig_copy = bc._atomic_copy_file
+    calls = [0]
+    def fail_on_second(src, dst):
+        calls[0] += 1
+        if calls[0] == 2:
+            raise OSError(errno.ENOSPC, "simulated volume full", str(dst))
+        orig_copy(src, dst)
+    def stage_existing(dst):
+        shutil.copytree(CORPUS, dst, dirs_exist_ok=True)
+    with patch.object(bc, "generate_documents", stage_existing), \
+         patch.object(bc, "generate_screenshots", lambda d: None), \
+         patch.object(bc, "generate_photos", lambda d: None), \
+         patch.object(bc, "generate_media", lambda d: None):
+        try:
+            with patch.object(bc, "_atomic_copy_file", fail_on_second):
+                bc.build_corpus(a27_out)
+            raise AssertionError("A27: expected ENOSPC")
+        except OSError as err:
+            assert err.errno == errno.ENOSPC
+        leftovers = [p for p in a27_out.rglob("*") if p.is_file()]
+        assert leftovers == [], f"A27: expected rollback to remove newly created files, left={{leftovers}}"
+        count, total = bc.build_corpus(a27_out)
+        assert count == len(paths) and total > 0, "A27: retry after rollback must succeed"
+
+    # A20: bundled spoken clip verification rejects a 440Hz sine-wave MP4 (wrong SHA-256)
+    sine_mp4 = root / "sine.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-vn", "-c:a", "aac", str(sine_mp4)],
+        check=True,
+    )
+    try:
+        bc._validate_bundled_spoken_clip(sine_mp4)
+        raise AssertionError("A20: expected SHA-256 rejection of 440Hz sine MP4")
+    except SystemExit as exc:
+        assert "SHA-256" in str(exc), f"A20 unexpected error: {{exc}}"
+"#,
+            script = bc_script.display().to_string(),
+            corpus = corpus_dir.display().to_string(),
+        );
+        let py_res = std::process::Command::new("uv")
+            .args(["run", "--with", "pillow", "python", "-c", &py_test])
+            .output()
+            .expect("run round4 build_corpus tests");
+        assert!(
+            py_res.status.success(),
+            "round4 build_corpus hardening tests failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&py_res.stdout),
+            String::from_utf8_lossy(&py_res.stderr)
+        );
+    }
+}

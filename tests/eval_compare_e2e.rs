@@ -909,3 +909,127 @@ fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays()
         cmp_empty.coverage_mismatches
     );
 }
+
+#[test]
+fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() {
+    use organize_everything::eval::{ClefCaseResult, QueryEvalResult, RetrievalCategory};
+
+    // 1. A28: Candidate missing retrieval `query_results` IDs against populated baseline fails closed!
+    let mut base_ret = full_scorecard_a();
+    base_ret.clef = None;
+    base_ret.agent = None;
+    base_ret.retrieval.as_mut().unwrap().query_results = vec![QueryEvalResult {
+        id: "q1".to_string(),
+        category: RetrievalCategory::ExactText,
+        skipped: false,
+        hit_at_1: true,
+        recall_at_5: 1.0,
+        reciprocal_rank: 1.0,
+        segment_matched: None,
+        segment_hit_at_1: None,
+        temporal_iou: None,
+        non_self_hit_at_1: None,
+        false_positive: false,
+        latency_ms: 1.0,
+        top_matches: vec![],
+    }];
+    let mut cand_empty_ret = base_ret.clone();
+    cand_empty_ret.retrieval.as_mut().unwrap().query_results.clear();
+
+    let cmp_missing_ret =
+        compare_scorecards(&base_ret, &cand_empty_ret, "base.json", "cand.json", 0.05).unwrap();
+    assert!(
+        !cmp_missing_ret.passed,
+        "candidate missing retrieval query_results IDs must fail closed (A28)"
+    );
+    assert_eq!(cmp_missing_ret.status, DiffStatus::Regressed);
+    assert!(
+        cmp_missing_ret
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("unverifiable coverage: candidate missing retrieval query_results IDs")),
+        "expected retrieval unverifiable coverage mismatch: {:?}",
+        cmp_missing_ret.coverage_mismatches
+    );
+    assert!(
+        cmp_missing_ret
+            .regressions
+            .iter()
+            .any(|r| r.contains("unverifiable coverage: candidate missing retrieval query_results IDs")),
+        "expected retrieval unverifiable coverage regression: {:?}",
+        cmp_missing_ret.regressions
+    );
+
+    // 2. A31: Baseline has NO Clef section; candidate adds Clef with missed clutter/category -> REGRESSED!
+    let make_clef_case =
+        |id: &str, expected_clutter: bool, flagged: bool, cat_ok: Option<bool>| ClefCaseResult {
+            id: id.to_string(),
+            item: format!("{id}.png"),
+            expected_clutter,
+            expected_category: Some("debug".to_string()),
+            predicted_clutter: if flagged { "yes" } else { "no" }.to_string(),
+            clutter_yes_probability: if flagged { 0.95 } else { 0.05 },
+            clutter_confidence: 0.95,
+            flagged_clutter_at_threshold: flagged,
+            keeper_false_positive: !expected_clutter && flagged,
+            predicted_category: Some("debug".to_string()),
+            category_confidence: Some(0.95),
+            category_correct: cat_ok,
+            latency_ms: 10.0,
+        };
+
+    let mut base_no_clef = full_scorecard_a();
+    base_no_clef.clef = None;
+    base_no_clef.agent = None;
+
+    let mut cand_clef_miss = full_scorecard_a();
+    cand_clef_miss.agent = None;
+    cand_clef_miss.clef.as_mut().unwrap().case_results = vec![
+        make_clef_case("c-miss", true, false, Some(true)),
+        make_clef_case("k-wrong-cat", false, false, Some(false)),
+    ];
+    let cmp_clef_miss =
+        compare_scorecards(&base_no_clef, &cand_clef_miss, "no_clef.json", "with_clef.json", 0.05)
+            .unwrap();
+    assert!(
+        !cmp_clef_miss.passed,
+        "newly added Clef section with clutter/category misses must fail closed (A31)"
+    );
+    assert_eq!(cmp_clef_miss.status, DiffStatus::Regressed);
+    assert!(
+        cmp_clef_miss
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("candidate added clef section not present in baseline")),
+        "expected added clef coverage note: {:?}",
+        cmp_clef_miss.coverage_mismatches
+    );
+    assert!(cmp_clef_miss.regressions.iter().any(|r| r.contains("c-miss")));
+    assert!(
+        cmp_clef_miss
+            .regressions
+            .iter()
+            .any(|r| r.contains("k-wrong-cat"))
+    );
+
+    // Passing newly-added Clef section keeps PASS and records coverage note.
+    let mut cand_clef_ok = full_scorecard_a();
+    cand_clef_ok.agent = None;
+    cand_clef_ok.clef.as_mut().unwrap().case_results = vec![
+        make_clef_case("c-ok", true, true, Some(true)),
+        make_clef_case("k-ok", false, false, Some(true)),
+    ];
+    let cmp_clef_ok =
+        compare_scorecards(&base_no_clef, &cand_clef_ok, "no_clef.json", "ok_clef.json", 0.05)
+            .unwrap();
+    assert!(
+        cmp_clef_ok.passed,
+        "passing newly added Clef section should pass: {cmp_clef_ok:#?}"
+    );
+    assert!(
+        cmp_clef_ok
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("candidate added clef section not present in baseline"))
+    );
+}

@@ -77,11 +77,11 @@ struct RunArgs {
     #[arg(long)]
     out_dir: Option<PathBuf>,
 
-    /// Atomically promote the new Scorecard to the --baseline path (refused on regressions or sync errors unless --force-baseline is set; hard safety gates can never be bypassed)
+    /// Atomically promote the new Scorecard to the --baseline path (refused on regressions or sync errors unless --force-baseline is set; hard safety gates, synthetic-mode sync errors, and private-mode referenced_sync_errors can never be bypassed)
     #[arg(long)]
     update_baseline: bool,
 
-    /// Allow --update-baseline to overwrite an existing Baseline despite quality regression or coverage changes (NEVER bypasses hard safety gates, sync errors, or private-mode repo containment)
+    /// Allow --update-baseline to overwrite an existing Baseline despite quality regression or coverage changes (never bypasses hard safety gates, synthetic-mode sync errors, or private-mode referenced_sync_errors; in private mode it may override unrelated sync-error increases)
     #[arg(long)]
     force_baseline: bool,
 

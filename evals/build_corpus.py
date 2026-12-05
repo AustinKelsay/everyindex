@@ -883,6 +883,9 @@ def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Pat
 
 
 SAY_BIN = Path("/usr/bin/say")
+BUNDLED_SPEECH_CLIP_SHA256 = (
+    "07398ab8204577f2499aa03a3348aa19ee36423b6606864f4812e9bbc85c591e"
+)
 
 
 def _validate_bundled_spoken_clip(clip_path: Path) -> None:
@@ -891,15 +894,22 @@ def _validate_bundled_spoken_clip(clip_path: Path) -> None:
             "ERROR: /usr/bin/say is unavailable on this platform and no prebuilt "
             f"spoken clip was found at {clip_path}; refusing to generate a sine-wave placeholder."
         )
-    size = clip_path.stat().st_size
+    data = clip_path.read_bytes()
+    size = len(data)
     if size < 16:
         raise SystemExit(
             f"ERROR: Bundled spoken clip at {clip_path} is empty or truncated ({size} bytes)."
         )
-    header = clip_path.read_bytes()[:12]
-    if len(header) < 8 or header[4:8] != b"ftyp":
+    if data[4:8] != b"ftyp":
         raise SystemExit(
             f"ERROR: Bundled spoken clip at {clip_path} is not a valid MP4 container (missing ftyp box)."
+        )
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != BUNDLED_SPEECH_CLIP_SHA256:
+        raise SystemExit(
+            f"ERROR: Bundled spoken clip at {clip_path} failed SHA-256 verification "
+            f"(got {digest}, expected {BUNDLED_SPEECH_CLIP_SHA256}); refusing to reuse an "
+            "unverified or tampered audio clip."
         )
     if shutil.which("ffprobe"):
         probe = subprocess.run(
@@ -1174,29 +1184,67 @@ def _preflight_output_dir(
             f"ERROR: Output path {out_dir} exists and is not a directory."
         )
 
-    planned_parents = sorted({
-        Path(rel).parent.as_posix()
-        for rel in new_rel_paths
-        if Path(rel).parent != Path(".")
-    })
-    blocked_dirs = [
-        parent_rel
-        for parent_rel in planned_parents
-        if ((out_dir / parent_rel).exists() or (out_dir / parent_rel).is_symlink())
-        and not (out_dir / parent_rel).is_dir()
-    ]
+    resolved_out = out_dir.resolve()
+    planned_parents_set: set[str] = set()
+    for rel in new_rel_paths:
+        parent = Path(rel).parent
+        while parent != Path("."):
+            planned_parents_set.add(parent.as_posix())
+            parent = parent.parent
+    planned_parents = sorted(planned_parents_set)
+
+    symlink_parents: list[str] = []
+    blocked_dirs: list[str] = []
+    for parent_rel in planned_parents:
+        parent_path = out_dir / parent_rel
+        if parent_path.is_symlink():
+            symlink_parents.append(parent_rel)
+        elif parent_path.exists():
+            if not parent_path.is_dir():
+                blocked_dirs.append(parent_rel)
+            else:
+                resolved_parent = parent_path.resolve()
+                if resolved_out != resolved_parent and resolved_out not in resolved_parent.parents:
+                    symlink_parents.append(parent_rel)
+    if symlink_parents:
+        raise SystemExit(
+            f"ERROR: Refusing to build corpus in {out_dir}: planned parent directory path(s) "
+            f"are symlinks or resolve outside output directory: {', '.join(symlink_parents)}"
+        )
     if blocked_dirs:
         raise SystemExit(
             f"ERROR: Refusing to build corpus in {out_dir}: planned parent directory path(s) "
             f"occupied by non-directory file(s): {', '.join(blocked_dirs)}"
         )
 
-    collisions = [
-        rel
-        for rel in new_rel_paths
-        if ((out_dir / rel).exists() or (out_dir / rel).is_symlink())
-        and rel not in tracked_files
-    ]
+    dir_targets: list[str] = []
+    unsafe_symlinks: list[str] = []
+    collisions: list[str] = []
+    for rel in new_rel_paths:
+        target = out_dir / rel
+        if not target.exists() and not target.is_symlink():
+            continue
+        if target.is_dir():
+            dir_targets.append(rel)
+            continue
+        if target.is_symlink():
+            resolved_target = target.resolve()
+            if resolved_out not in resolved_target.parents:
+                unsafe_symlinks.append(rel)
+                continue
+        if rel not in tracked_files:
+            collisions.append(rel)
+
+    if dir_targets:
+        raise SystemExit(
+            f"ERROR: Refusing to build corpus in {out_dir}: target file path(s) "
+            f"occupied by directory: {', '.join(dir_targets)}"
+        )
+    if unsafe_symlinks:
+        raise SystemExit(
+            f"ERROR: Refusing to build corpus in {out_dir}: target file path(s) "
+            f"are symlinks resolving outside output directory: {', '.join(unsafe_symlinks)}"
+        )
     if collisions:
         raise SystemExit(
             f"ERROR: Refusing to overwrite existing unmanaged file(s) in {out_dir} "
@@ -1267,21 +1315,34 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
                 if resolved_out in candidate.parents and candidate.is_file():
                     candidate.unlink()
 
-        for rel in new_rel_paths:
-            _atomic_copy_file(staging_dir / rel, out_dir / rel)
+        newly_created: list[Path] = []
+        try:
+            for rel in new_rel_paths:
+                dest = out_dir / rel
+                existed_before = dest.exists() or dest.is_symlink()
+                if not existed_before:
+                    newly_created.append(dest)
+                _atomic_copy_file(staging_dir / rel, dest)
 
-        manifest_payload = (
-            json.dumps(
-                {
-                    "schema_version": "1",
-                    "generator": MANIFEST_GENERATOR,
-                    "files": new_rel_paths,
-                },
-                indent=2,
+            manifest_payload = (
+                json.dumps(
+                    {
+                        "schema_version": "1",
+                        "generator": MANIFEST_GENERATOR,
+                        "files": new_rel_paths,
+                    },
+                    indent=2,
+                )
+                + "\n"
             )
-            + "\n"
-        )
-        _atomic_write_text(manifest_path, manifest_payload)
+            _atomic_write_text(manifest_path, manifest_payload)
+        except Exception:
+            for created in reversed(newly_created):
+                try:
+                    created.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
 

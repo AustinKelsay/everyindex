@@ -133,7 +133,7 @@ After verifying an improvement, atomically promote the new **Scorecard** to `eva
   --update-baseline
 ```
 
-When an existing **Baseline** is present, `oe-eval` ALWAYS runs `diff_scorecards` BEFORE promoting and refuses `--update-baseline` (exit `1`) on any quality regression, dropped query/section coverage, sync indexing errors, or hard safety gate failure. To intentionally reset the committed **Baseline** after an **Eval corpus** or contract change, pass `--force-baseline --update-baseline` (note: `--force-baseline` NEVER bypasses hard safety gates, sync errors, or private-mode repo-boundary checks).
+When an existing **Baseline** is present, `oe-eval` ALWAYS runs `diff_scorecards` BEFORE promoting and refuses `--update-baseline` (exit `1`) on any quality regression, dropped query/section coverage, sync indexing errors, or hard safety gate failure. To intentionally reset the committed **Baseline** after an **Eval corpus** or contract change, pass `--force-baseline --update-baseline` (note: `--force-baseline` never bypasses hard safety gates, synthetic-mode sync errors, or private-mode `referenced_sync_errors`; in private mode it may override unrelated sync-error increases).
 
 ### What Triggers a Regression Gate Failure
 

@@ -711,6 +711,28 @@ pub(crate) fn diff_clef_scorecards(
     }
 
     let Some(base_raw) = baseline else {
+        coverage_mismatches
+            .push("candidate added clef section not present in baseline".to_string());
+        for cr in &cur_raw.case_results {
+            if cr.keeper_false_positive {
+                regressions.push(format!(
+                    "newly evaluated clef case '{}' caused a keeper false positive",
+                    cr.id
+                ));
+            }
+            if cr.expected_clutter && !cr.flagged_clutter_at_threshold {
+                regressions.push(format!(
+                    "newly evaluated clef clutter case '{}' was missed at threshold",
+                    cr.id
+                ));
+            }
+            if cr.category_correct == Some(false) {
+                regressions.push(format!(
+                    "newly evaluated clef case '{}' had incorrect category prediction",
+                    cr.id
+                ));
+            }
+        }
         return;
     };
 

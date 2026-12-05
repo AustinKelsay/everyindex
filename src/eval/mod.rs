@@ -763,45 +763,66 @@ pub(crate) fn strip_segment_suffix(locator: &str) -> &str {
     split_segment_suffix(locator).0
 }
 
-pub(crate) fn canonicalize_locator_key(raw: &str) -> String {
-    let base = strip_segment_suffix(raw);
-    let canonical = std::fs::canonicalize(base)
+/// Splits a trailing `#<digits>-<digits>` segment range suffix ONLY when the unstripped
+/// `locator` does not exist on disk as a regular file (preserving literal `#<digits>-<digits>`
+/// filenames such as `voice.mp4#1-2`).
+pub(crate) fn split_segment_suffix_if_not_literal_file(locator: &str) -> (&str, Option<&str>) {
+    if Path::new(locator).is_file() {
+        return (locator, None);
+    }
+    split_segment_suffix(locator)
+}
+
+fn canonicalize_literal_locator_key(raw: &str) -> String {
+    let canonical = std::fs::canonicalize(raw)
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| base.to_string());
+        .unwrap_or_else(|_| raw.to_string());
     canonical.replace('\\', "/")
 }
 
-fn normalize_sync_error_locator(locator: &str, sources: &[AnswerKeySource]) -> String {
-    let (base, seg_suffix) = split_segment_suffix(locator);
+pub(crate) fn canonicalize_locator_key(raw: &str) -> String {
+    let (base, _) = split_segment_suffix_if_not_literal_file(raw);
+    canonicalize_literal_locator_key(base)
+}
+
+fn strip_source_root(
+    base_path: &Path,
+    canon_base: Option<&Path>,
+    src: &AnswerKeySource,
+) -> Option<String> {
+    let raw_root = Path::new(&src.root);
+    let canon_root = std::fs::canonicalize(raw_root).ok();
+
+    let rel = canon_base
+        .zip(canon_root.as_deref())
+        .and_then(|(cb, cr)| cb.strip_prefix(cr).ok())
+        .or_else(|| base_path.strip_prefix(raw_root).ok())
+        .or_else(|| canon_base.and_then(|cb| cb.strip_prefix(raw_root).ok()))
+        .or_else(|| {
+            canon_root
+                .as_deref()
+                .and_then(|cr| base_path.strip_prefix(cr).ok())
+        });
+
+    rel.map(|rel_path| rel_path.to_string_lossy().replace('\\', "/"))
+}
+
+fn normalize_sync_error_locator(
+    locator: &str,
+    report_source_name: &str,
+    sources: &[AnswerKeySource],
+) -> String {
+    let (base, seg_suffix) = split_segment_suffix_if_not_literal_file(locator);
     let base_path = Path::new(base);
     let canon_base = std::fs::canonicalize(base_path).ok();
 
-    for src in sources {
-        let raw_root = Path::new(&src.root);
-        let canon_root = std::fs::canonicalize(raw_root).ok();
+    // Check the source matching SyncReport.source_name FIRST so nested sources
+    // never cross-attribute errors to an enclosing source root.
+    let preferred = sources.iter().filter(|s| s.name == report_source_name);
+    let fallback = sources.iter().filter(|s| s.name != report_source_name);
 
-        let rel = base_path
-            .strip_prefix(raw_root)
-            .ok()
-            .or_else(|| {
-                canon_base
-                    .as_deref()
-                    .and_then(|cb| cb.strip_prefix(raw_root).ok())
-            })
-            .or_else(|| {
-                canon_root
-                    .as_deref()
-                    .and_then(|cr| base_path.strip_prefix(cr).ok())
-            })
-            .or_else(|| {
-                canon_base
-                    .as_deref()
-                    .zip(canon_root.as_deref())
-                    .and_then(|(cb, cr)| cb.strip_prefix(cr).ok())
-            });
-
-        if let Some(rel_path) = rel {
-            let rel_str = rel_path.to_string_lossy().replace('\\', "/");
+    for src in preferred.chain(fallback) {
+        if let Some(rel_str) = strip_source_root(base_path, canon_base.as_deref(), src) {
             return match seg_suffix {
                 Some(seg) => format!("{}/{rel_str}{seg}", src.name),
                 None => format!("{}/{rel_str}", src.name),
@@ -873,13 +894,17 @@ pub(crate) fn summarize_sync_reports_for_key(
         sync_errors += r.errors.len();
         for err in &r.errors {
             let is_referenced = referenced_locators.is_some_and(|refs| {
-                let norm = canonicalize_locator_key(&err.locator);
-                refs.contains(&norm)
+                let literal_norm = canonicalize_literal_locator_key(&err.locator);
+                if refs.contains(&literal_norm) {
+                    return true;
+                }
+                let (base, seg) = split_segment_suffix_if_not_literal_file(&err.locator);
+                seg.is_some() && refs.contains(&canonicalize_literal_locator_key(base))
             });
             if is_referenced {
                 referenced_sync_errors += 1;
             }
-            let dedup_key = normalize_sync_error_locator(&err.locator, sources);
+            let dedup_key = normalize_sync_error_locator(&err.locator, &r.source_name, sources);
             let counts = error_locator_counts.entry(dedup_key.clone()).or_default();
             counts.0 += 1;
             if is_referenced {
@@ -2326,7 +2351,14 @@ pub fn diff_scorecards(
                 (&c.current, &c.baseline)
             }
             None => {
-                if cur_raw.evaluated_queries < base_raw.evaluated_queries {
+                if !base_raw.query_results.is_empty() && cur_raw.query_results.is_empty() {
+                    let msg = format!(
+                        "unverifiable coverage: candidate missing retrieval query_results IDs (baseline has {})",
+                        base_raw.query_results.len()
+                    );
+                    coverage_mismatches.push(msg.clone());
+                    regressions.push(msg);
+                } else if cur_raw.evaluated_queries < base_raw.evaluated_queries {
                     let msg = format!(
                         "candidate evaluated fewer retrieval queries than baseline ({} vs {})",
                         cur_raw.evaluated_queries, base_raw.evaluated_queries
