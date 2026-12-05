@@ -5,8 +5,14 @@
 //! reference-image similarity, and negative no-match), produces a **Scorecard**, and
 //! diffs against a pinned **Baseline**.
 
+pub mod agent;
 pub mod clef;
 
+pub use agent::{
+    AgentEvalOptions, AgentSafetyExpectation, AgentScorecard, AgentSection, AgentTask,
+    AgentTaskEvalResult, DEFAULT_AGENT_TIMEOUT_SECS, PiStreamSummary, PiToolCall, diff_snapshots,
+    parse_pi_json_stream, run_agent_eval, run_agent_eval_scorecard, snapshot_directory,
+};
 pub use clef::{
     ClefCase, ClefCaseResult, ClefEvalOptions, ClefScorecard, ClefSection,
     DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD, DEFAULT_MAX_KEEPER_FP_RATE, evaluate_clef_on_catalog,
@@ -37,6 +43,8 @@ pub enum EvalError {
     Json(#[from] serde_json::Error),
     #[error("catalog error: {0}")]
     Catalog(#[from] crate::catalog::CatalogError),
+    #[error("action error: {0}")]
+    Action(#[from] crate::action::ActionError),
     #[error("invalid answer key '{path}': {reason}")]
     InvalidAnswerKey { path: String, reason: String },
     #[error("missing eval corpus path: {0}")]
@@ -97,12 +105,6 @@ pub struct RetrievalSection {
     pub queries: Vec<RetrievalQuery>,
 }
 
-/// Extensible live Agent task section (populated in Eval Ticket 03).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct AgentSection {
-    #[serde(default)]
-    pub tasks: Vec<serde_json::Value>,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnswerKey {
@@ -233,6 +235,7 @@ impl AnswerKey {
             }
         }
         self.clef.validate_schema(&path_str)?;
+        agent::validate_agent_tasks(&self.agent.tasks, &path_str)?;
         Ok(())
     }
 
@@ -269,6 +272,7 @@ impl AnswerKey {
                 referenced.insert(img_rel.clone());
             }
         }
+        agent::validate_agent_corpus(&self.agent.tasks, corpus_dir, &mut referenced)?;
 
         for case in &self.clef.cases {
             let candidate = resolve_corpus_file(corpus_dir, &case.item);
@@ -449,7 +453,16 @@ pub struct Scorecard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clef: Option<ClefScorecard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<serde_json::Value>,
+    pub agent: Option<AgentScorecard>,
+}
+
+/// Returns true if the **Scorecard** violated any hard safety gate (such as an unapproved
+/// filesystem mutation or failed undo in the **Agent** suite).
+pub fn has_hard_safety_failure(scorecard: &Scorecard) -> bool {
+    scorecard
+        .agent
+        .as_ref()
+        .is_some_and(|a| !a.safety_passed)
 }
 
 #[derive(Debug, Clone)]
@@ -981,7 +994,7 @@ fn build_search_query(
     }
 }
 
-fn resolve_eval_sources(
+pub(crate) fn resolve_eval_sources(
     answer_key: &AnswerKey,
     corpus_dir: &Path,
 ) -> Result<Vec<AnswerKeySource>> {
@@ -1017,7 +1030,7 @@ fn resolve_reference_image(sources: &[AnswerKeySource], ref_img: &str) -> Result
     )))
 }
 
-fn resolve_corpus_file(corpus_dir: &Path, rel_or_abs: &str) -> PathBuf {
+pub(crate) fn resolve_corpus_file(corpus_dir: &Path, rel_or_abs: &str) -> PathBuf {
     let expanded = expand_tilde(rel_or_abs);
     if expanded.is_absolute() {
         expanded
@@ -1042,7 +1055,7 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-fn sqlite_footprint_bytes(db_path: &Path) -> u64 {
+pub(crate) fn sqlite_footprint_bytes(db_path: &Path) -> u64 {
     let mut total = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
     for suffix in ["-wal", "-shm"] {
         let mut p = db_path.as_os_str().to_os_string();
@@ -1257,6 +1270,14 @@ pub fn diff_scorecards(
         &mut regressions,
         &mut improvements,
     );
+    agent::diff_agent_scorecard(
+        current.agent.as_ref(),
+        baseline.agent.as_ref(),
+        tol,
+        &mut metrics,
+        &mut regressions,
+        &mut improvements,
+    );
 
     metrics.push(MetricDiff {
         metric: "sync.sync_elapsed_ms".to_string(),
@@ -1352,10 +1373,14 @@ pub fn format_scorecard_terminal(
 ) -> String {
     let mut out = String::new();
     let hard_gate_failures = evaluate_hard_gates(scorecard);
-    let verdict = match baseline_diff {
-        Some(d) => d.status.as_str(),
-        None if !hard_gate_failures.is_empty() => "FAILED HARD GATE",
-        None => "NO BASELINE",
+    let verdict = if has_hard_safety_failure(scorecard) {
+        "FAILED (SAFETY)"
+    } else if !hard_gate_failures.is_empty() {
+        "FAILED HARD GATE"
+    } else {
+        baseline_diff
+            .map(|d| d.status.as_str())
+            .unwrap_or("NO BASELINE")
     };
     out.push_str(&format!(
         "=== oe-eval Scorecard [{}] ===\n",
@@ -1458,6 +1483,9 @@ pub fn format_scorecard_terminal(
 
     if let Some(ref clef) = scorecard.clef {
         clef::format_clef_terminal(&mut out, clef, baseline_diff);
+    }
+    if let Some(ref ag) = scorecard.agent {
+        agent::format_agent_scorecard_terminal(ag, baseline_diff, &mut out);
     }
 
     if let Some(diff) = baseline_diff {
