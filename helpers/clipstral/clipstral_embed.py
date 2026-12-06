@@ -39,7 +39,10 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
 from typing import Any
 
 DEFAULT_MODEL_ID = "notnotsamuel/mistral-multimodal-embed-1B-MLX"
@@ -203,21 +206,76 @@ class ClipstralMlxEngine:
         vec = _extract_attr_or_key(out, ("text_embeds", "text_features", "embeddings"))
         return _l2_normalize(_to_flat_float_list(vec))
 
-    def embed_image(self, path: str) -> list[float]:
-        if not path or not os.path.isfile(path):
-            raise FileNotFoundError(f"image path does not exist: {path}")
-        self._ensure_loaded()
+    def _transcode_image_for_pil(self, src: Path, dst_dir: Path) -> Path:
+        """Transcodes HEIC/HEIF or oversized images into a bounded RGB JPEG via macOS sips (or ffmpeg)."""
+        out_path = dst_dir / "decoded.jpg"
+        max_dim = max(self.image_size * 2, 1024)
+
+        sips_bin = shutil.which("sips")
+        if sips_bin:
+            proc = subprocess.run(
+                [
+                    sips_bin,
+                    "-s",
+                    "format",
+                    "jpeg",
+                    "-Z",
+                    str(max_dim),
+                    str(src),
+                    "--out",
+                    str(out_path),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+                return out_path
+
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if ffmpeg_bin:
+            vf = f"scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease"
+            proc = subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-v",
+                    "error",
+                    "-y",
+                    "-i",
+                    str(src),
+                    "-vf",
+                    vf,
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "3",
+                    str(out_path),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0:
+                return out_path
+
+        raise RuntimeError(
+            f"failed to decode or downscale image '{src}' with Pillow, sips, or ffmpeg"
+        )
+
+    def _embed_image_path(self, img_path: Path) -> list[float]:
         if self._backend == "native_clipstral_mlx":
             import mlx.core as mx  # type: ignore[import-not-found]
             import numpy as np
 
-            pixels = mx.array(self._preprocess.image_pixels(Path(path), self.image_size))
+            pixels = mx.array(self._preprocess.image_pixels(img_path, self.image_size))
             out = np.asarray(self._model.get_image_features([pixels]))
             return _l2_normalize(_to_flat_float_list(out))
 
         from PIL import Image  # type: ignore[import-not-found]
 
-        with Image.open(path) as img:
+        with Image.open(img_path) as img:
             rgb = img.convert("RGB")
             inputs = self._processor(images=[rgb])
         if hasattr(self._model, "get_image_features"):
@@ -226,6 +284,28 @@ class ClipstralMlxEngine:
             out = self._model(**inputs)
         vec = _extract_attr_or_key(out, ("image_embeds", "image_features", "embeddings"))
         return _l2_normalize(_to_flat_float_list(vec))
+
+    def embed_image(self, path: str) -> list[float]:
+        if not path or not os.path.isfile(path):
+            raise FileNotFoundError(f"image path does not exist: {path}")
+        self._ensure_loaded()
+        img_path = Path(path)
+
+        # HEIC/HEIF images are not natively decoded by Pillow without extra C extensions;
+        # transcode directly on macOS via sips (or ffmpeg) with zero extra Python deps.
+        if img_path.suffix.lower() in {".heic", ".heif"}:
+            with tempfile.TemporaryDirectory(prefix="oe-clipstral-img-") as tmp_dir:
+                decoded = self._transcode_image_for_pil(img_path, Path(tmp_dir))
+                return self._embed_image_path(decoded)
+
+        from PIL import Image, UnidentifiedImageError  # type: ignore[import-not-found]
+
+        try:
+            return self._embed_image_path(img_path)
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+            with tempfile.TemporaryDirectory(prefix="oe-clipstral-img-") as tmp_dir:
+                decoded = self._transcode_image_for_pil(img_path, Path(tmp_dir))
+                return self._embed_image_path(decoded)
 
     def embed_video_frames(self, frame_paths: list[str]) -> list[float]:
         if not frame_paths:

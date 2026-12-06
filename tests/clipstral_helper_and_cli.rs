@@ -604,3 +604,51 @@ for raw in sys.stdin:
         "switching 4bit -> 8bit must invalidate cached visual version and re-embed"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn clipstral_helper_transcodes_heic_images_to_bounded_jpeg() {
+    let tmp = TempDir::new().unwrap();
+    let src_png = tmp.path().join("sample.png");
+    let src_heic = tmp.path().join("IMG_TEST.HEIC");
+    let out_dir = tmp.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    generate_color_png(&src_png, "blue");
+
+    let sips = Command::new("sips")
+        .args(["-s", "format", "heic"])
+        .arg(&src_png)
+        .args(["--out"])
+        .arg(&src_heic)
+        .output()
+        .expect("sips must be available on macOS");
+    assert!(
+        sips.status.success() && src_heic.is_file(),
+        "failed creating test HEIC via sips: {}",
+        String::from_utf8_lossy(&sips.stderr)
+    );
+
+    let script = format!(
+        "import importlib.util, pathlib; \
+         spec = importlib.util.spec_from_file_location('ce', r'{}'); \
+         mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); \
+         eng = mod.ClipstralMlxEngine('dummy-model'); \
+         out = eng._transcode_image_for_pil(pathlib.Path(r'{}'), pathlib.Path(r'{}')); \
+         data = out.read_bytes(); \
+         assert data.startswith(b'\\xff\\xd8\\xff'), 'expected JPEG header'; \
+         print(out)",
+        helper_script_path().display(),
+        src_heic.display(),
+        out_dir.display()
+    );
+    let py = Command::new("python3")
+        .args(["-c", &script])
+        .output()
+        .expect("python3 must run");
+    assert!(
+        py.status.success(),
+        "HEIC transcode helper failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&py.stdout),
+        String::from_utf8_lossy(&py.stderr)
+    );
+}
