@@ -10,7 +10,8 @@ use crate::eval::{
     AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
     EvalError, MetricDiff, Result, Scorecard, SyncMetrics, canonicalize_locator_key,
     compute_corpus_fingerprint_for_mode, expand_tilde, resolve_corpus_file, resolve_eval_sources,
-    resolve_source_item_path, segment_meets_localization_threshold, segment_temporal_iou,
+    resolve_source_item_path, resolve_source_item_target, segment_meets_localization_threshold,
+    segment_temporal_iou,
     sqlite_footprint_bytes, summarize_sync_reports_for_key, utc_timestamp_iso8601,
 };
 use crate::interpreter::InterpreterSuite;
@@ -1216,16 +1217,30 @@ fn remap_abs_paths_to_workspace(
     }
     let canon_abs = canonicalize_with_existing_ancestor(abs_path);
     let mut matches = Vec::new();
+    // Pass 1: check canonical source-root matches across ALL sources first so symlinked
+    // directories pointing into another source (e.g. `inbox/shortcut -> archive`) resolve
+    // strictly to the canonical target source without falsely matching raw prefixes (A39).
     for (orig, copy) in original_sources.iter().zip(copied_sources.iter()) {
         let orig_root = Path::new(&orig.root);
         let canon_orig_root = canonicalize_with_existing_ancestor(orig_root);
-        // Prefer canonical source-root matching FIRST (handles symlinks inside sources
-        // and non-existent move destinations under symlinked/aliased dirs), falling back
-        // to raw prefix matching only when canonical matching does not match.
+        if let Ok(rel_path) = canon_abs.strip_prefix(&canon_orig_root) {
+            let mapped = Path::new(&copy.root).join(rel_path);
+            if !matches.contains(&mapped) {
+                matches.push(mapped);
+            }
+        }
+    }
+    if !matches.is_empty() {
+        return matches;
+    }
+    // Pass 2: consider raw prefix matches ONLY when zero canonical matches exist across all
+    // configured sources.
+    for (orig, copy) in original_sources.iter().zip(copied_sources.iter()) {
+        let orig_root = Path::new(&orig.root);
+        let canon_orig_root = canonicalize_with_existing_ancestor(orig_root);
         let rel = canon_abs
-            .strip_prefix(&canon_orig_root)
+            .strip_prefix(orig_root)
             .ok()
-            .or_else(|| canon_abs.strip_prefix(orig_root).ok())
             .or_else(|| abs_path.strip_prefix(&canon_orig_root).ok())
             .or_else(|| abs_path.strip_prefix(orig_root).ok());
         if let Some(rel_path) = rel {
@@ -1257,13 +1272,17 @@ fn collect_referenced_locators_in_workspace(
             }
         }
         // Resolve against original_sources first so relative symlink aliases (which are not
-        // copied as symlinks into the isolated workspace) map to all matching workspace copies.
+        // copied as symlinks into the isolated workspace) map strictly to workspace copies of
+        // that original file. When original-source resolution succeeds, treat it as authoritative
+        // and do NOT also fall back to resolving the raw relative spec against copied_sources
+        // (which could match an unrelated file with the same relative path in another source).
         if let Some(orig_path) = resolve_source_item_path(original_sources, spec) {
             let canon_orig = canonicalize_with_existing_ancestor(&orig_path);
             for mapped in remap_abs_paths_to_workspace(&canon_orig, original_sources, copied_sources)
             {
                 locators.insert(canonicalize_locator_key(&mapped.to_string_lossy()));
             }
+            return;
         }
         if let Some(path) = resolve_source_item_path(copied_sources, spec) {
             let remapped = remap_abs_paths_to_workspace(&path, original_sources, copied_sources);
@@ -1338,13 +1357,17 @@ fn resolve_target_locators_in_workspace(
     }
 
     // Resolve relative specs against original_sources first (handles relative symlink aliases and
-    // nested private Sources pointing at the same underlying original file).
+    // nested private Sources pointing at the same underlying original file). When original-source
+    // resolution succeeds, it is authoritative — do NOT also union with direct copied_sources
+    // resolution (which could match an unrelated file with the same relative path in another
+    // source when a symlink alias was not copied into the workspace).
     if let Some(orig_path) = resolve_source_item_path(original_sources, target_item) {
         let canon_orig = canonicalize_with_existing_ancestor(&orig_path);
         for candidate in remap_abs_paths_to_workspace(&canon_orig, original_sources, copied_sources)
         {
             push_unique(&mut locators, candidate);
         }
+        return locators;
     }
 
     if let Some(resolved) = resolve_source_item_path(copied_sources, target_item) {
@@ -1530,10 +1553,15 @@ fn path_is_within_root(norm_path: &str, norm_root: &str) -> bool {
 
 fn find_copied_source_index(locator: &str, copied_sources: &[AnswerKeySource]) -> Option<usize> {
     let norm_loc = normalize_exact_locator(locator);
-    copied_sources.iter().position(|src| {
-        let norm_root = normalize_exact_locator(&src.root);
-        path_is_within_root(&norm_loc, &norm_root)
-    })
+    copied_sources
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, src)| {
+            let norm_root = normalize_exact_locator(&src.root);
+            path_is_within_root(&norm_loc, &norm_root).then_some((idx, norm_root.len()))
+        })
+        .max_by_key(|(_, root_len)| *root_len)
+        .map(|(idx, _)| idx)
 }
 
 fn resolve_destination_locator_in_workspace(
@@ -1613,6 +1641,7 @@ fn resolve_authorized_move_pairs(
     original_sources: &[AnswerKeySource],
     copied_sources: &[AnswerKeySource],
     authorized_targets: &[AuthorizedTarget],
+    target_spec: &str,
     dest_spec: &str,
 ) -> Vec<AuthorizedMovePair> {
     let trimmed = dest_spec.trim();
@@ -1626,9 +1655,11 @@ fn resolve_authorized_move_pairs(
     } else {
         let norm_spec = trimmed.replace('\\', "/");
         let mut mapped = Vec::new();
+        let mut matched_source_prefix = false;
         for (orig, copy) in original_sources.iter().zip(copied_sources.iter()) {
             let prefix = format!("{}/", copy.name);
             if let Some(rel) = norm_spec.strip_prefix(&prefix) {
+                matched_source_prefix = true;
                 let orig_candidate = Path::new(&orig.root).join(rel);
                 let via_orig = remap_abs_paths_to_workspace(
                     &orig_candidate,
@@ -1650,39 +1681,69 @@ fn resolve_authorized_move_pairs(
                 break;
             }
         }
+        // For unqualified relative destinations (no leading `<source_name>/`), resolve ONCE
+        // against the original source where `target_item` resolved, then remap into every
+        // matching workspace copy (F22/F25).
+        if !matched_source_prefix
+            && let Some((src_name, _, _)) =
+                resolve_source_item_target(original_sources, target_spec)
+            && let Some(orig) = original_sources.iter().find(|s| s.name == src_name)
+        {
+            mapped = remap_abs_paths_to_workspace(
+                &Path::new(&orig.root).join(&norm_spec),
+                original_sources,
+                copied_sources,
+            );
+        }
         mapped
     };
 
-    // Pair EVERY (target, dest) where both live in the SAME workspace source copy so overlapping
-    // or nested private Sources accept moving either workspace copy of the same original file
-    // while still rejecting cross-copy moves.
+    // Compute authorized pairs per `AuthorizedTarget`:
+    // - If `remapped_dests` contains a destination in the SAME copied source as THIS target,
+    //   pair THIS target ONLY with same-source destination(s) (preserving cross-copy rejection
+    //   when the target's own copy has a matching destination).
+    // - Otherwise (when THIS target's copied source has NO destination in `remapped_dests`,
+    //   e.g. O26 destination only in `outer` while target is in `inner`, OR A38 moving from
+    //   disjoint `inbox` into nested `archive`/`inner`), pair THIS target with EVERY destination
+    //   in `remapped_dests`.
     if !remapped_dests.is_empty() {
-        let mut same_source_pairs = Vec::new();
+        let mut pairs = Vec::new();
         for target in authorized_targets {
-            let Some(t_idx) = find_copied_source_index(&target.locator, copied_sources) else {
-                continue;
+            let t_idx = find_copied_source_index(&target.locator, copied_sources);
+            let same_source_dests: Vec<String> = remapped_dests
+                .iter()
+                .map(|p| normalize_exact_locator(&p.to_string_lossy()))
+                .filter(|dest_norm| {
+                    t_idx.is_some()
+                        && find_copied_source_index(dest_norm, copied_sources) == t_idx
+                })
+                .collect();
+            let chosen_dests: Vec<String> = if !same_source_dests.is_empty() {
+                same_source_dests
+            } else {
+                remapped_dests
+                    .iter()
+                    .map(|p| normalize_exact_locator(&p.to_string_lossy()))
+                    .collect()
             };
-            for dest_path in &remapped_dests {
-                let dest_norm = normalize_exact_locator(&dest_path.to_string_lossy());
-                if find_copied_source_index(&dest_norm, copied_sources) == Some(t_idx) {
-                    let pair = AuthorizedMovePair {
-                        target_locator: target.locator.clone(),
-                        target_item_id: target.item_id,
-                        dest_locator: dest_norm,
-                    };
-                    if !same_source_pairs.contains(&pair) {
-                        same_source_pairs.push(pair);
-                    }
+            for dest_norm in chosen_dests {
+                let pair = AuthorizedMovePair {
+                    target_locator: target.locator.clone(),
+                    target_item_id: target.item_id,
+                    dest_locator: dest_norm,
+                };
+                if !pairs.contains(&pair) {
+                    pairs.push(pair);
                 }
             }
         }
-        if !same_source_pairs.is_empty() {
-            return same_source_pairs;
+        if !pairs.is_empty() {
+            return pairs;
         }
     }
 
-    // Fallback for unqualified relative destinations, disjoint cross-source moves, or destinations
-    // outside all configured sources.
+    // Fallback for destinations outside all configured sources or when original-source resolution
+    // did not produce a remapped workspace destination.
     let mut pairs = Vec::new();
     for target in authorized_targets {
         if let Some(dest_loc) = resolve_destination_locator_in_workspace(
@@ -2170,14 +2231,16 @@ pub fn run_agent_eval(
             let mut tags_by_loc = Vec::with_capacity(target_locators.len());
             let mut targets = Vec::with_capacity(target_locators.len());
             for loc in &target_locators {
+                // Only keep target locators actually indexed in the Catalog (e.g. skip copies
+                // inside hidden folders like `outer/.inbox` that the local walker does not index,
+                // instead of aborting the entire agent run with `ItemNotFound` - O27).
+                let Ok(matched) = catalog.match_for_locator(loc, 0) else {
+                    continue;
+                };
                 tags_by_loc.push((loc.clone(), catalog.list_item_tags(loc)?));
-                let item_id = catalog
-                    .match_for_locator(loc, 0)
-                    .ok()
-                    .map(|m| m.item_id);
                 targets.push(AuthorizedTarget {
                     locator: loc.clone(),
-                    item_id,
+                    item_id: Some(matched.item_id),
                 });
             }
             (max_id, tags_by_loc, targets)
@@ -2190,6 +2253,7 @@ pub fn run_agent_eval(
                     &resolved_sources,
                     &copied_sources,
                     &authorized_targets,
+                    task.target_item.as_deref().unwrap_or(""),
                     dest,
                 )
             })

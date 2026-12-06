@@ -28,6 +28,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from typing import Sequence
 
@@ -1305,6 +1306,8 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
     # Stage all generated assets in an isolated temporary directory first so any generator
     # or ffmpeg failure leaves out_dir completely untouched for clean retries.
     staging_dir = Path(tempfile.mkdtemp(prefix="oe-eval-corpus-stage-"))
+    backup_dir = staging_dir / ".oe_rollback_backup"
+    preserve_backup = False
     try:
         generate_documents(staging_dir)
         generate_screenshots(staging_dir)
@@ -1319,10 +1322,16 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
 
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        backup_dir = staging_dir / ".oe_rollback_backup"
         backed_up: list[str] = []
         backed_up_set: set[str] = set()
         newly_created: list[Path] = []
+        had_manifest = os.path.lexists(manifest_path)
+        manifest_backup = backup_dir / MANIFEST_NAME
+        if had_manifest:
+            manifest_backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(manifest_path, manifest_backup)
+        manifest_attempted = False
+        committed = False
         try:
             if clean and old_files:
                 resolved_out = out_dir.resolve()
@@ -1369,28 +1378,64 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
                 )
                 + "\n"
             )
+            manifest_attempted = True
             _atomic_write_text(manifest_path, manifest_payload)
+            committed = True
         except BaseException:
-            for created in reversed(newly_created):
-                try:
-                    created.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            for rel in reversed(backed_up):
-                bkp = backup_dir / rel
-                dest = out_dir / rel
-                if bkp.is_file():
-                    try:
-                        dest.parent.mkdir(parents=True, exist_ok=True)
+            if not committed:
+                restore_errors: list[str] = []
+                for created in reversed(newly_created):
+                    if os.path.lexists(created):
                         try:
-                            os.replace(bkp, dest)
-                        except OSError:
-                            shutil.copy2(bkp, dest)
-                    except OSError:
-                        pass
+                            created.unlink()
+                        except OSError as exc:
+                            restore_errors.append(f"unlink {created}: {exc}")
+                for rel in reversed(backed_up):
+                    bkp = backup_dir / rel
+                    dest = out_dir / rel
+                    if bkp.is_file():
+                        try:
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            try:
+                                os.replace(bkp, dest)
+                            except OSError:
+                                shutil.copy2(bkp, dest)
+                        except OSError as exc:
+                            restore_errors.append(f"restore {dest}: {exc}")
+                if manifest_attempted:
+                    if had_manifest and manifest_backup.is_file():
+                        try:
+                            shutil.copy2(manifest_backup, manifest_path)
+                        except OSError as exc:
+                            restore_errors.append(f"restore {manifest_path}: {exc}")
+                    elif not had_manifest and os.path.lexists(manifest_path):
+                        try:
+                            manifest_path.unlink()
+                        except OSError as exc:
+                            restore_errors.append(f"unlink {manifest_path}: {exc}")
+                if restore_errors:
+                    preserve_backup = True
+                    sys.stderr.write(
+                        f"ERROR: Corpus rollback failed to restore {len(restore_errors)} item(s); "
+                        f"preserving rollback backup at {backup_dir}:\n"
+                        + "\n".join(f"  - {err}" for err in restore_errors)
+                        + "\n"
+                    )
             raise
     finally:
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        if preserve_backup:
+            for entry in staging_dir.iterdir():
+                if entry == backup_dir:
+                    continue
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    try:
+                        entry.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        else:
+            shutil.rmtree(staging_dir, ignore_errors=True)
 
     files = [out_dir / rel for rel in new_rel_paths]
     total_bytes = sum(p.stat().st_size for p in files if p.is_file())

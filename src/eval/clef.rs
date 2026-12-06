@@ -710,14 +710,30 @@ pub(crate) fn diff_clef_scorecards(
         );
     }
 
+    let mut distinct_cur_ids = HashSet::with_capacity(cur_raw.case_results.len());
+    let mut duplicate_cur_ids = Vec::new();
+    for cr in &cur_raw.case_results {
+        if !distinct_cur_ids.insert(cr.id.as_str()) && !duplicate_cur_ids.contains(&cr.id) {
+            duplicate_cur_ids.push(cr.id.clone());
+        }
+    }
+    if !duplicate_cur_ids.is_empty() {
+        let msg = format!(
+            "unverifiable coverage: clef case_results contains duplicate case ID(s): {}",
+            duplicate_cur_ids.join(", ")
+        );
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    }
+
     let Some(base_raw) = baseline else {
         coverage_mismatches
             .push("candidate added clef section not present in baseline".to_string());
-        if cur_raw.evaluated_count > 0 && cur_raw.case_results.len() < cur_raw.evaluated_count {
+        if cur_raw.evaluated_count > 0 && distinct_cur_ids.len() < cur_raw.evaluated_count {
             let msg = format!(
-                "unverifiable coverage: newly added clef section missing case_results details (reported {}, found {})",
+                "unverifiable coverage: newly added clef section missing distinct case_results details (reported {}, found {} distinct)",
                 cur_raw.evaluated_count,
-                cur_raw.case_results.len()
+                distinct_cur_ids.len()
             );
             coverage_mismatches.push(msg.clone());
             regressions.push(msg);

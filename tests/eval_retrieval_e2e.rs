@@ -2483,3 +2483,148 @@ with tempfile.TemporaryDirectory() as td:
         String::from_utf8_lossy(&py_res.stderr)
     );
 }
+
+#[test]
+fn round6_build_corpus_manifest_interrupt_rollback_and_backup_preservation() {
+    let bc_script = repo_root().join("evals/build_corpus.py");
+    let py_test = format!(
+        r#"
+import importlib.util, io, json, os, signal, tempfile
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("build_corpus", {script:?})
+bc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bc)
+
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    tempfile.tempdir = td
+    noop = lambda d: None
+
+    # 1. S19 / A35: SIGINT immediately after os.replace(tmp, manifest) rolls back BOTH corpus
+    #    files AND the manifest so disk and manifest remain 100% consistent.
+    out = root / "s19_out"
+    out.mkdir()
+    (out / "first.txt").write_text("old bytes")
+    (out / "obsolete.txt").write_text("retired bytes")
+    manifest = out / bc.MANIFEST_NAME
+    manifest.write_text(json.dumps({{
+        "schema_version": "1",
+        "generator": bc.MANIFEST_GENERATOR,
+        "files": ["first.txt", "obsolete.txt"],
+    }}))
+    before = manifest.read_bytes()
+
+    def gen_new(dst):
+        (dst / "first.txt").write_text("new bytes")
+        (dst / "second.txt").write_text("new item")
+
+    orig_replace = os.replace
+    def replace_then_sigint(src, dst):
+        orig_replace(src, dst)
+        if Path(dst) == manifest:
+            signal.raise_signal(signal.SIGINT)
+
+    try:
+        with patch.multiple(
+            bc,
+            _expected_corpus_rel_paths=lambda: ["first.txt", "second.txt"],
+            generate_documents=gen_new,
+            generate_screenshots=noop,
+            generate_photos=noop,
+            generate_media=noop,
+        ), patch.object(bc.os, "replace", replace_then_sigint):
+            bc.build_corpus(out)
+        raise AssertionError("S19: expected KeyboardInterrupt")
+    except KeyboardInterrupt:
+        pass
+    assert (out / "first.txt").read_text() == "old bytes"
+    assert (out / "obsolete.txt").read_text() == "retired bytes"
+    assert not (out / "second.txt").exists()
+    assert manifest.read_bytes() == before, "S19/A35: manifest was not rolled back consistently"
+
+    # 2. S19 / A35 (first build): SIGINT right after creating brand-new manifest unlinks it.
+    fresh = root / "s19_fresh"
+    fresh.mkdir()
+    fresh_manifest = fresh / bc.MANIFEST_NAME
+    def replace_fresh_then_sigint(src, dst):
+        orig_replace(src, dst)
+        if Path(dst) == fresh_manifest:
+            signal.raise_signal(signal.SIGINT)
+    try:
+        with patch.multiple(
+            bc,
+            _expected_corpus_rel_paths=lambda: ["first.txt", "second.txt"],
+            generate_documents=gen_new,
+            generate_screenshots=noop,
+            generate_photos=noop,
+            generate_media=noop,
+        ), patch.object(bc.os, "replace", replace_fresh_then_sigint):
+            bc.build_corpus(fresh)
+        raise AssertionError("S19 fresh: expected KeyboardInterrupt")
+    except KeyboardInterrupt:
+        pass
+    assert list(fresh.iterdir()) == [], f"S19 fresh: expected clean dir, got {{list(fresh.iterdir())}}"
+
+    # 3. A34: When rollback cannot restore a retired file (e.g. output dir became read-only),
+    #    preserve .oe_rollback_backup and report path + errors to stderr.
+    ro_out = root / "a34_readonly"
+    ro_out.mkdir()
+    (ro_out / "keep.txt").write_text("original keep")
+    (ro_out / "retired.txt").write_text("original retired")
+    ro_manifest = ro_out / bc.MANIFEST_NAME
+    ro_manifest.write_text(json.dumps({{
+        "schema_version": "1",
+        "generator": bc.MANIFEST_GENERATOR,
+        "files": ["keep.txt", "retired.txt"],
+    }}))
+
+    def gen_ro(dst):
+        (dst / "keep.txt").write_text("new keep")
+        (dst / "added.txt").write_text("new added")
+
+    orig_copy = bc._atomic_copy_file
+    def chmod_before_added(src, dst):
+        if dst == ro_out / "added.txt":
+            ro_out.chmod(0o555)
+        return orig_copy(src, dst)
+
+    stderr_buf = io.StringIO()
+    try:
+        with patch.multiple(
+            bc,
+            _expected_corpus_rel_paths=lambda: ["keep.txt", "added.txt"],
+            generate_documents=gen_ro,
+            generate_screenshots=noop,
+            generate_photos=noop,
+            generate_media=noop,
+            _atomic_copy_file=chmod_before_added,
+        ), redirect_stderr(stderr_buf):
+            bc.build_corpus(ro_out)
+        raise AssertionError("A34: expected PermissionError")
+    except PermissionError:
+        pass
+    finally:
+        ro_out.chmod(0o755)
+
+    preserved = list(root.rglob(".oe_rollback_backup/retired.txt"))
+    assert preserved, "A34: rollback backup must be preserved when restore fails"
+    assert preserved[0].read_text() == "original retired"
+    err_out = stderr_buf.getvalue()
+    assert ".oe_rollback_backup" in err_out and "retired.txt" in err_out, f"A34 stderr missing details: {{err_out!r}}"
+"#,
+        script = bc_script.display().to_string(),
+    );
+    let py_res = std::process::Command::new("uv")
+        .args(["run", "--with", "pillow", "python", "-c", &py_test])
+        .output()
+        .expect("run round6 build_corpus tests");
+    assert!(
+        py_res.status.success(),
+        "round6 build_corpus hardening tests failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&py_res.stdout),
+        String::from_utf8_lossy(&py_res.stderr)
+    );
+}

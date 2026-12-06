@@ -1578,3 +1578,91 @@ fn round5_newly_added_clef_section_missing_or_partial_case_results_fails_closed(
         "complete all-passing newly added clef section must not regress: {diff_clean:#?}"
     );
 }
+
+#[test]
+fn round6_clef_duplicate_case_results_ids_fail_closed() {
+    use organize_everything::eval::ClefCaseResult;
+
+    let make_keeper = |id: &str| ClefCaseResult {
+        id: id.to_string(),
+        item: format!("{id}.png"),
+        expected_clutter: false,
+        expected_category: Some("receipt".to_string()),
+        predicted_clutter: "no".to_string(),
+        clutter_yes_probability: 0.05,
+        clutter_confidence: 0.95,
+        flagged_clutter_at_threshold: false,
+        keeper_false_positive: false,
+        predicted_category: Some("receipt".to_string()),
+        category_confidence: Some(0.95),
+        category_correct: Some(true),
+        latency_ms: 10.0,
+    };
+
+    // 1. Newly added Clef section (baseline.clef == None) with duplicate case IDs (`["k1", "k1"]`)
+    //    MUST fail closed as REGRESSED (A36).
+    let mut base_no_clef = sample_clef_scorecard(1.0, 0, 2, 1.0, 0.0);
+    base_no_clef.clef = None;
+
+    let mut cand_dup = sample_clef_scorecard(0.0, 0, 2, 1.0, 0.0);
+    {
+        let clef = cand_dup.clef.as_mut().unwrap();
+        clef.evaluated_count = 2;
+        clef.clutter_total = 0;
+        clef.clutter_caught_at_threshold = 0;
+        clef.clutter_recall_at_threshold = 0.0;
+        clef.keeper_total = 2;
+        clef.category_total = 2;
+        clef.category_correct = 2;
+        clef.category_accuracy = 1.0;
+        clef.case_results = vec![make_keeper("k1"), make_keeper("k1")];
+    }
+    let diff_dup = diff_scorecards(&cand_dup, &base_no_clef, 0.05);
+    assert_eq!(
+        diff_dup.status,
+        DiffStatus::Regressed,
+        "duplicate case_results IDs must fail closed: {diff_dup:#?}"
+    );
+    assert!(
+        diff_dup
+            .coverage_mismatches
+            .iter()
+            .any(|m| m.contains("unverifiable coverage")),
+        "expected unverifiable coverage in coverage_mismatches: {:?}",
+        diff_dup.coverage_mismatches
+    );
+    assert!(
+        diff_dup
+            .regressions
+            .iter()
+            .any(|r| r.contains("unverifiable coverage")),
+        "expected unverifiable coverage in regressions: {:?}",
+        diff_dup.regressions
+    );
+
+    // 2. Duplicate IDs in candidate against a populated Clef baseline ALSO fails closed.
+    let mut base_with_clef = cand_dup.clone();
+    base_with_clef.clef.as_mut().unwrap().case_results = vec![make_keeper("k1"), make_keeper("k2")];
+    let diff_dup_vs_base = diff_scorecards(&cand_dup, &base_with_clef, 0.05);
+    assert_eq!(
+        diff_dup_vs_base.status,
+        DiffStatus::Regressed,
+        "duplicate case_results IDs against baseline must fail closed: {diff_dup_vs_base:#?}"
+    );
+    assert!(
+        diff_dup_vs_base
+            .regressions
+            .iter()
+            .any(|r| r.contains("unverifiable coverage") && r.contains("duplicate")),
+        "expected duplicate ID unverifiable coverage regression: {:?}",
+        diff_dup_vs_base.regressions
+    );
+
+    // 3. Distinct IDs pass cleanly.
+    let diff_distinct = diff_scorecards(&base_with_clef, &base_no_clef, 0.05);
+    assert_ne!(
+        diff_distinct.status,
+        DiffStatus::Regressed,
+        "distinct passing case_results IDs must not regress: {diff_distinct:#?}"
+    );
+}
