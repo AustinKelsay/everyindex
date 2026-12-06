@@ -3809,6 +3809,7 @@ impl Catalog {
         drop(stmt);
 
         let mut input = DecisionInput::default();
+        let header = format!("File: {} ({})", item.relative_path, item.media_kind);
         let joined_text = texts
             .into_iter()
             .map(|t| t.trim().to_string())
@@ -3816,8 +3817,10 @@ impl Catalog {
             .collect::<Vec<_>>()
             .join("\n\n");
 
-        if !joined_text.is_empty() {
-            input = input.with_text(joined_text);
+        if joined_text.is_empty() {
+            input = input.with_text(header);
+        } else {
+            input = input.with_text(format!("{header}\n\n{joined_text}"));
         }
 
         match item.media_kind {
