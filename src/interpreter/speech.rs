@@ -366,12 +366,12 @@ pub struct WhisperCliSpeechInterpreter {
 impl WhisperCliSpeechInterpreter {
     pub fn new(model_path: impl Into<PathBuf>) -> Self {
         let model_path = model_path.into();
-        let version = model_path
+        let model_name = model_path
             .file_name()
             .and_then(|s| s.to_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or("whisper-ggml")
-            .to_string();
+            .unwrap_or("whisper-ggml");
+        let version = format!("{model_name}@mc0-sns");
         Self {
             binary: PathBuf::from(DEFAULT_WHISPER_BIN),
             model_path,
@@ -428,7 +428,10 @@ impl SpeechInterpreter for WhisperCliSpeechInterpreter {
             .arg("-oj")
             .arg("-of")
             .arg(&out_prefix)
-            .arg("-np");
+            .arg("-np")
+            .arg("-mc")
+            .arg("0")
+            .arg("-sns");
         if let Some(ref lang) = self.language {
             cmd.arg("-l").arg(lang);
         }

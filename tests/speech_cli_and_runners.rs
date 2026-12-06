@@ -177,6 +177,8 @@ model = None
 audio = None
 out_prefix = None
 has_oj = False
+has_sns = False
+max_context = None
 
 i = 0
 while i < len(args):
@@ -190,13 +192,19 @@ while i < len(args):
     elif a == "-of":
         out_prefix = args[i + 1]
         i += 2
+    elif a == "-mc":
+        max_context = args[i + 1]
+        i += 2
     elif a == "-oj":
         has_oj = True
+        i += 1
+    elif a == "-sns":
+        has_sns = True
         i += 1
     else:
         i += 1
 
-if not (model and audio and out_prefix and has_oj):
+if not (model and audio and out_prefix and has_oj and has_sns and max_context == "0"):
     sys.stderr.write(f"missing required whisper-cli flags: {args}\n")
     sys.exit(1)
 
@@ -263,7 +271,7 @@ fn whisper_cli_speech_interpreter_invokes_binary_with_temp_output_and_parses_whi
 
     let interp = WhisperCliSpeechInterpreter::new(&fake_model).with_binary(&fake_bin);
     assert_eq!(interp.name(), "whisper_cli");
-    assert_eq!(interp.version(), "ggml-base.en.bin");
+    assert_eq!(interp.version(), "ggml-base.en.bin@mc0-sns");
 
     let spans = interp.transcribe_audio(&wav).unwrap();
     assert_eq!(spans.len(), 3);
