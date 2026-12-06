@@ -1,3 +1,8 @@
+//! On-device OCR **Interpreter** via Apple Vision (macOS FFI shim in `native/`).
+//!
+//! On non-macOS targets the crate still builds, and every OCR call returns
+//! `InterpreterError::OcrFailed`.
+
 use crate::interpreter::{InterpreterError, OcrInterpreter};
 use std::path::Path;
 
@@ -60,10 +65,11 @@ mod imp {
 
     pub fn extract_text(path: &Path) -> Result<String, InterpreterError> {
         let path_str = path.to_string_lossy();
-        let c_path = CString::new(path_str.as_ref()).map_err(|err| InterpreterError::OcrFailed {
-            path: path.display().to_string(),
-            message: format!("path contains interior NUL byte: {err}"),
-        })?;
+        let c_path =
+            CString::new(path_str.as_ref()).map_err(|err| InterpreterError::OcrFailed {
+                path: path.display().to_string(),
+                message: format!("path contains interior NUL byte: {err}"),
+            })?;
 
         let mut text_ptr: *mut c_char = std::ptr::null_mut();
         let mut err_ptr: *mut c_char = std::ptr::null_mut();

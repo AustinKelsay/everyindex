@@ -436,13 +436,15 @@ impl SpeechInterpreter for WhisperCliSpeechInterpreter {
             cmd.arg("-l").arg(lang);
         }
 
-        let output = cmd.output().map_err(|err| InterpreterError::SpeechTranscription {
-            path: audio_path.display().to_string(),
-            message: format!(
-                "failed to launch whisper-cli '{}': {err}",
-                self.binary.display()
-            ),
-        })?;
+        let output = cmd
+            .output()
+            .map_err(|err| InterpreterError::SpeechTranscription {
+                path: audio_path.display().to_string(),
+                message: format!(
+                    "failed to launch whisper-cli '{}': {err}",
+                    self.binary.display()
+                ),
+            })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -508,12 +510,11 @@ pub fn parse_transcript_json(
         });
     }
 
-    let envelope: SpeechJsonEnvelope = serde_json::from_str(trimmed).map_err(|err| {
-        InterpreterError::SpeechTranscription {
+    let envelope: SpeechJsonEnvelope =
+        serde_json::from_str(trimmed).map_err(|err| InterpreterError::SpeechTranscription {
             path: audio_path.display().to_string(),
             message: format!("invalid JSON object from speech interpreter: {err}"),
-        }
-    })?;
+        })?;
 
     if let Some(spans) = envelope.spans {
         return Ok(spans);

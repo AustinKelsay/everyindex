@@ -162,7 +162,10 @@ fn oe_launchd_print_install_status_uninstall_hermetic_lifecycle() {
     assert!(xml.contains("<string>--clipstral-helper</string>"));
     assert!(xml.contains("<string>--whisper-model</string>"));
     assert!(xml.contains("<string>sync</string>"));
-    assert!(xml.contains("Screens &amp; Notes"), "XML must escape '&': {xml}");
+    assert!(
+        xml.contains("Screens &amp; Notes"),
+        "XML must escape '&': {xml}"
+    );
     assert!(xml.contains("<key>WatchPaths</key>"));
     assert!(xml.contains("<integer>180</integer>"));
     assert!(xml.contains("<key>PATH</key>"));
@@ -271,7 +274,10 @@ fn oe_launchd_print_install_status_uninstall_hermetic_lifecycle() {
         .unwrap()
         .join("my-whisper");
     assert!(
-        rel_xml.contains(&format!("<string>{}</string>", expected_abs_whisper.display())),
+        rel_xml.contains(&format!(
+            "<string>{}</string>",
+            expected_abs_whisper.display()
+        )),
         "relative --whisper-bin must be absolutized: {rel_xml}"
     );
 
@@ -413,8 +419,12 @@ fn concurrent_sync_and_action_move_undo_are_serialized_without_dropping_journal_
     let moved = inbox.join("Archive").join("contract.txt");
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&inbox, Some("inbox")).unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .register_local_source(&inbox, Some("inbox"))
+        .unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let locator = std::fs::canonicalize(&doc)
         .unwrap()
@@ -460,7 +470,11 @@ fn concurrent_sync_and_action_move_undo_are_serialized_without_dropping_journal_
     read_thread.join().unwrap();
 
     let entries = list_action_journal(&catalog, Some(&plan.id)).unwrap();
-    assert_eq!(entries.len(), 2, "expected 1 executed + 1 reversal journal row");
+    assert_eq!(
+        entries.len(),
+        2,
+        "expected 1 executed + 1 reversal journal row"
+    );
     assert_eq!(entries[0].status, "executed");
     assert!(entries[0].reversed);
     assert_eq!(entries[1].status, "reversal");

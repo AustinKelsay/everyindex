@@ -53,12 +53,18 @@ impl WorkerProcess {
                 message: format!("failed to launch Clipstral helper '{program}': {err}"),
             })?;
 
-        let stdin = child.stdin.take().ok_or_else(|| InterpreterError::VisualEmbedding {
-            message: "failed to capture Clipstral helper stdin".to_string(),
-        })?;
-        let stdout = child.stdout.take().ok_or_else(|| InterpreterError::VisualEmbedding {
-            message: "failed to capture Clipstral helper stdout".to_string(),
-        })?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| InterpreterError::VisualEmbedding {
+                message: "failed to capture Clipstral helper stdin".to_string(),
+            })?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| InterpreterError::VisualEmbedding {
+                message: "failed to capture Clipstral helper stdout".to_string(),
+            })?;
 
         Ok(Self {
             child,
@@ -67,17 +73,20 @@ impl WorkerProcess {
         })
     }
 
-    fn send_request(&mut self, req: &HelperRequest<'_>) -> Result<HelperResponse, InterpreterError> {
+    fn send_request(
+        &mut self,
+        req: &HelperRequest<'_>,
+    ) -> Result<HelperResponse, InterpreterError> {
         let mut payload =
             serde_json::to_string(req).map_err(|err| InterpreterError::VisualEmbedding {
                 message: format!("failed to serialize helper request: {err}"),
             })?;
         payload.push('\n');
-        self.stdin
-            .write_all(payload.as_bytes())
-            .map_err(|err| InterpreterError::VisualEmbedding {
+        self.stdin.write_all(payload.as_bytes()).map_err(|err| {
+            InterpreterError::VisualEmbedding {
                 message: format!("failed writing request to Clipstral helper: {err}"),
-            })?;
+            }
+        })?;
         self.stdin
             .flush()
             .map_err(|err| InterpreterError::VisualEmbedding {
@@ -189,11 +198,7 @@ impl ClipstralSubprocessInterpreter {
                 .ok_or_else(|| InterpreterError::VisualEmbedding {
                     message: "Clipstral helper command line is empty".to_string(),
                 })?;
-        Ok(Self::from_command(
-            program.clone(),
-            rest.to_vec(),
-            model_id,
-        ))
+        Ok(Self::from_command(program.clone(), rest.to_vec(), model_id))
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
@@ -240,9 +245,11 @@ impl ClipstralSubprocessInterpreter {
                     .unwrap_or_else(|| "Clipstral helper returned error".to_string()),
             });
         }
-        let raw = resp.embedding.ok_or_else(|| InterpreterError::VisualEmbedding {
-            message: "Clipstral helper response missing 'embedding' field".to_string(),
-        })?;
+        let raw = resp
+            .embedding
+            .ok_or_else(|| InterpreterError::VisualEmbedding {
+                message: "Clipstral helper response missing 'embedding' field".to_string(),
+            })?;
         l2_normalize_embedding(raw, CLIPSTRAL_EMBEDDING_DIM)
     }
 }

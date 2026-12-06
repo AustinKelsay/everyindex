@@ -42,17 +42,7 @@ fn generate_sine_m4a(dest: &Path, duration_secs: u32) {
     let input = format!("sine=frequency=440:sample_rate=16000:duration={duration_secs}");
     let status = Command::new("ffmpeg")
         .args([
-            "-y",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            &input,
-            "-ac",
-            "1",
-            "-c:a",
-            "aac",
+            "-y", "-v", "error", "-f", "lavfi", "-i", &input, "-ac", "1", "-c:a", "aac",
         ])
         .arg(dest)
         .status()
@@ -63,7 +53,9 @@ fn generate_sine_m4a(dest: &Path, duration_secs: u32) {
 #[test]
 fn audio_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
     // 1. LocalFolderConnector classifies all required audio extensions as ItemMediaKind::Audio.
-    for ext in ["wav", "mp3", "m4a", "aac", "flac", "ogg", "WAV", "M4A", "MP3"] {
+    for ext in [
+        "wav", "mp3", "m4a", "aac", "flac", "ogg", "WAV", "M4A", "MP3",
+    ] {
         let p = format!("recording.{ext}");
         assert_eq!(
             LocalFolderConnector::classify_extension(Path::new(&p)),
@@ -104,7 +96,9 @@ fn audio_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(
-        catalog_files.iter().all(|f| f.starts_with("catalog.sqlite")),
+        catalog_files
+            .iter()
+            .all(|f| f.starts_with("catalog.sqlite")),
         "catalog dir should contain only sqlite files, found: {catalog_files:?}"
     );
 
@@ -228,10 +222,7 @@ fn estimate_freq_hz(samples: &[i16], sample_rate: u32) -> f64 {
     if samples.len() < 2 {
         return 0.0;
     }
-    let crossings = samples
-        .windows(2)
-        .filter(|w| w[0] <= 0 && w[1] > 0)
-        .count();
+    let crossings = samples.windows(2).filter(|w| w[0] <= 0 && w[1] > 0).count();
     (crossings as f64) * (sample_rate as f64) / (samples.len() as f64)
 }
 
@@ -443,7 +434,10 @@ impl SpeechInterpreter for EmptyOrNoiseSpeechInterpreter {
         "test-1"
     }
 
-    fn transcribe_audio(&self, _audio_path: &Path) -> Result<Vec<TranscriptSpan>, InterpreterError> {
+    fn transcribe_audio(
+        &self,
+        _audio_path: &Path,
+    ) -> Result<Vec<TranscriptSpan>, InterpreterError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(vec![
             TranscriptSpan {
@@ -587,7 +581,7 @@ fn generate_three_tone_wav(dest: &Path) {
 
 #[test]
 fn standalone_audio_file_is_segmented_transcribed_searchable_and_peek_transcript_is_bounded_and_paginated()
-{
+ {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let source_dir = tmp.path().join("AudioClips");
@@ -658,7 +652,10 @@ fn standalone_audio_file_is_segmented_transcribed_searchable_and_peek_transcript
                 .with_offset(24),
         )
         .unwrap();
-    let tr2 = page2.transcript.as_ref().expect("expected page 2 transcript");
+    let tr2 = page2
+        .transcript
+        .as_ref()
+        .expect("expected page 2 transcript");
     assert_eq!(tr2.offset, 24);
     assert!(!tr2.truncated);
     assert_eq!(
@@ -753,8 +750,14 @@ fn incremental_sync_backfills_transcripts_when_speech_interpreter_is_added_later
 
     let r2 = catalog.sync_source("media", &suite_with_speech).unwrap();
     assert_eq!(r2.indexed, 0);
-    assert_eq!(r2.updated, 2, "expected audio + video-with-audio backfilled: {r2:?}");
-    assert_eq!(r2.skipped, 1, "expected silent video skipped cleanly: {r2:?}");
+    assert_eq!(
+        r2.updated, 2,
+        "expected audio + video-with-audio backfilled: {r2:?}"
+    );
+    assert_eq!(
+        r2.skipped, 1,
+        "expected silent video skipped cleanly: {r2:?}"
+    );
     assert!(r2.errors.is_empty(), "errors: {:?}", r2.errors);
     assert_eq!(speech.calls.load(Ordering::SeqCst), 2);
 

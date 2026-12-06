@@ -1,5 +1,8 @@
+//! Local folder **Connector**: walks a directory **Source**, classifies **Items** by
+//! extension, hashes content for change detection, and performs in-place moves.
+
 use crate::connector::{
-    Connector, ConnectorError, ItemSnapshot, ItemMediaKind, MaterializedItem, ScannedItem,
+    Connector, ConnectorError, ItemMediaKind, ItemSnapshot, MaterializedItem, ScannedItem,
     SourceKind,
 };
 use sha2::{Digest, Sha256};

@@ -1,3 +1,5 @@
+//! Plain-text **Interpreter**: reads text-like Items as lossy UTF-8.
+
 use crate::interpreter::InterpreterError;
 use std::path::Path;
 

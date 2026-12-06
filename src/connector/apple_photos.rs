@@ -8,7 +8,7 @@
 //! refuses any in-library mutation.
 
 use crate::connector::{
-    Connector, ConnectorError, ItemSnapshot, IcloudDriveConnector, ItemMediaKind,
+    Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, ItemSnapshot,
     LocalFolderConnector, MaterializedItem, ScannedItem, SourceKind,
 };
 use rusqlite::{Connection, OpenFlags};
@@ -60,10 +60,7 @@ impl ApplePhotosConnector {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "PhotosLibrary".to_string());
-        let stripped = raw
-            .strip_suffix(".photoslibrary")
-            .unwrap_or(&raw)
-            .trim();
+        let stripped = raw.strip_suffix(".photoslibrary").unwrap_or(&raw).trim();
         if stripped.is_empty() {
             "PhotosLibrary".to_string()
         } else {
@@ -168,7 +165,10 @@ impl ApplePhotosConnector {
             "NULL"
         };
 
-        let mut where_parts = vec!["a.ZUUID IS NOT NULL".to_string(), "a.ZUUID != ''".to_string()];
+        let mut where_parts = vec![
+            "a.ZUUID IS NOT NULL".to_string(),
+            "a.ZUUID != ''".to_string(),
+        ];
         if asset_cols.contains("ZTRASHEDSTATE") {
             where_parts.push("COALESCE(a.ZTRASHEDSTATE, 0) = 0".to_string());
         }
@@ -253,7 +253,8 @@ impl ApplePhotosConnector {
     /// and never returns image-only derivatives for `ItemMediaKind::Video` Items.
     /// Never opens or triggers downloads of `SF_DATALESS` files.
     fn resolve_local_media_path(&self, item: &PhotosItemRow) -> Option<PathBuf> {
-        let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let canonical_root =
+            std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
         resolve_local_media_in_root(&canonical_root, item, None).map(|(path, _)| path)
     }
 
@@ -280,7 +281,8 @@ impl Connector for ApplePhotosConnector {
 
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
         let photos_items = self.load_items(None)?;
-        let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let canonical_root =
+            std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
         let mut preview_cache: HashMap<PathBuf, CachedPreviewDir> = HashMap::new();
         let mut items = Vec::with_capacity(photos_items.len());
 
@@ -449,11 +451,20 @@ fn resolve_local_media_in_root(
         if let Some(ref dir) = item.directory
             && !dir.is_empty()
         {
-            push_unique(&mut candidate_dirs, canonical_root.join("originals").join(dir));
-            push_unique(&mut candidate_dirs, canonical_root.join("masters").join(dir));
+            push_unique(
+                &mut candidate_dirs,
+                canonical_root.join("originals").join(dir),
+            );
+            push_unique(
+                &mut candidate_dirs,
+                canonical_root.join("masters").join(dir),
+            );
         }
         if let Some(ref bucket) = first_bucket {
-            push_unique(&mut candidate_dirs, canonical_root.join("originals").join(bucket));
+            push_unique(
+                &mut candidate_dirs,
+                canonical_root.join("originals").join(bucket),
+            );
         }
         for dir in candidate_dirs {
             let candidate = dir.join(filename);
@@ -470,7 +481,10 @@ fn resolve_local_media_in_root(
     {
         push_unique(
             &mut preview_dirs,
-            canonical_root.join("resources").join("derivatives").join(dir),
+            canonical_root
+                .join("resources")
+                .join("derivatives")
+                .join(dir),
         );
         push_unique(
             &mut preview_dirs,
@@ -480,11 +494,17 @@ fn resolve_local_media_in_root(
     if let Some(ref bucket) = first_bucket {
         push_unique(
             &mut preview_dirs,
-            canonical_root.join("resources").join("derivatives").join(bucket),
+            canonical_root
+                .join("resources")
+                .join("derivatives")
+                .join(bucket),
         );
         push_unique(
             &mut preview_dirs,
-            canonical_root.join("resources").join("renders").join(bucket),
+            canonical_root
+                .join("resources")
+                .join("renders")
+                .join(bucket),
         );
     }
 
@@ -598,9 +618,15 @@ fn classify_preview_media_kind(path: &Path) -> Option<ItemMediaKind> {
     ];
 
     let ext = path.extension()?.to_str()?;
-    if IMAGE_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+    if IMAGE_EXTS
+        .iter()
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+    {
         Some(ItemMediaKind::Image)
-    } else if VIDEO_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+    } else if VIDEO_EXTS
+        .iter()
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+    {
         Some(ItemMediaKind::Video)
     } else {
         None
@@ -645,7 +671,12 @@ mod tests {
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
 
-    fn make_item(uuid: &str, dir: &str, filename: &str, media_kind: ItemMediaKind) -> PhotosItemRow {
+    fn make_item(
+        uuid: &str,
+        dir: &str,
+        filename: &str,
+        media_kind: ItemMediaKind,
+    ) -> PhotosItemRow {
         PhotosItemRow {
             uuid: uuid.to_string(),
             directory: Some(dir.to_string()),
@@ -704,8 +735,16 @@ mod tests {
         let uuid = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB";
         let cases = [
             ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB.jpeg", uuid, true),
-            ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB_1_105_c.jpeg", uuid, true),
-            ("a1b2c3d4-e5f6-4789-abcd-0123456789ab_1_102_o.JPEG", uuid, true),
+            (
+                "A1B2C3D4-E5F6-4789-ABCD-0123456789AB_1_105_c.jpeg",
+                uuid,
+                true,
+            ),
+            (
+                "a1b2c3d4-e5f6-4789-abcd-0123456789ab_1_102_o.JPEG",
+                uuid,
+                true,
+            ),
             ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB", uuid, true),
             ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB2.jpeg", uuid, false),
             ("A1B2C3D4-E5F6-4789-ABCD-0123456789ABX.jpg", uuid, false),
@@ -732,8 +771,18 @@ mod tests {
         std::fs::create_dir_all(&deriv_a).unwrap();
         std::fs::create_dir_all(&renders_a).unwrap();
 
-        let item1 = make_item("A1111111-1111-1111-1111-111111111111", "A", "one.heic", ItemMediaKind::Image);
-        let item2 = make_item("A2222222-2222-2222-2222-222222222222", "A", "two.heic", ItemMediaKind::Image);
+        let item1 = make_item(
+            "A1111111-1111-1111-1111-111111111111",
+            "A",
+            "one.heic",
+            ItemMediaKind::Image,
+        );
+        let item2 = make_item(
+            "A2222222-2222-2222-2222-222222222222",
+            "A",
+            "two.heic",
+            ItemMediaKind::Image,
+        );
 
         let deriv1 = deriv_a.join(format!("{}_1_105_c.jpeg", item1.uuid));
         let deriv2 = deriv_a.join(format!("{}_1_105_c.jpeg", item2.uuid));
@@ -787,8 +836,16 @@ mod tests {
         let img1_other = deriv_a.join(format!("{img1_uuid}_1_105_c.jpeg"));
         std::fs::write(&img1_best, b"best-derivative").unwrap();
         std::fs::write(&img1_other, b"smaller").unwrap();
-        std::fs::write(deriv_a.join(format!("{img1_uuid}_3.mov")), b"live-photo-mov").unwrap();
-        std::fs::write(deriv_a.join(format!("{img1_uuid}X.jpeg")), b"prefix-collision").unwrap();
+        std::fs::write(
+            deriv_a.join(format!("{img1_uuid}_3.mov")),
+            b"live-photo-mov",
+        )
+        .unwrap();
+        std::fs::write(
+            deriv_a.join(format!("{img1_uuid}X.jpeg")),
+            b"prefix-collision",
+        )
+        .unwrap();
         std::fs::write(deriv_a.join(format!("{img1_uuid}.aae")), b"sidecar").unwrap();
 
         // 2. Image whose derivative is a symlink (must be rejected) with a valid lowercase-uuid render fallback.

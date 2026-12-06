@@ -220,14 +220,7 @@ pub fn sample_segment_frames(
         let mid_sec = (start_ms.max(0) + duration_ms / 2) as f64 / 1000.0;
         let fallback_frame = temp_dir.path().join("frame_01.jpg");
         let fb_out = Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-ss",
-                &format!("{mid_sec:.3}"),
-                "-i",
-            ])
+            .args(["-y", "-v", "error", "-ss", &format!("{mid_sec:.3}"), "-i"])
             .arg(path)
             .args([
                 "-vf",
@@ -260,9 +253,7 @@ pub fn sample_segment_frames(
     if frame_paths.is_empty() {
         return Err(InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!(
-                "ffmpeg produced 0 frames for segment [{start_ms}ms, {end_ms}ms]"
-            ),
+            message: format!("ffmpeg produced 0 frames for segment [{start_ms}ms, {end_ms}ms]"),
         });
     }
 
@@ -351,12 +342,11 @@ pub fn extract_keyframe_jpeg(
         });
     }
 
-    let (width, height) = parse_jpeg_dimensions(&output.stdout).ok_or_else(|| {
-        InterpreterError::VideoProcessing {
+    let (width, height) =
+        parse_jpeg_dimensions(&output.stdout).ok_or_else(|| InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: "failed to parse JPEG dimensions from extracted keyframe".to_string(),
-        }
-    })?;
+        })?;
 
     Ok(ExtractedKeyframe {
         timestamp_ms: ts_ms,
@@ -383,7 +373,9 @@ pub fn render_bounded_image_jpeg(
         let is_apple_heif = path
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"));
+            .is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif")
+            });
         if is_apple_heif {
             return render_bounded_image_jpeg_via_sips(path, clamped_dim);
         }
@@ -448,12 +440,11 @@ fn render_bounded_image_jpeg_via_ffmpeg(
         });
     }
 
-    let (width, height) = parse_jpeg_dimensions(&output.stdout).ok_or_else(|| {
-        InterpreterError::VideoProcessing {
+    let (width, height) =
+        parse_jpeg_dimensions(&output.stdout).ok_or_else(|| InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: "failed to parse JPEG dimensions from rendered image".to_string(),
-        }
-    })?;
+        })?;
 
     Ok(ExtractedKeyframe {
         timestamp_ms: 0,
@@ -469,9 +460,7 @@ fn render_bounded_image_jpeg_via_sips(
     path: &Path,
     clamped_dim: u32,
 ) -> Result<ExtractedKeyframe, InterpreterError> {
-    let temp_dir = tempfile::Builder::new()
-        .prefix("oe-sips-img-")
-        .tempdir()?;
+    let temp_dir = tempfile::Builder::new().prefix("oe-sips-img-").tempdir()?;
     let out_path = temp_dir.path().join("bounded.jpg");
 
     // Probe native dimensions first so we never upscale images smaller than clamped_dim.
@@ -504,10 +493,12 @@ fn render_bounded_image_jpeg_via_sips(
     }
     cmd.arg(path).arg("--out").arg(&out_path);
 
-    let output = cmd.output().map_err(|err| InterpreterError::VideoProcessing {
-        path: path.display().to_string(),
-        message: format!("failed to invoke sips for bounded image rendering: {err}"),
-    })?;
+    let output = cmd
+        .output()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke sips for bounded image rendering: {err}"),
+        })?;
 
     if !output.status.success() || !out_path.is_file() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -522,12 +513,11 @@ fn render_bounded_image_jpeg_via_sips(
     }
 
     let bytes = std::fs::read(&out_path)?;
-    let (width, height) = parse_jpeg_dimensions(&bytes).ok_or_else(|| {
-        InterpreterError::VideoProcessing {
+    let (width, height) =
+        parse_jpeg_dimensions(&bytes).ok_or_else(|| InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: "failed to parse JPEG dimensions from sips output".to_string(),
-        }
-    })?;
+        })?;
 
     Ok(ExtractedKeyframe {
         timestamp_ms: 0,
@@ -573,7 +563,18 @@ fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         // Start Of Frame markers (baseline, extended, progressive, etc., excluding DHT/DAC/JPG).
         if matches!(
             marker,
-            0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCA | 0xCB | 0xCD | 0xCE | 0xCF
+            0xC0 | 0xC1
+                | 0xC2
+                | 0xC3
+                | 0xC5
+                | 0xC6
+                | 0xC7
+                | 0xC9
+                | 0xCA
+                | 0xCB
+                | 0xCD
+                | 0xCE
+                | 0xCF
         ) && seg_len >= 7
         {
             let height = u16::from_be_bytes([data[i + 3], data[i + 4]]) as u32;
@@ -688,7 +689,16 @@ mod tests {
 
         assert!(
             Command::new("ffmpeg")
-                .args(["-v", "error", "-f", "lavfi", "-i", "color=c=teal:s=1600x1200", "-frames:v", "1"])
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=teal:s=1600x1200",
+                    "-frames:v",
+                    "1"
+                ])
                 .arg(&big_png)
                 .status()
                 .unwrap()
@@ -707,7 +717,16 @@ mod tests {
 
         assert!(
             Command::new("ffmpeg")
-                .args(["-v", "error", "-f", "lavfi", "-i", "color=c=gold:s=200x150", "-frames:v", "1"])
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=gold:s=200x150",
+                    "-frames:v",
+                    "1"
+                ])
                 .arg(&small_png)
                 .status()
                 .unwrap()

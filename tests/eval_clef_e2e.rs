@@ -45,7 +45,9 @@ fn committed_clef_answer_key_covers_clutter_keepers_and_real_corpus_files() {
         .as_ref()
         .expect("answer_key.json must define clef.clutter_question");
     assert_eq!(clutter_q.kind, DecisionQuestionKind::Noul);
-    clutter_q.validate().expect("clutter_question must be valid");
+    clutter_q
+        .validate()
+        .expect("clutter_question must be valid");
 
     let category_q = key
         .clef
@@ -71,7 +73,12 @@ fn committed_clef_answer_key_covers_clutter_keepers_and_real_corpus_files() {
         key.clef.cases.len()
     );
 
-    let clutter_cases: Vec<_> = key.clef.cases.iter().filter(|c| c.expected_clutter).collect();
+    let clutter_cases: Vec<_> = key
+        .clef
+        .cases
+        .iter()
+        .filter(|c| c.expected_clutter)
+        .collect();
     let keeper_cases: Vec<_> = key
         .clef
         .cases
@@ -116,8 +123,9 @@ fn committed_clef_answer_key_covers_clutter_keepers_and_real_corpus_files() {
     );
 
     // Every referenced Clef file must exist in evals/corpus/.
-    key.validate_corpus(&corpus_dir)
-        .expect("every file referenced by answer_key.json (retrieval + clef) must exist in evals/corpus/");
+    key.validate_corpus(&corpus_dir).expect(
+        "every file referenced by answer_key.json (retrieval + clef) must exist in evals/corpus/",
+    );
     for case in &key.clef.cases {
         let full = corpus_dir.join(&case.item);
         assert!(
@@ -190,7 +198,14 @@ fn choice_result(
             probs.insert(opt.clone(), if opt == chosen { confidence } else { rest });
         }
     }
-    DecisionResult::choice(&q.key, &q.schema_version, model_id, chosen, confidence, probs)
+    DecisionResult::choice(
+        &q.key,
+        &q.schema_version,
+        model_id,
+        chosen,
+        confidence,
+        probs,
+    )
 }
 
 fn build_mini_clef_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf, AnswerKey) {
@@ -198,10 +213,26 @@ fn build_mini_clef_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf
     let corpus = tmp.path().join("corpus");
     std::fs::create_dir_all(&corpus).unwrap();
 
-    std::fs::write(corpus.join("clutter_stacktrace.txt"), "CLUTTER_STACKTRACE rustc error E0382").unwrap();
-    std::fs::write(corpus.join("clutter_speedtest.txt"), "CLUTTER_SPEEDTEST fast.com 142 Mbps").unwrap();
-    std::fs::write(corpus.join("keeper_invoice.txt"), "KEEPER_INVOICE Acme Invoice INV-4821 $1840").unwrap();
-    std::fs::write(corpus.join("keeper_notes.txt"), "KEEPER_NOTES Architecture RRF ADR 0004").unwrap();
+    std::fs::write(
+        corpus.join("clutter_stacktrace.txt"),
+        "CLUTTER_STACKTRACE rustc error E0382",
+    )
+    .unwrap();
+    std::fs::write(
+        corpus.join("clutter_speedtest.txt"),
+        "CLUTTER_SPEEDTEST fast.com 142 Mbps",
+    )
+    .unwrap();
+    std::fs::write(
+        corpus.join("keeper_invoice.txt"),
+        "KEEPER_INVOICE Acme Invoice INV-4821 $1840",
+    )
+    .unwrap();
+    std::fs::write(
+        corpus.join("keeper_notes.txt"),
+        "KEEPER_NOTES Architecture RRF ADR 0004",
+    )
+    .unwrap();
 
     let key_path = tmp.path().join("answer_key.json");
     let key_json = serde_json::json!({
@@ -277,7 +308,11 @@ fn run_clef_eval_scores_perfect_mixed_and_threshold_boundary_decisions() {
         let text = input.text.as_deref().unwrap_or("");
         match &q.kind {
             DecisionQuestionKind::Noul => {
-                let yes_p = if text.contains("CLUTTER_") { 0.94 } else { 0.06 };
+                let yes_p = if text.contains("CLUTTER_") {
+                    0.94
+                } else {
+                    0.06
+                };
                 DecisionResult::noul(&q.key, &q.schema_version, "clef-flash-perfect", yes_p)
             }
             DecisionQuestionKind::Choice { .. } => {
@@ -294,8 +329,8 @@ fn run_clef_eval_scores_perfect_mixed_and_threshold_boundary_decisions() {
         }
     });
 
-    let sc_perfect = run_clef_eval(&key, &opts, &interpreters, &perfect_stub)
-        .expect("run perfect clef eval");
+    let sc_perfect =
+        run_clef_eval(&key, &opts, &interpreters, &perfect_stub).expect("run perfect clef eval");
     assert!(sc_perfect.retrieval.is_none());
     let clef = sc_perfect.clef.as_ref().expect("clef scorecard present");
     assert_eq!(clef.model_id, "clef-flash-perfect");
@@ -793,7 +828,11 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
     let mut low_base = read_scorecard(&baseline_path).unwrap();
     let low_clef = low_base.clef.as_mut().unwrap();
     low_clef.clutter_recall_at_threshold = 0.50;
-    if let Some(first_clutter) = low_clef.case_results.iter_mut().find(|c| c.expected_clutter) {
+    if let Some(first_clutter) = low_clef
+        .case_results
+        .iter_mut()
+        .find(|c| c.expected_clutter)
+    {
         first_clutter.flagged_clutter_at_threshold = false;
     }
     write_scorecard_atomic(&baseline_path, &low_base).unwrap();
@@ -1007,9 +1046,12 @@ fn committed_answer_key_clef_cases_all_resolve_and_evaluate_in_synced_catalog() 
         DecisionQuestionKind::Noul => {
             DecisionResult::noul(&q.key, &q.schema_version, "clef-flash-corpus-smoke", 0.10)
         }
-        DecisionQuestionKind::Choice { .. } => {
-            Ok(choice_result(q, "clef-flash-corpus-smoke", "reference", 0.90))
-        }
+        DecisionQuestionKind::Choice { .. } => Ok(choice_result(
+            q,
+            "clef-flash-corpus-smoke",
+            "reference",
+            0.90,
+        )),
         _ => unreachable!(),
     });
 
@@ -1176,12 +1218,7 @@ fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and
     let payload: Value = serde_json::from_slice(&json_out.stdout).unwrap();
     assert_eq!(payload["hard_gate_blocked"], true);
     assert!(payload.get("baseline_updated").is_none());
-    assert!(
-        !payload["hard_gate_failures"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert!(!payload["hard_gate_failures"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -1191,7 +1228,11 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("corpus");
     std::fs::create_dir_all(&corpus).unwrap();
-    std::fs::write(corpus.join("clutter_a.txt"), "CLUTTER_A temporary speed check").unwrap();
+    std::fs::write(
+        corpus.join("clutter_a.txt"),
+        "CLUTTER_A temporary speed check",
+    )
+    .unwrap();
     std::fs::write(corpus.join("keeper_a.txt"), "KEEPER_A important tax filing").unwrap();
 
     let key_path = tmp.path().join("clef_verify_key.json");
@@ -1265,8 +1306,8 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
 fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
     use organize_everything::eval::ClefCaseResult;
 
-    let make_case = |id: &str, expected_clutter: bool, flagged: bool, latency_ms: f64| {
-        ClefCaseResult {
+    let make_case =
+        |id: &str, expected_clutter: bool, flagged: bool, latency_ms: f64| ClefCaseResult {
             id: id.to_string(),
             item: format!("{id}.png"),
             expected_clutter,
@@ -1280,8 +1321,7 @@ fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
             category_confidence: Some(0.95),
             category_correct: Some(true),
             latency_ms,
-        }
-    };
+        };
 
     let mut base = sample_clef_scorecard(0.50, 0, 10, 1.0, 0.0);
     base.clef.as_mut().unwrap().case_results = vec![
@@ -1325,8 +1365,8 @@ fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
 fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
     use organize_everything::eval::ClefCaseResult;
 
-    let make_case = |id: &str, expected_clutter: bool, flagged: bool, cat_ok: Option<bool>| {
-        ClefCaseResult {
+    let make_case =
+        |id: &str, expected_clutter: bool, flagged: bool, cat_ok: Option<bool>| ClefCaseResult {
             id: id.to_string(),
             item: format!("{id}.png"),
             expected_clutter,
@@ -1340,8 +1380,7 @@ fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
             category_confidence: cat_ok.map(|_| 0.95),
             category_correct: cat_ok,
             latency_ms: 15.0,
-        }
-    };
+        };
 
     let mut base = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
     base.clef.as_mut().unwrap().case_results = vec![

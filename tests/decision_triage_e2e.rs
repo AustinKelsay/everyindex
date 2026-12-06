@@ -70,8 +70,9 @@ fn decision_schema_enforces_noul_choice_and_score_invariants() {
     );
     let score_q = DecisionQuestion::score("priority", "Rate urgency from 0 to 10", 0.0, 10.0);
 
-    let input = DecisionInput::from_text("Stack trace: panic at main.rs:42")
-        .with_image(DecisionImage::from_bytes(vec![0xFF, 0xD8, 0xFF], "image/jpeg"));
+    let input = DecisionInput::from_text("Stack trace: panic at main.rs:42").with_image(
+        DecisionImage::from_bytes(vec![0xFF, 0xD8, 0xFF], "image/jpeg"),
+    );
 
     let stub = DeterministicDecisionStub::new("clef-flash-stub", |_input, q| match &q.kind {
         DecisionQuestionKind::Noul => Ok(DecisionResult::noul(
@@ -153,7 +154,14 @@ fn decision_schema_enforces_noul_choice_and_score_invariants() {
     ));
 
     // Reject out-of-range score (> max)
-    let bad_score = DecisionResult::score("priority", "1", "clef-flash-stub", 12.5, 0.8, BTreeMap::new());
+    let bad_score = DecisionResult::score(
+        "priority",
+        "1",
+        "clef-flash-stub",
+        12.5,
+        0.8,
+        BTreeMap::new(),
+    );
     assert!(matches!(
         bad_score.validate_against(&score_q),
         Err(InterpreterError::DecisionValidation { .. })
@@ -325,7 +333,12 @@ fn ollama_clef_interpreter_formats_text_and_multimodal_systemone_requests_and_pa
             "Which bucket fits this item?",
             vec!["receipt".into(), "debug".into(), "notes".into()],
         ),
-        DecisionQuestion::score("urgency", "How urgent is this item from 0 to 10?", 0.0, 10.0),
+        DecisionQuestion::score(
+            "urgency",
+            "How urgent is this item from 0 to 10?",
+            0.0,
+            10.0,
+        ),
     ];
     let text_input = DecisionInput::from_text("Temporary terminal crash dump");
     let results = interp.evaluate(&text_input, &questions).unwrap();
@@ -394,9 +407,8 @@ fn live_ollama_clef_flash_smoke_test() {
             vec!["receipt".into(), "debug".into(), "personal_note".into()],
         ),
     ];
-    let input = DecisionInput::from_text(
-        "thread 'main' panicked at src/main.rs:17:5: index out of bounds",
-    );
+    let input =
+        DecisionInput::from_text("thread 'main' panicked at src/main.rs:17:5: index out of bounds");
     let results = interp.evaluate(&input, &questions).unwrap();
     validate_decision_results(&questions, &results).unwrap();
     eprintln!("Live Clef results: {results:#?}");
@@ -451,7 +463,9 @@ fn versioned_decisions_upsert_cleanly_in_sqlite_and_appear_in_peek_decisions_vie
     std::fs::copy(&png_fixture, &img_path).unwrap();
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&folder, Some("screens")).unwrap();
+    catalog
+        .register_local_source(&folder, Some("screens"))
+        .unwrap();
     catalog.sync_all_sources(&stub_interpreters()).unwrap();
 
     let matches = catalog.search(&SearchQuery::new("DEBUG TRACE")).unwrap();
@@ -475,7 +489,10 @@ fn versioned_decisions_upsert_cleanly_in_sqlite_and_appear_in_peek_decisions_vie
         .evaluate_item_decisions(&locator, None, std::slice::from_ref(&q_v1), &stub_v1_a)
         .unwrap();
     assert_eq!(stored_a.len(), 1);
-    assert!(*saw_image.lock().unwrap(), "image item must pass image bytes/path to DecisionInterpreter");
+    assert!(
+        *saw_image.lock().unwrap(),
+        "image item must pass image bytes/path to DecisionInterpreter"
+    );
     assert_eq!(stored_a[0].outcome, "yes");
     assert!((stored_a[0].confidence - 0.80).abs() < 1e-6);
 
@@ -486,7 +503,10 @@ fn versioned_decisions_upsert_cleanly_in_sqlite_and_appear_in_peek_decisions_vie
     let stored_b = catalog
         .evaluate_item_decisions(&locator, None, std::slice::from_ref(&q_v1), &stub_v1_b)
         .unwrap();
-    assert_eq!(stored_b[0].id, stored_a[0].id, "re-evaluating same version/model must upsert in place");
+    assert_eq!(
+        stored_b[0].id, stored_a[0].id,
+        "re-evaluating same version/model must upsert in place"
+    );
     assert!((stored_b[0].confidence - 0.94).abs() < 1e-6);
 
     // Evaluating with schema_version=2 and with model_id=clef stores distinct versioned rows
@@ -508,14 +528,22 @@ fn versioned_decisions_upsert_cleanly_in_sqlite_and_appear_in_peek_decisions_vie
         .peek(&PeekRequest::new(&locator).with_view(PeekView::Decisions))
         .unwrap();
     assert_eq!(peek_with_decisions.decisions.len(), 2);
-    assert!(peek_with_decisions
-        .decisions
-        .iter()
-        .any(|d| d.schema_version == "1" && d.model_id == "clef-flash" && (d.confidence - 0.94).abs() < 1e-6));
-    assert!(peek_with_decisions
-        .decisions
-        .iter()
-        .any(|d| d.schema_version == "2" && d.model_id == "clef" && (d.confidence - 0.97).abs() < 1e-6));
+    assert!(
+        peek_with_decisions
+            .decisions
+            .iter()
+            .any(|d| d.schema_version == "1"
+                && d.model_id == "clef-flash"
+                && (d.confidence - 0.94).abs() < 1e-6)
+    );
+    assert!(
+        peek_with_decisions
+            .decisions
+            .iter()
+            .any(|d| d.schema_version == "2"
+                && d.model_id == "clef"
+                && (d.confidence - 0.97).abs() < 1e-6)
+    );
 }
 
 #[test]
@@ -534,7 +562,9 @@ fn search_filters_by_decision_outcome_and_min_confidence_with_and_without_text_q
     std::fs::write(&keeper_note, "canary receipt invoice screenshot").unwrap();
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&folder, Some("desktop")).unwrap();
+    catalog
+        .register_local_source(&folder, Some("desktop"))
+        .unwrap();
     catalog.sync_all_sources(&stub_interpreters()).unwrap();
 
     let q_clutter = DecisionQuestion::noul("clutter", "Is this item throwaway debug clutter?");
@@ -565,8 +595,14 @@ fn search_filters_by_decision_outcome_and_min_confidence_with_and_without_text_q
                     ("debug", 0.89)
                 };
                 let mut probs = BTreeMap::new();
-                probs.insert("debug".to_string(), if choice == "debug" { conf } else { 0.02 });
-                probs.insert("receipt".to_string(), if choice == "receipt" { conf } else { 0.02 });
+                probs.insert(
+                    "debug".to_string(),
+                    if choice == "debug" { conf } else { 0.02 },
+                );
+                probs.insert(
+                    "receipt".to_string(),
+                    if choice == "receipt" { conf } else { 0.02 },
+                );
                 probs.insert("notes".to_string(), 1.0 - conf - 0.02);
                 Ok(DecisionResult::choice(
                     &q.key,
@@ -628,8 +664,12 @@ fn search_filters_by_decision_outcome_and_min_confidence_with_and_without_text_q
     // 4. Multiple chained decision filters (AND semantics)
     let multi = catalog
         .search(
-            &SearchQuery::by_decision(DecisionFilter::new("clutter").with_outcome("no").with_min_confidence(0.85))
-                .with_decision_filter(DecisionFilter::new("bucket").with_outcome("receipt")),
+            &SearchQuery::by_decision(
+                DecisionFilter::new("clutter")
+                    .with_outcome("no")
+                    .with_min_confidence(0.85),
+            )
+            .with_decision_filter(DecisionFilter::new("bucket").with_outcome("receipt")),
         )
         .unwrap();
     assert_eq!(multi.len(), 1);
@@ -643,7 +683,10 @@ fn triage_matches_and_triage_texts_rank_filter_and_optionally_persist_high_prior
         TriageTextInput::new("msg-1", "FYI lunch menu updated for Friday"),
         TriageTextInput::new("msg-2", "URGENT: Production database disk at 99% capacity"),
         TriageTextInput::new("msg-3", "Reminder: submit Q4 travel receipts next week"),
-        TriageTextInput::new("msg-4", "CRITICAL: Checkout API returning 500 for all users"),
+        TriageTextInput::new(
+            "msg-4",
+            "CRITICAL: Checkout API returning 500 for all users",
+        ),
         TriageTextInput::new("msg-5", "Weekly newsletter digest"),
     ];
 
@@ -700,10 +743,16 @@ fn triage_matches_and_triage_texts_rank_filter_and_optionally_persist_high_prior
     std::fs::create_dir_all(&folder).unwrap();
 
     std::fs::write(folder.join("old_dump.md"), "alert log temporary crash dump").unwrap();
-    std::fs::write(folder.join("tax_return.md"), "alert log official 2026 tax return").unwrap();
+    std::fs::write(
+        folder.join("tax_return.md"),
+        "alert log official 2026 tax return",
+    )
+    .unwrap();
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&folder, Some("downloads")).unwrap();
+    catalog
+        .register_local_source(&folder, Some("downloads"))
+        .unwrap();
     catalog.sync_all_sources(&stub_interpreters()).unwrap();
 
     let candidates = catalog.search(&SearchQuery::new("alert log")).unwrap();
@@ -734,7 +783,10 @@ fn triage_matches_and_triage_texts_rank_filter_and_optionally_persist_high_prior
 
     assert_eq!(match_report.evaluated, 2);
     assert_eq!(match_report.selected.len(), 1);
-    assert_eq!(match_report.selected[0].matched.relative_path, "old_dump.md");
+    assert_eq!(
+        match_report.selected[0].matched.relative_path,
+        "old_dump.md"
+    );
 
     // Because persist=true, Decisions are now queryable in Catalog::search!
     let stored_clutter = catalog
@@ -793,7 +845,10 @@ fn spawn_dynamic_mock_systemone_server(
                         } else {
                             0.07
                         };
-                        answers.insert(key.clone(), serde_json::json!({ "type": "noul", "noul": p }));
+                        answers.insert(
+                            key.clone(),
+                            serde_json::json!({ "type": "noul", "noul": p }),
+                        );
                     }
                     "score" => {
                         let raw_idx = if state.contains("OUTAGE_P0") {
@@ -875,13 +930,21 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         ])
         .output()
         .unwrap();
-    assert!(add.status.success(), "{}", String::from_utf8_lossy(&add.stderr));
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
 
     let sync = oe()
         .args(["--catalog", catalog_path.to_str().unwrap(), "sync"])
         .output()
         .unwrap();
-    assert!(sync.status.success(), "{}", String::from_utf8_lossy(&sync.stderr));
+    assert!(
+        sync.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
 
     // 3 catalog items + 3 JSONL messages = 6 mock /v1/systemone requests
     let (mock_url, handle) = spawn_dynamic_mock_systemone_server(6);
@@ -922,7 +985,10 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     let selected = triage_json["selected"].as_array().unwrap();
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0]["matched"]["relative_path"], "trash.md");
-    let trash_locator = selected[0]["matched"]["locator"].as_str().unwrap().to_string();
+    let trash_locator = selected[0]["matched"]["locator"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // 3. oe search --decision clutter=yes --min-confidence 0.85 --json (no text query!)
     let search_out = oe()
@@ -1091,7 +1157,9 @@ fn opening_legacy_catalog_migrates_decisions_table_idempotently() {
     drop(catalog);
     catalog = Catalog::open(&catalog_path).unwrap();
 
-    catalog.register_local_source(&folder, Some("docs")).unwrap();
+    catalog
+        .register_local_source(&folder, Some("docs"))
+        .unwrap();
     catalog.sync_all_sources(&stub_interpreters()).unwrap();
 
     let q = DecisionQuestion::noul("keep", "Should we keep this note?");

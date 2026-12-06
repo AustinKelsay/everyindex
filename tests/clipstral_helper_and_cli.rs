@@ -104,7 +104,17 @@ for raw in sys.stdin:
 fn generate_color_png(dest: &Path, color: &str) {
     let input = format!("color=c={color}:s=64x64:d=0.1");
     let status = Command::new("ffmpeg")
-        .args(["-y", "-v", "error", "-f", "lavfi", "-i", &input, "-frames:v", "1"])
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &input,
+            "-frames:v",
+            "1",
+        ])
         .arg(dest)
         .status()
         .unwrap();
@@ -270,7 +280,11 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
         ])
         .output()
         .unwrap();
-    assert!(add.status.success(), "source add failed: {}", String::from_utf8_lossy(&add.stderr));
+    assert!(
+        add.status.success(),
+        "source add failed: {}",
+        String::from_utf8_lossy(&add.stderr)
+    );
 
     // 2. Sync WITHOUT Clipstral first: succeeds gracefully and slices video segments without downloading weights.
     let plain_sync = oe_bin()
@@ -356,7 +370,11 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     );
     let img_hits: Value = serde_json::from_slice(&img_search.stdout).unwrap();
     let arr = img_hits.as_array().unwrap();
-    assert_eq!(arr.len(), 1, "expected 1 green segment match, got: {img_hits}");
+    assert_eq!(
+        arr.len(),
+        1,
+        "expected 1 green segment match, got: {img_hits}"
+    );
     let seg_locator = arr[0]["locator"].as_str().unwrap().to_string();
     let seg_id = arr[0]["segment_id"].as_i64().unwrap();
     assert!(seg_locator.ends_with("#4000-6000"));
@@ -387,7 +405,12 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     assert_eq!(peeked["keyframe"]["timestamp_ms"], 5000);
     assert_eq!(peeked["keyframe"]["mime_type"], "image/jpeg");
     assert!(peeked["keyframe"]["width"].as_u64().unwrap() <= 128);
-    assert!(peeked["keyframe"]["data_base64"].as_str().unwrap().starts_with("/9j/"));
+    assert!(
+        peeked["keyframe"]["data_base64"]
+            .as_str()
+            .unwrap()
+            .starts_with("/9j/")
+    );
 
     // 7. oe peek <RAW_LOCATOR> --segment <ID> --keyframe (human output) works cleanly without raw binary.
     let raw_locator = std::fs::canonicalize(&video_path)

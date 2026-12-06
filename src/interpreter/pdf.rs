@@ -1,3 +1,5 @@
+//! PDF text **Interpreter** backed by Poppler's local `pdftotext` CLI.
+
 use crate::interpreter::{InterpreterError, PdfInterpreter};
 use std::path::Path;
 use std::process::Command;

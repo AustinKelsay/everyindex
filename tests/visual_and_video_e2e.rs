@@ -58,7 +58,10 @@ fn generate_three_scene_mp4(dest: &Path) {
         .arg(dest)
         .status()
         .expect("ffmpeg must be installed to generate video fixtures");
-    assert!(status.success(), "ffmpeg failed to generate multi-scene mp4");
+    assert!(
+        status.success(),
+        "ffmpeg failed to generate multi-scene mp4"
+    );
 }
 
 /// Generates a real tiny 65-second MP4 (64x64 @ 1fps) to verify default 30s / <=60s Clipstral slicing.
@@ -116,7 +119,11 @@ fn video_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
 
     let report = catalog.sync_source("recordings", &suite).unwrap();
     assert_eq!(report.indexed, 2);
-    assert!(report.errors.is_empty(), "unexpected errors: {:?}", report.errors);
+    assert!(
+        report.errors.is_empty(),
+        "unexpected errors: {:?}",
+        report.errors
+    );
 
     // ADR 0002: no copied videos or extracted frames left in the catalog directory.
     let catalog_files: Vec<String> = std::fs::read_dir(&catalog_dir)
@@ -124,7 +131,9 @@ fn video_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(
-        catalog_files.iter().all(|f| f.starts_with("catalog.sqlite")),
+        catalog_files
+            .iter()
+            .all(|f| f.starts_with("catalog.sqlite")),
         "catalog dir should contain only sqlite files, found: {catalog_files:?}"
     );
 
@@ -134,7 +143,11 @@ fn video_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
         .to_string_lossy()
         .into_owned();
     let long_segments = catalog.list_segments(&long_locator).unwrap();
-    assert_eq!(long_segments.len(), 5, "65s video at 15s window -> 5 segments: {long_segments:?}");
+    assert_eq!(
+        long_segments.len(),
+        5,
+        "65s video at 15s window -> 5 segments: {long_segments:?}"
+    );
     assert_eq!(long_segments[0].segment_index, 0);
     assert_eq!(long_segments[0].start_ms, 0);
     assert_eq!(long_segments[0].end_ms, 15_000);
@@ -225,11 +238,7 @@ fn generate_color_png(dest: &Path, color: &str) {
 /// genuinely inspects the real frames extracted from ffmpeg-generated videos and PNGs.
 fn average_rgb(path: &Path) -> [f32; 3] {
     let output = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-i",
-        ])
+        .args(["-v", "error", "-i"])
         .arg(path)
         .args([
             "-vf",
@@ -367,7 +376,11 @@ fn hybrid_rrf_visual_video_segment_search_and_reference_image_similarity() {
 
     // Text doc with lexical match only ("canary").
     let note_path = source_dir.join("canary_notes.md");
-    std::fs::write(&note_path, "Incident log: canary deployment paused for review.").unwrap();
+    std::fs::write(
+        &note_path,
+        "Incident log: canary deployment paused for review.",
+    )
+    .unwrap();
 
     // Reference query image outside the indexed source (solid green).
     let ref_green_img = tmp.path().join("query_green.png");
@@ -393,7 +406,11 @@ fn hybrid_rrf_visual_video_segment_search_and_reference_image_similarity() {
 
     let report = catalog.sync_source("media", &suite).unwrap();
     assert_eq!(report.indexed, 4);
-    assert!(report.errors.is_empty(), "unexpected sync errors: {:?}", report.errors);
+    assert!(
+        report.errors.is_empty(),
+        "unexpected sync errors: {:?}",
+        report.errors
+    );
 
     // 2 images + 3 video segments embedded.
     assert_eq!(visual.image_calls.load(Ordering::SeqCst), 2);
@@ -403,7 +420,10 @@ fn hybrid_rrf_visual_video_segment_search_and_reference_image_similarity() {
     let counts = visual.observed_frame_counts.lock().unwrap().clone();
     assert_eq!(counts.len(), 3);
     for c in &counts {
-        assert!((1..=16).contains(c), "expected 1..=16 sampled frames, got {c}");
+        assert!(
+            (1..=16).contains(c),
+            "expected 1..=16 sampled frames, got {c}"
+        );
     }
     for dir in visual.observed_frame_dirs.lock().unwrap().iter() {
         assert!(
@@ -421,7 +441,11 @@ fn hybrid_rrf_visual_video_segment_search_and_reference_image_similarity() {
 
     // 1. Natural-language visual query retrieves matching image AND exact video Segment (0-2000ms).
     let red_matches = catalog.search(&SearchQuery::new("crimson")).unwrap();
-    assert_eq!(red_matches.len(), 2, "expected red image + red video segment, got: {red_matches:?}");
+    assert_eq!(
+        red_matches.len(),
+        2,
+        "expected red image + red video segment, got: {red_matches:?}"
+    );
     let red_seg = red_matches
         .iter()
         .find(|m| m.media_kind == ItemMediaKind::Video)
@@ -429,13 +453,21 @@ fn hybrid_rrf_visual_video_segment_search_and_reference_image_similarity() {
     assert_eq!(red_seg.segment_index, Some(0));
     assert_eq!(red_seg.start_ms, Some(0));
     assert_eq!(red_seg.end_ms, Some(2_000));
-    assert!(red_seg.locator.ends_with("#0-2000"), "got locator {}", red_seg.locator);
+    assert!(
+        red_seg.locator.ends_with("#0-2000"),
+        "got locator {}",
+        red_seg.locator
+    );
 
     // 2. Hybrid RRF: "blue canary" matches blue_canary.png on BOTH lexical (OCR) + visual (blue),
     //    canary_notes.md on lexical only, and demo_recording.mp4#2000-4000 on visual only.
     //    RRF must rank the dual-signal hybrid match #1!
     let hybrid = catalog.search(&SearchQuery::new("blue canary")).unwrap();
-    assert_eq!(hybrid.len(), 3, "expected 3 hybrid/lexical/visual matches, got: {hybrid:?}");
+    assert_eq!(
+        hybrid.len(),
+        3,
+        "expected 3 hybrid/lexical/visual matches, got: {hybrid:?}"
+    );
     assert_eq!(hybrid[0].relative_path, "blue_canary.png");
     assert_eq!(hybrid[0].interpretation_kind, "hybrid");
     assert!(
@@ -563,8 +595,16 @@ fn peek_on_video_segment_returns_bounded_representative_keyframe_and_timestamp_l
         .expect("expected bounded keyframe");
     assert_eq!(kf.timestamp_ms, 3_000, "midpoint of [2000, 4000] is 3000ms");
     assert_eq!(kf.mime_type, "image/jpeg");
-    assert!(kf.width > 0 && kf.width <= 160, "width {} exceeded bound 160", kf.width);
-    assert!(kf.height > 0 && kf.height <= 160, "height {} exceeded bound 160", kf.height);
+    assert!(
+        kf.width > 0 && kf.width <= 160,
+        "width {} exceeded bound 160",
+        kf.width
+    );
+    assert!(
+        kf.height > 0 && kf.height <= 160,
+        "height {} exceeded bound 160",
+        kf.height
+    );
     assert!(kf.byte_len > 100, "keyframe JPEG should be non-trivial");
     assert!(
         kf.byte_len < peek_by_locator.size_bytes as usize || kf.byte_len < 64 * 1024,
@@ -698,7 +738,10 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
         .arg(&video_path)
         .status()
         .unwrap();
-    assert!(status.success(), "ffmpeg failed to generate video with audio");
+    assert!(
+        status.success(),
+        "ffmpeg failed to generate video with audio"
+    );
 
     let ocr_v1_calls = Arc::new(AtomicUsize::new(0));
     let speech_calls = Arc::new(AtomicUsize::new(0));
@@ -723,11 +766,17 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
     let report = catalog.sync_source("recordings", &suite_v1).unwrap();
     assert_eq!(report.indexed, 1);
     assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
-    assert_eq!(ocr_v1_calls.load(Ordering::SeqCst), 3, "expected 1 OCR call per segment");
+    assert_eq!(
+        ocr_v1_calls.load(Ordering::SeqCst),
+        3,
+        "expected 1 OCR call per segment"
+    );
     assert_eq!(speech_calls.load(Ordering::SeqCst), 1);
 
     // 1. On-screen OCR text resolves to exact (item_id, start_ms, end_ms) Segment coordinates!
-    let err_matches = catalog.search(&SearchQuery::new("TERMINAL_ERROR_9091")).unwrap();
+    let err_matches = catalog
+        .search(&SearchQuery::new("TERMINAL_ERROR_9091"))
+        .unwrap();
     assert_eq!(err_matches.len(), 1, "matches: {err_matches:?}");
     assert_eq!(err_matches[0].media_kind, ItemMediaKind::Video);
     assert_eq!(err_matches[0].interpretation_kind, "ocr");
@@ -736,7 +785,9 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
     assert_eq!(err_matches[0].end_ms, Some(4_000));
     assert!(err_matches[0].locator.ends_with("#2000-4000"));
 
-    let ok_matches = catalog.search(&SearchQuery::new("DEPLOYMENT_HEALTHY_200")).unwrap();
+    let ok_matches = catalog
+        .search(&SearchQuery::new("DEPLOYMENT_HEALTHY_200"))
+        .unwrap();
     assert_eq!(ok_matches.len(), 1);
     assert_eq!(ok_matches[0].segment_index, Some(2));
     assert_eq!(ok_matches[0].start_ms, Some(4_000));
@@ -782,7 +833,10 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
     .with_video_segment_window_ms(2_000);
 
     let r2 = catalog.sync_source("recordings", &suite_v2).unwrap();
-    assert_eq!(r2.updated, 1, "upgraded OCR should selectively update video: {r2:?}");
+    assert_eq!(
+        r2.updated, 1,
+        "upgraded OCR should selectively update video: {r2:?}"
+    );
     assert_eq!(ocr_v2_calls.load(Ordering::SeqCst), 3);
     assert_eq!(
         speech_calls.load(Ordering::SeqCst),
@@ -791,7 +845,12 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
     );
 
     // New OCR text is searchable, old OCR text is gone, AND transcript is still intact!
-    assert!(catalog.search(&SearchQuery::new("TERMINAL_ERROR_9091")).unwrap().is_empty());
+    assert!(
+        catalog
+            .search(&SearchQuery::new("TERMINAL_ERROR_9091"))
+            .unwrap()
+            .is_empty()
+    );
     let upgraded_hits = catalog
         .search(&SearchQuery::new("TERMINAL_ERROR_9092_UPGRADED"))
         .unwrap();
@@ -807,7 +866,11 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
         .unwrap();
     assert_eq!(seg1_peek.excerpts.len(), 1);
     assert_eq!(seg1_peek.excerpts[0].kind, "ocr");
-    assert!(seg1_peek.excerpts[0].text.contains("TERMINAL_ERROR_9092_UPGRADED"));
+    assert!(
+        seg1_peek.excerpts[0]
+            .text
+            .contains("TERMINAL_ERROR_9092_UPGRADED")
+    );
     assert!(
         seg1_peek
             .transcript
@@ -959,14 +1022,18 @@ fn hybrid_rrf_visual_floor_and_image_exclude_self_behavior() {
     .with_visual(Box::new(ControlledHybridVisual));
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&source_dir, Some("corpus")).unwrap();
+    catalog
+        .register_local_source(&source_dir, Some("corpus"))
+        .unwrap();
     let report = catalog.sync_source("corpus", &suite).unwrap();
     assert_eq!(report.indexed, 3);
     assert!(report.errors.is_empty());
     catalog.set_visual_interpreter(Some(Box::new(ControlledHybridVisual)));
 
     // 1. Exact-AND text-only document must outrank loose-OR + visual screenshot in hybrid RRF.
-    let exact_hits = catalog.search(&SearchQuery::new("Acme Invoice 4821")).unwrap();
+    let exact_hits = catalog
+        .search(&SearchQuery::new("Acme Invoice 4821"))
+        .unwrap();
     assert!(!exact_hits.is_empty());
     assert_eq!(
         exact_hits[0].relative_path, "acme_invoice.txt",

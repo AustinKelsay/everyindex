@@ -173,10 +173,7 @@ impl ApprovalPolicy {
         }
         for rule in &self.auto_approve_rules {
             if rule.matches(kind, source_name, after_locator, decisions) {
-                return (
-                    ActionApprovalStatus::AutoApproved,
-                    Some(rule.name.clone()),
-                );
+                return (ActionApprovalStatus::AutoApproved, Some(rule.name.clone()));
             }
         }
         (ActionApprovalStatus::RequiresConfirmation, None)
@@ -326,9 +323,7 @@ fn parse_policy_toml(raw: &str) -> Result<ApprovalPolicy, ActionError> {
                         })?;
                         dec.min_score = Some(n);
                     }
-                    "schema_version" => {
-                        dec.schema_version = Some(parse_toml_string(val, line_no)?)
-                    }
+                    "schema_version" => dec.schema_version = Some(parse_toml_string(val, line_no)?),
                     "model_id" => dec.model_id = Some(parse_toml_string(val, line_no)?),
                     other => {
                         return Err(ActionError::InvalidPolicy(format!(

@@ -3,6 +3,8 @@
 //! Stores only Item locators, Segment timestamps, Interpretations, Decisions,
 //! and the Action journal—never copies of source files (ADR 0002).
 
+use rusqlite::Connection;
+
 pub const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -161,3 +163,122 @@ CREATE TABLE IF NOT EXISTS action_journal (
 
 CREATE INDEX IF NOT EXISTS idx_action_journal_plan ON action_journal(plan_id, id);
 "#;
+
+/// Applies idempotent, additive column/table migrations for Catalogs created by
+/// older builds. Runs after [`SCHEMA_SQL`] on every `Catalog::open`.
+pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(segments)")?;
+    let seg_columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    if !seg_columns.iter().any(|c| c == "segment_index") {
+        conn.execute(
+            "ALTER TABLE segments ADD COLUMN segment_index INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+
+    let mut dec_stmt = conn.prepare("PRAGMA table_info(decisions)")?;
+    let dec_columns: Vec<String> = dec_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(dec_stmt);
+    if !dec_columns.iter().any(|c| c == "schema_version") {
+        conn.execute(
+            "ALTER TABLE decisions ADD COLUMN schema_version TEXT NOT NULL DEFAULT '1'",
+            [],
+        )?;
+    }
+    if !dec_columns.iter().any(|c| c == "score") {
+        conn.execute("ALTER TABLE decisions ADD COLUMN score REAL", [])?;
+    }
+    if !dec_columns.iter().any(|c| c == "probabilities_json") {
+        conn.execute(
+            "ALTER TABLE decisions ADD COLUMN probabilities_json TEXT NOT NULL DEFAULT '{}'",
+            [],
+        )?;
+    }
+
+    let mut plan_stmt = conn.prepare("PRAGMA table_info(action_plans)")?;
+    let plan_columns: Vec<String> = plan_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(plan_stmt);
+    if !plan_columns.iter().any(|c| c == "note") {
+        conn.execute("ALTER TABLE action_plans ADD COLUMN note TEXT", [])?;
+    }
+    if !plan_columns.iter().any(|c| c == "policy_json") {
+        conn.execute("ALTER TABLE action_plans ADD COLUMN policy_json TEXT", [])?;
+    }
+    if !plan_columns.iter().any(|c| c == "all_auto_approved") {
+        conn.execute(
+            "ALTER TABLE action_plans ADD COLUMN all_auto_approved INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !plan_columns.iter().any(|c| c == "approved_by_owner") {
+        conn.execute(
+            "ALTER TABLE action_plans ADD COLUMN approved_by_owner INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+
+    let mut journal_stmt = conn.prepare("PRAGMA table_info(action_journal)")?;
+    let journal_columns: Vec<String> = journal_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(journal_stmt);
+    if !journal_columns.iter().any(|c| c == "item_id") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN item_id INTEGER REFERENCES items(id)",
+            [],
+        )?;
+    }
+    if !journal_columns.iter().any(|c| c == "size_bytes") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN size_bytes INTEGER",
+            [],
+        )?;
+    }
+    if !journal_columns.iter().any(|c| c == "content_hash") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN content_hash TEXT",
+            [],
+        )?;
+    }
+    if !journal_columns.iter().any(|c| c == "reversed") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN reversed INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !journal_columns.iter().any(|c| c == "reverses_journal_id") {
+        conn.execute(
+            "ALTER TABLE action_journal ADD COLUMN reverses_journal_id INTEGER REFERENCES action_journal(id)",
+            [],
+        )?;
+    }
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS item_tags (
+             item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+             tag TEXT NOT NULL,
+             created_at_ms INTEGER NOT NULL,
+             PRIMARY KEY (item_id, tag)
+         );
+         CREATE INDEX IF NOT EXISTS idx_item_tags_tag
+             ON item_tags(tag);
+         CREATE INDEX IF NOT EXISTS idx_segments_item
+             ON segments(item_id, segment_index);
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
+             ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
+         CREATE INDEX IF NOT EXISTS idx_decisions_filter
+             ON decisions(question_key, answer, confidence);
+         CREATE INDEX IF NOT EXISTS idx_action_journal_plan
+             ON action_journal(plan_id, id);
+         CREATE INDEX IF NOT EXISTS idx_action_journal_reverses
+             ON action_journal(reverses_journal_id);",
+    )?;
+    Ok(())
+}

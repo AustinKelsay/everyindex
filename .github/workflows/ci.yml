@@ -21,13 +21,16 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache Cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
 
       - name: Install media, PDF, and Python helper tools
         run: brew install ffmpeg poppler uv
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings

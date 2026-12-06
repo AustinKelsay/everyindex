@@ -6,8 +6,8 @@ mod macos_vision {
     #[test]
     fn apple_vision_ocr_extracts_text_from_real_png_fixture() {
         let ocr = AppleVisionOcrInterpreter::new();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/receipt_sample.png");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
         let extracted = ocr.extract_text(&fixture).unwrap();
         let upper = extracted.to_ascii_uppercase();
 

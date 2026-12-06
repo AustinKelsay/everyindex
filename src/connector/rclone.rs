@@ -7,7 +7,7 @@
 //! within-remote and cross-Source moves via `rclone moveto`.
 
 use crate::connector::{
-    Connector, ConnectorError, ItemSnapshot, ItemMediaKind, LocalFolderConnector, MaterializedItem,
+    Connector, ConnectorError, ItemMediaKind, ItemSnapshot, LocalFolderConnector, MaterializedItem,
     ScannedItem, SourceKind,
 };
 use serde::Deserialize;
@@ -62,7 +62,7 @@ impl RcloneConnector {
             .unwrap_or_else(|| PathBuf::from("rclone"))
     }
 
-    /// Normalize a user-supplied rclone root (either `gdrive:Documents` or `rclone://gdrive/Documents`)
+    /// Normalize an Owner-supplied rclone root (either `gdrive:Documents` or `rclone://gdrive/Documents`)
     /// into canonical `<remote>:<subpath>` form (e.g. `gdrive:Documents` or `gdrive:`).
     pub fn normalize_root(raw: &str) -> Result<String, ConnectorError> {
         let trimmed = raw.trim();
@@ -165,12 +165,13 @@ impl RcloneConnector {
     }
 
     fn run_rclone(&self, args: &[&str]) -> Result<std::process::Output, ConnectorError> {
-        Command::new(&self.binary).args(args).output().map_err(|err| {
-            ConnectorError::CommandFailed {
+        Command::new(&self.binary)
+            .args(args)
+            .output()
+            .map_err(|err| ConnectorError::CommandFailed {
                 command: format!("{} {}", self.binary.display(), args.join(" ")),
                 message: err.to_string(),
-            }
-        })
+            })
     }
 
     fn lsjson_single(&self, remote_spec: &str) -> Result<Option<RcloneLsEntry>, ConnectorError> {
@@ -193,9 +194,11 @@ impl RcloneConnector {
             });
         }
         let entries: Vec<RcloneLsEntry> =
-            serde_json::from_slice(&output.stdout).map_err(|err| ConnectorError::CommandFailed {
-                command: format!("{} lsjson --hash {remote_spec}", self.binary.display()),
-                message: format!("failed to parse lsjson output: {err}"),
+            serde_json::from_slice(&output.stdout).map_err(|err| {
+                ConnectorError::CommandFailed {
+                    command: format!("{} lsjson --hash {remote_spec}", self.binary.display()),
+                    message: format!("failed to parse lsjson output: {err}"),
+                }
             })?;
         Ok(entries.into_iter().find(|e| !e.is_dir))
     }
@@ -298,12 +301,14 @@ impl Connector for RcloneConnector {
         }
 
         let entries: Vec<RcloneLsEntry> =
-            serde_json::from_slice(&output.stdout).map_err(|err| ConnectorError::CommandFailed {
-                command: format!(
-                    "{} lsjson --recursive --files-only --hash {normalized_root}",
-                    self.binary.display()
-                ),
-                message: format!("failed to parse lsjson output: {err}"),
+            serde_json::from_slice(&output.stdout).map_err(|err| {
+                ConnectorError::CommandFailed {
+                    command: format!(
+                        "{} lsjson --recursive --files-only --hash {normalized_root}",
+                        self.binary.display()
+                    ),
+                    message: format!("failed to parse lsjson output: {err}"),
+                }
             })?;
 
         let mut items = Vec::new();
@@ -311,7 +316,11 @@ impl Connector for RcloneConnector {
             if entry.is_dir {
                 continue;
             }
-            let rel_path = entry.path.replace('\\', "/").trim_start_matches('/').to_string();
+            let rel_path = entry
+                .path
+                .replace('\\', "/")
+                .trim_start_matches('/')
+                .to_string();
             if rel_path.is_empty() {
                 continue;
             }
@@ -466,7 +475,10 @@ pub fn parse_rfc3339_ns(raw: &str) -> Option<i64> {
         return None;
     }
     let bytes = s.as_bytes();
-    if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b't' && bytes[10] != b' ') {
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b't' && bytes[10] != b' ')
+    {
         return None;
     }
     let year: i64 = s[0..4].parse().ok()?;
@@ -513,9 +525,7 @@ pub fn parse_rfc3339_ns(raw: &str) -> Option<i64> {
         .checked_mul(86_400)?
         .checked_add(hour * 3600 + minute * 60 + second)?
         .checked_sub(tz_offset_secs)?;
-    total_secs
-        .checked_mul(1_000_000_000)?
-        .checked_add(frac_ns)
+    total_secs.checked_mul(1_000_000_000)?.checked_add(frac_ns)
 }
 
 /// Howard Hinnant's civil-from-days inverse: days since 1970-01-01.
@@ -544,10 +554,7 @@ mod tests {
             parse_rfc3339_ns("1970-01-01T00:00:01.5Z"),
             Some(1_500_000_000)
         );
-        assert_eq!(
-            parse_rfc3339_ns("1970-01-01T01:00:00+01:00"),
-            Some(0)
-        );
+        assert_eq!(parse_rfc3339_ns("1970-01-01T01:00:00+01:00"), Some(0));
     }
 
     #[test]

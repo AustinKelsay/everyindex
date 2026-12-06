@@ -359,8 +359,8 @@ pub fn evaluate_clef_on_catalog(
                 }
             });
 
-        let flagged_clutter_at_threshold =
-            clutter_decision.outcome == "yes" && clutter_decision.confidence >= auto_approve_threshold;
+        let flagged_clutter_at_threshold = clutter_decision.outcome == "yes"
+            && clutter_decision.confidence >= auto_approve_threshold;
         if flagged_clutter_at_threshold {
             flagged_locators.insert(norm_loc);
         }
@@ -421,8 +421,8 @@ pub fn evaluate_clef_on_catalog(
     let decision_filter = DecisionFilter::new(&clutter_question.key)
         .with_outcome("yes")
         .with_min_confidence(auto_approve_threshold);
-    let filter_query = SearchQuery::from_decisions(vec![decision_filter])
-        .with_limit(clef.cases.len().max(50));
+    let filter_query =
+        SearchQuery::from_decisions(vec![decision_filter]).with_limit(clef.cases.len().max(50));
     let filtered_matches = catalog.search(&filter_query)?;
     let returned_locators: HashSet<String> = filtered_matches
         .iter()
@@ -1039,7 +1039,11 @@ pub(crate) fn format_clef_terminal(
     }
     out.push_str(&format!(
         "  Decision filter check:  {} ({} filtered matches)\n",
-        if clef.decision_filter_verified { "PASS" } else { "FAIL" },
+        if clef.decision_filter_verified {
+            "PASS"
+        } else {
+            "FAIL"
+        },
         clef.decision_filter_matches,
     ));
     out.push_str(&format!(

@@ -218,10 +218,7 @@ impl DecisionInput {
     }
 
     pub fn is_empty(&self) -> bool {
-        let has_text = self
-            .text
-            .as_deref()
-            .is_some_and(|t| !t.trim().is_empty());
+        let has_text = self.text.as_deref().is_some_and(|t| !t.trim().is_empty());
         !has_text && self.images.is_empty()
     }
 }
@@ -451,15 +448,16 @@ impl DecisionResult {
                         message: format!("score {val} is outside declared range {min}..={max}"),
                     });
                 }
-                let parsed: f64 = self.outcome.parse().map_err(|_| {
-                    InterpreterError::DecisionValidation {
-                        question_key: question.key.clone(),
-                        message: format!(
-                            "score outcome must be a formatted number without prose, got '{}'",
-                            self.outcome
-                        ),
-                    }
-                })?;
+                let parsed: f64 =
+                    self.outcome
+                        .parse()
+                        .map_err(|_| InterpreterError::DecisionValidation {
+                            question_key: question.key.clone(),
+                            message: format!(
+                                "score outcome must be a formatted number without prose, got '{}'",
+                                self.outcome
+                            ),
+                        })?;
                 if !parsed.is_finite() || (parsed - val).abs() > 1e-3 {
                     return Err(InterpreterError::DecisionValidation {
                         question_key: question.key.clone(),
@@ -672,12 +670,13 @@ impl DecisionInterpreter for OllamaClefInterpreter {
 
         let mut results = Vec::with_capacity(questions.len());
         for q in questions {
-            let raw_answer = answers.get(&q.key).ok_or_else(|| {
-                InterpreterError::DecisionValidation {
-                    question_key: q.key.clone(),
-                    message: format!("response missing answer for question '{}'", q.key),
-                }
-            })?;
+            let raw_answer =
+                answers
+                    .get(&q.key)
+                    .ok_or_else(|| InterpreterError::DecisionValidation {
+                        question_key: q.key.clone(),
+                        message: format!("response missing answer for question '{}'", q.key),
+                    })?;
             let result = parse_systemone_answer(q, &self.model_id, raw_answer)?;
             result.validate_against(q)?;
             results.push(result);
@@ -719,9 +718,8 @@ fn build_systemone_question_payload(question: &DecisionQuestion) -> Value {
 fn build_score_rubric_levels(min: f64, max: f64) -> Vec<String> {
     let span = max - min;
     let rounded_span = span.round();
-    let is_small_int_range = min.fract().abs() < 1e-9
-        && max.fract().abs() < 1e-9
-        && (1.0..=9.0).contains(&rounded_span);
+    let is_small_int_range =
+        min.fract().abs() < 1e-9 && max.fract().abs() < 1e-9 && (1.0..=9.0).contains(&rounded_span);
 
     let steps = if is_small_int_range {
         (rounded_span as usize) + 1
@@ -764,12 +762,12 @@ fn parse_systemone_answer(
             DecisionResult::noul(&question.key, &question.schema_version, model_id, yes_prob)
         }
         DecisionQuestionKind::Choice { .. } => {
-            let obj = raw.as_object().ok_or_else(|| {
-                InterpreterError::DecisionValidation {
+            let obj = raw
+                .as_object()
+                .ok_or_else(|| InterpreterError::DecisionValidation {
                     question_key: question.key.clone(),
                     message: "choice answer must be a JSON object".to_string(),
-                }
-            })?;
+                })?;
             let choice = obj
                 .get("choice")
                 .and_then(Value::as_str)
@@ -780,10 +778,12 @@ fn parse_systemone_answer(
                 .to_string();
             let probabilities = parse_probabilities_map(&question.key, obj.get("probabilities"))?;
             let confidence = match obj.get("confidence") {
-                Some(val) => val.as_f64().ok_or_else(|| InterpreterError::DecisionValidation {
-                    question_key: question.key.clone(),
-                    message: "choice 'confidence' must be a number".to_string(),
-                })?,
+                Some(val) => val
+                    .as_f64()
+                    .ok_or_else(|| InterpreterError::DecisionValidation {
+                        question_key: question.key.clone(),
+                        message: "choice 'confidence' must be a number".to_string(),
+                    })?,
                 None => *probabilities.get(&choice).ok_or_else(|| {
                     InterpreterError::DecisionValidation {
                         question_key: question.key.clone(),
@@ -803,19 +803,18 @@ fn parse_systemone_answer(
             ))
         }
         DecisionQuestionKind::Score { min, max } => {
-            let obj = raw.as_object().ok_or_else(|| {
-                InterpreterError::DecisionValidation {
-                    question_key: question.key.clone(),
-                    message: "score answer must be a JSON object".to_string(),
-                }
-            })?;
-            let raw_score = obj
-                .get("score")
-                .and_then(Value::as_f64)
+            let obj = raw
+                .as_object()
                 .ok_or_else(|| InterpreterError::DecisionValidation {
                     question_key: question.key.clone(),
-                    message: "score answer missing numeric 'score' field".to_string(),
+                    message: "score answer must be a JSON object".to_string(),
                 })?;
+            let raw_score = obj.get("score").and_then(Value::as_f64).ok_or_else(|| {
+                InterpreterError::DecisionValidation {
+                    question_key: question.key.clone(),
+                    message: "score answer missing numeric 'score' field".to_string(),
+                }
+            })?;
             if !raw_score.is_finite() {
                 return Err(InterpreterError::DecisionValidation {
                     question_key: question.key.clone(),
@@ -843,10 +842,12 @@ fn parse_systemone_answer(
             };
 
             let confidence = match obj.get("confidence") {
-                Some(val) => val.as_f64().ok_or_else(|| InterpreterError::DecisionValidation {
-                    question_key: question.key.clone(),
-                    message: "score 'confidence' must be a number".to_string(),
-                })?,
+                Some(val) => val
+                    .as_f64()
+                    .ok_or_else(|| InterpreterError::DecisionValidation {
+                        question_key: question.key.clone(),
+                        message: "score 'confidence' must be a number".to_string(),
+                    })?,
                 None => probabilities
                     .values()
                     .copied()
@@ -878,20 +879,20 @@ fn parse_probabilities_map(
     let Some(val) = raw else {
         return Ok(BTreeMap::new());
     };
-    let obj = val.as_object().ok_or_else(|| {
-        InterpreterError::DecisionValidation {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| InterpreterError::DecisionValidation {
             question_key: question_key.to_string(),
             message: "'probabilities' must be a JSON object".to_string(),
-        }
-    })?;
+        })?;
     let mut map = BTreeMap::new();
     for (k, v) in obj {
-        let p = v.as_f64().ok_or_else(|| {
-            InterpreterError::DecisionValidation {
+        let p = v
+            .as_f64()
+            .ok_or_else(|| InterpreterError::DecisionValidation {
                 question_key: question_key.to_string(),
                 message: format!("probability for '{k}' must be a number"),
-            }
-        })?;
+            })?;
         map.insert(k.clone(), p);
     }
     Ok(map)

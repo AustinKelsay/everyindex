@@ -110,10 +110,7 @@ impl McpServer {
         }
     }
 
-    pub fn with_decision_interpreter(
-        mut self,
-        interpreter: Box<dyn DecisionInterpreter>,
-    ) -> Self {
+    pub fn with_decision_interpreter(mut self, interpreter: Box<dyn DecisionInterpreter>) -> Self {
         self.decision_interpreter = interpreter;
         self
     }
@@ -160,8 +157,7 @@ impl McpServer {
             };
 
             if let Some(resp) = response {
-                serde_json::to_writer(&mut writer, &resp)
-                    .map_err(std::io::Error::other)?;
+                serde_json::to_writer(&mut writer, &resp).map_err(std::io::Error::other)?;
                 writer.write_all(b"\n")?;
                 writer.flush()?;
             }
@@ -243,8 +239,12 @@ impl McpServer {
             "search" => self.tool_search(&args).map(ToolCallOutcome::json),
             "peek" => self.tool_peek(&args),
             "triage" => self.tool_triage(&args).map(ToolCallOutcome::json),
-            "propose_action_plan" => self.tool_propose_action_plan(&args).map(ToolCallOutcome::json),
-            "execute_action_plan" => self.tool_execute_action_plan(&args).map(ToolCallOutcome::json),
+            "propose_action_plan" => self
+                .tool_propose_action_plan(&args)
+                .map(ToolCallOutcome::json),
+            "execute_action_plan" => self
+                .tool_execute_action_plan(&args)
+                .map(ToolCallOutcome::json),
             "action_status" => self.tool_action_status(&args).map(ToolCallOutcome::json),
             "undo_action" => self.tool_undo_action(&args).map(ToolCallOutcome::json),
             unknown => {
@@ -259,8 +259,8 @@ impl McpServer {
     }
 
     fn tool_search(&self, args: &Value) -> Result<Value, String> {
-        let input: SearchToolArgs =
-            serde_json::from_value(args.clone()).map_err(|e| format!("invalid search args: {e}"))?;
+        let input: SearchToolArgs = serde_json::from_value(args.clone())
+            .map_err(|e| format!("invalid search args: {e}"))?;
 
         let raw_limit = input.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
         let applied_limit = raw_limit.clamp(1, MAX_MCP_SEARCH_LIMIT);
@@ -416,10 +416,15 @@ impl McpServer {
     }
 
     fn tool_triage(&self, args: &Value) -> Result<Value, String> {
-        let input: TriageToolArgs =
-            serde_json::from_value(args.clone()).map_err(|e| format!("invalid triage args: {e}"))?;
+        let input: TriageToolArgs = serde_json::from_value(args.clone())
+            .map_err(|e| format!("invalid triage args: {e}"))?;
 
-        let kind = input.kind.as_deref().unwrap_or("noul").trim().to_ascii_lowercase();
+        let kind = input
+            .kind
+            .as_deref()
+            .unwrap_or("noul")
+            .trim()
+            .to_ascii_lowercase();
         let schema_version = input
             .schema_version
             .as_deref()
@@ -466,7 +471,11 @@ impl McpServer {
 
         if let Some(raw_messages) = input.messages {
             let mut texts = Vec::with_capacity(raw_messages.len());
-            for (idx, item) in raw_messages.into_iter().take(MAX_MCP_TRIAGE_LIMIT).enumerate() {
+            for (idx, item) in raw_messages
+                .into_iter()
+                .take(MAX_MCP_TRIAGE_LIMIT)
+                .enumerate()
+            {
                 match item {
                     TriageMessageInput::Plain(text) => {
                         texts.push(TriageTextInput::new(format!("msg-{}", idx + 1), text));
@@ -510,11 +519,7 @@ impl McpServer {
             self.catalog.search(&sq).map_err(|e| e.to_string())?
         } else if input.all.unwrap_or(false) || input.source.is_some() {
             self.catalog
-                .list_active_matches(
-                    input.source.as_deref(),
-                    limit,
-                    DEFAULT_MAX_SNIPPET_CHARS,
-                )
+                .list_active_matches(input.source.as_deref(), limit, DEFAULT_MAX_SNIPPET_CHARS)
                 .map_err(|e| e.to_string())?
         } else {
             return Err(

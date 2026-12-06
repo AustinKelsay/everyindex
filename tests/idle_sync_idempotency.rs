@@ -59,7 +59,10 @@ impl SpeechInterpreter for CountingSpeech {
         &self.version
     }
 
-    fn transcribe_audio(&self, _audio_path: &Path) -> Result<Vec<TranscriptSpan>, InterpreterError> {
+    fn transcribe_audio(
+        &self,
+        _audio_path: &Path,
+    ) -> Result<Vec<TranscriptSpan>, InterpreterError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(self.spans.clone())
     }
@@ -177,15 +180,15 @@ fn idle_sync_skips_audio_only_mp4_silent_video_and_zero_span_audio_without_churn
             }),
             Box::new(PdftotextInterpreter::new()),
         )
-            .with_visual(Box::new(CountingVisual {
-                version: vis_ver.to_string(),
-                calls: Arc::clone(&visual_calls),
-            }))
-            .with_speech(Box::new(CountingSpeech {
-                version: speech_ver.to_string(),
-                calls: Arc::clone(&speech_calls),
-                spans: Vec::new(), // Simulates silence / zero spoken words
-            }))
+        .with_visual(Box::new(CountingVisual {
+            version: vis_ver.to_string(),
+            calls: Arc::clone(&visual_calls),
+        }))
+        .with_speech(Box::new(CountingSpeech {
+            version: speech_ver.to_string(),
+            calls: Arc::clone(&speech_calls),
+            spans: Vec::new(), // Simulates silence / zero spoken words
+        }))
     };
 
     // Pass 1: initial indexing of all 3 items.
@@ -218,7 +221,10 @@ fn idle_sync_skips_audio_only_mp4_silent_video_and_zero_span_audio_without_churn
     let rep3 = catalog
         .sync_source("media", &make_suite("v2", "s2", "o1"))
         .unwrap();
-    assert_eq!(rep3.updated, 1, "only silent_clip.mp4 had visual vectors replaced");
+    assert_eq!(
+        rep3.updated, 1,
+        "only silent_clip.mp4 had visual vectors replaced"
+    );
     assert_eq!(rep3.skipped, 2);
     let vis_after_upgrade = visual_calls.load(Ordering::SeqCst);
     let speech_after_upgrade = speech_calls.load(Ordering::SeqCst);
@@ -503,14 +509,21 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
         ])
         .output()
         .unwrap();
-    assert!(p1.status.success(), "{}", String::from_utf8_lossy(&p1.stderr));
+    assert!(
+        p1.status.success(),
+        "{}",
+        String::from_utf8_lossy(&p1.stderr)
+    );
 
     // Pass 2: prepend a poisoned ffprobe that exits 99 if invoked — idle sync must NOT invoke it!
     let poison_dir = tmp.path().join("poison-bin");
     std::fs::create_dir_all(&poison_dir).unwrap();
     let poison_ffprobe = poison_dir.join("ffprobe");
-    std::fs::write(&poison_ffprobe, "#!/bin/sh\necho 'ffprobe invoked unexpectedly' >&2\nexit 99\n")
-        .unwrap();
+    std::fs::write(
+        &poison_ffprobe,
+        "#!/bin/sh\necho 'ffprobe invoked unexpectedly' >&2\nexit 99\n",
+    )
+    .unwrap();
     let mut p_perms = std::fs::metadata(&poison_ffprobe).unwrap().permissions();
     p_perms.set_mode(0o755);
     std::fs::set_permissions(&poison_ffprobe, p_perms).unwrap();

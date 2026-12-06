@@ -9,7 +9,7 @@ pub use policy::{ApprovalMode, ApprovalPolicy, AutoApproveRule, DecisionRequirem
 
 use crate::catalog::{Catalog, CatalogError, ItemLocatorUpdate, now_epoch_ms};
 use crate::connector::{
-    Connector, ConnectorError, ItemSnapshot, IcloudDriveConnector, ItemStatus,
+    Connector, ConnectorError, IcloudDriveConnector, ItemSnapshot, ItemStatus,
     LocalFolderConnector, PHOTOS_SCHEME, RCLONE_SCHEME, RcloneConnector, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
@@ -38,7 +38,9 @@ pub enum ActionError {
     PlanNotFound(String),
     #[error("action journal entry not found: {0}")]
     JournalEntryNotFound(i64),
-    #[error("action plan '{plan_id}' requires explicit Owner confirmation ({unapproved_actions} action(s) not auto-approved by Approval policy)")]
+    #[error(
+        "action plan '{plan_id}' requires explicit Owner confirmation ({unapproved_actions} action(s) not auto-approved by Approval policy)"
+    )]
     ApprovalRequired {
         plan_id: String,
         unapproved_actions: usize,
@@ -100,17 +102,10 @@ impl ActionKind {
             "archive" => Ok(ActionKind::Archive),
             "export" | "copy_out" => Ok(ActionKind::Export),
             "tag" => Ok(ActionKind::Tag),
-            "delete"
-            | "del"
-            | "remove"
-            | "rm"
-            | "unlink"
-            | "purge"
-            | "destroy"
-            | "permanent_delete"
-            | "permanently_delete"
-            | "erase"
-            | "wipe" => Err(ActionError::PermanentDeleteForbidden(raw.to_string())),
+            "delete" | "del" | "remove" | "rm" | "unlink" | "purge" | "destroy"
+            | "permanent_delete" | "permanently_delete" | "erase" | "wipe" => {
+                Err(ActionError::PermanentDeleteForbidden(raw.to_string()))
+            }
             _ => Err(ActionError::UnknownActionKind(raw.to_string())),
         }
     }
@@ -231,7 +226,11 @@ impl ProposedAction {
     }
 
     pub fn tag(before: impl AsRef<Path>, tag: &str) -> Result<Self> {
-        let trimmed = tag.trim().strip_prefix(TAG_SCHEME).unwrap_or(tag.trim()).trim();
+        let trimmed = tag
+            .trim()
+            .strip_prefix(TAG_SCHEME)
+            .unwrap_or(tag.trim())
+            .trim();
         if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
             return Err(ActionError::InvalidAction(format!(
                 "tag '{tag}' must be a non-empty printable tag name"
@@ -379,15 +378,19 @@ impl ActionPlanInput {
                         ProposedAction::rename(&item.before_locator, new_name)?
                     } else if let Some(ref after) = item.after_locator {
                         let after_path = Path::new(after);
-                        let new_name = after_path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .ok_or_else(|| {
-                                ActionError::InvalidAction(format!(
-                                    "invalid rename destination '{after}'"
-                                ))
-                            })?;
-                        if after_path.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+                        let new_name =
+                            after_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .ok_or_else(|| {
+                                    ActionError::InvalidAction(format!(
+                                        "invalid rename destination '{after}'"
+                                    ))
+                                })?;
+                        if after_path
+                            .parent()
+                            .is_some_and(|p| !p.as_os_str().is_empty())
+                        {
                             ProposedAction {
                                 kind: ActionKind::Rename,
                                 before_locator: item.before_locator.clone(),
@@ -765,8 +768,8 @@ pub fn propose_action_plan(
     let all_auto_approved = staged_items
         .iter()
         .all(|a| a.approval_status == ActionApprovalStatus::AutoApproved);
-    let policy_json = serde_json::to_string(policy)
-        .map_err(|err| ActionError::InvalidPolicy(err.to_string()))?;
+    let policy_json =
+        serde_json::to_string(policy).map_err(|err| ActionError::InvalidPolicy(err.to_string()))?;
 
     let conn = catalog.conn();
     conn.execute_batch("BEGIN IMMEDIATE")?;
@@ -921,9 +924,8 @@ pub fn get_action_plan(catalog: &Catalog, plan_id: &str) -> Result<ActionPlan> {
 pub fn list_action_plans(catalog: &Catalog) -> Result<Vec<ActionPlan>> {
     let conn = catalog.conn();
     let _snapshot = ReadSnapshotGuard::begin(conn)?;
-    let mut stmt = conn.prepare(
-        "SELECT id FROM action_plans ORDER BY created_at_ms DESC, rowid DESC",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT id FROM action_plans ORDER BY created_at_ms DESC, rowid DESC")?;
     let ids: Vec<String> = stmt
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1110,8 +1112,11 @@ pub fn execute_plan_with_policy(
     // Resolve destination Source + relative_path metadata for each planned action.
     let mut target_meta: Vec<(i64, String)> = Vec::with_capacity(plan.actions.len());
     for action in &plan.actions {
-        let (target_source_id, target_rel) =
-            resolve_target_source_and_relative_path(catalog, action.source_id, &action.after_locator)?;
+        let (target_source_id, target_rel) = resolve_target_source_and_relative_path(
+            catalog,
+            action.source_id,
+            &action.after_locator,
+        )?;
         target_meta.push((target_source_id, target_rel));
     }
 
@@ -1543,8 +1548,7 @@ fn undo_entries(
                 journal_id: entry.id,
                 original_locator: entry.before_locator.clone(),
                 current_locator: entry.after_locator.clone(),
-                reason: "original path already exists; refusing to silently overwrite"
-                    .to_string(),
+                reason: "original path already exists; refusing to silently overwrite".to_string(),
             });
         }
 
@@ -1869,8 +1873,9 @@ fn verify_plan_preflight(catalog: &Catalog, plan: &ActionPlan) -> Result<()> {
                 action_index: action.action_index,
                 before_locator: action.before_locator.clone(),
                 after_locator: action.after_locator.clone(),
-                reason: "duplicate destination locator collides with another Action in the same plan"
-                    .to_string(),
+                reason:
+                    "duplicate destination locator collides with another Action in the same plan"
+                        .to_string(),
             });
         }
 
@@ -2000,8 +2005,9 @@ fn locator_exists(catalog: &Catalog, locator: &str) -> Result<bool> {
 }
 
 fn rclone_connector_for_locator(catalog: &Catalog, locator: &str) -> Result<RcloneConnector> {
-    let (remote, _) = RcloneConnector::parse_locator(locator)
-        .ok_or_else(|| ActionError::Connector(ConnectorError::InvalidLocator(locator.to_string())))?;
+    let (remote, _) = RcloneConnector::parse_locator(locator).ok_or_else(|| {
+        ActionError::Connector(ConnectorError::InvalidLocator(locator.to_string()))
+    })?;
     let root = format!("{remote}:");
     Ok(RcloneConnector::new(root).with_binary(catalog.rclone_bin()))
 }

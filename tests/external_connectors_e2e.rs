@@ -20,7 +20,7 @@ fn oe_bin() -> Command {
 
 #[test]
 fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without_download_and_supports_reversible_move_undo()
-{
+ {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let icloud_root = tmp.path().join("CloudDocs");
@@ -38,8 +38,14 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
     // 2. Simulated macOS evicted/cloud-only `.name.icloud` placeholder file.
     // Contents are deliberately NOT a valid PDF (just a binary plist stub) to prove
     // syncing never opens/reads it as a PDF or triggers an accidental download.
-    let evicted_placeholder = icloud_root.join("reports").join(".quarterly_report.pdf.icloud");
-    std::fs::write(&evicted_placeholder, b"bplist00evicted-icloud-placeholder-stub").unwrap();
+    let evicted_placeholder = icloud_root
+        .join("reports")
+        .join(".quarterly_report.pdf.icloud");
+    std::fs::write(
+        &evicted_placeholder,
+        b"bplist00evicted-icloud-placeholder-stub",
+    )
+    .unwrap();
 
     // 3. Regular hidden file that must still be ignored.
     std::fs::write(icloud_root.join(".DS_Store"), b"finder-metadata").unwrap();
@@ -55,9 +61,15 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
     assert_eq!(source.kind, SourceKind::IcloudDrive);
     assert_eq!(source.name, "icloud-docs");
 
-    let report = catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    let report = catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     assert_eq!(report.len(), 1);
-    assert_eq!(report[0].indexed, 2, "expected budget.md + evicted placeholder, got {:?}", report[0]);
+    assert_eq!(
+        report[0].indexed, 2,
+        "expected budget.md + evicted placeholder, got {:?}",
+        report[0]
+    );
     assert!(
         report[0].errors.is_empty(),
         "evicted placeholder must not cause sync errors: {:?}",
@@ -77,7 +89,10 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
         .search(&SearchQuery::new("quarterly_report").with_source("icloud-docs"))
         .unwrap();
     assert_eq!(evicted_hits.len(), 1);
-    assert_eq!(evicted_hits[0].relative_path, "reports/quarterly_report.pdf");
+    assert_eq!(
+        evicted_hits[0].relative_path,
+        "reports/quarterly_report.pdf"
+    );
 
     // Peek on the evicted placeholder returns lightweight cloud_only metadata without downloading.
     let peeked = catalog
@@ -230,7 +245,9 @@ fn apple_photos_reads_photos_sqlite_indexes_with_ocr_and_refuses_in_library_muta
     assert_eq!(source.kind, SourceKind::ApplePhotos);
     assert_eq!(source.name, "my-photos");
 
-    let reports = catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    let reports = catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(
         reports[0].indexed, 3,
@@ -297,7 +314,10 @@ fn apple_photos_reads_photos_sqlite_indexes_with_ocr_and_refuses_in_library_muta
     // Connector materialization borrows the native original without duplicating it.
     let photos_conn = ApplePhotosConnector::new(&library_dir);
     let mat = photos_conn.materialize(expected_locator).unwrap();
-    assert!(!mat.is_temporary(), "local original should be borrowed, not copied");
+    assert!(
+        !mat.is_temporary(),
+        "local original should be borrowed, not copied"
+    );
 
     // In-library mutation (rename or move) MUST be refused explicitly!
     let rename_err = propose_action_plan(
@@ -416,7 +436,11 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
     // 1. Evicted video Item with .THM and JPEG poster frames (must stay cloud_only, never feed to ffprobe).
     let vid_uuid = "010F8577-B31F-4111-B66C-B385B39F2718";
     std::fs::write(deriv_0.join(format!("{vid_uuid}.THM")), b"fake-32x32-jpeg").unwrap();
-    std::fs::copy(&png_fixture, deriv_0.join(format!("{vid_uuid}_1_102_o.jpeg"))).unwrap();
+    std::fs::copy(
+        &png_fixture,
+        deriv_0.join(format!("{vid_uuid}_1_102_o.jpeg")),
+    )
+    .unwrap();
 
     // 2. Evicted image Item with only a .plist render adjustment and .ithmb pack (must stay cloud_only, never OCR).
     let plist_img_uuid = "05A35AB6-9371-458D-8292-8AA41B46A791";
@@ -425,7 +449,11 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
         b"<?xml version=\"1.0\"?><plist/>",
     )
     .unwrap();
-    std::fs::write(deriv_0.join(format!("{plist_img_uuid}.ithmb")), b"binary-pack").unwrap();
+    std::fs::write(
+        deriv_0.join(format!("{plist_img_uuid}.ithmb")),
+        b"binary-pack",
+    )
+    .unwrap();
 
     // 3. Image Item with .plist render + .THM + real PNG derivative (must skip .plist/.THM and pick PNG).
     let mixed_img_uuid = "02B45CD7-9371-458D-8292-8AA41B46A792";
@@ -441,7 +469,11 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
     // 4. Video Item with .THM + JPEG poster + real .mp4 derivative (must resolve .mp4 and sync cleanly).
     let deriv_vid_uuid = "03C56DE8-9371-458D-8292-8AA41B46A793";
     std::fs::write(deriv_0.join(format!("{deriv_vid_uuid}.THM")), b"tiny-thumb").unwrap();
-    std::fs::copy(&png_fixture, deriv_0.join(format!("{deriv_vid_uuid}_1_102_o.jpeg"))).unwrap();
+    std::fs::copy(
+        &png_fixture,
+        deriv_0.join(format!("{deriv_vid_uuid}_1_102_o.jpeg")),
+    )
+    .unwrap();
     let expected_mp4 = deriv_0.join(format!("{deriv_vid_uuid}_preview.mp4"));
     generate_tiny_video(&expected_mp4);
 
@@ -450,7 +482,11 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
     let expected_orig_mov = orig_0.join(format!("{orig_vid_uuid}.mov"));
     generate_tiny_video(&expected_orig_mov);
     std::fs::write(deriv_0.join(format!("{orig_vid_uuid}.THM")), b"tiny-thumb").unwrap();
-    std::fs::copy(&png_fixture, deriv_0.join(format!("{orig_vid_uuid}_1_102_o.jpeg"))).unwrap();
+    std::fs::copy(
+        &png_fixture,
+        deriv_0.join(format!("{orig_vid_uuid}_1_102_o.jpeg")),
+    )
+    .unwrap();
     generate_tiny_video(&deriv_0.join(format!("{orig_vid_uuid}_preview.mp4")));
 
     let db_path = db_dir.join("Photos.sqlite");
@@ -769,7 +805,7 @@ fn read_trace_entries(trace_log: &Path) -> Vec<serde_json::Value> {
 
 #[test]
 fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek_and_reversible_cross_source_move()
-{
+ {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let local_dir = tmp.path().join("LocalMac");
@@ -835,7 +871,9 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
     assert_eq!(gdrive_src.root_locator, "gdrive:Documents");
 
     // 1. Sync both local Mac and rclone Google Drive Sources.
-    let reports = catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    let reports = catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     assert_eq!(reports.len(), 2);
     let gdrive_report = reports.iter().find(|r| r.source_name == "gdrive").unwrap();
     assert_eq!(gdrive_report.indexed, 2, "report: {gdrive_report:?}");
@@ -848,7 +886,11 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
         .filter(|e| e["cmd"] == "copyto")
         .map(|e| PathBuf::from(e["dst_resolved"].as_str().unwrap()))
         .collect();
-    assert_eq!(copyto_targets.len(), 2, "expected 2 copyto fetches during initial sync");
+    assert_eq!(
+        copyto_targets.len(),
+        2,
+        "expected 2 copyto fetches during initial sync"
+    );
     for fetched_tmp in &copyto_targets {
         assert!(
             !fetched_tmp.exists(),
@@ -859,7 +901,9 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
 
     // Incremental re-sync of unchanged remote items must NOT re-download anything!
     let copyto_count_before_resync = copyto_targets.len();
-    let resync_reports = catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    let resync_reports = catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     let gdrive_resync = resync_reports
         .iter()
         .find(|r| r.source_name == "gdrive")
@@ -888,19 +932,23 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
         .iter()
         .find(|m| m.source_name == "gdrive")
         .expect("expected gdrive hit in unified search");
-    assert_eq!(cloud_hit.locator, "rclone://gdrive/Documents/cloud_brief.md");
+    assert_eq!(
+        cloud_hit.locator,
+        "rclone://gdrive/Documents/cloud_brief.md"
+    );
 
     // OCR also worked on the remote receipt PNG without retaining a local copy!
     let ocr_hits = catalog
         .search(&SearchQuery::new("INVOICE 4821").with_source("gdrive"))
         .unwrap();
     assert_eq!(ocr_hits.len(), 1);
-    assert_eq!(ocr_hits[0].locator, "rclone://gdrive/Documents/scans/receipt.png");
+    assert_eq!(
+        ocr_hits[0].locator,
+        "rclone://gdrive/Documents/scans/receipt.png"
+    );
 
     // 3. Peek works cleanly on cloud Matches (excerpt peek triggers zero downloads; keyframe cleans temp copy).
-    let peeked_text = catalog
-        .peek(&PeekRequest::new(&cloud_hit.locator))
-        .unwrap();
+    let peeked_text = catalog.peek(&PeekRequest::new(&cloud_hit.locator)).unwrap();
     assert!(
         peeked_text
             .excerpts
@@ -925,7 +973,11 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
         .filter(|e| e["cmd"] == "copyto")
     {
         let p = PathBuf::from(entry["dst_resolved"].as_str().unwrap());
-        assert!(!p.exists(), "keyframe peek leaked temp copy: {}", p.display());
+        assert!(
+            !p.exists(),
+            "keyframe peek leaked temp copy: {}",
+            p.display()
+        );
     }
 
     // 4. Within-remote reversible move + undo (`rclone moveto`).
@@ -959,7 +1011,10 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
     let pull_exec = execute_plan(&mut catalog, &pull_plan.id, true).unwrap();
     assert_eq!(pull_exec.status, PlanStatus::Executed);
     assert!(!remote_brief.exists(), "source should be moved off remote");
-    assert!(local_dest.is_file(), "destination should exist on local Mac");
+    assert!(
+        local_dest.is_file(),
+        "destination should exist on local Mac"
+    );
 
     // Catalog immediately reflects the new local Mac locator & Source!
     let after_pull_hits = catalog
@@ -967,7 +1022,11 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
         .unwrap();
     assert_eq!(after_pull_hits.len(), 1);
     assert_eq!(after_pull_hits[0].source_name, "local-mac");
-    assert!(after_pull_hits[0].locator.ends_with("pulled/cloud_brief.md"));
+    assert!(
+        after_pull_hits[0]
+            .locator
+            .ends_with("pulled/cloud_brief.md")
+    );
 
     // Undo restores the Item BACK to the Google Drive remote and removes the local file!
     let pull_undo = undo_last_plan(&mut catalog).unwrap();
@@ -993,7 +1052,11 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
     );
 
     let journal = list_action_journal(&catalog, Some(&pull_plan.id)).unwrap();
-    assert_eq!(journal.len(), 2, "expected executed + reversal entries in action_journal");
+    assert_eq!(
+        journal.len(),
+        2,
+        "expected executed + reversal entries in action_journal"
+    );
     assert!(journal[0].reversed);
     assert_eq!(journal[1].status, "reversal");
 }
@@ -1015,9 +1078,21 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     std::fs::create_dir_all(&gdrive_docs).unwrap();
     create_fixture_photos_library(&photos_dir);
 
-    std::fs::write(local_dir.join("mac_note.md"), "Helios milestone summary on Mac.").unwrap();
-    std::fs::write(icloud_dir.join("icloud_note.md"), "Helios milestone summary in iCloud.").unwrap();
-    std::fs::write(icloud_dir.join(".evicted_slide.pdf.icloud"), b"evicted-stub").unwrap();
+    std::fs::write(
+        local_dir.join("mac_note.md"),
+        "Helios milestone summary on Mac.",
+    )
+    .unwrap();
+    std::fs::write(
+        icloud_dir.join("icloud_note.md"),
+        "Helios milestone summary in iCloud.",
+    )
+    .unwrap();
+    std::fs::write(
+        icloud_dir.join(".evicted_slide.pdf.icloud"),
+        b"evicted-stub",
+    )
+    .unwrap();
     let remote_note = gdrive_docs.join("gdrive_note.md");
     std::fs::write(&remote_note, "Helios milestone summary in Google Drive.").unwrap();
     let png_fixture =
@@ -1029,8 +1104,18 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     // 1. Register local, icloud-drive, apple-photos, and rclone Sources via CLI.
     for (root, name, kind, expected_kind) in [
         (local_dir.to_str().unwrap(), "mac", "local", "local_folder"),
-        (icloud_dir.to_str().unwrap(), "icloud", "icloud-drive", "icloud_drive"),
-        (photos_dir.to_str().unwrap(), "photos", "apple-photos", "apple_photos"),
+        (
+            icloud_dir.to_str().unwrap(),
+            "icloud",
+            "icloud-drive",
+            "icloud_drive",
+        ),
+        (
+            photos_dir.to_str().unwrap(),
+            "photos",
+            "apple-photos",
+            "apple_photos",
+        ),
         ("gdrive:Documents", "gdrive", "rclone", "rclone"),
     ] {
         let out = oe_bin()
@@ -1109,8 +1194,14 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
         .map(|h| h["source_name"].as_str().unwrap())
         .collect();
     assert!(hit_sources.contains(&"mac"), "missing mac hit: {hits}");
-    assert!(hit_sources.contains(&"icloud"), "missing icloud hit: {hits}");
-    assert!(hit_sources.contains(&"gdrive"), "missing gdrive hit: {hits}");
+    assert!(
+        hit_sources.contains(&"icloud"),
+        "missing icloud hit: {hits}"
+    );
+    assert!(
+        hit_sources.contains(&"gdrive"),
+        "missing gdrive hit: {hits}"
+    );
 
     // Unified OCR search across Apple Photos + Google Drive!
     let ocr_search_out = oe_bin()
@@ -1131,8 +1222,14 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
         .iter()
         .map(|h| h["source_name"].as_str().unwrap())
         .collect();
-    assert!(ocr_sources.contains(&"photos"), "missing photos OCR hit: {ocr_hits}");
-    assert!(ocr_sources.contains(&"gdrive"), "missing gdrive OCR hit: {ocr_hits}");
+    assert!(
+        ocr_sources.contains(&"photos"),
+        "missing photos OCR hit: {ocr_hits}"
+    );
+    assert!(
+        ocr_sources.contains(&"gdrive"),
+        "missing gdrive OCR hit: {ocr_hits}"
+    );
 
     // 4. Peek both Apple Photos and rclone Matches via CLI.
     let photos_loc = "photos://TestPhotos/A1B2C3D4-E5F6-4789-ABCD-0123456789AB";
@@ -1267,7 +1364,9 @@ fn mid_plan_rclone_failure_commits_already_moved_item_to_catalog_and_journal_for
     catalog
         .register_source(SourceKind::Rclone, "gdrive:Documents", Some("gdrive"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let plan = propose_action_plan(
         &catalog,
@@ -1289,7 +1388,10 @@ fn mid_plan_rclone_failure_commits_already_moved_item_to_catalog_and_journal_for
     let err = execute_plan(&mut catalog, &plan.id, true)
         .expect_err("second action moveto failure must return error");
     assert!(
-        matches!(err, ActionError::Connector(ConnectorError::CommandFailed { .. })),
+        matches!(
+            err,
+            ActionError::Connector(ConnectorError::CommandFailed { .. })
+        ),
         "expected CommandFailed, got: {err:?}"
     );
 
@@ -1304,7 +1406,10 @@ fn mid_plan_rclone_failure_commits_already_moved_item_to_catalog_and_journal_for
         1,
         "already-moved first action must be durably journaled immediately: {journal:?}"
     );
-    assert_eq!(journal[0].after_locator, "rclone://gdrive/Documents/sorted/first_ok.md");
+    assert_eq!(
+        journal[0].after_locator,
+        "rclone://gdrive/Documents/sorted/first_ok.md"
+    );
 
     let search_hits = catalog
         .search(&SearchQuery::new("First document succeeds"))
@@ -1340,7 +1445,9 @@ fn undo_refuses_evicted_icloud_placeholder_without_touching_it() {
             Some("icloud-docs"),
         )
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Move to a path that later looks like an evicted `.name.icloud` placeholder.
     let placeholder_dest = icloud_root.join(".report.md.icloud");
@@ -1365,7 +1472,10 @@ fn undo_refuses_evicted_icloud_placeholder_without_touching_it() {
         ),
         "expected UndoConflict or CloudOnlyItem, got: {undo_err:?}"
     );
-    assert!(placeholder_dest.is_file(), "evicted placeholder must remain untouched");
+    assert!(
+        placeholder_dest.is_file(),
+        "evicted placeholder must remain untouched"
+    );
     assert!(!doc_path.exists());
 }
 
@@ -1390,19 +1500,15 @@ fn rclone_lsjson_passes_hash_flag_and_inspect_avoids_full_download() {
         "scan() should populate sha256 content_hash_hint when rclone lsjson --hash is passed"
     );
 
-    let snap = conn
-        .inspect("rclone://gdrive/Documents/spec.md")
-        .unwrap();
+    let snap = conn.inspect("rclone://gdrive/Documents/spec.md").unwrap();
     assert_eq!(
         Some(snap.content_hash.as_str()),
         scanned[0].content_hash_hint.as_deref()
     );
 
     let traces = read_trace_entries(&trace_log);
-    let lsjson_calls: Vec<&serde_json::Value> = traces
-        .iter()
-        .filter(|e| e["cmd"] == "lsjson")
-        .collect();
+    let lsjson_calls: Vec<&serde_json::Value> =
+        traces.iter().filter(|e| e["cmd"] == "lsjson").collect();
     assert!(
         lsjson_calls.len() >= 2,
         "expected lsjson calls for scan + inspect, got: {lsjson_calls:?}"

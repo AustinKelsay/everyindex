@@ -198,9 +198,10 @@ fn build_row(
     } else {
         match direction {
             MetricDirection::Improved => DiffStatus::Improved,
-            MetricDirection::Worse | MetricDirection::Unchanged | MetricDirection::OnlyA | MetricDirection::OnlyB => {
-                DiffStatus::Pass
-            }
+            MetricDirection::Worse
+            | MetricDirection::Unchanged
+            | MetricDirection::OnlyA
+            | MetricDirection::OnlyB => DiffStatus::Pass,
         }
     };
     ComparisonRow {
@@ -249,8 +250,14 @@ pub fn compare_scorecards(
     let mut sections = Vec::new();
 
     // Compute common-cohort intersections upfront so quality AND latency sections match diff_scorecards.
-    let ret_presence = section_presence(scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref());
-    let common_ret_cohort = match (scorecard_a.retrieval.as_ref(), scorecard_b.retrieval.as_ref()) {
+    let ret_presence = section_presence(
+        scorecard_a.retrieval.as_ref(),
+        scorecard_b.retrieval.as_ref(),
+    );
+    let common_ret_cohort = match (
+        scorecard_a.retrieval.as_ref(),
+        scorecard_b.retrieval.as_ref(),
+    ) {
         (Some(a_raw), Some(b_raw)) => compute_common_cohort_retrieval(b_raw, a_raw),
         _ => None,
     };
@@ -352,8 +359,8 @@ pub fn compare_scorecards(
             ));
         }
 
-        let has_segments = ra.is_some_and(|r| r.segment_queries > 0)
-            || rb.is_some_and(|r| r.segment_queries > 0);
+        let has_segments =
+            ra.is_some_and(|r| r.segment_queries > 0) || rb.is_some_and(|r| r.segment_queries > 0);
         if has_segments {
             rows.push(build_row(
                 "retrieval.segment_hit_at_1",
@@ -564,8 +571,8 @@ pub fn compare_scorecards(
             ),
         ];
 
-        let has_categories = ca.is_some_and(|c| c.category_total > 0)
-            || cb.is_some_and(|c| c.category_total > 0);
+        let has_categories =
+            ca.is_some_and(|c| c.category_total > 0) || cb.is_some_and(|c| c.category_total > 0);
         if has_categories {
             rows.push(build_row(
                 "clef.category_accuracy",

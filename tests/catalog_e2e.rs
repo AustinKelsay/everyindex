@@ -46,11 +46,7 @@ impl OcrInterpreter for FakeOcrInterpreter {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        Ok(self
-            .by_filename
-            .get(file_name)
-            .cloned()
-            .unwrap_or_default())
+        Ok(self.by_filename.get(file_name).cloned().unwrap_or_default())
     }
 }
 
@@ -159,7 +155,11 @@ fn indexing_local_folder_supports_text_pdf_and_ocr_in_place_with_compact_search_
 
     // Real PDF parsed via pdftotext.
     let pdf_path = source_dir.join("nested/receipt.pdf");
-    std::fs::write(&pdf_path, make_minimal_pdf("Quarterly Invoice 9042 Acme Robotics")).unwrap();
+    std::fs::write(
+        &pdf_path,
+        make_minimal_pdf("Quarterly Invoice 9042 Acme Robotics"),
+    )
+    .unwrap();
 
     // Image whose text comes through the OcrInterpreter seam.
     let img_path = source_dir.join("screenshot.png");
@@ -221,9 +221,7 @@ fn indexing_local_folder_supports_text_pdf_and_ocr_in_place_with_compact_search_
     assert!(m.snippet.to_lowercase().contains("aurora"));
 
     // Search PDF item.
-    let pdf_matches = catalog
-        .search(&SearchQuery::new("Invoice 9042"))
-        .unwrap();
+    let pdf_matches = catalog.search(&SearchQuery::new("Invoice 9042")).unwrap();
     assert_eq!(pdf_matches.len(), 1);
     assert_eq!(pdf_matches[0].media_kind, ItemMediaKind::Pdf);
     assert_eq!(pdf_matches[0].relative_path, "nested/receipt.pdf");
@@ -284,7 +282,10 @@ fn incremental_sync_skips_unchanged_reindexes_modified_and_marks_removed_or_move
     std::fs::rename(&img_path, &moved_img_path).unwrap();
 
     let third = catalog.sync_source("docs", &suite).unwrap();
-    assert_eq!(third.indexed, 1, "moved image should be indexed at new locator");
+    assert_eq!(
+        third.indexed, 1,
+        "moved image should be indexed at new locator"
+    );
     assert_eq!(third.updated, 1, "modified markdown should be re-indexed");
     assert_eq!(third.skipped, 0);
     assert_eq!(
@@ -294,7 +295,12 @@ fn incremental_sync_skips_unchanged_reindexes_modified_and_marks_removed_or_move
     assert_eq!(ocr_calls.load(Ordering::SeqCst), 2);
 
     // Old content and stale locators must not pollute live search.
-    assert!(catalog.search(&SearchQuery::new("alpha_token")).unwrap().is_empty());
+    assert!(
+        catalog
+            .search(&SearchQuery::new("alpha_token"))
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         catalog
             .search(&SearchQuery::new("vanished_keyword"))
@@ -325,8 +331,16 @@ fn search_can_filter_matches_to_a_specific_source() {
     std::fs::create_dir_all(&screens_dir).unwrap();
     std::fs::create_dir_all(&downloads_dir).unwrap();
 
-    std::fs::write(screens_dir.join("a.txt"), "Shared keyword zeppelin in screens").unwrap();
-    std::fs::write(downloads_dir.join("b.txt"), "Shared keyword zeppelin in downloads").unwrap();
+    std::fs::write(
+        screens_dir.join("a.txt"),
+        "Shared keyword zeppelin in screens",
+    )
+    .unwrap();
+    std::fs::write(
+        downloads_dir.join("b.txt"),
+        "Shared keyword zeppelin in downloads",
+    )
+    .unwrap();
 
     let (fake_ocr, _) = FakeOcrInterpreter::new(&[]);
     let suite = InterpreterSuite::new(Box::new(fake_ocr), Box::new(PdftotextInterpreter::new()));
@@ -401,7 +415,11 @@ fn peek_returns_bounded_text_and_ocr_excerpts_with_metadata_and_pagination() {
 
     // Offset pagination retrieves the next bounded slice cleanly.
     let page2 = catalog
-        .peek(&PeekRequest::new(locator).with_offset(120).with_max_chars(150))
+        .peek(
+            &PeekRequest::new(locator)
+                .with_offset(120)
+                .with_max_chars(150),
+        )
         .unwrap();
     assert_eq!(page2.excerpts[0].text.chars().count(), 150);
     assert!(page2.excerpts[0].text.contains("MIDDLE_MARKER"));
@@ -409,7 +427,9 @@ fn peek_returns_bounded_text_and_ocr_excerpts_with_metadata_and_pagination() {
     // Peek on OCR image returns OCR excerpt and metadata.
     let ocr_matches = catalog.search(&SearchQuery::new("Privacy")).unwrap();
     assert_eq!(ocr_matches.len(), 1);
-    let ocr_peek = catalog.peek(&PeekRequest::new(&ocr_matches[0].locator)).unwrap();
+    let ocr_peek = catalog
+        .peek(&PeekRequest::new(&ocr_matches[0].locator))
+        .unwrap();
     assert_eq!(ocr_peek.media_kind, ItemMediaKind::Image);
     assert_eq!(ocr_peek.excerpts.len(), 1);
     assert_eq!(ocr_peek.excerpts[0].kind, "ocr");
@@ -419,7 +439,9 @@ fn peek_returns_bounded_text_and_ocr_excerpts_with_metadata_and_pagination() {
     // Peek on a removed (stale) item reports stale status explicitly.
     std::fs::remove_file(&img_path).unwrap();
     catalog.sync_source("notes", &suite).unwrap();
-    let stale_peek = catalog.peek(&PeekRequest::new(&ocr_matches[0].locator)).unwrap();
+    let stale_peek = catalog
+        .peek(&PeekRequest::new(&ocr_matches[0].locator))
+        .unwrap();
     assert_eq!(stale_peek.status, ItemStatus::Stale);
 
     // Peek on an unknown locator returns ItemNotFound.
@@ -479,7 +501,11 @@ fn upgraded_ocr_or_pdf_interpreter_selectively_backfills_only_that_interpreter()
     std::fs::create_dir_all(&source_dir).unwrap();
 
     std::fs::write(source_dir.join("note.md"), "Unchanged plain text note").unwrap();
-    std::fs::write(source_dir.join("doc.pdf"), make_minimal_pdf("Initial PDF bytes")).unwrap();
+    std::fs::write(
+        source_dir.join("doc.pdf"),
+        make_minimal_pdf("Initial PDF bytes"),
+    )
+    .unwrap();
     std::fs::write(source_dir.join("snap.png"), b"\x89PNG\r\n\x1a\nfakeimg").unwrap();
 
     let ocr_v1_calls = Arc::new(AtomicUsize::new(0));
@@ -523,13 +549,33 @@ fn upgraded_ocr_or_pdf_interpreter_selectively_backfills_only_that_interpreter()
     );
 
     let r2 = catalog.sync_source("docs", &suite_ocr_v2).unwrap();
-    assert_eq!(r2.updated, 1, "only PNG should update when OCR upgrades: {r2:?}");
+    assert_eq!(
+        r2.updated, 1,
+        "only PNG should update when OCR upgrades: {r2:?}"
+    );
     assert_eq!(r2.skipped, 2);
     assert_eq!(ocr_v2_calls.load(Ordering::SeqCst), 1);
     assert_eq!(pdf_v1_again_calls.load(Ordering::SeqCst), 0);
-    assert!(catalog.search(&SearchQuery::new("OCR_TOKEN_V1")).unwrap().is_empty());
-    assert_eq!(catalog.search(&SearchQuery::new("OCR_TOKEN_V2")).unwrap().len(), 1);
-    assert_eq!(catalog.search(&SearchQuery::new("PDF_TOKEN_V1")).unwrap().len(), 1);
+    assert!(
+        catalog
+            .search(&SearchQuery::new("OCR_TOKEN_V1"))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("OCR_TOKEN_V2"))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("PDF_TOKEN_V1"))
+            .unwrap()
+            .len(),
+        1
+    );
 
     // Upgrade ONLY PDF to v2 (OCR remains v2). Unchanged PNG must NOT re-run!
     let ocr_v2_again_calls = Arc::new(AtomicUsize::new(0));
@@ -548,11 +594,31 @@ fn upgraded_ocr_or_pdf_interpreter_selectively_backfills_only_that_interpreter()
     );
 
     let r3 = catalog.sync_source("docs", &suite_pdf_v2).unwrap();
-    assert_eq!(r3.updated, 1, "only PDF should update when PDF upgrades: {r3:?}");
+    assert_eq!(
+        r3.updated, 1,
+        "only PDF should update when PDF upgrades: {r3:?}"
+    );
     assert_eq!(r3.skipped, 2);
     assert_eq!(pdf_v2_calls.load(Ordering::SeqCst), 1);
     assert_eq!(ocr_v2_again_calls.load(Ordering::SeqCst), 0);
-    assert!(catalog.search(&SearchQuery::new("PDF_TOKEN_V1")).unwrap().is_empty());
-    assert_eq!(catalog.search(&SearchQuery::new("PDF_TOKEN_V2")).unwrap().len(), 1);
-    assert_eq!(catalog.search(&SearchQuery::new("OCR_TOKEN_V2")).unwrap().len(), 1);
+    assert!(
+        catalog
+            .search(&SearchQuery::new("PDF_TOKEN_V1"))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("PDF_TOKEN_V2"))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("OCR_TOKEN_V2"))
+            .unwrap()
+            .len(),
+        1
+    );
 }

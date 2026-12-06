@@ -175,7 +175,14 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     let peeked: Value = serde_json::from_slice(&peek_out.stdout).unwrap();
     assert_eq!(peeked["media_kind"], "image");
     assert_eq!(peeked["excerpts"][0]["kind"], "ocr");
-    assert!(peeked["excerpts"][0]["text"].as_str().unwrap().chars().count() <= 20);
+    assert!(
+        peeked["excerpts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count()
+            <= 20
+    );
     assert_eq!(peeked["excerpts"][0]["truncated"], true);
 
     // 6. Re-sync skips all 3 unchanged items

@@ -117,7 +117,9 @@ impl Connector for IcloudDriveConnector {
                 .unwrap_or(0);
 
             if let Some(logical_name) = Self::parse_icloud_placeholder_name(&file_name) {
-                let Some(media_kind) = LocalFolderConnector::classify_extension(Path::new(logical_name)) else {
+                let Some(media_kind) =
+                    LocalFolderConnector::classify_extension(Path::new(logical_name))
+                else {
                     continue;
                 };
                 let rel_parent = path
@@ -236,5 +238,6 @@ fn should_visit_entry(entry: &DirEntry) -> bool {
         return true;
     }
     // Keep macOS evicted `.name.icloud` file placeholders, ignore all other dotfiles/dotdirs.
-    entry.file_type().is_file() && IcloudDriveConnector::parse_icloud_placeholder_name(name).is_some()
+    entry.file_type().is_file()
+        && IcloudDriveConnector::parse_icloud_placeholder_name(name).is_some()
 }

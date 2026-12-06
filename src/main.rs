@@ -1,3 +1,12 @@
+//! `oe` — the Owner/Agent command-line interface over the local Catalog.
+//!
+//! Thin clap front end that wires the library modules together: register and sync
+//! **Sources**, run background sync (`watch`, `launchd`), `search` for **Matches**,
+//! `peek` at one, run **Decision** `triage`, propose/execute/undo **Action plans**
+//! under the **Approval policy**, and serve or configure the MCP Agent interface.
+//! All behavior lives in the `organize_everything` library; this file only parses
+//! arguments, builds Interpreters from flags/env, and renders text or JSON output.
+
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use organize_everything::action::{
     ActionPlan, ActionPlanInput, ApprovalPolicy, ProposedAction, execute_plan, get_action_plan,
@@ -523,7 +532,8 @@ fn build_visual_interpreter(
     cli: &Cli,
 ) -> Result<Option<Box<dyn VisualEmbeddingInterpreter>>, Box<dyn std::error::Error>> {
     if let Some(ref cmd) = cli.clipstral_cmd {
-        let mut interp = ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?;
+        let mut interp =
+            ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?;
         if let Some(ref preset) = cli.clipstral_preset {
             interp = interp.with_preset(preset);
         }
@@ -534,7 +544,8 @@ fn build_visual_interpreter(
             .clipstral_helper
             .clone()
             .unwrap_or_else(resolve_default_helper_script);
-        let mut interp = ClipstralSubprocessInterpreter::for_uv_helper(&script, &cli.clipstral_model);
+        let mut interp =
+            ClipstralSubprocessInterpreter::for_uv_helper(&script, &cli.clipstral_model);
         if let Some(ref preset) = cli.clipstral_preset {
             interp = interp.with_preset(preset);
         }
@@ -552,8 +563,7 @@ fn build_sync_interpreters(
         let window_ms = (secs as i64).saturating_mul(1000);
         interpreters = interpreters.with_video_segment_window_ms(window_ms);
     } else {
-        interpreters =
-            interpreters.with_video_segment_window_ms(DEFAULT_VIDEO_SEGMENT_WINDOW_MS);
+        interpreters = interpreters.with_video_segment_window_ms(DEFAULT_VIDEO_SEGMENT_WINDOW_MS);
     }
     if let Some(visual) = build_visual_interpreter(cli)? {
         interpreters = interpreters.with_visual(visual);
@@ -757,8 +767,7 @@ fn build_speech_interpreter(
         return Ok(Some(Box::new(interp)));
     }
     if let Some(ref model_path) = cli.whisper_model {
-        let interp =
-            WhisperCliSpeechInterpreter::new(model_path).with_binary(&cli.whisper_bin);
+        let interp = WhisperCliSpeechInterpreter::new(model_path).with_binary(&cli.whisper_bin);
         return Ok(Some(Box::new(interp)));
     }
     Ok(None)
@@ -875,7 +884,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     // Handle `oe launchd status` and `oe launchd uninstall` without requiring a Catalog file.
     if let Commands::Launchd {
-        command: LaunchdCommands::Status { ref label, ref plist_path },
+        command:
+            LaunchdCommands::Status {
+                ref label,
+                ref plist_path,
+            },
     } = cli.command
     {
         let resolved_label = resolve_launchd_label(label.as_deref());
@@ -885,7 +898,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&status)?);
         } else {
             println!("LaunchAgent '{}':", status.label);
-            println!("  plist:  {} (installed={})", status.plist_path, status.plist_installed);
+            println!(
+                "  plist:  {} (installed={})",
+                status.plist_path, status.plist_installed
+            );
             println!("  loaded: {}", status.loaded);
             if let Some(ref detail) = status.launchctl_detail {
                 println!("  detail: {detail}");
@@ -1028,7 +1044,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     },
                 };
-                let source = catalog.register_source(source_kind, &resolved_root, name.as_deref())?;
+                let source =
+                    catalog.register_source(source_kind, &resolved_root, name.as_deref())?;
                 if cli.json {
                     println!("{}", serde_json::to_string_pretty(&source)?);
                 } else {
@@ -1214,11 +1231,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
             let mut decision_filters = Vec::with_capacity(decision.len());
             for raw in decision {
-                decision_filters.push(parse_decision_filter_arg(
-                    raw,
-                    *min_confidence,
-                    *min_score,
-                )?);
+                decision_filters.push(parse_decision_filter_arg(raw, *min_confidence, *min_score)?);
             }
 
             let mut q = match (query, image) {
@@ -1449,8 +1462,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 opts = opts.with_top_k(*k);
             }
 
-            let report =
-                catalog.triage_matches(&candidates, std::slice::from_ref(&q), &interpreter, &opts)?;
+            let report = catalog.triage_matches(
+                &candidates,
+                std::slice::from_ref(&q),
+                &interpreter,
+                &opts,
+            )?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {

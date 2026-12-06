@@ -70,7 +70,9 @@ fn proposing_action_plan_stages_reviewable_preview_in_sqlite_without_touching_di
     catalog
         .register_local_source(&source_dir, Some("desktop"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let moved_target = source_dir.join("projects").join("notes.md");
     let proposed = vec![
@@ -94,13 +96,21 @@ fn proposing_action_plan_stages_reviewable_preview_in_sqlite_without_touching_di
         staged.actions[0].approval_status,
         ActionApprovalStatus::RequiresConfirmation
     );
-    assert!(staged.actions[0].after_locator.ends_with("projects/notes.md"));
+    assert!(
+        staged.actions[0]
+            .after_locator
+            .ends_with("projects/notes.md")
+    );
 
     assert_eq!(staged.actions[1].kind, ActionKind::Rename);
     assert!(staged.actions[1].after_locator.ends_with("spec_v1.txt"));
 
     assert_eq!(staged.actions[2].kind, ActionKind::Archive);
-    assert!(staged.actions[2].after_locator.ends_with("Archive/debug_dump.log"));
+    assert!(
+        staged.actions[2]
+            .after_locator
+            .ends_with("Archive/debug_dump.log")
+    );
 
     // Staging MUST NOT touch disk at all.
     assert!(note_path.exists());
@@ -156,7 +166,9 @@ fn unapproved_confirm_all_plan_never_mutates_disk() {
     catalog
         .register_local_source(&source_dir, Some("screens"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let plan = propose_action_plan(
         &catalog,
@@ -199,7 +211,9 @@ fn approval_policy_auto_approves_high_confidence_clef_decision_and_blocks_below_
     catalog
         .register_local_source(&source_dir, Some("screens"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Persist Clef Decisions: one above threshold (0.93), one below threshold (0.72).
     let high_match = catalog
@@ -236,7 +250,8 @@ fn approval_policy_auto_approves_high_confidence_clef_decision_and_blocks_below_
     ]);
 
     // Verify JSON and TOML serialization/parsing round-trip identically.
-    let json_policy = ApprovalPolicy::from_json_str(&serde_json::to_string(&policy).unwrap()).unwrap();
+    let json_policy =
+        ApprovalPolicy::from_json_str(&serde_json::to_string(&policy).unwrap()).unwrap();
     assert_eq!(json_policy, policy);
 
     let toml_text = format!(
@@ -327,7 +342,9 @@ fn preflight_aborts_entire_plan_without_moving_any_file_on_modified_missing_or_s
     catalog
         .register_local_source(&source_dir, Some("docs"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Case A: Second file is modified on disk after indexing -> first file MUST NOT move.
     let mod_plan = propose_action_plan(
@@ -376,7 +393,9 @@ fn preflight_aborts_entire_plan_without_moving_any_file_on_modified_missing_or_s
     assert!(!archive_dir.join("good.txt").exists());
 
     // Case C: Sync marks missing_file stale; even if recreated with different bytes, stale status aborts cleanly.
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     std::fs::write(&missing_file, "Will be removed out-of-band").unwrap();
     let stale_plan = propose_action_plan(
         &catalog,
@@ -415,7 +434,9 @@ fn preflight_aborts_on_existing_destination_and_duplicate_targets_within_same_pl
     catalog
         .register_local_source(&source_dir, Some("inbox"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Case A: Destination already exists on disk -> neither a.txt nor b.txt moves.
     let dest_exists_plan = propose_action_plan(
@@ -480,7 +501,9 @@ fn executed_plan_updates_catalog_search_and_peek_logs_append_only_journal_and_un
     catalog
         .register_local_source(&source_dir, Some("workspace"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let moved_note = source_dir.join("launches").join("polaris_notes.md");
     let renamed_memo = source_dir.join("nebula_spec.txt");
@@ -513,7 +536,9 @@ fn executed_plan_updates_catalog_search_and_peek_logs_append_only_journal_and_un
     assert_eq!(polaris_hits.len(), 1);
     assert_eq!(
         polaris_hits[0].locator,
-        std::fs::canonicalize(&moved_note).unwrap().to_string_lossy()
+        std::fs::canonicalize(&moved_note)
+            .unwrap()
+            .to_string_lossy()
     );
     assert_eq!(polaris_hits[0].relative_path, "launches/polaris_notes.md");
 
@@ -521,7 +546,9 @@ fn executed_plan_updates_catalog_search_and_peek_logs_append_only_journal_and_un
     assert_eq!(renamed_hits.len(), 1);
     assert_eq!(
         renamed_hits[0].locator,
-        std::fs::canonicalize(&renamed_memo).unwrap().to_string_lossy()
+        std::fs::canonicalize(&renamed_memo)
+            .unwrap()
+            .to_string_lossy()
     );
 
     let peek_new = catalog
@@ -577,10 +604,16 @@ fn executed_plan_updates_catalog_search_and_peek_logs_append_only_journal_and_un
     let peek_restored = catalog
         .peek(&PeekRequest::new(memo_path.to_str().unwrap()))
         .unwrap();
-    assert!(peek_restored.excerpts[0].text.contains("Nebula architecture"));
+    assert!(
+        peek_restored.excerpts[0]
+            .text
+            .contains("Nebula architecture")
+    );
 
     // Subsequent sync skips all 3 restored items without errors or stale items.
-    let resync = catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    let resync = catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     assert_eq!(resync[0].skipped, 3);
     assert_eq!(resync[0].indexed, 0);
     assert_eq!(resync[0].marked_stale, 0);
@@ -629,7 +662,9 @@ fn undo_single_action_and_refuse_to_clobber_newly_created_file_at_original_path(
     catalog
         .register_local_source(&source_dir, Some("notes"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let plan = propose_action_plan(
         &catalog,
@@ -654,7 +689,11 @@ fn undo_single_action_and_refuse_to_clobber_newly_created_file_at_original_path(
     );
 
     // Now create a brand-new file at `second`'s original path!
-    std::fs::write(&second, "Brand new replacement file — MUST NOT BE CLOBBERED").unwrap();
+    std::fs::write(
+        &second,
+        "Brand new replacement file — MUST NOT BE CLOBBERED",
+    )
+    .unwrap();
 
     // Attempting undo_plan (or undo_action) MUST refuse cleanly and preserve BOTH files!
     let err = undo_plan(&mut catalog, &plan.id)
@@ -893,7 +932,12 @@ fn cli_end_to_end_plan_propose_show_execute_search_and_undo_json_and_human() {
 
     // 8. oe undo --json restores original paths and Catalog locators.
     let undo_out = oe()
-        .args(["--catalog", catalog_path.to_str().unwrap(), "undo", "--json"])
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "undo",
+            "--json",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -1041,7 +1085,9 @@ fn cross_source_move_updates_source_membership_and_legacy_schema_migrates_idempo
     catalog
         .register_local_source(&archive_src_dir, Some("archive_src"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let dest_in_archive_src = archive_src_dir.join("2026").join("tax_receipt.txt");
     let plan = propose_action_plan(
@@ -1091,7 +1137,9 @@ fn action_journal_is_strictly_append_only_and_never_updates_or_deletes_rows_on_u
     catalog
         .register_local_source(&source_dir, Some("inbox"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Enforce append-only invariant directly in SQLite: any UPDATE or DELETE on action_journal aborts.
     {
@@ -1141,7 +1189,10 @@ fn action_journal_is_strictly_append_only_and_never_updates_or_deletes_rows_on_u
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(raw_reversed, 0, "original journal row must never be updated");
+    assert_eq!(
+        raw_reversed, 0,
+        "original journal row must never be updated"
+    );
     assert_eq!(
         raw_undone_at, None,
         "original journal row undone_at_ms must never be updated"
@@ -1164,7 +1215,8 @@ fn action_journal_is_strictly_append_only_and_never_updates_or_deletes_rows_on_u
 }
 
 #[test]
-fn reversible_tag_action_stages_executes_surfaces_in_peek_journals_and_undoes_cleanly_including_cli() {
+fn reversible_tag_action_stages_executes_surfaces_in_peek_journals_and_undoes_cleanly_including_cli()
+ {
     use serde_json::Value;
     use std::process::Command;
 
@@ -1180,7 +1232,9 @@ fn reversible_tag_action_stages_executes_surfaces_in_peek_journals_and_undoes_cl
     catalog
         .register_local_source(&source_dir, Some("inbox"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let plan = propose_action_plan(
         &catalog,

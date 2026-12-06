@@ -1,3 +1,10 @@
+//! `oe-eval` — the two-tier synthetic and private Eval & regression harness CLI.
+//!
+//! `run` indexes an **Eval corpus** (or a private **Source**) into a scratch Catalog,
+//! grades retrieval, Clef **Decision** calibration, and live **Agent** suites against
+//! an **Answer key**, and writes a **Scorecard**; `compare` diffs two saved
+//! Scorecards and enforces regression gates. See `crate::eval` (ADR 0010).
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use organize_everything::eval::{
     AgentEvalOptions, AnswerKey, ClefEvalOptions, DEFAULT_AGENT_TIMEOUT_SECS,
@@ -512,9 +519,11 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             {
                 interpreters = interpreters.with_visual(vis);
             }
-            if let Some(speech) =
-                build_speech_interpreter(speech_cmd.as_deref(), whisper_model.as_ref(), &whisper_bin)?
-            {
+            if let Some(speech) = build_speech_interpreter(
+                speech_cmd.as_deref(),
+                whisper_model.as_ref(),
+                &whisper_bin,
+            )? {
                 interpreters = interpreters.with_speech(speech);
             }
 
@@ -603,9 +612,9 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         clef_threshold,
                         max_keeper_fp_rate,
                         &interpreters,
-                        decision_interpreter
-                            .as_ref()
-                            .map(|d| d as &dyn organize_everything::interpreter::DecisionInterpreter),
+                        decision_interpreter.as_ref().map(|d| {
+                            d as &dyn organize_everything::interpreter::DecisionInterpreter
+                        }),
                     )?
                 }
                 EvalSuite::Agent => run_agent_eval_scorecard(&key, &agent_opts, &interpreters)?,
@@ -618,10 +627,8 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 scorecard.agent = Some(agent_scorecard);
             }
             std::fs::create_dir_all(&effective_out_dir)?;
-            let scorecard_path = effective_out_dir.join(format!(
-                "scorecard-{}.json",
-                utc_timestamp_filename()
-            ));
+            let scorecard_path =
+                effective_out_dir.join(format!("scorecard-{}.json", utc_timestamp_filename()));
             write_scorecard_atomic(&scorecard_path, &scorecard)?;
 
             // Always diff against existing Baseline BEFORE deciding whether to promote.

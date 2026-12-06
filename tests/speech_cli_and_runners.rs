@@ -277,7 +277,10 @@ fn whisper_cli_speech_interpreter_invokes_binary_with_temp_output_and_parses_whi
     assert_eq!(spans.len(), 3);
     assert_eq!(spans[0].start_ms, 200);
     assert_eq!(spans[0].end_ms, 1_800);
-    assert_eq!(spans[0].text.trim(), "Local whisper transcript segment zero");
+    assert_eq!(
+        spans[0].text.trim(),
+        "Local whisper transcript segment zero"
+    );
     assert_eq!(spans[1].start_ms, 2_100);
     assert_eq!(spans[1].end_ms, 3_900);
     assert!(spans[1].text.contains("quarterly invoice"));
@@ -391,7 +394,11 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     );
     let hits: Value = serde_json::from_slice(&search.stdout).unwrap();
     let arr = hits.as_array().unwrap();
-    assert_eq!(arr.len(), 2, "expected video + audio transcript hits: {hits}");
+    assert_eq!(
+        arr.len(),
+        2,
+        "expected video + audio transcript hits: {hits}"
+    );
     for hit in arr {
         assert_eq!(hit["interpretation_kind"], "transcript");
         assert_eq!(hit["segment_index"], 1);
@@ -487,5 +494,8 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     );
     let human_out = String::from_utf8_lossy(&peek_human.stdout);
     assert!(human_out.contains("transcript"), "got: {human_out}");
-    assert!(human_out.contains("Quarterly architecture"), "got: {human_out}");
+    assert!(
+        human_out.contains("Quarterly architecture"),
+        "got: {human_out}"
+    );
 }

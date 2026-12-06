@@ -141,7 +141,14 @@ fn mcp_initialize_includes_privacy_boundary_and_tools_list_exposes_seven_annotat
     let view_enum = peek_tool["inputSchema"]["properties"]["views"]["items"]["enum"]
         .as_array()
         .expect("peek views.items.enum must be an array");
-    for required_view in ["metadata", "excerpts", "ocr", "keyframe", "transcript", "decisions"] {
+    for required_view in [
+        "metadata",
+        "excerpts",
+        "ocr",
+        "keyframe",
+        "transcript",
+        "decisions",
+    ] {
         assert!(
             view_enum.iter().any(|v| v == required_view),
             "peek schema missing view '{required_view}': {view_enum:?}"
@@ -153,7 +160,8 @@ fn mcp_initialize_includes_privacy_boundary_and_tools_list_exposes_seven_annotat
         .iter()
         .find(|t| t["name"] == "propose_action_plan")
         .unwrap();
-    let kind_prop = &propose_tool["inputSchema"]["properties"]["actions"]["items"]["properties"]["kind"];
+    let kind_prop =
+        &propose_tool["inputSchema"]["properties"]["actions"]["items"]["properties"]["kind"];
     let kind_enum = kind_prop["enum"]
         .as_array()
         .expect("propose_action_plan action kind schema must include enum");
@@ -220,7 +228,9 @@ fn mcp_search_and_peek_enforce_strict_bounded_payload_clamping_and_decision_filt
     catalog
         .register_local_source(&docs_dir, Some("docs"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Attach a stored Decision to doc_00.md to test search decision filtering + peek decisions view.
     let doc0_locator = std::fs::canonicalize(docs_dir.join("doc_00.md"))
@@ -370,8 +380,12 @@ fn mcp_triage_evaluates_messages_and_catalog_matches_defaulting_to_read_only() {
     std::fs::write(&keeper_path, "2026 annual tax filing receipt").unwrap();
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&dir, Some("desktop")).unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .register_local_source(&dir, Some("desktop"))
+        .unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let clutter_locator = std::fs::canonicalize(&clutter_path)
         .unwrap()
@@ -421,7 +435,10 @@ fn mcp_triage_evaluates_messages_and_catalog_matches_defaulting_to_read_only() {
     assert!(!is_error, "catalog triage (read-only) failed: {ro_report}");
     assert_eq!(ro_report["evaluated"], 2);
     assert_eq!(ro_report["selected"].as_array().unwrap().len(), 1);
-    assert_eq!(ro_report["selected"][0]["matched"]["locator"], clutter_locator);
+    assert_eq!(
+        ro_report["selected"][0]["matched"]["locator"],
+        clutter_locator
+    );
 
     // Verify default persist=false did NOT write decisions into SQLite.
     let (peek_before, is_error) = call_tool(
@@ -486,13 +503,18 @@ fn mcp_propose_rejects_permanent_delete_and_auto_approve_policy_executes_and_und
     catalog
         .register_local_source(&desktop, Some("desktop"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let clutter_locator = std::fs::canonicalize(&clutter_file)
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let item_id = catalog.match_for_locator(&clutter_locator, 80).unwrap().item_id;
+    let item_id = catalog
+        .match_for_locator(&clutter_locator, 80)
+        .unwrap()
+        .item_id;
     let dec = DecisionResult::noul("clutter", "1", "clef-flash", 0.96).unwrap();
     catalog.store_decision(item_id, None, &dec).unwrap();
 
@@ -535,7 +557,10 @@ fn mcp_propose_rejects_permanent_delete_and_auto_approve_policy_executes_and_und
             "unexpected rejection message for '{verb}': {msg}"
         );
     }
-    assert!(clutter_file.exists(), "file must remain untouched after rejected delete");
+    assert!(
+        clutter_file.exists(),
+        "file must remain untouched after rejected delete"
+    );
 
     // 2. Propose an archive action matching the Approval policy auto-approve rule.
     let (staged, is_error) = call_tool(
@@ -617,12 +642,7 @@ fn oe_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet() {
 
     // 1. Human-readable `oe mcp setup`
     let human_out = oe_bin()
-        .args([
-            "--catalog",
-            catalog_path.to_str().unwrap(),
-            "mcp",
-            "setup",
-        ])
+        .args(["--catalog", catalog_path.to_str().unwrap(), "mcp", "setup"])
         .output()
         .unwrap();
     assert!(
@@ -664,7 +684,10 @@ fn oe_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet() {
         String::from_utf8_lossy(&json_out.stderr)
     );
     let setup_json: Value = serde_json::from_slice(&json_out.stdout).unwrap();
-    assert_eq!(setup_json["privacy_boundary_notice"], privacy_boundary_notice());
+    assert_eq!(
+        setup_json["privacy_boundary_notice"],
+        privacy_boundary_notice()
+    );
     assert!(
         setup_json["mcpServers"]["organize-everything"]["command"].is_string(),
         "setup_json: {setup_json}"
@@ -718,12 +741,7 @@ fn oe_mcp_serve_stdio_end_to_end_search_peek_propose_approve_status_and_undo() {
 
     // Spawn real `oe mcp serve` subprocess with piped stdin/stdout/stderr.
     let mut child = oe_bin()
-        .args([
-            "--catalog",
-            catalog_path.to_str().unwrap(),
-            "mcp",
-            "serve",
-        ])
+        .args(["--catalog", catalog_path.to_str().unwrap(), "mcp", "serve"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -758,7 +776,8 @@ fn oe_mcp_serve_stdio_end_to_end_search_peek_propose_approve_status_and_undo() {
         );
         let is_err = resp["result"]["isError"].as_bool().unwrap_or(false);
         let text = resp["result"]["content"][0]["text"].as_str().unwrap();
-        let val = serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.into()));
+        let val =
+            serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.into()));
         (val, is_err)
     };
 
@@ -778,7 +797,10 @@ fn oe_mcp_serve_stdio_end_to_end_search_peek_propose_approve_status_and_undo() {
         }),
     );
     assert_eq!(init_resp["id"], 1);
-    assert_eq!(init_resp["result"]["instructions"], privacy_boundary_notice());
+    assert_eq!(
+        init_resp["result"]["instructions"],
+        privacy_boundary_notice()
+    );
 
     // 2. notifications/initialized (must produce NO output)
     writeln!(
@@ -914,8 +936,14 @@ fn oe_mcp_serve_stdio_end_to_end_search_peek_propose_approve_status_and_undo() {
         }),
     );
     let (unapproved_val, is_err) = parse_tool_payload(&unapproved_resp);
-    assert!(is_err, "unapproved execute must fail safely: {unapproved_val}");
-    assert!(report_path.exists(), "unapproved execute must leave file untouched");
+    assert!(
+        is_err,
+        "unapproved execute must fail safely: {unapproved_val}"
+    );
+    assert!(
+        report_path.exists(),
+        "unapproved execute must leave file untouched"
+    );
     assert!(!moved_target.exists());
 
     // Confirm plan is still staged via action_status.
@@ -1003,7 +1031,10 @@ fn oe_mcp_serve_stdio_end_to_end_search_peek_propose_approve_status_and_undo() {
     let (undo_val, is_err) = parse_tool_payload(&undo_resp);
     assert!(!is_err, "undo_action failed: {undo_val}");
     assert_eq!(undo_val["restored_count"], 1);
-    assert!(report_path.exists(), "file must be restored at original path");
+    assert!(
+        report_path.exists(),
+        "file must be restored at original path"
+    );
     assert!(!moved_target.exists(), "moved file must no longer exist");
 
     // 12. search confirms the Catalog points back to the original locator.
@@ -1052,7 +1083,9 @@ fn mcp_handles_jsonrpc_errors_cleanly_and_oe_mcp_serve_loads_policy_file() {
     catalog
         .register_local_source(&desktop, Some("desktop"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
     let canonical_note = std::fs::canonicalize(&note_path)
         .unwrap()
         .to_string_lossy()
@@ -1154,7 +1187,9 @@ fn mcp_handles_jsonrpc_errors_cleanly_and_oe_mcp_serve_loads_policy_file() {
 
     let staged_resp = read_next(&mut reader);
     assert_eq!(staged_resp["id"], 102);
-    let staged_text = staged_resp["result"]["content"][0]["text"].as_str().unwrap();
+    let staged_text = staged_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     let staged: Value = serde_json::from_str(staged_text).unwrap();
     assert_eq!(staged["all_auto_approved"], true);
     let plan_id = staged["id"].as_str().unwrap().to_string();
@@ -1194,7 +1229,11 @@ fn mcp_peek_supports_metadata_only_and_ocr_views() {
     std::fs::create_dir_all(&docs_dir).unwrap();
 
     let note_path = docs_dir.join("summary.md");
-    std::fs::write(&note_path, "Full markdown body that must be omitted in metadata-only peek.").unwrap();
+    std::fs::write(
+        &note_path,
+        "Full markdown body that must be omitted in metadata-only peek.",
+    )
+    .unwrap();
 
     let receipt_src =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
@@ -1205,7 +1244,9 @@ fn mcp_peek_supports_metadata_only_and_ocr_views() {
     catalog
         .register_local_source(&docs_dir, Some("docs"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let note_locator = std::fs::canonicalize(&note_path)
         .unwrap()
@@ -1219,7 +1260,9 @@ fn mcp_peek_supports_metadata_only_and_ocr_views() {
     // Attach a stored Decision to summary.md to verify metadata-only view omits decisions too.
     let note_match = catalog.match_for_locator(&note_locator, 80).unwrap();
     let dec = DecisionResult::noul("clutter", "1", "clef-flash", 0.91).unwrap();
-    catalog.store_decision(note_match.item_id, None, &dec).unwrap();
+    catalog
+        .store_decision(note_match.item_id, None, &dec)
+        .unwrap();
 
     let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
 
@@ -1268,11 +1311,13 @@ fn mcp_peek_supports_metadata_only_and_ocr_views() {
     let img_excerpts = ocr_img_payload["excerpts"].as_array().unwrap();
     assert_eq!(img_excerpts.len(), 1);
     assert_eq!(img_excerpts[0]["kind"], "ocr");
-    assert!(img_excerpts[0]["text"]
-        .as_str()
-        .unwrap()
-        .to_ascii_uppercase()
-        .contains("INVOICE"));
+    assert!(
+        img_excerpts[0]["text"]
+            .as_str()
+            .unwrap()
+            .to_ascii_uppercase()
+            .contains("INVOICE")
+    );
 
     let (ocr_note_payload, is_err) = call_tool(
         &mut server,
@@ -1304,7 +1349,9 @@ fn mcp_propose_execute_peek_and_undo_reversible_tag_action() {
     catalog
         .register_local_source(&docs_dir, Some("docs"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let locator = std::fs::canonicalize(&note_path)
         .unwrap()
@@ -1402,7 +1449,9 @@ fn mcp_peek_and_action_resolve_item_id_and_macos_narrow_nbsp_filenames() {
     catalog
         .register_local_source(&screens_dir, Some("screens"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
 
@@ -1437,7 +1486,10 @@ fn mcp_peek_and_action_resolve_item_id_and_macos_narrow_nbsp_filenames() {
         "peek",
         json!({ "locator": ascii_path, "views": ["metadata"] }),
     );
-    assert!(!is_err, "peek with ASCII space fallback failed: {peek_ascii}");
+    assert!(
+        !is_err,
+        "peek with ASCII space fallback failed: {peek_ascii}"
+    );
     assert_eq!(peek_ascii["item_id"], item_id);
 
     // 3. Propose a reversible tag action using `item:<id>` and ASCII-space path.
@@ -1455,7 +1507,10 @@ fn mcp_peek_and_action_resolve_item_id_and_macos_narrow_nbsp_filenames() {
             ]
         }),
     );
-    assert!(!is_err, "propose_action_plan with item:<id> failed: {staged}");
+    assert!(
+        !is_err,
+        "propose_action_plan with item:<id> failed: {staged}"
+    );
     assert_eq!(staged["actions"][0]["item_id"], item_id);
 }
 
@@ -1490,7 +1545,9 @@ fn mcp_peek_keyframe_returns_native_mcp_image_block_without_base64_in_text_json(
     catalog
         .register_local_source(&screens_dir, Some("screens"))
         .unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     let mut server = McpServer::new(catalog, ApprovalPolicy::confirm_all());
     let video_locator = std::fs::canonicalize(&video_path)
@@ -1533,7 +1590,10 @@ fn mcp_peek_keyframe_returns_native_mcp_image_block_without_base64_in_text_json(
     assert_eq!(content[1]["type"], "image");
     assert_eq!(content[1]["mimeType"], "image/jpeg");
     let b64 = content[1]["data"].as_str().unwrap();
-    assert!(b64.len() > 100, "expected non-empty JPEG base64 image block");
+    assert!(
+        b64.len() > 100,
+        "expected non-empty JPEG base64 image block"
+    );
 }
 
 #[test]
@@ -1546,8 +1606,12 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
     std::fs::write(&note, "Important contract draft").unwrap();
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog.register_local_source(&inbox, Some("inbox")).unwrap();
-    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+    catalog
+        .register_local_source(&inbox, Some("inbox"))
+        .unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
 
     // Policy allows auto-approving `tag` only; `move` still requires Owner confirmation.
     let policy = ApprovalPolicy::with_auto_rules(vec![
@@ -1612,7 +1676,10 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
             "approved_by_owner": true
         }),
     );
-    assert!(is_error, "approved_by_owner=true must be rejected: {rejected}");
+    assert!(
+        is_error,
+        "approved_by_owner=true must be rejected: {rejected}"
+    );
     assert!(
         rejected
             .as_str()
@@ -1632,7 +1699,12 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
     );
     assert!(!is_error);
     assert_eq!(status_after["plan"]["status"], "staged");
-    assert!(status_after["journal_entries"].as_array().unwrap().is_empty());
+    assert!(
+        status_after["journal_entries"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 
     // 3. Propose a `tag` (covered by Approval policy) and execute WITHOUT approved_by_owner -> succeeds!
     let (tag_plan, is_error) = call_tool(
@@ -1725,7 +1797,10 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let resp: Value = serde_json::from_str(line.trim()).unwrap();
-    assert_eq!(resp["result"]["isError"], true, "CLI stdio must reject: {resp}");
+    assert_eq!(
+        resp["result"]["isError"], true,
+        "CLI stdio must reject: {resp}"
+    );
     let text = resp["result"]["content"][0]["text"].as_str().unwrap();
     assert!(
         text.contains("--policy-only-execution"),
@@ -1754,8 +1829,8 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
 
     // Open a stricter server (confirm-all) with --policy-only-execution on the same Catalog.
     let strict_catalog = Catalog::open(&catalog_path).unwrap();
-    let mut strict_server =
-        McpServer::new(strict_catalog, ApprovalPolicy::confirm_all()).with_policy_only_execution(true);
+    let mut strict_server = McpServer::new(strict_catalog, ApprovalPolicy::confirm_all())
+        .with_policy_only_execution(true);
     let (strict_err, is_error) = call_tool(
         &mut strict_server,
         98,

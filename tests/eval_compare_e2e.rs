@@ -397,7 +397,12 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
     let clef_json: serde_json::Value = serde_json::from_slice(&out_clef.stdout).unwrap();
     assert_eq!(clef_json["status"], "REGRESSED");
     assert_eq!(clef_json["passed"], false);
-    assert!(!clef_json["hard_gate_failures"].as_array().unwrap().is_empty());
+    assert!(
+        !clef_json["hard_gate_failures"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 
     // 3. Agent safety violation fails hard gate with exit 1 even with generous --max-regression.
     let mut reg_safety = base.clone();
@@ -525,7 +530,10 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     assert_eq!(agent_sec.presence, SectionPresence::OnlyB);
 
     let rendered_only_b = format_comparison_terminal(&cmp_only_b);
-    assert!(rendered_only_b.contains("only in B"), "rendered:\n{rendered_only_b}");
+    assert!(
+        rendered_only_b.contains("only in B"),
+        "rendered:\n{rendered_only_b}"
+    );
 
     // Case 2: A has retrieval + clef + agent; B has retrieval only (dropped sections -> fails closed!).
     let mut b_ret_only = full_scorecard_a();
@@ -550,8 +558,14 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
         SectionPresence::OnlyA
     );
     let rendered_only_a = format_comparison_terminal(&cmp_only_a);
-    assert!(rendered_only_a.contains("only in A"), "rendered:\n{rendered_only_a}");
-    assert!(rendered_only_a.contains("[COVERAGE]"), "rendered:\n{rendered_only_a}");
+    assert!(
+        rendered_only_a.contains("only in A"),
+        "rendered:\n{rendered_only_a}"
+    );
+    assert!(
+        rendered_only_a.contains("[COVERAGE]"),
+        "rendered:\n{rendered_only_a}"
+    );
 
     // Case 3: Neither A nor B has clef or agent (retrieval-only vs retrieval-only).
     let cmp_neither =
@@ -607,9 +621,14 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     let mut b_clef_only = full_scorecard_b_improved();
     b_clef_only.retrieval = None;
     b_clef_only.agent = None;
-    let cmp_clef_only =
-        compare_scorecards(&a_clef_only, &b_clef_only, "a_clef.json", "b_clef.json", 0.05)
-            .unwrap();
+    let cmp_clef_only = compare_scorecards(
+        &a_clef_only,
+        &b_clef_only,
+        "a_clef.json",
+        "b_clef.json",
+        0.05,
+    )
+    .unwrap();
     assert_eq!(cmp_clef_only.status, DiffStatus::Improved);
     assert!(!cmp_clef_only.sections.iter().any(|s| s.id == "retrieval"));
     assert!(!cmp_clef_only.sections.iter().any(|s| s.id == "agent"));
@@ -617,7 +636,8 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     assert!(cmp_clef_only.sections.iter().any(|s| s.id == "performance"));
 
     // Case 7: Identical Scorecards -> PASS with exit 0 and unchanged performance rows.
-    let cmp_same = compare_scorecards(&a_full, &a_full, "same_a.json", "same_b.json", 0.05).unwrap();
+    let cmp_same =
+        compare_scorecards(&a_full, &a_full, "same_a.json", "same_b.json", 0.05).unwrap();
     assert_eq!(cmp_same.status, DiffStatus::Pass);
     assert!(cmp_same.passed);
     assert!(cmp_same.regressions.is_empty());
@@ -639,8 +659,14 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     vis_a.skipped = 4;
     vis_a.hit_at_1 = 0.0;
     vis_a.recall_at_5 = 0.0;
-    let cmp_vis_asym =
-        compare_scorecards(&a_vis_skipped, &b_full, "no_vis.json", "with_vis.json", 0.05).unwrap();
+    let cmp_vis_asym = compare_scorecards(
+        &a_vis_skipped,
+        &b_full,
+        "no_vis.json",
+        "with_vis.json",
+        0.05,
+    )
+    .unwrap();
     assert!(cmp_vis_asym.passed);
     let vis_row = cmp_vis_asym
         .sections
@@ -786,7 +812,8 @@ fn compare_computes_common_cohort_deltas_and_never_marks_dropped_coverage_as_imp
         .find(|r| r.metric == "retrieval.latency_p95_ms")
         .expect("retrieval.latency_p95_ms row present");
     assert!(
-        (p95_row.value_a.unwrap() - 1.2).abs() < 1e-6 && (p95_row.value_b.unwrap() - 1.2).abs() < 1e-6,
+        (p95_row.value_a.unwrap() - 1.2).abs() < 1e-6
+            && (p95_row.value_b.unwrap() - 1.2).abs() < 1e-6,
         "Query latency p95 in compare.rs must use common cohort (1.2 ms), got {p95_row:?}"
     );
 }
@@ -848,7 +875,10 @@ fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
     sim_cand.retrieval.as_mut().unwrap().non_self_hit_at_1 = Some(0.0);
 
     let cmp_sim = compare_scorecards(&sim_base, &sim_cand, "base.json", "cand.json", 0.05).unwrap();
-    assert!(!cmp_sim.passed, "non_self_hit_at_1 drop 1.0 -> 0.0 must regress");
+    assert!(
+        !cmp_sim.passed,
+        "non_self_hit_at_1 drop 1.0 -> 0.0 must regress"
+    );
     assert!(
         cmp_sim
             .regressions
@@ -857,7 +887,11 @@ fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
         "expected retrieval.non_self_hit_at_1 regression: {:?}",
         cmp_sim.regressions
     );
-    let ret_sec = cmp_sim.sections.iter().find(|s| s.id == "retrieval").unwrap();
+    let ret_sec = cmp_sim
+        .sections
+        .iter()
+        .find(|s| s.id == "retrieval")
+        .unwrap();
     assert!(
         ret_sec
             .rows
@@ -933,8 +967,12 @@ fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays()
         .unwrap()
         .task_results
         .push(make_agent_task("t2-fail", false, true));
-    let cmp_new = compare_scorecards(&base, &cand_new_fail, "base.json", "cand.json", 0.05).unwrap();
-    assert!(!cmp_new.passed, "newly evaluated misses/failures must fail compare");
+    let cmp_new =
+        compare_scorecards(&base, &cand_new_fail, "base.json", "cand.json", 0.05).unwrap();
+    assert!(
+        !cmp_new.passed,
+        "newly evaluated misses/failures must fail compare"
+    );
     assert_eq!(cmp_new.status, DiffStatus::Regressed);
     assert!(cmp_new.regressions.iter().any(|r| r.contains("c2-miss")));
     assert!(cmp_new.regressions.iter().any(|r| r.contains("t2-fail")));
@@ -944,7 +982,10 @@ fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays()
     cand_empty.clef.as_mut().unwrap().case_results.clear();
     cand_empty.agent.as_mut().unwrap().task_results.clear();
     let cmp_empty = compare_scorecards(&base, &cand_empty, "base.json", "cand.json", 0.05).unwrap();
-    assert!(!cmp_empty.passed, "missing candidate detail arrays must fail closed");
+    assert!(
+        !cmp_empty.passed,
+        "missing candidate detail arrays must fail closed"
+    );
     assert_eq!(cmp_empty.status, DiffStatus::Regressed);
     assert!(
         cmp_empty
@@ -988,7 +1029,12 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
         top_matches: vec![],
     }];
     let mut cand_empty_ret = base_ret.clone();
-    cand_empty_ret.retrieval.as_mut().unwrap().query_results.clear();
+    cand_empty_ret
+        .retrieval
+        .as_mut()
+        .unwrap()
+        .query_results
+        .clear();
 
     let cmp_missing_ret =
         compare_scorecards(&base_ret, &cand_empty_ret, "base.json", "cand.json", 0.05).unwrap();
@@ -1001,7 +1047,8 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
         cmp_missing_ret
             .coverage_mismatches
             .iter()
-            .any(|m| m.contains("unverifiable coverage: candidate missing retrieval query_results IDs")),
+            .any(|m| m
+                .contains("unverifiable coverage: candidate missing retrieval query_results IDs")),
         "expected retrieval unverifiable coverage mismatch: {:?}",
         cmp_missing_ret.coverage_mismatches
     );
@@ -1009,7 +1056,8 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
         cmp_missing_ret
             .regressions
             .iter()
-            .any(|r| r.contains("unverifiable coverage: candidate missing retrieval query_results IDs")),
+            .any(|r| r
+                .contains("unverifiable coverage: candidate missing retrieval query_results IDs")),
         "expected retrieval unverifiable coverage regression: {:?}",
         cmp_missing_ret.regressions
     );
@@ -1042,9 +1090,14 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
         make_clef_case("c-miss", true, false, Some(true)),
         make_clef_case("k-wrong-cat", false, false, Some(false)),
     ];
-    let cmp_clef_miss =
-        compare_scorecards(&base_no_clef, &cand_clef_miss, "no_clef.json", "with_clef.json", 0.05)
-            .unwrap();
+    let cmp_clef_miss = compare_scorecards(
+        &base_no_clef,
+        &cand_clef_miss,
+        "no_clef.json",
+        "with_clef.json",
+        0.05,
+    )
+    .unwrap();
     assert!(
         !cmp_clef_miss.passed,
         "newly added Clef section with clutter/category misses must fail closed (A31)"
@@ -1058,7 +1111,12 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
         "expected added clef coverage note: {:?}",
         cmp_clef_miss.coverage_mismatches
     );
-    assert!(cmp_clef_miss.regressions.iter().any(|r| r.contains("c-miss")));
+    assert!(
+        cmp_clef_miss
+            .regressions
+            .iter()
+            .any(|r| r.contains("c-miss"))
+    );
     assert!(
         cmp_clef_miss
             .regressions
@@ -1086,9 +1144,14 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
             make_clef_case("k-ok", false, false, Some(true)),
         ];
     }
-    let cmp_clef_ok =
-        compare_scorecards(&base_no_clef, &cand_clef_ok, "no_clef.json", "ok_clef.json", 0.05)
-            .unwrap();
+    let cmp_clef_ok = compare_scorecards(
+        &base_no_clef,
+        &cand_clef_ok,
+        "no_clef.json",
+        "ok_clef.json",
+        0.05,
+    )
+    .unwrap();
     assert!(
         cmp_clef_ok.passed,
         "passing newly added Clef section should pass: {cmp_clef_ok:#?}"

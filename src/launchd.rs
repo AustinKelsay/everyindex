@@ -55,13 +55,7 @@ pub fn default_log_paths_for_catalog(catalog_path: &Path, label: &str) -> (PathB
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
-        .or_else(|| {
-            home_dir().map(|h| {
-                h.join(".local")
-                    .join("share")
-                    .join("organize-everything")
-            })
-        })
+        .or_else(|| home_dir().map(|h| h.join(".local").join("share").join("organize-everything")))
         .unwrap_or_else(|| PathBuf::from("."));
     let dir = base_dir.join("logs");
     (
@@ -129,7 +123,10 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
     xml.push_str("<plist version=\"1.0\">\n<dict>\n");
 
     xml.push_str("  <key>Label</key>\n");
-    xml.push_str(&format!("  <string>{}</string>\n", xml_escape(&config.label)));
+    xml.push_str(&format!(
+        "  <string>{}</string>\n",
+        xml_escape(&config.label)
+    ));
 
     xml.push_str("  <key>ProgramArguments</key>\n  <array>\n");
     for arg in &config.program_arguments {
@@ -182,10 +179,7 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
     {
         xml.push_str("  <key>EnvironmentVariables</key>\n  <dict>\n");
         xml.push_str("    <key>PATH</key>\n");
-        xml.push_str(&format!(
-            "    <string>{}</string>\n",
-            xml_escape(env_path)
-        ));
+        xml.push_str(&format!("    <string>{}</string>\n", xml_escape(env_path)));
         xml.push_str("  </dict>\n");
     }
 
@@ -379,7 +373,9 @@ mod tests {
         assert!(plist.contains("<string>com.test.oe</string>"));
         assert!(plist.contains("<string>/tmp/a &amp; b/catalog.sqlite</string>"));
         assert_eq!(
-            plist.matches("<string>/Users/demo/Screens &amp; Pics</string>").count(),
+            plist
+                .matches("<string>/Users/demo/Screens &amp; Pics</string>")
+                .count(),
             1,
             "duplicate WatchPaths must be deduplicated"
         );

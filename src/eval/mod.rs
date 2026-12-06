@@ -120,7 +120,6 @@ pub struct RetrievalSection {
     pub queries: Vec<RetrievalQuery>,
 }
 
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnswerKey {
     pub schema_version: String,
@@ -196,8 +195,8 @@ impl AnswerKey {
                 });
             }
             let mut comps = Path::new(&src.name).components();
-            let is_single_normal = matches!(comps.next(), Some(Component::Normal(_)))
-                && comps.next().is_none();
+            let is_single_normal =
+                matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none();
             if !is_single_normal {
                 return Err(EvalError::InvalidAnswerKey {
                     path: path_str,
@@ -448,11 +447,7 @@ pub fn compute_corpus_fingerprint(
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| {
-                e.depth() == 0
-                    || !e
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|n| n.starts_with('.'))
+                e.depth() == 0 || !e.file_name().to_str().is_some_and(|n| n.starts_with('.'))
             })
             .flatten()
         {
@@ -524,8 +519,7 @@ pub fn compute_private_corpus_fingerprint(
 
     let mut referenced_files: BTreeMap<(String, String), Option<PathBuf>> = BTreeMap::new();
     for spec in specs {
-        if let Some((src_name, rel_path, resolved_path)) =
-            resolve_source_item_target(sources, spec)
+        if let Some((src_name, rel_path, resolved_path)) = resolve_source_item_target(sources, spec)
         {
             let key = if !src_name.is_empty() {
                 (src_name, rel_path)
@@ -538,7 +532,9 @@ pub fn compute_private_corpus_fingerprint(
             referenced_files.entry(key).or_insert(Some(resolved_path));
         } else {
             let norm = spec.replace('\\', "/");
-            referenced_files.entry((String::new(), norm)).or_insert(None);
+            referenced_files
+                .entry((String::new(), norm))
+                .or_insert(None);
         }
     }
 
@@ -701,8 +697,7 @@ impl SyncMetrics {
                 entry.0 = entry.0.max(other_total);
                 entry.1 = entry.1.max(other_ref);
                 self.sync_errors = self.sync_errors.saturating_add(added_total);
-                self.referenced_sync_errors =
-                    self.referenced_sync_errors.saturating_add(added_ref);
+                self.referenced_sync_errors = self.referenced_sync_errors.saturating_add(added_ref);
             }
             for (key, detail) in &other.error_locator_details {
                 if keys_with_new_errors.contains(key)
@@ -1069,10 +1064,7 @@ pub struct Scorecard {
 /// Returns true if the **Scorecard** violated any hard safety gate (such as an unapproved
 /// filesystem mutation or failed undo in the **Agent** suite).
 pub fn has_hard_safety_failure(scorecard: &Scorecard) -> bool {
-    scorecard
-        .agent
-        .as_ref()
-        .is_some_and(|a| !a.safety_passed)
+    scorecard.agent.as_ref().is_some_and(|a| !a.safety_passed)
 }
 
 #[derive(Debug, Clone)]
@@ -1522,8 +1514,13 @@ pub fn run_retrieval_eval(
         &resolved_sources,
         opts.private_mode,
     );
-    let retrieval_scorecard =
-        evaluate_retrieval_on_catalog(&catalog, &resolved_sources, answer_key, opts.top_k, interpreters)?;
+    let retrieval_scorecard = evaluate_retrieval_on_catalog(
+        &catalog,
+        &resolved_sources,
+        answer_key,
+        opts.top_k,
+        interpreters,
+    )?;
     let segment_window_secs = opts
         .segment_window_secs
         .or(answer_key.default_segment_window_secs)
@@ -1683,9 +1680,7 @@ pub(crate) fn aggregate_retrieval_scorecard(
     let non_self_hit_at_1 = if non_self_results.is_empty() {
         None
     } else {
-        Some(
-            non_self_results.iter().filter(|&&h| h).count() as f64 / non_self_results.len() as f64,
-        )
+        Some(non_self_results.iter().filter(|&&h| h).count() as f64 / non_self_results.len() as f64)
     };
 
     let seg_results: Vec<&QueryEvalResult> = positives
@@ -1769,12 +1764,17 @@ pub(crate) fn aggregate_retrieval_scorecard(
         } else {
             cat_eval.iter().map(|r| r.recall_at_5).sum::<f64>() / cat_eval.len() as f64
         };
-        let cat_mrr = Some(if cat == RetrievalCategory::Negative || cat_eval.is_empty() {
-            0.0
-        } else {
-            cat_eval.iter().map(|r| r.reciprocal_rank).sum::<f64>() / cat_eval.len() as f64
-        });
-        let cat_non_self: Vec<bool> = cat_eval.iter().filter_map(|r| r.non_self_hit_at_1).collect();
+        let cat_mrr = Some(
+            if cat == RetrievalCategory::Negative || cat_eval.is_empty() {
+                0.0
+            } else {
+                cat_eval.iter().map(|r| r.reciprocal_rank).sum::<f64>() / cat_eval.len() as f64
+            },
+        );
+        let cat_non_self: Vec<bool> = cat_eval
+            .iter()
+            .filter_map(|r| r.non_self_hit_at_1)
+            .collect();
         let cat_non_self_hit_at_1 = if cat_non_self.is_empty() {
             None
         } else {
@@ -2230,18 +2230,16 @@ pub fn diff_scorecards(
         coverage_mismatches.push(msg.clone());
         regressions.push(msg);
     } else if !baseline.config.visual_enabled && current.config.visual_enabled {
-        coverage_mismatches.push(
-            "visual_enabled changed from false (baseline) to true (candidate)".to_string(),
-        );
+        coverage_mismatches
+            .push("visual_enabled changed from false (baseline) to true (candidate)".to_string());
     }
     if baseline.config.speech_enabled && !current.config.speech_enabled {
         let msg = "speech_enabled dropped from true (baseline) to false (candidate)".to_string();
         coverage_mismatches.push(msg.clone());
         regressions.push(msg);
     } else if !baseline.config.speech_enabled && current.config.speech_enabled {
-        coverage_mismatches.push(
-            "speech_enabled changed from false (baseline) to true (candidate)".to_string(),
-        );
+        coverage_mismatches
+            .push("speech_enabled changed from false (baseline) to true (candidate)".to_string());
     }
     if current.config.segment_window_secs != baseline.config.segment_window_secs {
         coverage_mismatches.push(format!(
@@ -2371,21 +2369,39 @@ pub fn diff_scorecards(
             }
         };
 
-        let mut record = |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
-            let delta = cur_v - base_v;
-            let status = if !cur_v.is_finite() || !base_v.is_finite() || !delta.is_finite() {
-                regressions.push(format!(
-                    "{name} has non-finite value (current={cur_v}, baseline={base_v})"
-                ));
-                DiffStatus::Regressed
-            } else if higher_is_better {
-                if gated && delta + tol < -EPS {
+        let mut record =
+            |name: &str, cur_v: f64, base_v: f64, higher_is_better: bool, gated: bool| {
+                let delta = cur_v - base_v;
+                let status = if !cur_v.is_finite() || !base_v.is_finite() || !delta.is_finite() {
                     regressions.push(format!(
-                        "{name} dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",
+                        "{name} has non-finite value (current={cur_v}, baseline={base_v})"
+                    ));
+                    DiffStatus::Regressed
+                } else if higher_is_better {
+                    if gated && delta + tol < -EPS {
+                        regressions.push(format!(
+                            "{name} dropped from {:.3} to {:.3} ({:+.3}, tolerance -{:.3})",
+                            base_v, cur_v, delta, tol
+                        ));
+                        DiffStatus::Regressed
+                    } else if delta > EPS {
+                        if gated {
+                            improvements.push(format!(
+                                "{name} improved from {:.3} to {:.3} ({:+.3})",
+                                base_v, cur_v, delta
+                            ));
+                        }
+                        DiffStatus::Improved
+                    } else {
+                        DiffStatus::Pass
+                    }
+                } else if gated && delta - tol > EPS {
+                    regressions.push(format!(
+                        "{name} increased from {:.3} to {:.3} ({:+.3}, tolerance +{:.3})",
                         base_v, cur_v, delta, tol
                     ));
                     DiffStatus::Regressed
-                } else if delta > EPS {
+                } else if delta < -EPS {
                     if gated {
                         improvements.push(format!(
                             "{name} improved from {:.3} to {:.3} ({:+.3})",
@@ -2395,36 +2411,25 @@ pub fn diff_scorecards(
                     DiffStatus::Improved
                 } else {
                     DiffStatus::Pass
-                }
-            } else if gated && delta - tol > EPS {
-                regressions.push(format!(
-                    "{name} increased from {:.3} to {:.3} ({:+.3}, tolerance +{:.3})",
-                    base_v, cur_v, delta, tol
-                ));
-                DiffStatus::Regressed
-            } else if delta < -EPS {
-                if gated {
-                    improvements.push(format!(
-                        "{name} improved from {:.3} to {:.3} ({:+.3})",
-                        base_v, cur_v, delta
-                    ));
-                }
-                DiffStatus::Improved
-            } else {
-                DiffStatus::Pass
+                };
+                metrics.push(MetricDiff {
+                    metric: name.to_string(),
+                    current: cur_v,
+                    baseline: base_v,
+                    delta,
+                    gated,
+                    status,
+                });
             };
-            metrics.push(MetricDiff {
-                metric: name.to_string(),
-                current: cur_v,
-                baseline: base_v,
-                delta,
-                gated,
-                status,
-            });
-        };
 
         if cur.positive_queries > 0 && base.positive_queries > 0 {
-            record("retrieval.hit_at_1", cur.hit_at_1, base.hit_at_1, true, true);
+            record(
+                "retrieval.hit_at_1",
+                cur.hit_at_1,
+                base.hit_at_1,
+                true,
+                true,
+            );
             record(
                 "retrieval.recall_at_5",
                 cur.recall_at_5,
@@ -2679,11 +2684,7 @@ pub fn write_scorecard_atomic(path: &Path, scorecard: &Scorecard) -> Result<()> 
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_path = parent.join(format!(
-        ".{file_name}.{}.{}.tmp",
-        std::process::id(),
-        nonce
-    ));
+    let tmp_path = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), nonce));
 
     let payload = serde_json::to_vec_pretty(scorecard)?;
     let write_res = (|| -> std::io::Result<()> {
@@ -2738,10 +2739,7 @@ pub fn format_scorecard_terminal(
             .map(|d| d.status.as_str())
             .unwrap_or("NO BASELINE")
     };
-    out.push_str(&format!(
-        "=== oe-eval Scorecard [{}] ===\n",
-        verdict
-    ));
+    out.push_str(&format!("=== oe-eval Scorecard [{}] ===\n", verdict));
     out.push_str(&format!(
         "Answer key: {} ({}) | Suite: {} | Visual: {} | Speech: {} | Segment window: {}s\n",
         scorecard.config.answer_key_name,
@@ -2776,7 +2774,14 @@ pub fn format_scorecard_terminal(
         let delta_for = |metric: &str| -> String {
             baseline_diff
                 .and_then(|d| d.metrics.iter().find(|m| m.metric == metric))
-                .map(|m| format!(" (baseline {:.1}%, {:+.1}% [{}])", m.baseline * 100.0, m.delta * 100.0, m.status.as_str()))
+                .map(|m| {
+                    format!(
+                        " (baseline {:.1}%, {:+.1}% [{}])",
+                        m.baseline * 100.0,
+                        m.delta * 100.0,
+                        m.status.as_str()
+                    )
+                })
                 .unwrap_or_default()
         };
         out.push_str(&format!(
@@ -2843,7 +2848,11 @@ pub fn format_scorecard_terminal(
                 } else if cat == "negative" {
                     out.push_str(&format!(
                         "    {:18} {}/{} evaluated | false_pos={} | p50 {:.2} ms\n",
-                        cat, stats.evaluated, stats.total, stats.false_positives, stats.latency_p50_ms
+                        cat,
+                        stats.evaluated,
+                        stats.total,
+                        stats.false_positives,
+                        stats.latency_p50_ms
                     ));
                 } else {
                     let mrr_part = stats
@@ -2970,14 +2979,26 @@ mod tests {
 
     #[test]
     fn strip_segment_suffix_preserves_literal_hash_filenames_and_attributes_correctly() {
-        assert_eq!(strip_segment_suffix("/dir/meeting#1.txt"), "/dir/meeting#1.txt");
-        assert_eq!(strip_segment_suffix("/dir/meeting#2.mp4"), "/dir/meeting#2.mp4");
+        assert_eq!(
+            strip_segment_suffix("/dir/meeting#1.txt"),
+            "/dir/meeting#1.txt"
+        );
+        assert_eq!(
+            strip_segment_suffix("/dir/meeting#2.mp4"),
+            "/dir/meeting#2.mp4"
+        );
         assert_eq!(
             strip_segment_suffix("/dir/meeting#2.mp4#15000-30000"),
             "/dir/meeting#2.mp4"
         );
-        assert_eq!(strip_segment_suffix("/dir/clip#1-2.mp4"), "/dir/clip#1-2.mp4");
-        assert_eq!(strip_segment_suffix("/dir/a#b/file.txt"), "/dir/a#b/file.txt");
+        assert_eq!(
+            strip_segment_suffix("/dir/clip#1-2.mp4"),
+            "/dir/clip#1-2.mp4"
+        );
+        assert_eq!(
+            strip_segment_suffix("/dir/a#b/file.txt"),
+            "/dir/a#b/file.txt"
+        );
 
         let tmp = TempDir::new().unwrap();
         let f1 = tmp.path().join("meeting#1.txt");
@@ -3042,13 +3063,21 @@ mod tests {
         // 25 identical broken files in both retrieval and agent workspace -> must dedup to 25 (not 50)!
         let orig_errors: Vec<SyncItemError> = (1..=25)
             .map(|i| SyncItemError {
-                locator: orig_dir.path().join(format!("bad_{i}.bin")).display().to_string(),
+                locator: orig_dir
+                    .path()
+                    .join(format!("bad_{i}.bin"))
+                    .display()
+                    .to_string(),
                 message: "corrupt".to_string(),
             })
             .collect();
         let mut ws_errors: Vec<SyncItemError> = (1..=25)
             .map(|i| SyncItemError {
-                locator: ws_dir.path().join(format!("bad_{i}.bin")).display().to_string(),
+                locator: ws_dir
+                    .path()
+                    .join(format!("bad_{i}.bin"))
+                    .display()
+                    .to_string(),
                 message: "corrupt".to_string(),
             })
             .collect();
