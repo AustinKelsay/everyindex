@@ -842,8 +842,37 @@ struct PlanHeaderRow {
     approved_by_owner: bool,
 }
 
-pub fn get_action_plan(catalog: &Catalog, plan_id: &str) -> Result<ActionPlan> {
-    let conn = catalog.conn();
+struct ReadSnapshotGuard<'a> {
+    conn: &'a rusqlite::Connection,
+    started: bool,
+}
+
+impl<'a> ReadSnapshotGuard<'a> {
+    fn begin(conn: &'a rusqlite::Connection) -> std::result::Result<Self, rusqlite::Error> {
+        if conn.is_autocommit() {
+            conn.execute_batch("BEGIN DEFERRED")?;
+            Ok(Self {
+                conn,
+                started: true,
+            })
+        } else {
+            Ok(Self {
+                conn,
+                started: false,
+            })
+        }
+    }
+}
+
+impl Drop for ReadSnapshotGuard<'_> {
+    fn drop(&mut self) {
+        if self.started {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+fn get_action_plan_in_snapshot(conn: &rusqlite::Connection, plan_id: &str) -> Result<ActionPlan> {
     let header: Option<PlanHeaderRow> = conn
         .query_row(
             "SELECT id, status, created_at_ms, executed_at_ms, note, all_auto_approved, approved_by_owner
@@ -883,8 +912,15 @@ pub fn get_action_plan(catalog: &Catalog, plan_id: &str) -> Result<ActionPlan> {
     })
 }
 
+pub fn get_action_plan(catalog: &Catalog, plan_id: &str) -> Result<ActionPlan> {
+    let conn = catalog.conn();
+    let _snapshot = ReadSnapshotGuard::begin(conn)?;
+    get_action_plan_in_snapshot(conn, plan_id)
+}
+
 pub fn list_action_plans(catalog: &Catalog) -> Result<Vec<ActionPlan>> {
     let conn = catalog.conn();
+    let _snapshot = ReadSnapshotGuard::begin(conn)?;
     let mut stmt = conn.prepare(
         "SELECT id FROM action_plans ORDER BY created_at_ms DESC, rowid DESC",
     )?;
@@ -895,7 +931,7 @@ pub fn list_action_plans(catalog: &Catalog) -> Result<Vec<ActionPlan>> {
 
     let mut plans = Vec::with_capacity(ids.len());
     for id in ids {
-        plans.push(get_action_plan(catalog, &id)?);
+        plans.push(get_action_plan_in_snapshot(conn, &id)?);
     }
     Ok(plans)
 }
