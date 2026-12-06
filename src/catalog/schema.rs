@@ -62,6 +62,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS interpretations_fts USING fts5(
     tokenize = 'unicode61'
 );
 
+CREATE TABLE IF NOT EXISTS interpreter_runs (
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,
+    interpreter_name TEXT NOT NULL,
+    interpreter_version TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (item_id, stage)
+);
+
 CREATE TABLE IF NOT EXISTS embeddings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,

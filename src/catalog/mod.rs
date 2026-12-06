@@ -1500,6 +1500,7 @@ impl Catalog {
                         now,
                     )?;
                     clear_item_embeddings(&tx, existing.id)?;
+                    clear_item_interpreter_runs(&tx, existing.id)?;
                     tx.commit()?;
                     report.updated += 1;
                 } else {
@@ -1775,6 +1776,14 @@ impl Catalog {
                 } else {
                     clear_item_embeddings(&tx, existing.id)?;
                 }
+                clear_item_interpreter_runs(&tx, existing.id)?;
+                record_completed_interpreter_runs(
+                    &tx,
+                    existing.id,
+                    scanned.media_kind,
+                    interpreters,
+                    now,
+                )?;
                 tx.commit()?;
                 report.updated += 1;
             } else {
@@ -1962,6 +1971,13 @@ impl Catalog {
                         now,
                     )?;
                 }
+                record_completed_interpreter_runs(
+                    &tx,
+                    item_id,
+                    scanned.media_kind,
+                    interpreters,
+                    now,
+                )?;
                 tx.commit()?;
                 report.indexed += 1;
             }
@@ -2051,6 +2067,9 @@ impl Catalog {
             return Ok(Some(false));
         }
         let pdf = interpreters.pdf();
+        if has_current_interpreter_run(&self.conn, item_id, "pdf", pdf.name(), pdf.version())? {
+            return Ok(Some(false));
+        }
         let existing_match: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM interpretations
              WHERE item_id = ?1
@@ -2064,6 +2083,13 @@ impl Catalog {
         if existing_match > 0 {
             return Ok(Some(false));
         }
+
+        let existing_any_pdf: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM interpretations
+             WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'pdf_text'",
+            params![item_id],
+            |row| row.get(0),
+        )?;
 
         let materialized = match connector.materialize(&scanned.locator) {
             Ok(m) => m,
@@ -2087,6 +2113,7 @@ impl Catalog {
         };
         drop(materialized);
 
+        let is_empty = content.trim().is_empty();
         let interp = Interpretation {
             interpreter_name: pdf.name().to_string(),
             interpreter_version: pdf.version().to_string(),
@@ -2094,6 +2121,11 @@ impl Catalog {
             content,
         };
         let tx = self.conn.transaction()?;
+        record_interpreter_run(&tx, item_id, "pdf", pdf.name(), pdf.version(), now_ms)?;
+        if is_empty && existing_any_pdf == 0 {
+            tx.commit()?;
+            return Ok(Some(false));
+        }
         replace_item_interpretation(&tx, item_id, &scanned.relative_path, Some(&interp), now_ms)?;
         tx.execute(
             "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
@@ -2117,6 +2149,10 @@ impl Catalog {
         let ocr = interpreters.ocr();
         match scanned.media_kind {
             ItemMediaKind::Image => {
+                if has_current_interpreter_run(&self.conn, item_id, "ocr", ocr.name(), ocr.version())?
+                {
+                    return Ok(Some(false));
+                }
                 let existing_match: i64 = self.conn.query_row(
                     "SELECT COUNT(*) FROM interpretations
                      WHERE item_id = ?1
@@ -2131,18 +2167,16 @@ impl Catalog {
                     return Ok(Some(false));
                 }
 
+                let any_ocr: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM interpretations
+                     WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'ocr'",
+                    params![item_id],
+                    |row| row.get(0),
+                )?;
                 // If an Apple Photos image had empty OCR and fell back to a connector summary,
                 // avoid re-running OCR unless an older OCR interpretation actually existed.
-                if scanned.metadata_note.is_some() {
-                    let any_ocr: i64 = self.conn.query_row(
-                        "SELECT COUNT(*) FROM interpretations
-                         WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'ocr'",
-                        params![item_id],
-                        |row| row.get(0),
-                    )?;
-                    if any_ocr == 0 {
-                        return Ok(Some(false));
-                    }
+                if scanned.metadata_note.is_some() && any_ocr == 0 {
+                    return Ok(Some(false));
                 }
 
                 let materialized = match connector.materialize(&scanned.locator) {
@@ -2167,6 +2201,7 @@ impl Catalog {
                 };
                 drop(materialized);
 
+                let is_empty = content.trim().is_empty();
                 let interp = Interpretation {
                     interpreter_name: ocr.name().to_string(),
                     interpreter_version: ocr.version().to_string(),
@@ -2174,6 +2209,11 @@ impl Catalog {
                     content,
                 };
                 let tx = self.conn.transaction()?;
+                record_interpreter_run(&tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+                if is_empty && any_ocr == 0 {
+                    tx.commit()?;
+                    return Ok(Some(false));
+                }
                 replace_item_interpretation(
                     &tx,
                     item_id,
@@ -2189,6 +2229,10 @@ impl Catalog {
                 Ok(Some(true))
             }
             ItemMediaKind::Video => {
+                if has_current_interpreter_run(&self.conn, item_id, "ocr", ocr.name(), ocr.version())?
+                {
+                    return Ok(Some(false));
+                }
                 let existing_match: i64 = self.conn.query_row(
                     "SELECT COUNT(*) FROM interpretations
                      WHERE item_id = ?1
@@ -2284,6 +2328,9 @@ impl Catalog {
                 drop(materialized);
 
                 if computed_ocr.is_empty() && existing_any_ocr == 0 {
+                    let tx = self.conn.transaction()?;
+                    record_interpreter_run(&tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+                    tx.commit()?;
                     return Ok(Some(false));
                 }
 
@@ -2298,6 +2345,7 @@ impl Catalog {
                     &computed_ocr,
                     now_ms,
                 )?;
+                record_interpreter_run(&tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
                 tx.execute(
                     "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
                     params![now_ms, item_id],
@@ -2331,6 +2379,15 @@ impl Catalog {
             return Ok(Some(false));
         }
 
+        if has_current_interpreter_run(
+            &self.conn,
+            item_id,
+            "speech",
+            speech.name(),
+            speech.version(),
+        )? {
+            return Ok(Some(false));
+        }
         let existing_count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM interpretations
              WHERE item_id = ?1
@@ -2343,6 +2400,13 @@ impl Catalog {
         if existing_count > 0 {
             return Ok(Some(false));
         }
+
+        let existing_any_transcripts: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM interpretations
+             WHERE item_id = ?1 AND kind = 'transcript'",
+            params![item_id],
+            |row| row.get(0),
+        )?;
 
         let materialized = match connector.materialize(&scanned.locator) {
             Ok(m) => m,
@@ -2367,7 +2431,36 @@ impl Catalog {
             }
         };
         if !has_audio {
-            return Ok(Some(false));
+            drop(materialized);
+            let tx = self.conn.transaction()?;
+            record_interpreter_run(
+                &tx,
+                item_id,
+                "speech",
+                speech.name(),
+                speech.version(),
+                now_ms,
+            )?;
+            if existing_any_transcripts == 0 {
+                tx.commit()?;
+                return Ok(Some(false));
+            }
+            replace_item_transcripts(
+                &tx,
+                item_id,
+                &scanned.relative_path,
+                speech.name(),
+                speech.version(),
+                &[],
+                &[],
+                now_ms,
+            )?;
+            tx.execute(
+                "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+                params![now_ms, item_id],
+            )?;
+            tx.commit()?;
+            return Ok(Some(true));
         }
 
         let (inserted_segments, segment_specs) = {
@@ -2429,7 +2522,17 @@ impl Catalog {
         };
         drop(materialized);
 
-        if computed_transcripts.is_empty() {
+        if computed_transcripts.is_empty() && existing_any_transcripts == 0 {
+            let tx = self.conn.transaction()?;
+            record_interpreter_run(
+                &tx,
+                item_id,
+                "speech",
+                speech.name(),
+                speech.version(),
+                now_ms,
+            )?;
+            tx.commit()?;
             return Ok(Some(false));
         }
 
@@ -2442,6 +2545,14 @@ impl Catalog {
             speech.version(),
             &inserted_segments,
             &computed_transcripts,
+            now_ms,
+        )?;
+        record_interpreter_run(
+            &tx,
+            item_id,
+            "speech",
+            speech.name(),
+            speech.version(),
             now_ms,
         )?;
         tx.execute(
@@ -2471,6 +2582,15 @@ impl Catalog {
             return Ok(Some(false));
         }
 
+        if has_current_interpreter_run(
+            &self.conn,
+            item_id,
+            "visual",
+            visual.name(),
+            visual.version(),
+        )? {
+            return Ok(Some(false));
+        }
         let existing_count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM embeddings
              WHERE item_id = ?1 AND interpreter_name = ?2 AND interpreter_version = ?3",
@@ -2480,6 +2600,12 @@ impl Catalog {
         if existing_count > 0 {
             return Ok(Some(false));
         }
+
+        let existing_any_embeddings: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM embeddings WHERE item_id = ?1",
+            params![item_id],
+            |row| row.get(0),
+        )?;
 
         let materialized = match connector.materialize(&scanned.locator) {
             Ok(m) => m,
@@ -2554,6 +2680,20 @@ impl Catalog {
         };
         drop(materialized);
 
+        if computed.is_empty() && existing_any_embeddings == 0 {
+            let tx = self.conn.transaction()?;
+            record_interpreter_run(
+                &tx,
+                item_id,
+                "visual",
+                visual.name(),
+                visual.version(),
+                now_ms,
+            )?;
+            tx.commit()?;
+            return Ok(Some(false));
+        }
+
         let tx = self.conn.transaction()?;
         replace_item_embeddings(
             &tx,
@@ -2562,6 +2702,14 @@ impl Catalog {
             visual.version(),
             &inserted_segments,
             &computed,
+            now_ms,
+        )?;
+        record_interpreter_run(
+            &tx,
+            item_id,
+            "visual",
+            visual.name(),
+            visual.version(),
             now_ms,
         )?;
         tx.execute(
@@ -4254,6 +4402,98 @@ impl Catalog {
             .optional()
             .map_err(CatalogError::from)
     }
+}
+
+fn has_current_interpreter_run(
+    conn: &Connection,
+    item_id: i64,
+    stage: &str,
+    interpreter_name: &str,
+    interpreter_version: &str,
+) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM interpreter_runs
+         WHERE item_id = ?1
+           AND stage = ?2
+           AND interpreter_name = ?3
+           AND interpreter_version = ?4",
+        params![item_id, stage, interpreter_name, interpreter_version],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+fn record_interpreter_run(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    stage: &str,
+    interpreter_name: &str,
+    interpreter_version: &str,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO interpreter_runs (
+             item_id, stage, interpreter_name, interpreter_version, updated_at_ms
+         ) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![item_id, stage, interpreter_name, interpreter_version, now_ms],
+    )?;
+    Ok(())
+}
+
+fn clear_item_interpreter_runs(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM interpreter_runs WHERE item_id = ?1",
+        params![item_id],
+    )?;
+    Ok(())
+}
+
+fn record_completed_interpreter_runs(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    media_kind: ItemMediaKind,
+    interpreters: &InterpreterSuite,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    match media_kind {
+        ItemMediaKind::Pdf => {
+            let pdf = interpreters.pdf();
+            record_interpreter_run(tx, item_id, "pdf", pdf.name(), pdf.version(), now_ms)?;
+        }
+        ItemMediaKind::Image | ItemMediaKind::Video => {
+            let ocr = interpreters.ocr();
+            record_interpreter_run(tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+        }
+        ItemMediaKind::Text | ItemMediaKind::Audio => {}
+    }
+    if matches!(media_kind, ItemMediaKind::Image | ItemMediaKind::Video)
+        && let Some(visual) = interpreters.visual()
+    {
+        record_interpreter_run(
+            tx,
+            item_id,
+            "visual",
+            visual.name(),
+            visual.version(),
+            now_ms,
+        )?;
+    }
+    if matches!(media_kind, ItemMediaKind::Video | ItemMediaKind::Audio)
+        && let Some(speech) = interpreters.speech()
+    {
+        record_interpreter_run(
+            tx,
+            item_id,
+            "speech",
+            speech.name(),
+            speech.version(),
+            now_ms,
+        )?;
+    }
+    Ok(())
 }
 
 fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
