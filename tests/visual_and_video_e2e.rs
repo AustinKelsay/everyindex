@@ -128,25 +128,25 @@ fn video_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
         "catalog dir should contain only sqlite files, found: {catalog_files:?}"
     );
 
-    // Default 30s window slices a 65s video into 3 bounded Segments (each <= 60s Clipstral envelope).
+    // Default 15s window slices a 65s video into 5 bounded Segments (each <= 60s Clipstral envelope).
     let long_locator = std::fs::canonicalize(&long_video)
         .unwrap()
         .to_string_lossy()
         .into_owned();
     let long_segments = catalog.list_segments(&long_locator).unwrap();
-    assert_eq!(long_segments.len(), 3, "65s video at 30s window -> 3 segments: {long_segments:?}");
+    assert_eq!(long_segments.len(), 5, "65s video at 15s window -> 5 segments: {long_segments:?}");
     assert_eq!(long_segments[0].segment_index, 0);
     assert_eq!(long_segments[0].start_ms, 0);
-    assert_eq!(long_segments[0].end_ms, 30_000);
+    assert_eq!(long_segments[0].end_ms, 15_000);
     assert_eq!(long_segments[1].segment_index, 1);
-    assert_eq!(long_segments[1].start_ms, 30_000);
-    assert_eq!(long_segments[1].end_ms, 60_000);
-    assert_eq!(long_segments[2].segment_index, 2);
-    assert_eq!(long_segments[2].start_ms, 60_000);
+    assert_eq!(long_segments[1].start_ms, 15_000);
+    assert_eq!(long_segments[1].end_ms, 30_000);
+    assert_eq!(long_segments[4].segment_index, 4);
+    assert_eq!(long_segments[4].start_ms, 60_000);
     assert!(
-        long_segments[2].end_ms >= 64_000 && long_segments[2].end_ms <= 66_000,
+        long_segments[4].end_ms >= 64_000 && long_segments[4].end_ms <= 66_000,
         "final segment end_ms should match ~65s duration, got {}",
-        long_segments[2].end_ms
+        long_segments[4].end_ms
     );
     for seg in &long_segments {
         assert!(
@@ -858,4 +858,156 @@ fn audio_only_mp4_syncs_cleanly_without_video_stream_errors() {
         "audio-only mp4 should sync cleanly with zero errors, got: {:?}",
         report.errors
     );
+}
+
+struct ControlledHybridVisual;
+
+impl VisualEmbeddingInterpreter for ControlledHybridVisual {
+    fn name(&self) -> &str {
+        "controlled-hybrid-visual"
+    }
+    fn version(&self) -> &str {
+        "v1"
+    }
+    fn embed_text(&self, text: &str) -> Result<Vec<f32>, InterpreterError> {
+        let lower = text.to_lowercase();
+        let mut v = vec![0.0_f32; CLIPSTRAL_EMBEDDING_DIM];
+        if lower.contains("nonsense") {
+            // Low cosine similarity (~0.10) against every indexed image -> below 0.18 default floor.
+            v[0] = 0.10;
+            v[1] = (1.0_f32 - 0.10_f32 * 0.10_f32).sqrt();
+        } else if lower.contains("sunset") {
+            // Strong cosine similarity (~0.90) against sunset/dashboard images -> above 0.18 floor.
+            v[0] = 0.90;
+            v[1] = (1.0_f32 - 0.90_f32 * 0.90_f32).sqrt();
+        } else {
+            // Moderate visual hit (~0.35) so hybrid RRF tests exact-AND text vs OR+visual.
+            v[0] = 0.35;
+            v[1] = (1.0_f32 - 0.35_f32 * 0.35_f32).sqrt();
+        }
+        Ok(v)
+    }
+    fn embed_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError> {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let mut v = vec![0.0_f32; CLIPSTRAL_EMBEDDING_DIM];
+        if name.contains("similar_b") {
+            v[0] = 0.98;
+            v[2] = (1.0_f32 - 0.98_f32 * 0.98_f32).sqrt();
+        } else {
+            v[0] = 1.0;
+        }
+        Ok(v)
+    }
+    fn embed_video_frames(&self, _frames: &[PathBuf]) -> Result<Vec<f32>, InterpreterError> {
+        let mut v = vec![0.0_f32; CLIPSTRAL_EMBEDDING_DIM];
+        v[0] = 1.0;
+        Ok(v)
+    }
+}
+
+struct FixedOcrForName;
+
+impl organize_everything::interpreter::OcrInterpreter for FixedOcrForName {
+    fn name(&self) -> &str {
+        "fixed-ocr"
+    }
+    fn version(&self) -> &str {
+        "v1"
+    }
+    fn extract_text(&self, path: &Path) -> Result<String, InterpreterError> {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if name.contains("dashboard") {
+            // Matches ONLY one incidental word ("4821") from "Acme Invoice 4821".
+            Ok("Weekly Goals 4821".to_string())
+        } else {
+            Ok(String::new())
+        }
+    }
+}
+
+#[test]
+fn hybrid_rrf_visual_floor_and_image_exclude_self_behavior() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let source_dir = tmp.path().join("Corpus");
+    std::fs::create_dir_all(&source_dir).unwrap();
+
+    // Text-only doc matching ALL query terms ("Acme Invoice 4821")
+    std::fs::write(
+        source_dir.join("acme_invoice.txt"),
+        "Acme Invoice 4821 total due $450.00",
+    )
+    .unwrap();
+    // Screenshot matching only ONE stray term ("4821") + visual vector
+    let dashboard_png = source_dir.join("dashboard.png");
+    let similar_b_png = source_dir.join("similar_b.png");
+    std::fs::write(&dashboard_png, b"fake-png-a").unwrap();
+    std::fs::write(&similar_b_png, b"fake-png-b").unwrap();
+
+    let suite = InterpreterSuite::new(
+        Box::new(FixedOcrForName),
+        Box::new(organize_everything::interpreter::PdftotextInterpreter),
+    )
+    .with_visual(Box::new(ControlledHybridVisual));
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog.register_local_source(&source_dir, Some("corpus")).unwrap();
+    let report = catalog.sync_source("corpus", &suite).unwrap();
+    assert_eq!(report.indexed, 3);
+    assert!(report.errors.is_empty());
+    catalog.set_visual_interpreter(Some(Box::new(ControlledHybridVisual)));
+
+    // 1. Exact-AND text-only document must outrank loose-OR + visual screenshot in hybrid RRF.
+    let exact_hits = catalog.search(&SearchQuery::new("Acme Invoice 4821")).unwrap();
+    assert!(!exact_hits.is_empty());
+    assert_eq!(
+        exact_hits[0].relative_path, "acme_invoice.txt",
+        "exact-AND text document must rank #1 over loose-OR + visual screenshot: {exact_hits:?}"
+    );
+
+    // 2. Default visual similarity floor (0.18) filters low-similarity (0.10) visual noise on negative queries.
+    let neg_hits = catalog
+        .search(&SearchQuery::new("nonsense unrelated query"))
+        .unwrap();
+    assert!(
+        neg_hits.is_empty(),
+        "default visual floor must reject 0.10-similarity filler: {neg_hits:?}"
+    );
+    // Explicitly lowering floor to 0.0 returns visual neighbors again.
+    let relaxed_hits = catalog
+        .search(&SearchQuery::new("nonsense unrelated query").with_min_visual_similarity(0.0))
+        .unwrap();
+    assert!(!relaxed_hits.is_empty());
+
+    // 3. Strong visual query (0.90) still passes default floor cleanly.
+    let vis_hits = catalog.search(&SearchQuery::new("orange sunset")).unwrap();
+    assert!(!vis_hits.is_empty());
+
+    // 4. Reference-image search excludes self by default, ranking nearest similar item #1.
+    let sim_hits = catalog
+        .search(&SearchQuery::from_image(&dashboard_png))
+        .unwrap();
+    assert!(!sim_hits.is_empty());
+    assert_eq!(
+        sim_hits[0].relative_path, "similar_b.png",
+        "from_image must exclude self by default: {sim_hits:?}"
+    );
+    assert!(
+        sim_hits.iter().all(|m| m.relative_path != "dashboard.png"),
+        "self item must not appear when exclude_self=true: {sim_hits:?}"
+    );
+
+    // Explicitly opting into include_self (exclude_self=false) returns self at rank #1.
+    let with_self = catalog
+        .search(&SearchQuery::from_image(&dashboard_png).with_exclude_self(false))
+        .unwrap();
+    assert_eq!(with_self[0].relative_path, "dashboard.png");
 }

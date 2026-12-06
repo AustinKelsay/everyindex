@@ -256,7 +256,9 @@ impl McpServer {
 
         let mut sq = match (query_text.as_deref(), image_path.as_deref()) {
             (Some(text), None) => SearchQuery::new(text),
-            (None, Some(img)) => SearchQuery::from_image(img),
+            (None, Some(img)) => {
+                SearchQuery::from_image(img).with_exclude_self(!input.include_self.unwrap_or(false))
+            }
             (None, None) if !decision_filters.is_empty() => {
                 SearchQuery::from_decisions(decision_filters.clone())
             }
@@ -269,6 +271,15 @@ impl McpServer {
         }
         .with_limit(applied_limit)
         .with_max_snippet_chars(applied_max_snippet_chars);
+
+        if let Some(floor) = input.min_visual_similarity {
+            if !floor.is_finite() || !(-1.0..=1.0).contains(&floor) {
+                return Err(format!(
+                    "min_visual_similarity must be finite in -1.0..=1.0, got {floor}"
+                ));
+            }
+            sq = sq.with_min_visual_similarity(floor);
+        }
 
         if query_text.is_some() || image_path.is_some() {
             for f in decision_filters {
@@ -741,6 +752,10 @@ struct SearchToolArgs {
     limit: Option<usize>,
     #[serde(default)]
     max_snippet_chars: Option<usize>,
+    #[serde(default)]
+    min_visual_similarity: Option<f32>,
+    #[serde(default)]
+    include_self: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -870,6 +885,17 @@ pub fn tool_definitions() -> Vec<Value> {
                         "maximum": MAX_MCP_SNIPPET_CHARS,
                         "default": DEFAULT_MAX_SNIPPET_CHARS,
                         "description": "Maximum characters per Match snippet (hard-clamped at server)."
+                    },
+                    "min_visual_similarity": {
+                        "type": "number",
+                        "minimum": -1.0,
+                        "maximum": 1.0,
+                        "description": "Optional minimum cosine similarity floor for visual matches (defaults to 0.18 for text queries, 0.0 for image similarity)."
+                    },
+                    "include_self": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "When true, include the reference Item itself in image_path/image_item_id similarity results."
                     }
                 }
             },

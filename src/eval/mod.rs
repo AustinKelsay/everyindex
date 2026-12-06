@@ -37,7 +37,8 @@ use tempfile::TempDir;
 use thiserror::Error;
 use walkdir::WalkDir;
 
-pub const DEFAULT_SEGMENT_WINDOW_SECS: u64 = 30;
+pub const DEFAULT_SEGMENT_WINDOW_SECS: u64 =
+    (crate::interpreter::DEFAULT_VIDEO_SEGMENT_WINDOW_MS / 1000) as u64;
 pub const DEFAULT_TOP_K: usize = 5;
 pub const DEFAULT_MAX_REGRESSION: f64 = 0.05;
 pub const SEGMENT_IOU_THRESHOLD: f64 = 0.5;

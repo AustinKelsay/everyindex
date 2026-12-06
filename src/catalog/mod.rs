@@ -27,6 +27,10 @@ pub const DEFAULT_SEARCH_LIMIT: usize = 10;
 pub const DEFAULT_MAX_SNIPPET_CHARS: usize = 180;
 pub const DEFAULT_PEEK_MAX_CHARS: usize = 1000;
 pub const DEFAULT_PEEK_KEYFRAME_MAX_DIM: u32 = DEFAULT_KEYFRAME_MAX_DIM;
+/// Default minimum text-to-image cosine similarity for hybrid visual retrieval.
+/// Calibrated for Clipstral embeddings so unrelated filler stays below the floor
+/// while semantic visual matches remain cleanly above it.
+pub const DEFAULT_TEXT_MIN_VISUAL_SIMILARITY: f32 = 0.18;
 
 static REGISTER_SQLITE_VEC: Once = Once::new();
 
@@ -190,6 +194,7 @@ pub struct SearchQuery {
     pub limit: usize,
     pub max_snippet_chars: usize,
     pub min_visual_similarity: f32,
+    pub exclude_self: bool,
 }
 
 impl SearchQuery {
@@ -201,7 +206,8 @@ impl SearchQuery {
             decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
-            min_visual_similarity: 0.0,
+            min_visual_similarity: DEFAULT_TEXT_MIN_VISUAL_SIMILARITY,
+            exclude_self: false,
         }
     }
 
@@ -214,6 +220,7 @@ impl SearchQuery {
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
             min_visual_similarity: 0.0,
+            exclude_self: true,
         }
     }
 
@@ -230,6 +237,7 @@ impl SearchQuery {
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
             min_visual_similarity: 0.0,
+            exclude_self: false,
         }
     }
 
@@ -255,6 +263,11 @@ impl SearchQuery {
 
     pub fn with_min_visual_similarity(mut self, min_visual_similarity: f32) -> Self {
         self.min_visual_similarity = min_visual_similarity;
+        self
+    }
+
+    pub fn with_exclude_self(mut self, exclude_self: bool) -> Self {
+        self.exclude_self = exclude_self;
         self
     }
 }
@@ -2548,15 +2561,25 @@ impl Catalog {
         if let Some(ref image_path) = query.image_path {
             let visual = visual.ok_or(CatalogError::VisualInterpreterRequired)?;
             let resolved_path = self.resolve_reference_image_path(image_path)?;
+            let self_item_id = if query.exclude_self {
+                self.resolve_item_id(&resolved_path.to_string_lossy())?
+            } else {
+                None
+            };
             let raw_embedding = visual.embed_image(&resolved_path)?;
             let normalized = l2_normalize_embedding(raw_embedding, visual.dimension())?;
-            let hits = self.search_visual_knn(
+            let knn_limit = fetch_limit.saturating_add(usize::from(self_item_id.is_some()));
+            let mut hits = self.search_visual_knn(
                 &normalized,
                 query.source.as_deref(),
-                fetch_limit,
+                knn_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,
             )?;
+            if let Some(excluded_id) = self_item_id {
+                hits.retain(|m| m.item_id != excluded_id);
+            }
+            hits.truncate(fetch_limit);
             return self.apply_decision_filters_to_matches(hits, &query.decision_filters, limit);
         }
 
@@ -2595,12 +2618,11 @@ impl Catalog {
         let visual = visual.expect("checked is_some above");
         let candidate_limit = (fetch_limit * 4).max(64);
 
-        let lexical_hits = self.search_lexical_fts(
+        let (exact_lexical_hits, or_fallback_hits) = self.search_lexical_fts_tiered(
             raw_text,
             query.source.as_deref(),
             candidate_limit,
             max_snippet_chars,
-            true,
         )?;
 
         let raw_text_emb = visual.embed_text(raw_text)?;
@@ -2613,7 +2635,7 @@ impl Catalog {
             query.min_visual_similarity,
         )?;
 
-        let fused = fuse_rrf(lexical_hits, visual_hits, fetch_limit);
+        let fused = fuse_rrf(exact_lexical_hits, or_fallback_hits, visual_hits, fetch_limit);
         self.apply_decision_filters_to_matches(fused, &query.decision_filters, limit)
     }
 
@@ -2827,6 +2849,41 @@ impl Catalog {
         Ok(count.max(0) as usize)
     }
 
+    fn search_lexical_fts_tiered(
+        &self,
+        raw_text: &str,
+        source: Option<&str>,
+        limit: usize,
+        max_snippet_chars: usize,
+    ) -> Result<(Vec<Match>, Vec<Match>)> {
+        let Some(and_expr) = build_fts_query(raw_text, false) else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let exact_matches = self.run_fts_query(&and_expr, source, limit, max_snippet_chars)?;
+        let mut or_only = Vec::new();
+
+        if exact_matches.len() < limit
+            && let Some(or_expr) = build_fts_query(raw_text, true)
+            && or_expr != and_expr
+        {
+            let mut seen: HashSet<(i64, Option<i64>)> = exact_matches
+                .iter()
+                .map(|m| (m.item_id, m.segment_id))
+                .collect();
+            let or_matches = self.run_fts_query(&or_expr, source, limit, max_snippet_chars)?;
+            for m in or_matches {
+                if seen.insert((m.item_id, m.segment_id)) {
+                    or_only.push(m);
+                    if exact_matches.len() + or_only.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok((exact_matches, or_only))
+    }
+
     fn search_lexical_fts(
         &self,
         raw_text: &str,
@@ -2835,32 +2892,16 @@ impl Catalog {
         max_snippet_chars: usize,
         allow_or_fallback: bool,
     ) -> Result<Vec<Match>> {
+        if allow_or_fallback {
+            let (mut exact, or_only) =
+                self.search_lexical_fts_tiered(raw_text, source, limit, max_snippet_chars)?;
+            exact.extend(or_only);
+            return Ok(exact);
+        }
         let Some(and_expr) = build_fts_query(raw_text, false) else {
             return Ok(Vec::new());
         };
-        let mut matches = self.run_fts_query(&and_expr, source, limit, max_snippet_chars)?;
-
-        if allow_or_fallback
-            && matches.len() < limit
-            && let Some(or_expr) = build_fts_query(raw_text, true)
-            && or_expr != and_expr
-        {
-            let mut seen: HashSet<(i64, Option<i64>)> = matches
-                .iter()
-                .map(|m| (m.item_id, m.segment_id))
-                .collect();
-            let or_matches = self.run_fts_query(&or_expr, source, limit, max_snippet_chars)?;
-            for m in or_matches {
-                if seen.insert((m.item_id, m.segment_id)) {
-                    matches.push(m);
-                    if matches.len() >= limit {
-                        break;
-                    }
-                }
-            }
-        }
-
-        Ok(matches)
+        self.run_fts_query(&and_expr, source, limit, max_snippet_chars)
     }
 
     fn run_fts_query(
@@ -4666,13 +4707,43 @@ fn replace_item_embeddings(
     Ok(())
 }
 
-fn fuse_rrf(lexical_hits: Vec<Match>, visual_hits: Vec<Match>, limit: usize) -> Vec<Match> {
+fn fuse_rrf(
+    exact_lexical_hits: Vec<Match>,
+    or_fallback_hits: Vec<Match>,
+    visual_hits: Vec<Match>,
+    limit: usize,
+) -> Vec<Match> {
     const RRF_K: f64 = 60.0;
+    // Exact all-term lexical hits outrank partial OR-only + visual combinations so text-only
+    // documents (PDFs, Markdown, notes) are not displaced by images matching one stray word.
+    const EXACT_LEXICAL_WEIGHT: f64 = 2.0;
+    const VISUAL_WEIGHT: f64 = 1.0;
+    const OR_FALLBACK_WEIGHT: f64 = 0.5;
 
     let mut fused: HashMap<(i64, Option<i64>), FusedCandidate> = HashMap::new();
 
-    for (rank_zero, m) in lexical_hits.into_iter().enumerate() {
-        let contribution = 1.0 / (RRF_K + (rank_zero as f64) + 1.0);
+    for (rank_zero, m) in exact_lexical_hits.into_iter().enumerate() {
+        let contribution = EXACT_LEXICAL_WEIGHT / (RRF_K + (rank_zero as f64) + 1.0);
+        let key = (m.item_id, m.segment_id);
+        fused
+            .entry(key)
+            .and_modify(|cand| {
+                cand.score += contribution;
+                cand.has_lexical = true;
+                if cand.item.snippet.starts_with("[visual]") {
+                    cand.item.snippet = m.snippet.clone();
+                }
+            })
+            .or_insert(FusedCandidate {
+                score: contribution,
+                has_lexical: true,
+                has_visual: false,
+                item: m,
+            });
+    }
+
+    for (rank_zero, m) in or_fallback_hits.into_iter().enumerate() {
+        let contribution = OR_FALLBACK_WEIGHT / (RRF_K + (rank_zero as f64) + 1.0);
         let key = (m.item_id, m.segment_id);
         fused
             .entry(key)
@@ -4692,7 +4763,7 @@ fn fuse_rrf(lexical_hits: Vec<Match>, visual_hits: Vec<Match>, limit: usize) -> 
     }
 
     for (rank_zero, m) in visual_hits.into_iter().enumerate() {
-        let contribution = 1.0 / (RRF_K + (rank_zero as f64) + 1.0);
+        let contribution = VISUAL_WEIGHT / (RRF_K + (rank_zero as f64) + 1.0);
         let key = (m.item_id, m.segment_id);
         fused
             .entry(key)

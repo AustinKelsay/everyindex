@@ -49,7 +49,7 @@ Prerequisites for a full live run:
 
 Useful tuning flags:
 - `--clipstral-preset 4bit|6bit|8bit|fp16` — switch Clipstral MLX weight precision (triggers automatic incremental re-embedding via version identity when used with `oe sync`)
-- `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `30`, matching `oe`'s production default)
+- `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `15`, matching `oe`'s production default)
 - `--speech-cmd <CMD>` / `--whisper-model <PATH>` / `--whisper-bin <BIN>` — enable local speech-to-text transcription for `speech_transcript` queries (skipped cleanly when unconfigured)
 - `--clef-model clef-flash|clef` — switch Clef **Decision model**
 - `--clef-threshold 0.85` — override the auto-approve confidence bar

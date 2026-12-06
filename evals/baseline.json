@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "timestamp": "2026-12-05T22:39:23Z",
+  "timestamp": "2026-12-06T00:53:21Z",
   "config": {
     "suite": "all",
     "answer_key_name": "organize-everything-synthetic-v1",
@@ -10,7 +10,7 @@
     "speech_enabled": false,
     "clipstral_model": "notnotsamuel/mistral-multimodal-embed-1B-MLX",
     "clipstral_preset": "4bit",
-    "segment_window_secs": 30,
+    "segment_window_secs": 15,
     "max_regression": 0.05,
     "corpus_fingerprint": "0eb3afab0ef49b41bc88436cdfc49ef1efe5510a2a5ea1034fb91fae984ef65c"
   },
@@ -20,7 +20,7 @@
     "items_skipped": 0,
     "sync_errors": 0,
     "referenced_sync_errors": 0,
-    "sync_elapsed_ms": 4602,
+    "sync_elapsed_ms": 8069,
     "catalog_bytes": 9330656
   },
   "retrieval": {
@@ -28,42 +28,42 @@
     "evaluated_queries": 22,
     "skipped_queries": 1,
     "positive_queries": 19,
-    "hit_at_1": 0.6842105263157895,
+    "hit_at_1": 1.0,
     "recall_at_5": 1.0,
-    "mrr": 0.8333333333333333,
+    "mrr": 1.0,
     "non_self_hit_at_1": 1.0,
     "segment_queries": 3,
-    "segment_hit_at_1": 0.0,
-    "segment_match_accuracy": 0.0,
-    "segment_temporal_iou": 0.4666666666666666,
+    "segment_hit_at_1": 1.0,
+    "segment_match_accuracy": 1.0,
+    "segment_temporal_iou": 0.8333333333333334,
     "negative_queries": 3,
-    "negative_false_positives": 3,
-    "negative_false_positive_rate": 1.0,
-    "latency_p50_ms": 142.788583,
-    "latency_p95_ms": 159.203708,
+    "negative_false_positives": 0,
+    "negative_false_positive_rate": 0.0,
+    "latency_p50_ms": 187.578625,
+    "latency_p95_ms": 286.46612500000003,
     "by_category": {
       "exact_text": {
         "total": 14,
         "evaluated": 14,
         "skipped": 0,
-        "hit_at_1": 0.6428571428571429,
+        "hit_at_1": 1.0,
         "recall_at_5": 1.0,
-        "mrr": 0.8095238095238094,
+        "mrr": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 143.007666,
-        "latency_p95_ms": 213.543917
+        "latency_p50_ms": 193.503375,
+        "latency_p95_ms": 373.46175
       },
       "image_similarity": {
         "total": 1,
         "evaluated": 1,
         "skipped": 0,
-        "hit_at_1": 0.0,
+        "hit_at_1": 1.0,
         "recall_at_5": 1.0,
-        "mrr": 0.5,
+        "mrr": 1.0,
         "non_self_hit_at_1": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 32.569,
-        "latency_p95_ms": 32.569
+        "latency_p50_ms": 34.958459,
+        "latency_p95_ms": 34.958459
       },
       "negative": {
         "total": 3,
@@ -72,9 +72,9 @@
         "hit_at_1": 0.0,
         "recall_at_5": 0.0,
         "mrr": 0.0,
-        "false_positives": 3,
-        "latency_p50_ms": 138.89179199999998,
-        "latency_p95_ms": 143.318417
+        "false_positives": 0,
+        "latency_p50_ms": 169.37675,
+        "latency_p95_ms": 175.988584
       },
       "speech_transcript": {
         "total": 1,
@@ -95,8 +95,8 @@
         "recall_at_5": 1.0,
         "mrr": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 140.870542,
-        "latency_p95_ms": 144.131708
+        "latency_p50_ms": 166.65233300000003,
+        "latency_p95_ms": 194.38449999999997
       }
     },
     "query_results": [
@@ -104,47 +104,23 @@
         "id": "pdf-acme-invoice",
         "category": "exact_text",
         "skipped": false,
-        "hit_at_1": false,
+        "hit_at_1": true,
         "recall_at_5": 1.0,
-        "reciprocal_rank": 0.5,
+        "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 213.543917,
+        "latency_ms": 373.46175,
         "top_matches": [
-          {
-            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.02878726010616578
-          },
           {
             "relative_path": "docs/acme_invoice_4821.pdf",
             "source_name": "eval-corpus",
             "interpretation_kind": "pdf_text",
-            "score": 0.01639344262295082
+            "score": 0.03278688524590164
           },
           {
-            "relative_path": "media/product_demo_clip.mp4",
+            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.01639344262295082,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516,
-            "start_ms": 30000,
-            "end_ms": 36000
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872,
-            "start_ms": 0,
-            "end_ms": 30000
+            "interpretation_kind": "ocr",
+            "score": 0.00819672131147541
           }
         ]
       },
@@ -152,43 +128,23 @@
         "id": "pdf-dental-receipt",
         "category": "exact_text",
         "skipped": false,
-        "hit_at_1": false,
+        "hit_at_1": true,
         "recall_at_5": 1.0,
-        "reciprocal_rank": 0.5,
+        "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 142.955334,
+        "latency_ms": 280.108334,
         "top_matches": [
-          {
-            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03252247488101534
-          },
           {
             "relative_path": "docs/dental_receipt_oct2026.pdf",
             "source_name": "eval-corpus",
             "interpretation_kind": "pdf_text",
-            "score": 0.01639344262295082
+            "score": 0.03278688524590164
           },
           {
-            "relative_path": "media/product_demo_clip.mp4",
+            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "screenshots/Tax Summary 2025 Reference.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "photos/sunset_mountain_landscape.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
+            "interpretation_kind": "ocr",
+            "score": 0.00819672131147541
           }
         ]
       },
@@ -196,30 +152,24 @@
         "id": "pdf-canary-postmortem",
         "category": "exact_text",
         "skipped": false,
-        "hit_at_1": false,
+        "hit_at_1": true,
         "recall_at_5": 1.0,
-        "reciprocal_rank": 0.5,
+        "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 142.788583,
+        "latency_ms": 280.673458,
         "top_matches": [
-          {
-            "relative_path": "screenshots/wifi_disconnected_popup.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.031754032258064516
-          },
           {
             "relative_path": "docs/q4_canary_postmortem.pdf",
             "source_name": "eval-corpus",
             "interpretation_kind": "pdf_text",
-            "score": 0.01639344262295082
+            "score": 0.03278688524590164
           },
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
             "score": 0.01639344262295082,
-            "start_ms": 0,
+            "start_ms": 15000,
             "end_ms": 30000
           },
           {
@@ -227,6 +177,14 @@
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
             "score": 0.016129032258064516,
+            "start_ms": 0,
+            "end_ms": 15000
+          },
+          {
+            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "visual",
+            "score": 0.015873015873015872,
             "start_ms": 30000,
             "end_ms": 45000
           },
@@ -234,7 +192,7 @@
             "relative_path": "screenshots/Screenshot 2026-11-18 at 9.42.10 AM.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
-            "score": 0.015873015873015872
+            "score": 0.015625
           }
         ]
       },
@@ -242,43 +200,35 @@
         "id": "md-architecture-rrf",
         "category": "exact_text",
         "skipped": false,
-        "hit_at_1": false,
+        "hit_at_1": true,
         "recall_at_5": 1.0,
-        "reciprocal_rank": 0.3333333333333333,
+        "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 141.199667,
+        "latency_ms": 286.46612500000003,
         "top_matches": [
-          {
-            "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.031754032258064516
-          },
-          {
-            "relative_path": "photos/qr_code_terminal_demo.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.0315136476426799
-          },
           {
             "relative_path": "docs/architecture_notes.md",
             "source_name": "eval-corpus",
             "interpretation_kind": "text",
-            "score": 0.01639344262295082
+            "score": 0.03278688524590164
           },
           {
-            "relative_path": "media/product_demo_clip.mp4",
+            "relative_path": "photos/qr_code_terminal_demo.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.01639344262295082,
-            "start_ms": 0,
-            "end_ms": 30000
+            "interpretation_kind": "ocr",
+            "score": 0.00819672131147541
           },
           {
             "relative_path": "docs/project_roadmap.md",
             "source_name": "eval-corpus",
             "interpretation_kind": "text",
-            "score": 0.015873015873015872
+            "score": 0.008064516129032258
+          },
+          {
+            "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.007936507936507936
           }
         ]
       },
@@ -290,43 +240,13 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 140.43766599999998,
+        "latency_ms": 246.12916700000002,
         "top_matches": [
           {
             "relative_path": "docs/grocery_list.txt",
             "source_name": "eval-corpus",
             "interpretation_kind": "text",
-            "score": 0.01639344262295082
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.01639344262295082,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516,
-            "start_ms": 30000,
-            "end_ms": 36000
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872,
-            "start_ms": 30000,
-            "end_ms": 45000
-          },
-          {
-            "relative_path": "screenshots/debug_stacktrace_tmp_02.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
+            "score": 0.03278688524590164
           }
         ]
       },
@@ -338,41 +258,13 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 143.007666,
+        "latency_ms": 189.658333,
         "top_matches": [
           {
             "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
-          },
-          {
-            "relative_path": "photos/sunset_mountain_landscape.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516
-          },
-          {
-            "relative_path": "screenshots/wifi_disconnected_popup.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385,
-            "start_ms": 30000,
-            "end_ms": 45000
+            "score": 0.04918032786885246
           }
         ]
       },
@@ -384,37 +276,37 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 146.736917,
+        "latency_ms": 196.978458,
         "top_matches": [
           {
             "relative_path": "screenshots/Conference Schedule Austin 2026.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
-          },
-          {
-            "relative_path": "photos/qr_code_terminal_demo.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.0315136476426799
-          },
-          {
-            "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03125763125763126
-          },
-          {
-            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03055037313432836
+            "score": 0.04918032786885246
           },
           {
             "relative_path": "screenshots/Tax Summary 2025 Reference.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.030158730158730156
+            "interpretation_kind": "ocr",
+            "score": 0.00819672131147541
+          },
+          {
+            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.008064516129032258
+          },
+          {
+            "relative_path": "photos/qr_code_terminal_demo.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.007936507936507936
+          },
+          {
+            "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.0078125
           }
         ]
       },
@@ -426,20 +318,20 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 154.24825,
+        "latency_ms": 196.82966599999997,
         "top_matches": [
           {
             "relative_path": "screenshots/Tax Summary 2025 Reference.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
+            "score": 0.04918032786885246
           },
           {
             "relative_path": "media/product_demo_clip.mp4",
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
             "score": 0.016129032258064516,
-            "start_ms": 0,
+            "start_ms": 15000,
             "end_ms": 30000
           },
           {
@@ -447,22 +339,8 @@
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
             "score": 0.015873015873015872,
-            "start_ms": 30000,
-            "end_ms": 36000
-          },
-          {
-            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385,
             "start_ms": 0,
-            "end_ms": 30000
+            "end_ms": 15000
           }
         ]
       },
@@ -470,45 +348,47 @@
         "id": "ocr-u202f-canary-screenshot",
         "category": "exact_text",
         "skipped": false,
-        "hit_at_1": false,
+        "hit_at_1": true,
         "recall_at_5": 1.0,
-        "reciprocal_rank": 0.5,
+        "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 158.828584,
+        "latency_ms": 172.675916,
         "top_matches": [
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03252247488101534,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
           {
             "relative_path": "screenshots/Screenshot 2026-11-18 at 9.42.10 AM.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03252247488101534
+            "score": 0.04891591750396616
           },
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.031024531024531024,
-            "start_ms": 30000,
-            "end_ms": 45000
+            "score": 0.02459016393442623,
+            "start_ms": 15000,
+            "end_ms": 30000
           },
           {
-            "relative_path": "screenshots/debug_stacktrace_tmp_01.png",
+            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.030776515151515152
+            "score": 0.023317307692307693,
+            "start_ms": 30000,
+            "end_ms": 45000
           },
           {
             "relative_path": "screenshots/debug_stacktrace_tmp_02.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03076923076923077
+            "score": 0.023197115384615385
+          },
+          {
+            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "visual",
+            "score": 0.015873015873015872,
+            "start_ms": 0,
+            "end_ms": 15000
           }
         ]
       },
@@ -520,39 +400,31 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 159.203708,
+        "latency_ms": 163.584,
         "top_matches": [
           {
             "relative_path": "screenshots/Screenshot 2026-11-25 at 1.07.51 PM.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
+            "score": 0.04918032786885246
           },
           {
             "relative_path": "screenshots/wifi_disconnected_popup.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03225806451612903
+            "score": 0.024325753569539928
           },
           {
             "relative_path": "screenshots/Screenshot 2026-11-26 at 2.15.04 PM.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.031746031746031744
+            "interpretation_kind": "ocr",
+            "score": 0.008064516129032258
           },
           {
             "relative_path": "photos/qr_code_terminal_demo.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03055037313432836
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625,
-            "start_ms": 0,
-            "end_ms": 30000
+            "interpretation_kind": "ocr",
+            "score": 0.007936507936507936
           }
         ]
       },
@@ -564,39 +436,19 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 147.24325,
+        "latency_ms": 193.503375,
         "top_matches": [
           {
             "relative_path": "screenshots/Screenshot 2026-11-26 at 2.15.04 PM.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
+            "score": 0.04918032786885246
           },
           {
             "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.029827662395050816
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "screenshots/empty_terminal_tab.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "photos/qr_code_terminal_demo.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
+            "interpretation_kind": "ocr",
+            "score": 0.00819672131147541
           }
         ]
       },
@@ -608,43 +460,13 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 147.57625,
+        "latency_ms": 187.578625,
         "top_matches": [
           {
             "relative_path": "photos/qr_code_terminal_demo.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872,
-            "start_ms": 30000,
-            "end_ms": 36000
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "screenshots/wifi_disconnected_popup.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385
+            "score": 0.04918032786885246
           }
         ]
       },
@@ -655,45 +477,49 @@
         "hit_at_1": true,
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
-        "segment_matched": false,
-        "segment_hit_at_1": false,
-        "temporal_iou": 0.5,
+        "segment_matched": true,
+        "segment_hit_at_1": true,
+        "temporal_iou": 1.0,
         "false_positive": false,
-        "latency_ms": 141.14908300000002,
+        "latency_ms": 172.845541,
         "top_matches": [
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164,
-            "start_ms": 0,
+            "score": 0.04918032786885246,
+            "start_ms": 15000,
             "end_ms": 30000
           },
           {
             "relative_path": "screenshots/Screenshot 2026-11-18 at 9.42.10 AM.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03225806451612903
+            "score": 0.024325753569539928
           },
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.031024531024531024,
+            "score": 0.023565323565323565,
             "start_ms": 30000,
             "end_ms": 45000
           },
           {
-            "relative_path": "screenshots/debug_stacktrace_tmp_01.png",
+            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.030330882352941176
+            "interpretation_kind": "visual",
+            "score": 0.015625,
+            "start_ms": 0,
+            "end_ms": 15000
           },
           {
-            "relative_path": "screenshots/debug_stacktrace_tmp_02.png",
+            "relative_path": "media/product_demo_clip.mp4",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.030309988518943745
+            "interpretation_kind": "visual",
+            "score": 0.015384615384615385,
+            "start_ms": 15000,
+            "end_ms": 30000
           }
         ]
       },
@@ -704,18 +530,18 @@
         "hit_at_1": true,
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
-        "segment_matched": false,
-        "segment_hit_at_1": false,
-        "temporal_iou": 0.4,
+        "segment_matched": true,
+        "segment_hit_at_1": true,
+        "temporal_iou": 0.5,
         "false_positive": false,
-        "latency_ms": 142.63620799999998,
+        "latency_ms": 168.652791,
         "top_matches": [
           {
             "relative_path": "media/product_demo_clip.mp4",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164,
-            "start_ms": 0,
+            "score": 0.04918032786885246,
+            "start_ms": 15000,
             "end_ms": 30000
           },
           {
@@ -723,26 +549,8 @@
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
             "score": 0.016129032258064516,
-            "start_ms": 30000,
-            "end_ms": 36000
-          },
-          {
-            "relative_path": "screenshots/Tax Summary 2025 Reference.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
-          },
-          {
-            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385
+            "start_ms": 0,
+            "end_ms": 15000
           }
         ]
       },
@@ -765,37 +573,37 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 140.870542,
+        "latency_ms": 194.38449999999997,
         "top_matches": [
           {
             "relative_path": "photos/sunset_mountain_landscape.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
-          },
-          {
-            "relative_path": "screenshots/Conference Schedule Austin 2026.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03076923076923077
-          },
-          {
-            "relative_path": "photos/qr_code_terminal_demo.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.030330882352941176
-          },
-          {
-            "relative_path": "screenshots/empty_terminal_tab.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.029957522915269395
+            "score": 0.02459016393442623
           },
           {
             "relative_path": "docs/architecture_notes.md",
             "source_name": "eval-corpus",
             "interpretation_kind": "text",
-            "score": 0.016129032258064516
+            "score": 0.008064516129032258
+          },
+          {
+            "relative_path": "screenshots/empty_terminal_tab.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.007936507936507936
+          },
+          {
+            "relative_path": "photos/qr_code_terminal_demo.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.0078125
+          },
+          {
+            "relative_path": "screenshots/Conference Schedule Austin 2026.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.007692307692307693
           }
         ]
       },
@@ -807,41 +615,37 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 142.03337499999998,
+        "latency_ms": 193.02604200000002,
         "top_matches": [
           {
             "relative_path": "photos/red_sports_car_poster.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
+            "score": 0.02459016393442623
           },
           {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
+            "relative_path": "docs/architecture_notes.md",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.031024531024531024,
-            "start_ms": 30000,
-            "end_ms": 45000
+            "interpretation_kind": "text",
+            "score": 0.008064516129032258
           },
           {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
+            "relative_path": "screenshots/empty_terminal_tab.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.030536130536130537,
-            "start_ms": 0,
-            "end_ms": 30000
+            "interpretation_kind": "ocr",
+            "score": 0.007936507936507936
           },
           {
-            "relative_path": "screenshots/Screenshot 2026-11-18 at 9.42.10 AM.png",
+            "relative_path": "docs/q4_canary_postmortem.pdf",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.0304147465437788
+            "interpretation_kind": "pdf_text",
+            "score": 0.0078125
           },
           {
-            "relative_path": "screenshots/Screenshot 2026-11-25 at 1.07.51 PM.png",
+            "relative_path": "photos/qr_code_terminal_demo.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.030090497737556562
+            "interpretation_kind": "ocr",
+            "score": 0.007692307692307693
           }
         ]
       },
@@ -853,37 +657,37 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 144.131708,
+        "latency_ms": 166.65233300000003,
         "top_matches": [
           {
             "relative_path": "photos/ocean_lighthouse_art.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164
+            "score": 0.02459016393442623
           },
           {
             "relative_path": "photos/red_sports_car_poster.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03225806451612903
+            "interpretation_kind": "ocr",
+            "score": 0.008064516129032258
           },
           {
             "relative_path": "docs/project_roadmap.md",
             "source_name": "eval-corpus",
             "interpretation_kind": "text",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "screenshots/Screenshot 2026-11-25 at 1.07.51 PM.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
+            "score": 0.007936507936507936
           },
           {
             "relative_path": "docs/architecture_notes.md",
             "source_name": "eval-corpus",
             "interpretation_kind": "text",
-            "score": 0.015625
+            "score": 0.0078125
+          },
+          {
+            "relative_path": "docs/dental_receipt_oct2026.pdf",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "pdf_text",
+            "score": 0.007692307692307693
           }
         ]
       },
@@ -894,47 +698,49 @@
         "hit_at_1": true,
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
-        "segment_matched": false,
-        "segment_hit_at_1": false,
-        "temporal_iou": 0.5,
+        "segment_matched": true,
+        "segment_hit_at_1": true,
+        "temporal_iou": 1.0,
         "false_positive": false,
-        "latency_ms": 139.25,
+        "latency_ms": 164.315458,
         "top_matches": [
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
             "interpretation_kind": "hybrid",
-            "score": 0.03278688524590164,
-            "start_ms": 0,
+            "score": 0.02459016393442623,
+            "start_ms": 15000,
             "end_ms": 30000
           },
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.031754032258064516,
+            "interpretation_kind": "ocr",
+            "score": 0.008064516129032258,
             "start_ms": 30000,
             "end_ms": 45000
           },
           {
+            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "ocr",
+            "score": 0.007936507936507936,
+            "start_ms": 0,
+            "end_ms": 15000
+          },
+          {
             "relative_path": "media/product_demo_clip.mp4",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.03057889822595705,
+            "interpretation_kind": "ocr",
+            "score": 0.0078125,
             "start_ms": 30000,
             "end_ms": 36000
           },
           {
-            "relative_path": "screenshots/Conference Schedule Austin 2026.png",
+            "relative_path": "docs/project_roadmap.md",
             "source_name": "eval-corpus",
-            "interpretation_kind": "hybrid",
-            "score": 0.028205128205128206
-          },
-          {
-            "relative_path": "screenshots/Screenshot 2026-11-18 at 9.42.10 AM.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516
+            "interpretation_kind": "text",
+            "score": 0.007692307692307693
           }
         ]
       },
@@ -942,19 +748,13 @@
         "id": "img-sim-debug-stacktrace",
         "category": "image_similarity",
         "skipped": false,
-        "hit_at_1": false,
+        "hit_at_1": true,
         "recall_at_5": 1.0,
-        "reciprocal_rank": 0.5,
+        "reciprocal_rank": 1.0,
         "non_self_hit_at_1": true,
         "false_positive": false,
-        "latency_ms": 32.569,
+        "latency_ms": 34.958459,
         "top_matches": [
-          {
-            "relative_path": "screenshots/debug_stacktrace_tmp_01.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 1.0
-          },
           {
             "relative_path": "screenshots/debug_stacktrace_tmp_02.png",
             "source_name": "eval-corpus",
@@ -978,6 +778,12 @@
             "source_name": "eval-corpus",
             "interpretation_kind": "visual",
             "score": 0.45072420905842137
+          },
+          {
+            "relative_path": "screenshots/Screenshot 2026-11-26 at 2.15.04 PM.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "visual",
+            "score": 0.4446782970807135
           }
         ]
       },
@@ -988,42 +794,9 @@
         "hit_at_1": false,
         "recall_at_5": 0.0,
         "reciprocal_rank": 0.0,
-        "false_positive": true,
-        "latency_ms": 138.89179199999998,
-        "top_matches": [
-          {
-            "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.01639344262295082
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "screenshots/wifi_disconnected_popup.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
-          },
-          {
-            "relative_path": "screenshots/Tax Summary 2025 Reference.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385
-          }
-        ]
+        "false_positive": false,
+        "latency_ms": 165.22637500000002,
+        "top_matches": []
       },
       {
         "id": "neg-glacier-sonar",
@@ -1032,48 +805,9 @@
         "hit_at_1": false,
         "recall_at_5": 0.0,
         "reciprocal_rank": 0.0,
-        "false_positive": true,
-        "latency_ms": 138.263,
-        "top_matches": [
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.01639344262295082,
-            "start_ms": 30000,
-            "end_ms": 45000
-          },
-          {
-            "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516
-          },
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625,
-            "start_ms": 0,
-            "end_ms": 30000
-          },
-          {
-            "relative_path": "media/product_demo_clip.mp4",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385,
-            "start_ms": 30000,
-            "end_ms": 36000
-          }
-        ]
+        "false_positive": false,
+        "latency_ms": 169.37675,
+        "top_matches": []
       },
       {
         "id": "neg-trebuchet-schematics",
@@ -1082,42 +816,9 @@
         "hit_at_1": false,
         "recall_at_5": 0.0,
         "reciprocal_rank": 0.0,
-        "false_positive": true,
-        "latency_ms": 143.318417,
-        "top_matches": [
-          {
-            "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.01639344262295082,
-            "start_ms": 30000,
-            "end_ms": 45000
-          },
-          {
-            "relative_path": "photos/red_sports_car_poster.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.016129032258064516
-          },
-          {
-            "relative_path": "photos/sunset_mountain_landscape.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015873015873015872
-          },
-          {
-            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015625
-          },
-          {
-            "relative_path": "photos/ocean_lighthouse_art.png",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "visual",
-            "score": 0.015384615384615385
-          }
-        ]
+        "false_positive": false,
+        "latency_ms": 175.988584,
+        "top_matches": []
       }
     ]
   },
@@ -1137,9 +838,9 @@
     "category_accuracy": 0.7222222222222222,
     "decision_filter_verified": true,
     "decision_filter_matches": 4,
-    "p50_latency_ms": 358.598708,
-    "p95_latency_ms": 390.400083,
-    "total_elapsed_ms": 7546,
+    "p50_latency_ms": 18.61925,
+    "p95_latency_ms": 23.402042,
+    "total_elapsed_ms": 339,
     "case_results": [
       {
         "id": "clutter-speedtest",
@@ -1152,7 +853,7 @@
         "keeper_false_positive": false,
         "predicted_category": "personal",
         "category_confidence": 0.19037973770131644,
-        "latency_ms": 1915.586708
+        "latency_ms": 39.231
       },
       {
         "id": "clutter-software-update",
@@ -1165,7 +866,7 @@
         "keeper_false_positive": false,
         "predicted_category": "personal",
         "category_confidence": 0.468274610436845,
-        "latency_ms": 367.865583
+        "latency_ms": 22.579790999999997
       },
       {
         "id": "clutter-debug-stacktrace-01",
@@ -1180,7 +881,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.519886227219289,
         "category_correct": true,
-        "latency_ms": 389.523791
+        "latency_ms": 22.212666
       },
       {
         "id": "clutter-debug-stacktrace-02",
@@ -1195,7 +896,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.5297818113456132,
         "category_correct": true,
-        "latency_ms": 388.633042
+        "latency_ms": 22.191041000000002
       },
       {
         "id": "clutter-empty-terminal",
@@ -1210,7 +911,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.15210408626113026,
         "category_correct": true,
-        "latency_ms": 358.598708
+        "latency_ms": 19.590333
       },
       {
         "id": "clutter-wifi-popup",
@@ -1225,7 +926,7 @@
         "predicted_category": "personal",
         "category_confidence": 0.30455800191117144,
         "category_correct": false,
-        "latency_ms": 351.12429099999997
+        "latency_ms": 18.001832999999998
       },
       {
         "id": "keeper-acme-invoice-pdf",
@@ -1240,7 +941,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.7370090945917986,
         "category_correct": true,
-        "latency_ms": 135.354333
+        "latency_ms": 6.083875
       },
       {
         "id": "keeper-dental-receipt-pdf",
@@ -1255,7 +956,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.8922471983237558,
         "category_correct": true,
-        "latency_ms": 131.27983400000002
+        "latency_ms": 5.720584
       },
       {
         "id": "keeper-canary-postmortem-pdf",
@@ -1270,7 +971,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.18229012537610145,
         "category_correct": true,
-        "latency_ms": 146.705834
+        "latency_ms": 5.7275
       },
       {
         "id": "keeper-project-roadmap-md",
@@ -1285,7 +986,7 @@
         "predicted_category": "personal",
         "category_confidence": 0.33699862735963904,
         "category_correct": false,
-        "latency_ms": 132.85929199999998
+        "latency_ms": 9.8225
       },
       {
         "id": "keeper-architecture-notes-md",
@@ -1300,7 +1001,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.33460156416365994,
         "category_correct": true,
-        "latency_ms": 134.35958300000001
+        "latency_ms": 5.23825
       },
       {
         "id": "keeper-grocery-list-txt",
@@ -1315,7 +1016,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.24611989480102148,
         "category_correct": false,
-        "latency_ms": 114.12991699999999
+        "latency_ms": 4.659833000000001
       },
       {
         "id": "keeper-hotel-receipt-scan",
@@ -1330,7 +1031,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.9304057983634226,
         "category_correct": true,
-        "latency_ms": 385.656208
+        "latency_ms": 17.883375
       },
       {
         "id": "keeper-whiteboard-architecture",
@@ -1345,7 +1046,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.4015664763740291,
         "category_correct": true,
-        "latency_ms": 368.914583
+        "latency_ms": 19.033834
       },
       {
         "id": "keeper-conference-schedule",
@@ -1360,7 +1061,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.13112330284731888,
         "category_correct": true,
-        "latency_ms": 390.400083
+        "latency_ms": 18.682750000000002
       },
       {
         "id": "keeper-gtd-weekly-goals",
@@ -1375,7 +1076,7 @@
         "predicted_category": "personal",
         "category_confidence": 0.37031190171607775,
         "category_correct": true,
-        "latency_ms": 371.437334
+        "latency_ms": 21.438375
       },
       {
         "id": "keeper-canary-503-alert",
@@ -1390,7 +1091,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.2807794673443582,
         "category_correct": true,
-        "latency_ms": 371.864
+        "latency_ms": 17.621916000000002
       },
       {
         "id": "keeper-tax-summary-2025",
@@ -1405,7 +1106,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.4143658019196465,
         "category_correct": true,
-        "latency_ms": 386.9375
+        "latency_ms": 19.213917000000002
       },
       {
         "id": "keeper-sunset-mountain-photo",
@@ -1420,7 +1121,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.22641933694506555,
         "category_correct": false,
-        "latency_ms": 348.963291
+        "latency_ms": 18.61925
       },
       {
         "id": "keeper-red-sports-car-photo",
@@ -1435,7 +1136,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.212692926870243,
         "category_correct": false,
-        "latency_ms": 351.8645
+        "latency_ms": 23.402042
       }
     ]
   }

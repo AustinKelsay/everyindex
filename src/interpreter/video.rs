@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
-/// Default bounded Segment window (30 seconds).
-pub const DEFAULT_VIDEO_SEGMENT_WINDOW_MS: i64 = 30_000;
+/// Default bounded Segment window (15 seconds).
+pub const DEFAULT_VIDEO_SEGMENT_WINDOW_MS: i64 = 15_000;
 
 /// Maximum bounded Segment window matching Clipstral's ~1-minute training envelope.
 pub const MAX_VIDEO_SEGMENT_WINDOW_MS: i64 = 60_000;

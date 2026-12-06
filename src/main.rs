@@ -146,7 +146,7 @@ enum Commands {
         /// Sync only the named Source
         #[arg(long)]
         source: Option<String>,
-        /// Video Segment window duration in seconds (default 30, max 60 matching Clipstral)
+        /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
         #[arg(long)]
         segment_window_secs: Option<u64>,
     },
@@ -176,6 +176,12 @@ enum Commands {
         /// Maximum snippet length in characters
         #[arg(long, default_value_t = DEFAULT_MAX_SNIPPET_CHARS)]
         max_snippet_chars: usize,
+        /// Optional minimum cosine similarity floor for visual matches (default 0.18 for text queries, 0.0 for --image)
+        #[arg(long, allow_hyphen_values = true)]
+        min_visual_similarity: Option<f32>,
+        /// Include the reference image itself in `--image` similarity search results
+        #[arg(long, default_value_t = false)]
+        include_self: bool,
     },
     /// Inspect a single Match locator (or locator#start_ms-end_ms) with bounded excerpts, keyframe, or Decisions
     Peek {
@@ -735,6 +741,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             min_score,
             limit,
             max_snippet_chars,
+            min_visual_similarity,
+            include_self,
         } => {
             if let Some(visual) = build_visual_interpreter(&cli)? {
                 catalog.set_visual_interpreter(Some(visual));
@@ -750,7 +758,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
             let mut q = match (query, image) {
                 (Some(text), None) => SearchQuery::new(text),
-                (None, Some(img_path)) => SearchQuery::from_image(img_path),
+                (None, Some(img_path)) => {
+                    SearchQuery::from_image(img_path).with_exclude_self(!*include_self)
+                }
                 (None, None) if !decision_filters.is_empty() => {
                     SearchQuery::from_decisions(decision_filters.clone())
                 }
@@ -763,6 +773,16 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
             .with_limit(*limit)
             .with_max_snippet_chars(*max_snippet_chars);
+
+            if let Some(floor) = min_visual_similarity {
+                if !floor.is_finite() || !(-1.0..=1.0).contains(floor) {
+                    return Err(format!(
+                        "--min-visual-similarity must be finite in -1.0..=1.0, got {floor}"
+                    )
+                    .into());
+                }
+                q = q.with_min_visual_similarity(*floor);
+            }
 
             if query.is_some() || image.is_some() {
                 for filter in decision_filters {

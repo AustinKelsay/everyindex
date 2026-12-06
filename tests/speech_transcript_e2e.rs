@@ -108,7 +108,7 @@ fn audio_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
         "catalog dir should contain only sqlite files, found: {catalog_files:?}"
     );
 
-    // 65s audio at default 30s window -> 3 bounded Segments (each <= 60s).
+    // 65s audio at default 15s window -> 5 bounded Segments (each <= 60s).
     let long_locator = std::fs::canonicalize(&long_wav)
         .unwrap()
         .to_string_lossy()
@@ -116,21 +116,21 @@ fn audio_discovery_and_bounded_segment_slicing_persists_timestamps_in_place() {
     let long_segments = catalog.list_segments(&long_locator).unwrap();
     assert_eq!(
         long_segments.len(),
-        3,
-        "65s audio at 30s window -> 3 segments: {long_segments:?}"
+        5,
+        "65s audio at 15s window -> 5 segments: {long_segments:?}"
     );
     assert_eq!(long_segments[0].segment_index, 0);
     assert_eq!(long_segments[0].start_ms, 0);
-    assert_eq!(long_segments[0].end_ms, 30_000);
+    assert_eq!(long_segments[0].end_ms, 15_000);
     assert_eq!(long_segments[1].segment_index, 1);
-    assert_eq!(long_segments[1].start_ms, 30_000);
-    assert_eq!(long_segments[1].end_ms, 60_000);
-    assert_eq!(long_segments[2].segment_index, 2);
-    assert_eq!(long_segments[2].start_ms, 60_000);
+    assert_eq!(long_segments[1].start_ms, 15_000);
+    assert_eq!(long_segments[1].end_ms, 30_000);
+    assert_eq!(long_segments[4].segment_index, 4);
+    assert_eq!(long_segments[4].start_ms, 60_000);
     assert!(
-        long_segments[2].end_ms >= 64_000 && long_segments[2].end_ms <= 66_000,
+        long_segments[4].end_ms >= 64_000 && long_segments[4].end_ms <= 66_000,
         "expected ~65s end_ms, got {}",
-        long_segments[2].end_ms
+        long_segments[4].end_ms
     );
 
     // 6s m4a -> 1 bounded Segment [0, ~6000].
