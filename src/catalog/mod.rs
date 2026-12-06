@@ -755,8 +755,23 @@ pub(crate) struct ItemLocatorUpdate<'a> {
     pub now_ms: i64,
 }
 
+pub(crate) struct CatalogMutationGuard {
+    _file: Option<std::fs::File>,
+}
+
+fn mutation_lock_path_for(catalog_path: &Path) -> Option<PathBuf> {
+    if catalog_path == Path::new(":memory:") {
+        return None;
+    }
+    let resolved = std::fs::canonicalize(catalog_path).unwrap_or_else(|_| catalog_path.to_path_buf());
+    let mut os = resolved.into_os_string();
+    os.push(".mutation.lock");
+    Some(PathBuf::from(os))
+}
+
 pub struct Catalog {
     conn: Connection,
+    lock_path: Option<PathBuf>,
     visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
     rclone_bin: Option<PathBuf>,
 }
@@ -774,11 +789,34 @@ impl Catalog {
         conn.busy_timeout(std::time::Duration::from_secs(15))?;
         conn.execute_batch(schema::SCHEMA_SQL)?;
         ensure_schema_migrations(&conn)?;
+        let lock_path = mutation_lock_path_for(path);
         Ok(Self {
             conn,
+            lock_path,
             visual_interpreter: None,
             rclone_bin: None,
         })
+    }
+
+    /// Acquires a cross-process advisory exclusive lock coordinating filesystem + Catalog
+    /// mutations (`sync`, `execute_plan`, `undo`) while leaving read queries concurrent.
+    pub(crate) fn acquire_mutation_lock(&self) -> Result<CatalogMutationGuard> {
+        let Some(ref lock_path) = self.lock_path else {
+            return Ok(CatalogMutationGuard { _file: None });
+        };
+        if let Some(parent) = lock_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        file.lock()?;
+        Ok(CatalogMutationGuard { _file: Some(file) })
     }
 
     pub fn with_rclone_bin(mut self, bin: impl Into<PathBuf>) -> Self {
@@ -1378,6 +1416,7 @@ impl Catalog {
         source: &Source,
         interpreters: &InterpreterSuite,
     ) -> Result<SyncReport> {
+        let _mutation_guard = self.acquire_mutation_lock()?;
         let connector = self.connector_for_source(source)?;
         let scanned_items = connector.scan()?;
         let existing_items = self.load_existing_items(source.id)?;
@@ -4962,4 +5001,21 @@ pub(crate) fn now_epoch_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn catalog_open_sets_15s_sqlite_busy_timeout() {
+        let tmp = TempDir::new().unwrap();
+        let catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+        let timeout_ms: i64 = catalog
+            .conn()
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(timeout_ms, 15_000);
+    }
 }

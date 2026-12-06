@@ -19,9 +19,9 @@ use organize_everything::interpreter::{
 };
 use organize_everything::launchd::{
     DEFAULT_LAUNCHD_INTERVAL_SECS, DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS,
-    LaunchdConfig, MIN_LAUNCHD_INTERVAL_SECS, default_launchd_path_env,
-    default_log_paths_for_catalog, default_plist_path, launchd_load, launchd_status,
-    launchd_unload, remove_launchd_plist, render_launchd_plist, write_launchd_plist,
+    LaunchdConfig, default_launchd_path_env, default_log_paths_for_catalog, default_plist_path,
+    launchd_load, launchd_status, launchd_unload, remove_launchd_plist, render_launchd_plist,
+    write_launchd_plist,
 };
 use organize_everything::mcp::{
     McpServer, build_mcp_client_config_with_options, privacy_boundary_notice,
@@ -321,7 +321,7 @@ struct LaunchdSyncArgs {
     /// Sync only the named Source
     #[arg(long)]
     source: Option<String>,
-    /// Fallback periodic sync interval in seconds (default: 300)
+    /// Fallback periodic sync interval in seconds (default: 300; note launchd also applies ThrottleInterval=30s)
     #[arg(long, default_value_t = DEFAULT_LAUNCHD_INTERVAL_SECS)]
     interval_secs: u64,
     /// Video Segment window duration in seconds
@@ -568,12 +568,27 @@ fn absolutize_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(path) {
         return canonical;
     }
-    if path.is_absolute() {
-        return path.to_path_buf();
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| {
+                let abs_cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+                abs_cwd.join(path)
+            })
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut normalized = PathBuf::new();
+    for comp in joined.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
     }
-    std::env::current_dir()
-        .map(|cwd| cwd.join(path))
-        .unwrap_or_else(|_| path.to_path_buf())
+    normalized
 }
 
 fn resolve_launchd_label(label: Option<&str>) -> String {
@@ -630,12 +645,12 @@ fn build_launchd_config_from_cli(
     let start_interval_secs = if args.interval_secs == 0 {
         if watch_paths.is_empty() {
             return Err(
-                "LaunchAgent requires either WatchPaths or --interval-secs >= 10".into(),
+                "LaunchAgent requires either WatchPaths or a positive --interval-secs".into(),
             );
         }
         0
     } else {
-        args.interval_secs.max(MIN_LAUNCHD_INTERVAL_SECS)
+        args.interval_secs
     };
 
     let resolved_catalog = absolutize_path(catalog_path);
@@ -691,11 +706,21 @@ fn build_launchd_config_from_cli(
     }
     if cli.whisper_bin != Path::new(DEFAULT_WHISPER_BIN) {
         program_arguments.push("--whisper-bin".to_string());
-        program_arguments.push(cli.whisper_bin.to_string_lossy().into_owned());
+        let resolved_bin = if cli.whisper_bin.components().count() > 1 {
+            absolutize_path(&cli.whisper_bin)
+        } else {
+            cli.whisper_bin.clone()
+        };
+        program_arguments.push(resolved_bin.to_string_lossy().into_owned());
     }
     if let Some(ref rclone_bin) = cli.rclone_bin {
         program_arguments.push("--rclone-bin".to_string());
-        program_arguments.push(rclone_bin.to_string_lossy().into_owned());
+        let resolved_bin = if rclone_bin.components().count() > 1 {
+            absolutize_path(rclone_bin)
+        } else {
+            rclone_bin.clone()
+        };
+        program_arguments.push(resolved_bin.to_string_lossy().into_owned());
     }
 
     program_arguments.push("sync".to_string());
@@ -708,6 +733,7 @@ fn build_launchd_config_from_cli(
         program_arguments.push(secs.to_string());
     }
 
+    let working_directory = std::env::current_dir().ok().map(|p| absolutize_path(&p));
     let (stdout_log_path, stderr_log_path) =
         default_log_paths_for_catalog(&resolved_catalog, &label);
     Ok(LaunchdConfig {
@@ -716,6 +742,7 @@ fn build_launchd_config_from_cli(
         watch_paths,
         start_interval_secs,
         throttle_interval_secs: DEFAULT_LAUNCHD_THROTTLE_SECS,
+        working_directory,
         stdout_log_path,
         stderr_log_path,
         env_path: Some(default_launchd_path_env()),

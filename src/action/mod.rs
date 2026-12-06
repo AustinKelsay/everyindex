@@ -991,6 +991,18 @@ pub fn execute_plan(
     plan_id: &str,
     approved_by_owner: bool,
 ) -> Result<ExecutionReport> {
+    execute_plan_with_policy(catalog, plan_id, approved_by_owner, None)
+}
+
+/// Execute a staged Action plan, optionally enforcing a caller-supplied current `ApprovalPolicy`
+/// instead of the policy snapshot persisted when the plan was proposed.
+pub fn execute_plan_with_policy(
+    catalog: &mut Catalog,
+    plan_id: &str,
+    approved_by_owner: bool,
+    policy_override: Option<&ApprovalPolicy>,
+) -> Result<ExecutionReport> {
+    let _mutation_guard = catalog.acquire_mutation_lock()?;
     let plan = get_action_plan(catalog, plan_id)?;
     if plan.status != PlanStatus::Staged {
         return Err(ActionError::InvalidPlanState {
@@ -1000,31 +1012,37 @@ pub fn execute_plan(
     }
 
     if !approved_by_owner {
-        if !plan.all_auto_approved {
-            let unapproved = plan
-                .actions
-                .iter()
-                .filter(|a| a.approval_status != ActionApprovalStatus::AutoApproved)
-                .count();
-            return Err(ActionError::ApprovalRequired {
-                plan_id: plan.id,
-                unapproved_actions: unapproved.max(1),
-            });
-        }
-        // Re-verify persisted ApprovalPolicy against live Catalog Decisions before executing without explicit Owner confirmation.
-        let policy_json: Option<String> = catalog.conn().query_row(
-            "SELECT policy_json FROM action_plans WHERE id = ?1",
-            params![plan.id],
-            |row| row.get(0),
-        )?;
-        let policy = match policy_json {
-            Some(raw) => ApprovalPolicy::from_json_str(&raw)?,
-            None => ApprovalPolicy::confirm_all(),
+        let owned_policy;
+        let active_policy: &ApprovalPolicy = if let Some(current_policy) = policy_override {
+            current_policy
+        } else {
+            if !plan.all_auto_approved {
+                let unapproved = plan
+                    .actions
+                    .iter()
+                    .filter(|a| a.approval_status != ActionApprovalStatus::AutoApproved)
+                    .count();
+                return Err(ActionError::ApprovalRequired {
+                    plan_id: plan.id,
+                    unapproved_actions: unapproved.max(1),
+                });
+            }
+            // Re-verify persisted ApprovalPolicy against live Catalog Decisions before executing without explicit Owner confirmation.
+            let policy_json: Option<String> = catalog.conn().query_row(
+                "SELECT policy_json FROM action_plans WHERE id = ?1",
+                params![plan.id],
+                |row| row.get(0),
+            )?;
+            owned_policy = match policy_json {
+                Some(raw) => ApprovalPolicy::from_json_str(&raw)?,
+                None => ApprovalPolicy::confirm_all(),
+            };
+            &owned_policy
         };
         let mut unapproved_now = 0usize;
         for action in &plan.actions {
             let decisions = catalog.load_item_decisions(action.item_id)?;
-            let (status, _) = policy.evaluate_action(
+            let (status, _) = active_policy.evaluate_action(
                 action.kind,
                 &action.source_name,
                 &action.after_locator,
@@ -1244,6 +1262,7 @@ pub fn list_action_journal(
 
 /// Undo the most recently executed Action plan that still has un-reversed Actions.
 pub fn undo_last_plan(catalog: &mut Catalog) -> Result<UndoReport> {
+    let _mutation_guard = catalog.acquire_mutation_lock()?;
     let latest_plan_id: Option<String> = catalog
         .conn()
         .query_row(
@@ -1266,11 +1285,16 @@ pub fn undo_last_plan(catalog: &mut Catalog) -> Result<UndoReport> {
     let Some(plan_id) = latest_plan_id else {
         return Err(ActionError::NothingToUndo);
     };
-    undo_plan(catalog, &plan_id)
+    undo_plan_locked(catalog, &plan_id)
 }
 
 /// Undo all un-reversed executed Actions belonging to a specific Action plan in reverse order.
 pub fn undo_plan(catalog: &mut Catalog, plan_id: &str) -> Result<UndoReport> {
+    let _mutation_guard = catalog.acquire_mutation_lock()?;
+    undo_plan_locked(catalog, plan_id)
+}
+
+fn undo_plan_locked(catalog: &mut Catalog, plan_id: &str) -> Result<UndoReport> {
     // Verify the plan exists.
     let _ = get_action_plan(catalog, plan_id)?;
 
@@ -1304,6 +1328,7 @@ pub fn undo_plan(catalog: &mut Catalog, plan_id: &str) -> Result<UndoReport> {
 
 /// Undo a single executed Action journal entry by its ID.
 pub fn undo_action(catalog: &mut Catalog, journal_id: i64) -> Result<UndoReport> {
+    let _mutation_guard = catalog.acquire_mutation_lock()?;
     let sql = format!("{JOURNAL_SELECT_SQL} WHERE j.id = ?1");
     let entry: Option<ActionJournalEntry> = catalog
         .conn()

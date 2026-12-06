@@ -2,8 +2,9 @@
 //! Privacy boundary surface (ADRs 0001, 0004, 0005, 0006, 0007).
 
 use crate::action::{
-    ActionPlanInput, ApprovalPolicy, execute_plan, get_action_plan, list_action_journal,
-    list_action_plans, propose_action_plan, undo_action, undo_last_plan, undo_plan,
+    ActionPlanInput, ApprovalPolicy, execute_plan_with_policy, get_action_plan,
+    list_action_journal, list_action_plans, propose_action_plan, undo_action, undo_last_plan,
+    undo_plan,
 };
 use crate::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
@@ -568,8 +569,14 @@ impl McpServer {
                     .to_string(),
             );
         }
-        let report = execute_plan(&mut self.catalog, &input.plan_id, approved_by_owner)
-            .map_err(|e| e.to_string())?;
+        let policy_override = self.policy_only_execution.then_some(&self.policy);
+        let report = execute_plan_with_policy(
+            &mut self.catalog,
+            &input.plan_id,
+            approved_by_owner,
+            policy_override,
+        )
+        .map_err(|e| e.to_string())?;
         serde_json::to_value(&report).map_err(|e| e.to_string())
     }
 

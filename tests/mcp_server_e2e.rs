@@ -1733,4 +1733,45 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
     );
     let exit_status = child.wait().unwrap();
     assert!(exit_status.success());
+
+    // 6. Stale permissive proposal-time policy MUST NOT bypass the current server policy under --policy-only-execution.
+    let (stale_tag_plan, is_error) = call_tool(
+        &mut server,
+        97,
+        "propose_action_plan",
+        json!({
+            "actions": [{
+                "kind": "tag",
+                "locator": locator,
+                "tag": "should-be-blocked-by-stricter-server",
+                "reason": "proposed under permissive auto_tag_inbox policy"
+            }]
+        }),
+    );
+    assert!(!is_error, "propose stale tag failed: {stale_tag_plan}");
+    assert_eq!(stale_tag_plan["all_auto_approved"], true);
+    let stale_tag_plan_id = stale_tag_plan["id"].as_str().unwrap().to_string();
+
+    // Open a stricter server (confirm-all) with --policy-only-execution on the same Catalog.
+    let strict_catalog = Catalog::open(&catalog_path).unwrap();
+    let mut strict_server =
+        McpServer::new(strict_catalog, ApprovalPolicy::confirm_all()).with_policy_only_execution(true);
+    let (strict_err, is_error) = call_tool(
+        &mut strict_server,
+        98,
+        "execute_action_plan",
+        json!({ "plan_id": stale_tag_plan_id }),
+    );
+    assert!(
+        is_error,
+        "plan proposed under permissive policy must be rejected by stricter current server policy: {strict_err}"
+    );
+    assert!(
+        strict_err
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .contains("approval"),
+        "expected approval-required error, got: {strict_err}"
+    );
 }

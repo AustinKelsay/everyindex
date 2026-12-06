@@ -8,7 +8,6 @@ use std::process::Command;
 pub const DEFAULT_LAUNCHD_LABEL: &str = "com.organize-everything.sync";
 pub const DEFAULT_LAUNCHD_INTERVAL_SECS: u64 = 300;
 pub const DEFAULT_LAUNCHD_THROTTLE_SECS: u64 = 30;
-pub const MIN_LAUNCHD_INTERVAL_SECS: u64 = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchdConfig {
@@ -17,6 +16,7 @@ pub struct LaunchdConfig {
     pub watch_paths: Vec<String>,
     pub start_interval_secs: u64,
     pub throttle_interval_secs: u64,
+    pub working_directory: Option<PathBuf>,
     pub stdout_log_path: PathBuf,
     pub stderr_log_path: PathBuf,
     pub env_path: Option<String>,
@@ -154,9 +154,11 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
     }
 
     if config.start_interval_secs > 0 {
-        let clamped = config.start_interval_secs.max(MIN_LAUNCHD_INTERVAL_SECS);
         xml.push_str("  <key>StartInterval</key>\n");
-        xml.push_str(&format!("  <integer>{clamped}</integer>\n"));
+        xml.push_str(&format!(
+            "  <integer>{}</integer>\n",
+            config.start_interval_secs
+        ));
     }
 
     if config.throttle_interval_secs > 0 {
@@ -164,6 +166,14 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
         xml.push_str(&format!(
             "  <integer>{}</integer>\n",
             config.throttle_interval_secs
+        ));
+    }
+
+    if let Some(ref wd) = config.working_directory {
+        xml.push_str("  <key>WorkingDirectory</key>\n");
+        xml.push_str(&format!(
+            "  <string>{}</string>\n",
+            xml_escape(&wd.to_string_lossy())
         ));
     }
 
@@ -268,6 +278,9 @@ pub fn launchd_load(plist_path: &Path, label: &str) -> Result<(), String> {
 }
 
 /// Unloads a LaunchAgent from the current macOS GUI domain via `launchctl bootout`.
+///
+/// Returns `Ok(true)` if unloaded, `Ok(false)` only when the service was already absent,
+/// and `Err(...)` for genuine `launchctl` unload failures so callers preserve the plist.
 pub fn launchd_unload(label: &str) -> Result<bool, String> {
     let uid = current_uid()?;
     let service = format!("gui/{uid}/{label}");
@@ -275,7 +288,26 @@ pub fn launchd_unload(label: &str) -> Result<bool, String> {
         .args(["bootout", &service])
         .output()
         .map_err(|e| format!("failed to invoke launchctl bootout: {e}"))?;
-    Ok(out.status.success())
+    if out.status.success() {
+        return Ok(true);
+    }
+
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let lower = stderr.to_ascii_lowercase();
+    let is_absent = out.status.code() == Some(3)
+        || lower.contains("could not find service")
+        || lower.contains("could not find specified service")
+        || lower.contains("no such process")
+        || lower.contains("service cannot be found");
+    if is_absent {
+        return Ok(false);
+    }
+
+    Err(if stderr.is_empty() {
+        format!("launchctl bootout failed ({})", out.status)
+    } else {
+        format!("launchctl bootout failed ({}): {stderr}", out.status)
+    })
 }
 
 /// Queries whether the plist file exists on disk and whether `launchctl` currently tracks the agent.
@@ -336,8 +368,9 @@ mod tests {
                 "/Users/demo/Screens & Pics".to_string(),
                 "/Users/demo/Downloads".to_string(),
             ],
-            start_interval_secs: 5, // clamps to MIN_LAUNCHD_INTERVAL_SECS (10)
+            start_interval_secs: 5,
             throttle_interval_secs: DEFAULT_LAUNCHD_THROTTLE_SECS,
+            working_directory: Some(PathBuf::from("/Users/demo/project")),
             stdout_log_path: PathBuf::from("/tmp/out.log"),
             stderr_log_path: PathBuf::from("/tmp/err.log"),
             env_path: Some("/opt/homebrew/bin:/usr/bin".to_string()),
@@ -350,8 +383,10 @@ mod tests {
             1,
             "duplicate WatchPaths must be deduplicated"
         );
-        assert!(plist.contains("<integer>10</integer>"));
+        assert!(plist.contains("<integer>5</integer>"));
         assert!(plist.contains("<key>ThrottleInterval</key>"));
+        assert!(plist.contains("<key>WorkingDirectory</key>"));
+        assert!(plist.contains("<string>/Users/demo/project</string>"));
         assert!(plist.contains("<key>PATH</key>"));
     }
 }
