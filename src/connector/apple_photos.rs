@@ -244,115 +244,17 @@ impl ApplePhotosConnector {
         Ok(assets)
     }
 
-    /// Resolve a materialized local file inside the `.photoslibrary` bundle for `asset`:
+    /// Resolve a materialized local file inside the `.photoslibrary` bundle for `item`:
     /// 1. Full original under `originals/<dir>/<filename>` (or `masters/...`)
     /// 2. Lightweight media-kind-compatible preview/derivative under
     ///    `resources/derivatives/<bucket>/<uuid>*` or `resources/renders/...`
     ///
     /// Ignores non-media sidecars and thumbnail packs (e.g. `.plist`, `.aae`, `.thm`, `.ithmb`)
-    /// and never returns image-only derivatives for `ItemMediaKind::Video` assets.
+    /// and never returns image-only derivatives for `ItemMediaKind::Video` Items.
     /// Never opens or triggers downloads of `SF_DATALESS` files.
-    fn resolve_local_media_path(&self, asset: &PhotosItemRow) -> Option<PathBuf> {
+    fn resolve_local_media_path(&self, item: &PhotosItemRow) -> Option<PathBuf> {
         let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
-        self.resolve_local_media_path_in_root(&canonical_root, asset, None)
-    }
-
-    fn resolve_local_media_path_in_root(
-        &self,
-        canonical_root: &Path,
-        asset: &PhotosItemRow,
-        mut preview_cache: Option<&mut HashMap<PathBuf, Vec<(String, PathBuf)>>>,
-    ) -> Option<PathBuf> {
-        let first_bucket = asset
-            .uuid
-            .chars()
-            .next()
-            .map(|c| c.to_ascii_uppercase().to_string());
-
-        // 1. Check originals/ and legacy masters/.
-        if let Some(ref filename) = asset.filename {
-            let mut candidate_dirs = Vec::new();
-            if let Some(ref dir) = asset.directory
-                && !dir.is_empty()
-            {
-                push_unique(&mut candidate_dirs, canonical_root.join("originals").join(dir));
-                push_unique(&mut candidate_dirs, canonical_root.join("masters").join(dir));
-            }
-            if let Some(ref bucket) = first_bucket {
-                push_unique(&mut candidate_dirs, canonical_root.join("originals").join(bucket));
-            }
-            for dir in candidate_dirs {
-                let candidate = dir.join(filename);
-                if is_materialized_regular_file(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-
-        // 2. Check lightweight derivatives / renders matching `<uuid>` with a compatible media extension.
-        let mut preview_dirs = Vec::new();
-        if let Some(ref dir) = asset.directory
-            && !dir.is_empty()
-        {
-            push_unique(
-                &mut preview_dirs,
-                canonical_root.join("resources").join("derivatives").join(dir),
-            );
-            push_unique(
-                &mut preview_dirs,
-                canonical_root.join("resources").join("renders").join(dir),
-            );
-        }
-        if let Some(ref bucket) = first_bucket {
-            push_unique(
-                &mut preview_dirs,
-                canonical_root.join("resources").join("derivatives").join(bucket),
-            );
-            push_unique(
-                &mut preview_dirs,
-                canonical_root.join("resources").join("renders").join(bucket),
-            );
-        }
-
-        for dir in preview_dirs {
-            if let Some(cache) = preview_cache.as_deref_mut() {
-                let entries = cache
-                    .entry(dir.clone())
-                    .or_insert_with(|| load_materialized_preview_entries(&dir));
-                if let Some((_, found)) = entries.iter().find(|(name, path)| {
-                    matches_asset_uuid(name, &asset.uuid)
-                        && is_compatible_preview_file(path, asset.media_kind)
-                }) {
-                    return Some(found.clone());
-                }
-                continue;
-            }
-
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut matches: Vec<PathBuf> = entries
-                .flatten()
-                .filter_map(|e| {
-                    let path = e.path();
-                    let name = path.file_name()?.to_str()?;
-                    if matches_asset_uuid(name, &asset.uuid)
-                        && is_compatible_preview_file(&path, asset.media_kind)
-                        && is_materialized_regular_file(&path)
-                    {
-                        Some(path)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            matches.sort();
-            if let Some(found) = matches.into_iter().next() {
-                return Some(found);
-            }
-        }
-
-        None
+        resolve_local_media_in_root(&canonical_root, item, None).map(|(path, _)| path)
     }
 
     fn resolve_locator_uuid<'a>(&self, locator: &'a str) -> Result<&'a str, ConnectorError> {
@@ -377,33 +279,32 @@ impl Connector for ApplePhotosConnector {
     }
 
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
-        let assets = self.load_items(None)?;
+        let photos_items = self.load_items(None)?;
         let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
-        let mut preview_cache: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
-        let mut items = Vec::with_capacity(assets.len());
+        let mut preview_cache: HashMap<PathBuf, CachedPreviewDir> = HashMap::new();
+        let mut items = Vec::with_capacity(photos_items.len());
 
-        for asset in assets {
-            let locator = self.format_locator(&asset.uuid);
-            let display_name = asset
+        for item in photos_items {
+            let locator = self.format_locator(&item.uuid);
+            let display_name = item
                 .original_filename
                 .clone()
                 .filter(|s| !s.trim().is_empty())
-                .or_else(|| asset.filename.clone().filter(|s| !s.trim().is_empty()))
+                .or_else(|| item.filename.clone().filter(|s| !s.trim().is_empty()))
                 .unwrap_or_else(|| {
-                    let ext = match asset.media_kind {
+                    let ext = match item.media_kind {
                         ItemMediaKind::Video => "mov",
                         _ => "jpg",
                     };
-                    format!("{}.{ext}", asset.uuid)
+                    format!("{}.{ext}", item.uuid)
                 });
 
-            if let Some(local_path) =
-                self.resolve_local_media_path_in_root(&canonical_root, &asset, Some(&mut preview_cache))
+            if let Some((_local_path, meta)) =
+                resolve_local_media_in_root(&canonical_root, &item, Some(&mut preview_cache))
             {
-                let meta = std::fs::symlink_metadata(&local_path)?;
                 let size_bytes = meta.len();
-                let modified_ns = if asset.date_created_ns > 0 {
-                    asset.date_created_ns
+                let modified_ns = if item.date_created_ns > 0 {
+                    item.date_created_ns
                 } else {
                     meta.modified()
                         .ok()
@@ -413,12 +314,12 @@ impl Connector for ApplePhotosConnector {
                 };
                 let metadata_note = format!(
                     "Apple Photos item: {display_name} (uuid={}, kind={})",
-                    asset.uuid, asset.media_kind
+                    item.uuid, item.media_kind
                 );
                 items.push(ScannedItem {
                     locator,
                     relative_path: display_name,
-                    media_kind: asset.media_kind,
+                    media_kind: item.media_kind,
                     size_bytes,
                     modified_ns,
                     cloud_only: false,
@@ -426,20 +327,20 @@ impl Connector for ApplePhotosConnector {
                     content_hash_hint: None,
                 });
             } else {
-                let size_bytes = asset.original_file_size.unwrap_or(0);
-                let modified_ns = asset.date_created_ns;
+                let size_bytes = item.original_file_size.unwrap_or(0);
+                let modified_ns = item.date_created_ns;
                 let hash_hint = LocalFolderConnector::hash_str(&format!(
                     "apple-photos-cloud-only:{}:{}:{}",
-                    asset.uuid, size_bytes, modified_ns
+                    item.uuid, size_bytes, modified_ns
                 ));
                 let metadata_note = format!(
                     "Apple Photos cloud_only item (not downloaded locally): {display_name} (uuid={}, kind={})",
-                    asset.uuid, asset.media_kind
+                    item.uuid, item.media_kind
                 );
                 items.push(ScannedItem {
                     locator,
                     relative_path: display_name,
-                    media_kind: asset.media_kind,
+                    media_kind: item.media_kind,
                     size_bytes,
                     modified_ns,
                     cloud_only: true,
@@ -522,11 +423,141 @@ fn core_data_secs_to_unix_ns(secs: f64) -> i64 {
     (unix_secs * 1_000_000_000.0) as i64
 }
 
-fn is_materialized_regular_file(path: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
+struct CachedPreviewDir {
+    /// Sorted preview entries indexed by ASCII-lowercased prefix before the first `.` or `_`.
+    /// Materialization is validated at selection time so deletions or evictions mid-scan
+    /// never return stale paths.
+    by_stem: HashMap<String, Vec<(ItemMediaKind, PathBuf)>>,
+    /// Sorted fallback listing used only if an Item UUID itself contains `.` or `_`.
+    all_entries: Vec<(String, ItemMediaKind, PathBuf)>,
+}
+
+fn resolve_local_media_in_root(
+    canonical_root: &Path,
+    item: &PhotosItemRow,
+    mut preview_cache: Option<&mut HashMap<PathBuf, CachedPreviewDir>>,
+) -> Option<(PathBuf, std::fs::Metadata)> {
+    let first_bucket = item
+        .uuid
+        .chars()
+        .next()
+        .map(|c| c.to_ascii_uppercase().to_string());
+
+    // 1. Check originals/ and legacy masters/.
+    if let Some(ref filename) = item.filename {
+        let mut candidate_dirs = Vec::new();
+        if let Some(ref dir) = item.directory
+            && !dir.is_empty()
+        {
+            push_unique(&mut candidate_dirs, canonical_root.join("originals").join(dir));
+            push_unique(&mut candidate_dirs, canonical_root.join("masters").join(dir));
+        }
+        if let Some(ref bucket) = first_bucket {
+            push_unique(&mut candidate_dirs, canonical_root.join("originals").join(bucket));
+        }
+        for dir in candidate_dirs {
+            let candidate = dir.join(filename);
+            if let Some(meta) = materialized_regular_metadata(&candidate) {
+                return Some((candidate, meta));
+            }
+        }
+    }
+
+    // 2. Check lightweight derivatives / renders matching `<uuid>` with a compatible media extension.
+    let mut preview_dirs = Vec::new();
+    if let Some(ref dir) = item.directory
+        && !dir.is_empty()
+    {
+        push_unique(
+            &mut preview_dirs,
+            canonical_root.join("resources").join("derivatives").join(dir),
+        );
+        push_unique(
+            &mut preview_dirs,
+            canonical_root.join("resources").join("renders").join(dir),
+        );
+    }
+    if let Some(ref bucket) = first_bucket {
+        push_unique(
+            &mut preview_dirs,
+            canonical_root.join("resources").join("derivatives").join(bucket),
+        );
+        push_unique(
+            &mut preview_dirs,
+            canonical_root.join("resources").join("renders").join(bucket),
+        );
+    }
+
+    let simple_stem = !item.uuid.is_empty() && !item.uuid.contains(['.', '_']);
+    let uuid_stem_lower = if simple_stem {
+        Some(item.uuid.to_ascii_lowercase())
+    } else {
+        None
     };
-    meta.file_type().is_file() && !IcloudDriveConnector::is_dataless_metadata(&meta)
+
+    for dir in preview_dirs {
+        if let Some(cache) = preview_cache.as_deref_mut() {
+            let listing = cache
+                .entry(dir.clone())
+                .or_insert_with(|| load_preview_dir_listing(&dir));
+            if let Some(ref stem) = uuid_stem_lower {
+                if let Some(candidates) = listing.by_stem.get(stem) {
+                    for (kind, path) in candidates {
+                        if *kind == item.media_kind
+                            && let Some(meta) = materialized_regular_metadata(path)
+                        {
+                            return Some((path.clone(), meta));
+                        }
+                    }
+                }
+            } else {
+                for (name, kind, path) in &listing.all_entries {
+                    if *kind == item.media_kind
+                        && matches_item_uuid(name, &item.uuid)
+                        && let Some(meta) = materialized_regular_metadata(path)
+                    {
+                        return Some((path.clone(), meta));
+                    }
+                }
+            }
+            continue;
+        }
+
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut matches: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let name = path.file_name()?.to_str()?;
+                if matches_item_uuid(name, &item.uuid)
+                    && classify_preview_media_kind(&path) == Some(item.media_kind)
+                {
+                    Some(path)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        matches.sort();
+        for candidate in matches {
+            if let Some(meta) = materialized_regular_metadata(&candidate) {
+                return Some((candidate, meta));
+            }
+        }
+    }
+
+    None
+}
+
+fn materialized_regular_metadata(path: &Path) -> Option<std::fs::Metadata> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_file() && !IcloudDriveConnector::is_dataless_metadata(&meta) {
+        Some(meta)
+    } else {
+        None
+    }
 }
 
 fn push_unique(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
@@ -535,8 +566,8 @@ fn push_unique(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
     }
 }
 
-fn matches_asset_uuid(file_name: &str, uuid: &str) -> bool {
-    if file_name.len() < uuid.len() {
+fn matches_item_uuid(file_name: &str, uuid: &str) -> bool {
+    if uuid.is_empty() {
         return false;
     }
     let Some(prefix) = file_name.get(..uuid.len()) else {
@@ -551,43 +582,289 @@ fn matches_asset_uuid(file_name: &str, uuid: &str) -> bool {
     )
 }
 
-fn is_compatible_preview_file(path: &Path, media_kind: ItemMediaKind) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    match media_kind {
-        ItemMediaKind::Image => matches!(
-            ext.to_ascii_lowercase().as_str(),
-            "jpg" | "jpeg" | "png" | "heic" | "heif" | "webp" | "gif" | "bmp" | "tif" | "tiff"
-        ),
-        ItemMediaKind::Video => matches!(
-            ext.to_ascii_lowercase().as_str(),
-            "mov" | "mp4" | "m4v" | "mkv" | "avi" | "webm" | "3gp" | "mts" | "m2ts"
-        ),
-        _ => false,
+fn preview_stem_lower(file_name: &str) -> &str {
+    match file_name.find(['.', '_']) {
+        Some(idx) => &file_name[..idx],
+        None => file_name,
     }
 }
 
-fn is_any_supported_preview_file(path: &Path) -> bool {
-    is_compatible_preview_file(path, ItemMediaKind::Image)
-        || is_compatible_preview_file(path, ItemMediaKind::Video)
+fn classify_preview_media_kind(path: &Path) -> Option<ItemMediaKind> {
+    const IMAGE_EXTS: &[&str] = &[
+        "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "tif", "tiff",
+    ];
+    const VIDEO_EXTS: &[&str] = &[
+        "mov", "mp4", "m4v", "mkv", "avi", "webm", "3gp", "mts", "m2ts",
+    ];
+
+    let ext = path.extension()?.to_str()?;
+    if IMAGE_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+        Some(ItemMediaKind::Image)
+    } else if VIDEO_EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)) {
+        Some(ItemMediaKind::Video)
+    } else {
+        None
+    }
 }
 
-fn load_materialized_preview_entries(dir: &Path) -> Vec<(String, PathBuf)> {
+fn load_preview_dir_listing(dir: &Path) -> CachedPreviewDir {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+        return CachedPreviewDir {
+            by_stem: HashMap::new(),
+            all_entries: Vec::new(),
+        };
     };
-    let mut out: Vec<(String, PathBuf)> = entries
+    let mut all_entries: Vec<(String, ItemMediaKind, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
             let path = e.path();
-            if !is_any_supported_preview_file(&path) || !is_materialized_regular_file(&path) {
-                return None;
-            }
+            let kind = classify_preview_media_kind(&path)?;
             let name = path.file_name()?.to_str()?.to_string();
-            Some((name, path))
+            Some((name, kind, path))
         })
         .collect();
-    out.sort_by(|a, b| a.1.cmp(&b.1));
-    out
+    all_entries.sort_by(|a, b| a.2.cmp(&b.2));
+
+    let mut by_stem: HashMap<String, Vec<(ItemMediaKind, PathBuf)>> = HashMap::new();
+    for (name, kind, path) in &all_entries {
+        let stem = preview_stem_lower(name).to_ascii_lowercase();
+        if !stem.is_empty() {
+            by_stem.entry(stem).or_default().push((*kind, path.clone()));
+        }
+    }
+
+    CachedPreviewDir {
+        by_stem,
+        all_entries,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use tempfile::TempDir;
+
+    fn make_item(uuid: &str, dir: &str, filename: &str, media_kind: ItemMediaKind) -> PhotosItemRow {
+        PhotosItemRow {
+            uuid: uuid.to_string(),
+            directory: Some(dir.to_string()),
+            filename: Some(filename.to_string()),
+            original_filename: Some(filename.to_string()),
+            original_file_size: Some(1234),
+            media_kind,
+            date_created_ns: 1_700_000_000_000_000_000,
+        }
+    }
+
+    #[test]
+    fn classify_preview_media_kind_filters_supported_and_sidecar_extensions() {
+        let cases = [
+            ("photo.jpg", Some(ItemMediaKind::Image)),
+            ("photo.JPEG", Some(ItemMediaKind::Image)),
+            ("photo.HEIC", Some(ItemMediaKind::Image)),
+            ("photo.heif", Some(ItemMediaKind::Image)),
+            ("photo.png", Some(ItemMediaKind::Image)),
+            ("photo.WEBP", Some(ItemMediaKind::Image)),
+            ("photo.gif", Some(ItemMediaKind::Image)),
+            ("photo.bmp", Some(ItemMediaKind::Image)),
+            ("photo.tif", Some(ItemMediaKind::Image)),
+            ("photo.TIFF", Some(ItemMediaKind::Image)),
+            ("clip.mov", Some(ItemMediaKind::Video)),
+            ("clip.MOV", Some(ItemMediaKind::Video)),
+            ("clip.MP4", Some(ItemMediaKind::Video)),
+            ("clip.m4v", Some(ItemMediaKind::Video)),
+            ("clip.mkv", Some(ItemMediaKind::Video)),
+            ("clip.avi", Some(ItemMediaKind::Video)),
+            ("clip.webm", Some(ItemMediaKind::Video)),
+            ("clip.3gp", Some(ItemMediaKind::Video)),
+            ("clip.mts", Some(ItemMediaKind::Video)),
+            ("clip.m2ts", Some(ItemMediaKind::Video)),
+            ("sidecar.plist", None),
+            ("sidecar.PLIST", None),
+            ("adjustments.aae", None),
+            ("thumb.thm", None),
+            ("thumb.THM", None),
+            ("pack.ithmb", None),
+            ("extensionless", None),
+            ("A1B2C3_preview", None),
+        ];
+
+        for (file, expected) in cases {
+            assert_eq!(
+                classify_preview_media_kind(Path::new(file)),
+                expected,
+                "unexpected media kind for {file}"
+            );
+        }
+    }
+
+    #[test]
+    fn matches_item_uuid_enforces_boundaries_case_insensitivity_and_utf8_safety() {
+        let uuid = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB";
+        let cases = [
+            ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB.jpeg", uuid, true),
+            ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB_1_105_c.jpeg", uuid, true),
+            ("a1b2c3d4-e5f6-4789-abcd-0123456789ab_1_102_o.JPEG", uuid, true),
+            ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB", uuid, true),
+            ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB2.jpeg", uuid, false),
+            ("A1B2C3D4-E5F6-4789-ABCD-0123456789ABX.jpg", uuid, false),
+            ("A1B2C3D4-E5F6-4789-ABCD-0123456789AB-copy.png", uuid, false),
+            (".jpg", "", false),
+            ("café_résumé_📷.jpeg", uuid, false),
+        ];
+
+        for (file_name, candidate_uuid, expected) in cases {
+            assert_eq!(
+                matches_item_uuid(file_name, candidate_uuid),
+                expected,
+                "matches_item_uuid({file_name:?}, {candidate_uuid:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_resolver_skips_deleted_derivative_and_falls_back_to_render_or_cloud_only() {
+        let tmp = TempDir::new().unwrap();
+        let lib = tmp.path().join("Churn.photoslibrary");
+        let deriv_a = lib.join("resources/derivatives/A");
+        let renders_a = lib.join("resources/renders/A");
+        std::fs::create_dir_all(&deriv_a).unwrap();
+        std::fs::create_dir_all(&renders_a).unwrap();
+
+        let item1 = make_item("A1111111-1111-1111-1111-111111111111", "A", "one.heic", ItemMediaKind::Image);
+        let item2 = make_item("A2222222-2222-2222-2222-222222222222", "A", "two.heic", ItemMediaKind::Image);
+
+        let deriv1 = deriv_a.join(format!("{}_1_105_c.jpeg", item1.uuid));
+        let deriv2 = deriv_a.join(format!("{}_1_105_c.jpeg", item2.uuid));
+        let render2 = renders_a.join(format!("{}_render.jpeg", item2.uuid));
+        std::fs::write(&deriv1, b"img1").unwrap();
+        std::fs::write(&deriv2, b"img2-deriv").unwrap();
+        std::fs::write(&render2, b"img2-render").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&lib).unwrap();
+        let mut cache = HashMap::new();
+
+        // Populate bucket 'A' cache via item1.
+        let (path1, meta1) =
+            resolve_local_media_in_root(&canonical_root, &item1, Some(&mut cache)).unwrap();
+        assert_eq!(path1, std::fs::canonicalize(&deriv1).unwrap());
+        assert_eq!(meta1.len(), 4);
+
+        // Simulate photolibraryd pruning item2's derivative after the bucket listing was cached.
+        std::fs::remove_file(&deriv2).unwrap();
+
+        // Cached resolver MUST skip the deleted derivative and select the existing render,
+        // matching the uncached resolver identically.
+        let (cached_path2, cached_meta2) =
+            resolve_local_media_in_root(&canonical_root, &item2, Some(&mut cache)).unwrap();
+        let (uncached_path2, _) =
+            resolve_local_media_in_root(&canonical_root, &item2, None).unwrap();
+        assert_eq!(cached_path2, std::fs::canonicalize(&render2).unwrap());
+        assert_eq!(cached_path2, uncached_path2);
+        assert_eq!(cached_meta2.len(), 11);
+
+        // Delete the remaining render too: resolver degrades cleanly to None (cloud_only).
+        std::fs::remove_file(&render2).unwrap();
+        assert!(resolve_local_media_in_root(&canonical_root, &item2, Some(&mut cache)).is_none());
+    }
+
+    #[test]
+    fn shared_bucket_cache_matches_materialize_and_inspect_across_edge_cases() {
+        let tmp = TempDir::new().unwrap();
+        let lib = tmp.path().join("SharedBucket.photoslibrary");
+        let db_dir = lib.join("database");
+        let deriv_a = lib.join("resources/derivatives/A");
+        let renders_a = lib.join("resources/renders/A");
+        std::fs::create_dir_all(&db_dir).unwrap();
+        std::fs::create_dir_all(&deriv_a).unwrap();
+        std::fs::create_dir_all(&renders_a).unwrap();
+
+        // Multiple Items share bucket 'A':
+        // 1. Image with lexicographical tie-break (_1_102_o.JPEG before _1_105_c.jpeg), plus paired Live Photo .mov and prefix collision.
+        let img1_uuid = "A1111111-1111-1111-1111-111111111111";
+        let img1_best = deriv_a.join(format!("{img1_uuid}_1_102_o.JPEG"));
+        let img1_other = deriv_a.join(format!("{img1_uuid}_1_105_c.jpeg"));
+        std::fs::write(&img1_best, b"best-derivative").unwrap();
+        std::fs::write(&img1_other, b"smaller").unwrap();
+        std::fs::write(deriv_a.join(format!("{img1_uuid}_3.mov")), b"live-photo-mov").unwrap();
+        std::fs::write(deriv_a.join(format!("{img1_uuid}X.jpeg")), b"prefix-collision").unwrap();
+        std::fs::write(deriv_a.join(format!("{img1_uuid}.aae")), b"sidecar").unwrap();
+
+        // 2. Image whose derivative is a symlink (must be rejected) with a valid lowercase-uuid render fallback.
+        let img2_uuid = "A2222222-2222-2222-2222-222222222222";
+        let external_target = tmp.path().join("outside.jpeg");
+        std::fs::write(&external_target, b"outside").unwrap();
+        symlink(&external_target, deriv_a.join(format!("{img2_uuid}.jpeg"))).unwrap();
+        let img2_render = renders_a.join(format!("{}_render.HEIC", img2_uuid.to_ascii_lowercase()));
+        std::fs::write(&img2_render, b"valid-render-bytes").unwrap();
+
+        // 3. Image with only a paired Live Photo .mov and .plist (must stay cloud_only).
+        let img3_uuid = "A3333333-3333-3333-3333-333333333333";
+        std::fs::write(deriv_a.join(format!("{img3_uuid}_3.mov")), b"live-mov-only").unwrap();
+        std::fs::write(renders_a.join(format!("{img3_uuid}.plist")), b"<plist/>").unwrap();
+
+        let conn = Connection::open(db_dir.join("Photos.sqlite")).unwrap();
+        conn.execute_batch(&format!(
+            r#"
+            CREATE TABLE ZASSET (
+                Z_PK INTEGER PRIMARY KEY,
+                ZUUID TEXT NOT NULL,
+                ZDIRECTORY TEXT,
+                ZFILENAME TEXT,
+                ZKIND INTEGER NOT NULL,
+                ZDATECREATED REAL,
+                ZTRASHEDSTATE INTEGER DEFAULT 0
+            );
+            INSERT INTO ZASSET VALUES
+                (1, '{img1_uuid}', 'A', '{img1_uuid}.heic', 0, 760000000.0, 0),
+                (2, '{img2_uuid}', 'A', '{img2_uuid}.heic', 0, 760000100.0, 0),
+                (3, '{img3_uuid}', 'A', '{img3_uuid}.heic', 0, 760000200.0, 0);
+            "#
+        ))
+        .unwrap();
+
+        let photos_conn = ApplePhotosConnector::new(&lib);
+        let scanned = photos_conn.scan().unwrap();
+        assert_eq!(scanned.len(), 3);
+
+        // Item 1: scan(), materialize(), and inspect() all agree on _1_102_o.JPEG and size=15.
+        let loc1 = format!("photos://SharedBucket/{img1_uuid}");
+        let scan1 = scanned.iter().find(|i| i.locator == loc1).unwrap();
+        assert!(!scan1.cloud_only);
+        assert_eq!(scan1.size_bytes, 15);
+        assert_eq!(
+            std::fs::canonicalize(photos_conn.materialize(&loc1).unwrap().path()).unwrap(),
+            std::fs::canonicalize(&img1_best).unwrap()
+        );
+        let inspect1 = photos_conn.inspect(&loc1).unwrap();
+        assert_eq!(inspect1.size_bytes, scan1.size_bytes);
+        assert_eq!(inspect1.modified_ns, scan1.modified_ns);
+
+        // Item 2: symlink in derivatives/ skipped; render fallback resolved consistently.
+        let loc2 = format!("photos://SharedBucket/{img2_uuid}");
+        let scan2 = scanned.iter().find(|i| i.locator == loc2).unwrap();
+        assert!(!scan2.cloud_only);
+        assert_eq!(scan2.size_bytes, 18);
+        assert_eq!(
+            std::fs::canonicalize(photos_conn.materialize(&loc2).unwrap().path()).unwrap(),
+            std::fs::canonicalize(&img2_render).unwrap()
+        );
+        let inspect2 = photos_conn.inspect(&loc2).unwrap();
+        assert_eq!(inspect2.size_bytes, scan2.size_bytes);
+        assert_eq!(inspect2.modified_ns, scan2.modified_ns);
+
+        // Item 3: paired .mov and .plist ignored for Image -> cloud_only.
+        let loc3 = format!("photos://SharedBucket/{img3_uuid}");
+        let scan3 = scanned.iter().find(|i| i.locator == loc3).unwrap();
+        assert!(scan3.cloud_only);
+        assert!(matches!(
+            photos_conn.materialize(&loc3),
+            Err(ConnectorError::CloudOnlyItem(_))
+        ));
+        assert!(matches!(
+            photos_conn.inspect(&loc3),
+            Err(ConnectorError::CloudOnlyItem(_))
+        ));
+    }
 }

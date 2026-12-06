@@ -371,56 +371,87 @@ fn apple_photos_reads_photos_sqlite_indexes_with_ocr_and_refuses_in_library_muta
     );
 }
 
+fn generate_tiny_video(path: &Path) {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=navy:s=160x120:d=2:r=5",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(path)
+        .status()
+        .expect("ffmpeg must be installed");
+    assert!(
+        status.success(),
+        "failed generating fixture video at {}",
+        path.display()
+    );
+}
+
 #[test]
 fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let library_dir = tmp.path().join("RealLayout.photoslibrary");
     let db_dir = library_dir.join("database");
+    // Place all 5 Items in bucket '0' so per-bucket preview cache reuse is exercised end-to-end.
+    let orig_0 = library_dir.join("originals").join("0");
     let deriv_0 = library_dir.join("resources").join("derivatives").join("0");
-    let deriv_1 = library_dir.join("resources").join("derivatives").join("1");
-    let deriv_2 = library_dir.join("resources").join("derivatives").join("2");
-    let deriv_3 = library_dir.join("resources").join("derivatives").join("3");
-    let renders_1 = library_dir.join("resources").join("renders").join("1");
-    let renders_2 = library_dir.join("resources").join("renders").join("2");
-    for d in [&db_dir, &deriv_0, &deriv_1, &deriv_2, &deriv_3, &renders_1, &renders_2] {
+    let renders_0 = library_dir.join("resources").join("renders").join("0");
+    for d in [&db_dir, &orig_0, &deriv_0, &renders_0] {
         std::fs::create_dir_all(d).unwrap();
     }
 
     let png_fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
 
-    // 1. Evicted video with .THM and JPEG poster frames (must stay cloud_only, never feed to ffprobe).
+    // 1. Evicted video Item with .THM and JPEG poster frames (must stay cloud_only, never feed to ffprobe).
     let vid_uuid = "010F8577-B31F-4111-B66C-B385B39F2718";
     std::fs::write(deriv_0.join(format!("{vid_uuid}.THM")), b"fake-32x32-jpeg").unwrap();
     std::fs::copy(&png_fixture, deriv_0.join(format!("{vid_uuid}_1_102_o.jpeg"))).unwrap();
 
-    // 2. Evicted image with only a .plist render adjustment and .ithmb pack (must stay cloud_only, never OCR).
-    let plist_img_uuid = "15A35AB6-9371-458D-8292-8AA41B46A791";
+    // 2. Evicted image Item with only a .plist render adjustment and .ithmb pack (must stay cloud_only, never OCR).
+    let plist_img_uuid = "05A35AB6-9371-458D-8292-8AA41B46A791";
     std::fs::write(
-        renders_1.join(format!("{plist_img_uuid}.plist")),
+        renders_0.join(format!("{plist_img_uuid}.plist")),
         b"<?xml version=\"1.0\"?><plist/>",
     )
     .unwrap();
-    std::fs::write(deriv_1.join(format!("{plist_img_uuid}.ithmb")), b"binary-pack").unwrap();
+    std::fs::write(deriv_0.join(format!("{plist_img_uuid}.ithmb")), b"binary-pack").unwrap();
 
-    // 3. Image with .plist render + .THM + real PNG derivative (must skip .plist/.THM and pick PNG).
-    let mixed_img_uuid = "22B45CD7-9371-458D-8292-8AA41B46A792";
+    // 3. Image Item with .plist render + .THM + real PNG derivative (must skip .plist/.THM and pick PNG).
+    let mixed_img_uuid = "02B45CD7-9371-458D-8292-8AA41B46A792";
     std::fs::write(
-        renders_2.join(format!("{mixed_img_uuid}.plist")),
+        renders_0.join(format!("{mixed_img_uuid}.plist")),
         b"<?xml version=\"1.0\"?><plist/>",
     )
     .unwrap();
-    std::fs::write(deriv_2.join(format!("{mixed_img_uuid}.THM")), b"tiny-thumb").unwrap();
-    let expected_png = deriv_2.join(format!("{mixed_img_uuid}_1_105_c.png"));
+    std::fs::write(deriv_0.join(format!("{mixed_img_uuid}.THM")), b"tiny-thumb").unwrap();
+    let expected_png = deriv_0.join(format!("{mixed_img_uuid}_1_105_c.png"));
     std::fs::copy(&png_fixture, &expected_png).unwrap();
 
-    // 4. Video with .THM + JPEG poster + actual .mp4 derivative (must resolve .mp4, not .THM/.jpeg).
-    let mat_vid_uuid = "33C56DE8-9371-458D-8292-8AA41B46A793";
-    std::fs::write(deriv_3.join(format!("{mat_vid_uuid}.THM")), b"tiny-thumb").unwrap();
-    std::fs::copy(&png_fixture, deriv_3.join(format!("{mat_vid_uuid}_1_102_o.jpeg"))).unwrap();
-    let expected_mp4 = deriv_3.join(format!("{mat_vid_uuid}_preview.mp4"));
-    std::fs::write(&expected_mp4, b"placeholder-mp4").unwrap();
+    // 4. Video Item with .THM + JPEG poster + real .mp4 derivative (must resolve .mp4 and sync cleanly).
+    let deriv_vid_uuid = "03C56DE8-9371-458D-8292-8AA41B46A793";
+    std::fs::write(deriv_0.join(format!("{deriv_vid_uuid}.THM")), b"tiny-thumb").unwrap();
+    std::fs::copy(&png_fixture, deriv_0.join(format!("{deriv_vid_uuid}_1_102_o.jpeg"))).unwrap();
+    let expected_mp4 = deriv_0.join(format!("{deriv_vid_uuid}_preview.mp4"));
+    generate_tiny_video(&expected_mp4);
+
+    // 5. Original-backed video Item with competing .THM, JPEG poster, and .mp4 derivative (original must win).
+    let orig_vid_uuid = "04D67EF9-9371-458D-8292-8AA41B46A794";
+    let expected_orig_mov = orig_0.join(format!("{orig_vid_uuid}.mov"));
+    generate_tiny_video(&expected_orig_mov);
+    std::fs::write(deriv_0.join(format!("{orig_vid_uuid}.THM")), b"tiny-thumb").unwrap();
+    std::fs::copy(&png_fixture, deriv_0.join(format!("{orig_vid_uuid}_1_102_o.jpeg"))).unwrap();
+    generate_tiny_video(&deriv_0.join(format!("{orig_vid_uuid}_preview.mp4")));
 
     let db_path = db_dir.join("Photos.sqlite");
     let conn = Connection::open(&db_path).unwrap();
@@ -448,62 +479,68 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
             (1, 1, 'beach_clip.mov', 8192000),
             (2, 2, 'edited_only_plist.heic', 409600),
             (3, 3, 'mixed_receipt.heic', 512000),
-            (4, 4, 'materialized_clip.mp4', 900000);
+            (4, 4, 'derivative_clip.mp4', 900000),
+            (5, 5, 'original_family_clip.mov', 1500000);
 
         INSERT INTO ZASSET (Z_PK, ZUUID, ZDIRECTORY, ZFILENAME, ZKIND, ZDATECREATED, ZTRASHEDSTATE, ZADDITIONALATTRIBUTES)
         VALUES
             (1, '{vid_uuid}', '0', '{vid_uuid}.mov', 1, 760000000.0, 0, 1),
-            (2, '{plist_img_uuid}', '1', '{plist_img_uuid}.heic', 0, 760001000.0, 0, 2),
-            (3, '{mixed_img_uuid}', '2', '{mixed_img_uuid}.heic', 0, 760002000.0, 0, 3),
-            (4, '{mat_vid_uuid}', '3', '{mat_vid_uuid}.mp4', 1, 760003000.0, 0, 4);
+            (2, '{plist_img_uuid}', '0', '{plist_img_uuid}.heic', 0, 760001000.0, 0, 2),
+            (3, '{mixed_img_uuid}', '0', '{mixed_img_uuid}.heic', 0, 760002000.0, 0, 3),
+            (4, '{deriv_vid_uuid}', '0', '{deriv_vid_uuid}.mp4', 1, 760003000.0, 0, 4),
+            (5, '{orig_vid_uuid}', '0', '{orig_vid_uuid}.mov', 1, 760004000.0, 0, 5);
         "#
     ))
     .unwrap();
 
-    // Direct Connector checks: scan() and materialize() agree identically.
+    // Direct Connector checks: scan(), materialize(), and inspect() agree identically.
     let photos_conn = ApplePhotosConnector::new(&library_dir);
     let scanned = photos_conn.scan().unwrap();
-    assert_eq!(scanned.len(), 4);
+    assert_eq!(scanned.len(), 5);
 
     let by_uuid = |uuid: &str| {
         let loc = format!("photos://RealLayout/{uuid}");
         scanned.iter().find(|i| i.locator == loc).unwrap().clone()
     };
 
-    assert!(by_uuid(vid_uuid).cloud_only, "evicted video with only .THM/.jpeg must stay cloud_only");
+    assert!(
+        by_uuid(vid_uuid).cloud_only,
+        "evicted video Item with only .THM/.jpeg must stay cloud_only"
+    );
     assert!(matches!(
         photos_conn.materialize(&format!("photos://RealLayout/{vid_uuid}")),
         Err(ConnectorError::CloudOnlyItem(_))
     ));
 
-    assert!(by_uuid(plist_img_uuid).cloud_only, "image with only .plist/.ithmb must stay cloud_only");
+    assert!(
+        by_uuid(plist_img_uuid).cloud_only,
+        "image Item with only .plist/.ithmb must stay cloud_only"
+    );
     assert!(matches!(
         photos_conn.materialize(&format!("photos://RealLayout/{plist_img_uuid}")),
         Err(ConnectorError::CloudOnlyItem(_))
     ));
 
-    assert!(!by_uuid(mixed_img_uuid).cloud_only, "image with valid PNG derivative must resolve locally");
-    let mat_img = photos_conn
-        .materialize(&format!("photos://RealLayout/{mixed_img_uuid}"))
-        .unwrap();
-    assert_eq!(
-        std::fs::canonicalize(mat_img.path()).unwrap(),
-        std::fs::canonicalize(&expected_png).unwrap()
-    );
+    for (uuid, expected_path) in [
+        (mixed_img_uuid, &expected_png),
+        (deriv_vid_uuid, &expected_mp4),
+        (orig_vid_uuid, &expected_orig_mov),
+    ] {
+        let loc = format!("photos://RealLayout/{uuid}");
+        let item = by_uuid(uuid);
+        assert!(!item.cloud_only, "Item {uuid} must resolve locally");
+        let mat = photos_conn.materialize(&loc).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(mat.path()).unwrap(),
+            std::fs::canonicalize(expected_path).unwrap(),
+            "materialize mismatch for {uuid}"
+        );
+        let inspected = photos_conn.inspect(&loc).unwrap();
+        assert_eq!(inspected.size_bytes, item.size_bytes);
+        assert_eq!(inspected.modified_ns, item.modified_ns);
+    }
 
-    assert!(!by_uuid(mat_vid_uuid).cloud_only, "video with .mp4 derivative must resolve locally");
-    let mat_vid = photos_conn
-        .materialize(&format!("photos://RealLayout/{mat_vid_uuid}"))
-        .unwrap();
-    assert_eq!(
-        std::fs::canonicalize(mat_vid.path()).unwrap(),
-        std::fs::canonicalize(&expected_mp4).unwrap()
-    );
-
-    // Sync the first 3 assets (valid real media + cloud-only sidecars) through full native Catalog sync.
-    // Remove the fake placeholder mp4 first so ffprobe isn't given synthetic non-video bytes.
-    std::fs::remove_file(&expected_mp4).unwrap();
-
+    // Sync all 5 Items (including real materialized derivative and original videos) end-to-end.
     let mut catalog = Catalog::open(&catalog_path).unwrap();
     catalog
         .register_source(
@@ -515,10 +552,10 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
 
     let suite = InterpreterSuite::native();
     let pass1 = catalog.sync_all_sources(&suite).unwrap();
-    assert_eq!(pass1[0].indexed, 4);
+    assert_eq!(pass1[0].indexed, 5);
     assert!(
         pass1[0].errors.is_empty(),
-        "expected zero sync errors with .THM/.plist/.ithmb sidecars, got: {:?}",
+        "expected zero sync errors with .THM/.plist/.ithmb sidecars and real videos, got: {:?}",
         pass1[0].errors
     );
 
@@ -532,21 +569,29 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
         "expected OCR hit for mixed_img_uuid, got: {hits:?}"
     );
 
-    // Cloud-only video and plist-only image are searchable by filename metadata.
-    let vid_hits = catalog
-        .search(&SearchQuery::new("beach_clip").with_source("real-photos"))
-        .unwrap();
-    assert_eq!(vid_hits.len(), 1);
-    let plist_hits = catalog
-        .search(&SearchQuery::new("edited_only_plist").with_source("real-photos"))
-        .unwrap();
-    assert_eq!(plist_hits.len(), 1);
+    // Cloud-only Items and both materialized videos are searchable in the Catalog.
+    for (query, expected_uuid) in [
+        ("beach_clip", vid_uuid),
+        ("edited_only_plist", plist_img_uuid),
+        ("derivative_clip", deriv_vid_uuid),
+        ("original_family_clip", orig_vid_uuid),
+    ] {
+        let found = catalog
+            .search(&SearchQuery::new(query).with_source("real-photos"))
+            .unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|m| m.locator == format!("photos://RealLayout/{expected_uuid}")),
+            "expected search hit for {query} ({expected_uuid}), got: {found:?}"
+        );
+    }
 
-    // Idle second pass must report updated=0, skipped=4, errors=0.
+    // Idle second pass must report updated=0, skipped=5, errors=0.
     let pass2 = catalog.sync_all_sources(&suite).unwrap();
     assert_eq!(pass2[0].indexed, 0);
     assert_eq!(pass2[0].updated, 0);
-    assert_eq!(pass2[0].skipped, 4);
+    assert_eq!(pass2[0].skipped, 5);
     assert!(pass2[0].errors.is_empty());
 }
 
