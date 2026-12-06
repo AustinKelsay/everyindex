@@ -78,7 +78,7 @@ oe --clef-model clef triage --source screens --all \
   --question is_throwaway_clutter --kind noul --expect yes --min-confidence 0.85 \
   --instructions "Is this temporary throwaway clutter safe to archive?"
 
-# Stage a reversible archive plan, review it, execute, and undo anytime
+# Stage a reversible archive plan, review it, execute, and undo if needed
 oe plan propose --archive ~/Desktop/Screens/sample.png --dest ~/Desktop/Screens/_ClutterArchive
 oe plan list
 oe plan show <PLAN_ID>

@@ -85,6 +85,7 @@
   .video-card { border-radius: 18px; overflow: hidden; background: #0b0e0e; border: 1px solid var(--line-strong); box-shadow: 0 22px 58px rgba(0,0,0,0.44); }
   .player { position: relative; }
   .video-card video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
+  .video-card video[hidden], .video-missing[hidden] { display: none; }
   .video-missing { position: relative; aspect-ratio: 16 / 9; background: #000; }
   .video-missing img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .vm-banner { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: 12px; background: rgba(14,18,18,0.9); border: 1px solid rgba(175,197,142,0.5); font-size: 14px; color: #dce5d8; }

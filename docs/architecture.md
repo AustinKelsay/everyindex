@@ -115,7 +115,7 @@ flowchart TB
 - **Tools:**
   - `search`, `peek`, `propose_action_plan`, `action_status` are annotated `readOnlyHint: true`. Proposing stages a plan but changes no **Item**.
   - `triage` (persists **Decisions**), `execute_action_plan`, `undo_action` are non-destructive writes.
-  - Retrieval and list bounds enforced on MCP calls: `search` limit `1..=50` and per-**Match** snippet `1..=400` chars; `peek` `max_chars` `1..=4 000` (default `1 000`) applied per **Interpretation** excerpt or transcript slice, and `keyframe_max_dim` `64..=1 024` px (default `512`); `triage` and `action_status` list limits `1..=100`. **Action plan** payloads (`propose_action_plan`, `execute_action_plan`, `undo_action`, single-plan `action_status`) return the plan's full action/journal entries without retrieval truncation.
+  - Retrieval and list bounds enforced on MCP calls: `search` limit `1..=50`, with `max_snippet_chars` clamped at the MCP boundary to `1..=400` and floored to a 16-char effective minimum in `Catalog`; `peek` `max_chars` `1..=4 000` (default `1 000`) applied per **Interpretation** excerpt or transcript slice, and `keyframe_max_dim` `64..=1 024` px (default `512`); `triage` limit `1..=100`; `action_status` `limit` `1..=100` (default `25`), applied both to list queries and to `journal_entries` for a single plan. **Action plan** action arrays (`propose_action_plan`, `execute_action_plan`, `undo_action`, and the `plan` object in `action_status`) are returned in full without retrieval truncation.
 - **Invariants:**
   - The two-stage `search` → `peek` contract (ADR 0004).
   - The **Privacy boundary** notice ships in `initialize` instructions and `oe mcp setup` (ADR 0006).

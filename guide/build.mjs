@@ -189,9 +189,12 @@ async function main() {
           const img = missing.querySelector('img');
           if (img) await new Promise((res) => { if (img.complete) res(); else { img.onload = img.onerror = res; } });
           const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
-          return { shown: !missing.hidden, vidHidden: vid.hidden, posterOk: !img || img.naturalWidth > 0, banner: missing.innerText.includes('kept out of git'), sheet: !!missing.querySelector('a[href*="contact-sheet"]'), chapters: document.querySelectorAll('.ch').length, overflowX };
+          const vidDisplay = getComputedStyle(vid).display;
+          const vidHeight = vid.getBoundingClientRect().height;
+          const missingHeight = missing.getBoundingClientRect().height;
+          return { shown: !missing.hidden, vidHidden: vid.hidden && vidDisplay === 'none' && vidHeight === 0, vidDisplay, vidHeight, missingHeight, posterOk: !img || img.naturalWidth > 0, banner: missing.innerText.includes('kept out of git'), sheet: !!missing.querySelector('a[href*="contact-sheet"]'), chapters: document.querySelectorAll('.ch').length, overflowX };
         })()`);
-        if (!fb.shown || !fb.vidHidden || !fb.posterOk || !fb.banner || (video.sheet && !fb.sheet) || fb.chapters !== r.chapters || fb.overflowX || page.errors.length) {
+        if (!fb.shown || !fb.vidHidden || fb.missingHeight <= 0 || !fb.posterOk || !fb.banner || (video.sheet && !fb.sheet) || fb.chapters !== r.chapters || fb.overflowX || page.errors.length) {
           throw new Error(`index.html missing-MP4 fallback QA failed at ${w}x${h}: ${JSON.stringify({ ...fb, errors: page.errors })}`);
         }
         log(`  ${w}x${h}: missing-MP4 fallback shows poster + render banner${video.sheet ? ' + contact sheet' : ''}, ${fb.chapters} chapters kept`);
