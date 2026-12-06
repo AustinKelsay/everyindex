@@ -1774,4 +1774,46 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
             .contains("approval"),
         "expected approval-required error, got: {strict_err}"
     );
+
+    // 7. Conversely, a plan proposed under confirm-all (`all_auto_approved == false`) and
+    // executed under a matching current server policy must report `auto_approved: true`.
+    let (confirm_plan, is_error) = call_tool(
+        &mut strict_server,
+        99,
+        "propose_action_plan",
+        json!({
+            "actions": [{
+                "kind": "tag",
+                "locator": locator,
+                "tag": "approved-by-updated-policy",
+                "reason": "proposed while confirm-all was active"
+            }]
+        }),
+    );
+    assert!(!is_error, "propose confirm-all tag failed: {confirm_plan}");
+    assert_eq!(confirm_plan["all_auto_approved"], false);
+    let confirm_plan_id = confirm_plan["id"].as_str().unwrap().to_string();
+
+    let (exec_updated, is_error) = call_tool(
+        &mut server,
+        100,
+        "execute_action_plan",
+        json!({ "plan_id": confirm_plan_id }),
+    );
+    assert!(
+        !is_error,
+        "matching current server policy must authorize execution: {exec_updated}"
+    );
+    assert_eq!(exec_updated["status"], "executed");
+    assert_eq!(exec_updated["approved_by_owner"], false);
+    assert_eq!(exec_updated["auto_approved"], true);
+
+    let (status_updated, is_error) = call_tool(
+        &mut server,
+        101,
+        "action_status",
+        json!({ "plan_id": confirm_plan_id }),
+    );
+    assert!(!is_error);
+    assert_eq!(status_updated["plan"]["all_auto_approved"], true);
 }

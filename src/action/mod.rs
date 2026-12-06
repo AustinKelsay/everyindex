@@ -1011,7 +1011,7 @@ pub fn execute_plan_with_policy(
         });
     }
 
-    if !approved_by_owner {
+    let executed_auto_approved = if !approved_by_owner {
         let owned_policy;
         let active_policy: &ApprovalPolicy = if let Some(current_policy) = policy_override {
             current_policy
@@ -1058,7 +1058,10 @@ pub fn execute_plan_with_policy(
                 unapproved_actions: unapproved_now,
             });
         }
-    }
+        true
+    } else {
+        plan.all_auto_approved
+    };
 
     // Pre-flight conflict verification: inspect EVERY action before mutating ANY file on disk.
     verify_plan_preflight(catalog, &plan)?;
@@ -1193,12 +1196,13 @@ pub fn execute_plan_with_policy(
 
     catalog.conn().execute(
         "UPDATE action_plans
-         SET status = ?1, executed_at_ms = ?2, approved_by_owner = ?3
-         WHERE id = ?4",
+         SET status = ?1, executed_at_ms = ?2, approved_by_owner = ?3, all_auto_approved = ?4
+         WHERE id = ?5",
         params![
             PlanStatus::Executed.as_str(),
             now_ms,
             if approved_by_owner { 1i64 } else { 0i64 },
+            if executed_auto_approved { 1i64 } else { 0i64 },
             plan.id
         ],
     )?;
@@ -1207,7 +1211,7 @@ pub fn execute_plan_with_policy(
         plan_id: plan.id,
         status: PlanStatus::Executed,
         approved_by_owner,
-        auto_approved: plan.all_auto_approved,
+        auto_approved: executed_auto_approved,
         executed_count: journal_entries.len(),
         journal_entries,
     })
