@@ -213,14 +213,13 @@ fn idle_sync_skips_audio_only_mp4_silent_video_and_zero_span_audio_without_churn
     assert_eq!(speech_calls.load(Ordering::SeqCst), speech_after_p1);
     assert_eq!(ocr_calls.load(Ordering::SeqCst), ocr_after_p1);
 
-    // Pass 3 (simulate pre-existing Catalog without interpreter_runs rows, e.g. upgraded DB):
-    // Backfill runs once, records markers, and does NOT falsely count audio-only mp4 as updated!
-    catalog
-        .sync_source(
-            "media",
-            &make_suite("v2", "s2", "o1"),
-        )
+    // Pass 3 (Interpreter version upgrade): invalidates cached interpreter_runs markers,
+    // re-runs upgraded stages once, and only marks items with non-empty changes as updated.
+    let rep3 = catalog
+        .sync_source("media", &make_suite("v2", "s2", "o1"))
         .unwrap();
+    assert_eq!(rep3.updated, 1, "only silent_clip.mp4 had visual vectors replaced");
+    assert_eq!(rep3.skipped, 2);
     let vis_after_upgrade = visual_calls.load(Ordering::SeqCst);
     let speech_after_upgrade = speech_calls.load(Ordering::SeqCst);
     assert_eq!(
@@ -251,19 +250,24 @@ fn audio_only_mp4_backfill_on_legacy_catalog_reports_zero_updates_and_content_ed
     let media_dir = tmp.path().join("Media");
     std::fs::create_dir_all(&media_dir).unwrap();
 
-    let clip = media_dir.join("voice_only.mp4");
-    generate_audio_only_mp4(&clip);
+    let media_item = media_dir.join("voice_only.mp4");
+    generate_audio_only_mp4(&media_item);
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
     catalog
         .register_local_source(&media_dir, Some("media"))
         .unwrap();
 
-    // Index initially WITHOUT visual interpreter (simulates pre-visual Catalog).
-    let rep_init = catalog
-        .sync_source("media", &InterpreterSuite::native())
-        .unwrap();
+    // Index initially WITHOUT visual interpreter (simulates pre-visual Catalog), WITH speech.
+    let speech_calls = Arc::new(AtomicUsize::new(0));
+    let suite_speech_only = InterpreterSuite::native().with_speech(Box::new(CountingSpeech {
+        version: "s1".to_string(),
+        calls: Arc::clone(&speech_calls),
+        spans: Vec::new(),
+    }));
+    let rep_init = catalog.sync_source("media", &suite_speech_only).unwrap();
     assert_eq!(rep_init.indexed, 1);
+    assert_eq!(speech_calls.load(Ordering::SeqCst), 1);
 
     // Enable visual interpreter: audio-only mp4 has no video stream -> backfill must record marker
     // and report updated=0, skipped=1 (NOT updated=1 churn!).
@@ -282,8 +286,41 @@ fn audio_only_mp4_backfill_on_legacy_catalog_reports_zero_updates_and_content_ed
     assert_eq!(rep_idle.updated, 0);
     assert_eq!(rep_idle.skipped, 1);
 
-    // Now replace the file with a real video stream: content change clears interpreter_runs & embeds!
-    generate_silent_video_mp4(&clip);
+    // Replace the Item's content and sync WITHOUT speech first, proving content edits clear
+    // stale optional-stage `interpreter_runs` markers so re-enabling speech later re-runs it!
+    generate_audio_only_mp4(&media_item);
+    // Append a real audio-containing replacement with distinct bytes (different tone frequency).
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=880:duration=2",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&media_item)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let rep_changed_no_speech = catalog.sync_source("media", &suite_vis).unwrap();
+    assert_eq!(rep_changed_no_speech.updated, 1);
+
+    // Re-enabling speech must re-run because the content edit cleared the old speech marker!
+    let rep_speech_resync = catalog.sync_source("media", &suite_speech_only).unwrap();
+    assert_eq!(rep_speech_resync.errors.len(), 0);
+    assert_eq!(
+        speech_calls.load(Ordering::SeqCst),
+        2,
+        "content edit must clear stale speech marker in interpreter_runs"
+    );
+
+    // Now replace with a real video stream: visual embeds cleanly and next idle pass skips!
+    generate_silent_video_mp4(&media_item);
     let rep_changed = catalog.sync_source("media", &suite_vis).unwrap();
     assert_eq!(rep_changed.updated, 1);
     assert_eq!(vis_calls.load(Ordering::SeqCst), 1);

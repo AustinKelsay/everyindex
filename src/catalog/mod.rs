@@ -2067,7 +2067,13 @@ impl Catalog {
             return Ok(Some(false));
         }
         let pdf = interpreters.pdf();
-        if has_current_interpreter_run(&self.conn, item_id, "pdf", pdf.name(), pdf.version())? {
+        if has_current_interpreter_run(
+            &self.conn,
+            item_id,
+            InterpreterStage::Pdf,
+            pdf.name(),
+            pdf.version(),
+        )? {
             return Ok(Some(false));
         }
         let existing_match: i64 = self.conn.query_row(
@@ -2121,7 +2127,14 @@ impl Catalog {
             content,
         };
         let tx = self.conn.transaction()?;
-        record_interpreter_run(&tx, item_id, "pdf", pdf.name(), pdf.version(), now_ms)?;
+        record_interpreter_run(
+            &tx,
+            item_id,
+            InterpreterStage::Pdf,
+            pdf.name(),
+            pdf.version(),
+            now_ms,
+        )?;
         if is_empty && existing_any_pdf == 0 {
             tx.commit()?;
             return Ok(Some(false));
@@ -2149,8 +2162,13 @@ impl Catalog {
         let ocr = interpreters.ocr();
         match scanned.media_kind {
             ItemMediaKind::Image => {
-                if has_current_interpreter_run(&self.conn, item_id, "ocr", ocr.name(), ocr.version())?
-                {
+                if has_current_interpreter_run(
+                    &self.conn,
+                    item_id,
+                    InterpreterStage::Ocr,
+                    ocr.name(),
+                    ocr.version(),
+                )? {
                     return Ok(Some(false));
                 }
                 let existing_match: i64 = self.conn.query_row(
@@ -2209,7 +2227,14 @@ impl Catalog {
                     content,
                 };
                 let tx = self.conn.transaction()?;
-                record_interpreter_run(&tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+                record_interpreter_run(
+                    &tx,
+                    item_id,
+                    InterpreterStage::Ocr,
+                    ocr.name(),
+                    ocr.version(),
+                    now_ms,
+                )?;
                 if is_empty && any_ocr == 0 {
                     tx.commit()?;
                     return Ok(Some(false));
@@ -2229,8 +2254,13 @@ impl Catalog {
                 Ok(Some(true))
             }
             ItemMediaKind::Video => {
-                if has_current_interpreter_run(&self.conn, item_id, "ocr", ocr.name(), ocr.version())?
-                {
+                if has_current_interpreter_run(
+                    &self.conn,
+                    item_id,
+                    InterpreterStage::Ocr,
+                    ocr.name(),
+                    ocr.version(),
+                )? {
                     return Ok(Some(false));
                 }
                 let existing_match: i64 = self.conn.query_row(
@@ -2329,7 +2359,14 @@ impl Catalog {
 
                 if computed_ocr.is_empty() && existing_any_ocr == 0 {
                     let tx = self.conn.transaction()?;
-                    record_interpreter_run(&tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+                    record_interpreter_run(
+                        &tx,
+                        item_id,
+                        InterpreterStage::Ocr,
+                        ocr.name(),
+                        ocr.version(),
+                        now_ms,
+                    )?;
                     tx.commit()?;
                     return Ok(Some(false));
                 }
@@ -2345,7 +2382,14 @@ impl Catalog {
                     &computed_ocr,
                     now_ms,
                 )?;
-                record_interpreter_run(&tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+                record_interpreter_run(
+                    &tx,
+                    item_id,
+                    InterpreterStage::Ocr,
+                    ocr.name(),
+                    ocr.version(),
+                    now_ms,
+                )?;
                 tx.execute(
                     "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
                     params![now_ms, item_id],
@@ -2382,7 +2426,7 @@ impl Catalog {
         if has_current_interpreter_run(
             &self.conn,
             item_id,
-            "speech",
+            InterpreterStage::Speech,
             speech.name(),
             speech.version(),
         )? {
@@ -2436,7 +2480,7 @@ impl Catalog {
             record_interpreter_run(
                 &tx,
                 item_id,
-                "speech",
+                InterpreterStage::Speech,
                 speech.name(),
                 speech.version(),
                 now_ms,
@@ -2527,7 +2571,7 @@ impl Catalog {
             record_interpreter_run(
                 &tx,
                 item_id,
-                "speech",
+                InterpreterStage::Speech,
                 speech.name(),
                 speech.version(),
                 now_ms,
@@ -2550,7 +2594,7 @@ impl Catalog {
         record_interpreter_run(
             &tx,
             item_id,
-            "speech",
+            InterpreterStage::Speech,
             speech.name(),
             speech.version(),
             now_ms,
@@ -2585,7 +2629,7 @@ impl Catalog {
         if has_current_interpreter_run(
             &self.conn,
             item_id,
-            "visual",
+            InterpreterStage::Visual,
             visual.name(),
             visual.version(),
         )? {
@@ -2685,7 +2729,7 @@ impl Catalog {
             record_interpreter_run(
                 &tx,
                 item_id,
-                "visual",
+                InterpreterStage::Visual,
                 visual.name(),
                 visual.version(),
                 now_ms,
@@ -2707,7 +2751,7 @@ impl Catalog {
         record_interpreter_run(
             &tx,
             item_id,
-            "visual",
+            InterpreterStage::Visual,
             visual.name(),
             visual.version(),
             now_ms,
@@ -4404,10 +4448,29 @@ impl Catalog {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InterpreterStage {
+    Pdf,
+    Ocr,
+    Visual,
+    Speech,
+}
+
+impl InterpreterStage {
+    fn as_str(self) -> &'static str {
+        match self {
+            InterpreterStage::Pdf => "pdf",
+            InterpreterStage::Ocr => "ocr",
+            InterpreterStage::Visual => "visual",
+            InterpreterStage::Speech => "speech",
+        }
+    }
+}
+
 fn has_current_interpreter_run(
     conn: &Connection,
     item_id: i64,
-    stage: &str,
+    stage: InterpreterStage,
     interpreter_name: &str,
     interpreter_version: &str,
 ) -> rusqlite::Result<bool> {
@@ -4417,7 +4480,7 @@ fn has_current_interpreter_run(
            AND stage = ?2
            AND interpreter_name = ?3
            AND interpreter_version = ?4",
-        params![item_id, stage, interpreter_name, interpreter_version],
+        params![item_id, stage.as_str(), interpreter_name, interpreter_version],
         |row| row.get(0),
     )?;
     Ok(count > 0)
@@ -4426,7 +4489,7 @@ fn has_current_interpreter_run(
 fn record_interpreter_run(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
-    stage: &str,
+    stage: InterpreterStage,
     interpreter_name: &str,
     interpreter_version: &str,
     now_ms: i64,
@@ -4435,7 +4498,13 @@ fn record_interpreter_run(
         "INSERT OR REPLACE INTO interpreter_runs (
              item_id, stage, interpreter_name, interpreter_version, updated_at_ms
          ) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![item_id, stage, interpreter_name, interpreter_version, now_ms],
+        params![
+            item_id,
+            stage.as_str(),
+            interpreter_name,
+            interpreter_version,
+            now_ms
+        ],
     )?;
     Ok(())
 }
@@ -4461,11 +4530,25 @@ fn record_completed_interpreter_runs(
     match media_kind {
         ItemMediaKind::Pdf => {
             let pdf = interpreters.pdf();
-            record_interpreter_run(tx, item_id, "pdf", pdf.name(), pdf.version(), now_ms)?;
+            record_interpreter_run(
+                tx,
+                item_id,
+                InterpreterStage::Pdf,
+                pdf.name(),
+                pdf.version(),
+                now_ms,
+            )?;
         }
         ItemMediaKind::Image | ItemMediaKind::Video => {
             let ocr = interpreters.ocr();
-            record_interpreter_run(tx, item_id, "ocr", ocr.name(), ocr.version(), now_ms)?;
+            record_interpreter_run(
+                tx,
+                item_id,
+                InterpreterStage::Ocr,
+                ocr.name(),
+                ocr.version(),
+                now_ms,
+            )?;
         }
         ItemMediaKind::Text | ItemMediaKind::Audio => {}
     }
@@ -4475,7 +4558,7 @@ fn record_completed_interpreter_runs(
         record_interpreter_run(
             tx,
             item_id,
-            "visual",
+            InterpreterStage::Visual,
             visual.name(),
             visual.version(),
             now_ms,
@@ -4487,7 +4570,7 @@ fn record_completed_interpreter_runs(
         record_interpreter_run(
             tx,
             item_id,
-            "speech",
+            InterpreterStage::Speech,
             speech.name(),
             speech.version(),
             now_ms,
