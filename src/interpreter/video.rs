@@ -367,13 +367,46 @@ pub fn extract_keyframe_jpeg(
     })
 }
 
-/// Renders a still image as a bounded JPEG directly over stdout (no temp files),
-/// downscaling oversized Retina captures while preserving aspect ratio and never upscaling.
+/// Renders a still image as a bounded JPEG, downscaling oversized Retina captures
+/// while preserving aspect ratio and never upscaling.
+///
+/// Uses `ffmpeg` over stdout (zero temp files) for standard formats, and macOS `sips`
+/// (in an auto-cleaned `TempDir`) for Apple `.heic`/`.heif` or formats `ffmpeg` cannot decode.
 pub fn render_bounded_image_jpeg(
     path: &Path,
     max_dim: u32,
 ) -> Result<ExtractedKeyframe, InterpreterError> {
     let clamped_dim = max_dim.clamp(32, MAX_KEYFRAME_MAX_DIM);
+
+    #[cfg(target_os = "macos")]
+    {
+        let is_apple_heif = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"));
+        if is_apple_heif {
+            return render_bounded_image_jpeg_via_sips(path, clamped_dim);
+        }
+    }
+
+    match render_bounded_image_jpeg_via_ffmpeg(path, clamped_dim) {
+        Ok(frame) => Ok(frame),
+        Err(ffmpeg_err) => {
+            #[cfg(target_os = "macos")]
+            {
+                if let Ok(frame) = render_bounded_image_jpeg_via_sips(path, clamped_dim) {
+                    return Ok(frame);
+                }
+            }
+            Err(ffmpeg_err)
+        }
+    }
+}
+
+fn render_bounded_image_jpeg_via_ffmpeg(
+    path: &Path,
+    clamped_dim: u32,
+) -> Result<ExtractedKeyframe, InterpreterError> {
     let vf = format!(
         "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
     );
@@ -428,6 +461,80 @@ pub fn render_bounded_image_jpeg(
         width,
         height,
         bytes: output.stdout,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn render_bounded_image_jpeg_via_sips(
+    path: &Path,
+    clamped_dim: u32,
+) -> Result<ExtractedKeyframe, InterpreterError> {
+    let temp_dir = tempfile::Builder::new()
+        .prefix("oe-sips-img-")
+        .tempdir()?;
+    let out_path = temp_dir.path().join("bounded.jpg");
+
+    // Probe native dimensions first so we never upscale images smaller than clamped_dim.
+    let should_downscale = Command::new("sips")
+        .args(["-g", "pixelWidth", "-g", "pixelHeight"])
+        .arg(path)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let stdout = String::from_utf8_lossy(&o.stdout);
+            let mut max_side = 0u32;
+            for line in stdout.lines() {
+                if let Some(val) = line
+                    .split_once(':')
+                    .filter(|(k, _)| k.contains("pixelWidth") || k.contains("pixelHeight"))
+                    .and_then(|(_, v)| v.trim().parse::<u32>().ok())
+                {
+                    max_side = max_side.max(val);
+                }
+            }
+            (max_side > 0).then_some(max_side > clamped_dim)
+        })
+        .unwrap_or(true);
+
+    let mut cmd = Command::new("sips");
+    cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", "85"]);
+    if should_downscale {
+        cmd.args(["-Z", &clamped_dim.to_string()]);
+    }
+    cmd.arg(path).arg("--out").arg(&out_path);
+
+    let output = cmd.output().map_err(|err| InterpreterError::VideoProcessing {
+        path: path.display().to_string(),
+        message: format!("failed to invoke sips for bounded image rendering: {err}"),
+    })?;
+
+    if !output.status.success() || !out_path.is_file() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!("sips image rendering exited with {}", output.status)
+            } else {
+                stderr
+            },
+        });
+    }
+
+    let bytes = std::fs::read(&out_path)?;
+    let (width, height) = parse_jpeg_dimensions(&bytes).ok_or_else(|| {
+        InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: "failed to parse JPEG dimensions from sips output".to_string(),
+        }
+    })?;
+
+    Ok(ExtractedKeyframe {
+        timestamp_ms: 0,
+        mime_type: "image/jpeg".to_string(),
+        width,
+        height,
+        bytes,
     })
 }
 
@@ -568,5 +675,65 @@ mod tests {
         assert_eq!(preserved.mime_type, "image/jpeg");
         assert_eq!(preserved.width, 160);
         assert_eq!(preserved.height, 120);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn render_bounded_image_jpeg_transcodes_heic_via_sips_without_upscaling() {
+        let dir = TempDir::new().unwrap();
+        let big_png = dir.path().join("big.png");
+        let big_heic = dir.path().join("big.HEIC");
+        let small_png = dir.path().join("small.png");
+        let small_heic = dir.path().join("small.heic");
+
+        assert!(
+            Command::new("ffmpeg")
+                .args(["-v", "error", "-f", "lavfi", "-i", "color=c=teal:s=1600x1200", "-frames:v", "1"])
+                .arg(&big_png)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("sips")
+                .args(["-s", "format", "heic"])
+                .arg(&big_png)
+                .args(["--out"])
+                .arg(&big_heic)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        assert!(
+            Command::new("ffmpeg")
+                .args(["-v", "error", "-f", "lavfi", "-i", "color=c=gold:s=200x150", "-frames:v", "1"])
+                .arg(&small_png)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("sips")
+                .args(["-s", "format", "heic"])
+                .arg(&small_png)
+                .args(["--out"])
+                .arg(&small_heic)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let downscaled = render_bounded_image_jpeg(&big_heic, DEFAULT_DECISION_IMAGE_MAX_DIM)
+            .expect("transcode and downscale HEIC");
+        assert_eq!(downscaled.mime_type, "image/jpeg");
+        assert_eq!(downscaled.width, 1024);
+        assert_eq!(downscaled.height, 768);
+
+        let preserved = render_bounded_image_jpeg(&small_heic, DEFAULT_DECISION_IMAGE_MAX_DIM)
+            .expect("transcode small HEIC without upscaling");
+        assert_eq!(preserved.mime_type, "image/jpeg");
+        assert_eq!(preserved.width, 200);
+        assert_eq!(preserved.height, 150);
     }
 }

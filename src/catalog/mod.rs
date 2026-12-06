@@ -3837,10 +3837,16 @@ impl Catalog {
                         drop(materialized);
                         input = input
                             .with_image(DecisionImage::from_bytes(bounded.bytes, bounded.mime_type));
-                    } else if let Ok(bytes) = std::fs::read(materialized.path()) {
+                    } else {
                         let mime = infer_image_mime_type(materialized.path());
-                        drop(materialized);
-                        input = input.with_image(DecisionImage::from_bytes(bytes, mime));
+                        if matches!(
+                            mime,
+                            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                        ) && let Ok(bytes) = std::fs::read(materialized.path())
+                        {
+                            drop(materialized);
+                            input = input.with_image(DecisionImage::from_bytes(bytes, mime));
+                        }
                     }
                 }
             }
