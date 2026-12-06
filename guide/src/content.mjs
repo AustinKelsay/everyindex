@@ -10,7 +10,7 @@ function mmss(t) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-// Chapters and duration come from the MP4's own native chapter metadata.
+// Duration (and chapters, as a last resort) from the MP4's native metadata.
 function probe(mp4) {
   const r = spawnSync('ffprobe', ['-v', 'error', '-show_chapters', '-show_entries', 'format=duration', '-of', 'json', mp4], { encoding: 'utf8' });
   if (r.status !== 0) return null;
@@ -25,32 +25,39 @@ export function videoSpec(repo) {
   const out = path.join(repo, 'marketing/out');
   const mp4 = path.join(out, 'organize-everything-explainer.mp4');
   const posterName = ['poster.png', 'preview-03-reveal.png'].find((p) => fs.existsSync(path.join(out, p)));
-  let p = fs.existsSync(mp4) ? probe(mp4) : null;
-  let source = p?.chapters.length ? 'mp4' : null;
-  // Fallbacks while the MP4 is absent or being re-rendered.
-  if (!source) {
-    try {
-      const timing = JSON.parse(fs.readFileSync(path.join(repo, 'marketing/timing.json'), 'utf8'));
-      let chapters = [];
-      try {
-        chapters = JSON.parse(fs.readFileSync(path.join(out, 'chapters.json'), 'utf8')).map((c) => ({ t: c.startSec, label: mmss(c.startSec), name: c.title }));
-        source = 'chapters.json';
-      } catch {
-        const start = Object.fromEntries((timing.scenes || []).map((sc) => [sc.id, sc.start]));
-        chapters = (timing.chapters || []).map((c) => ({ t: start[c.startId], label: mmss(start[c.startId]), name: c.title })).filter((c) => c.t != null);
-        source = 'timing.json';
-      }
-      p = { duration: p?.duration || timing.duration || 0, chapters };
-    } catch {}
+  const sheetName = fs.existsSync(path.join(out, 'video-contact-sheet.png')) ? 'video-contact-sheet.png' : null;
+  const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const timing = readJson(path.join(repo, 'marketing/timing.json'));
+  const exists = fs.existsSync(mp4);
+  const probed = exists ? probe(mp4) : null;
+  // 1. marketing/out/chapters.json is tracked in git, so a fresh checkout without
+  //    the gitignored MP4 still gets exact chapter times and titles.
+  let chapters = [];
+  let source = null;
+  const manifest = readJson(path.join(out, 'chapters.json'));
+  if (Array.isArray(manifest) && manifest.length) {
+    chapters = manifest.map((c) => ({ t: Number(c.startSec), label: mmss(Number(c.startSec)), name: c.title }));
+    source = 'chapters.json';
+  } else if (probed?.chapters.length) {
+    // 2. The MP4's own chapter metadata.
+    chapters = probed.chapters;
+    source = 'mp4';
+  } else if (timing) {
+    // 3. The scene timing the render is built from.
+    const start = Object.fromEntries((timing.scenes || []).map((sc) => [sc.id, sc.start]));
+    chapters = (timing.chapters || []).map((c) => ({ t: start[c.startId], label: mmss(start[c.startId]), name: c.title })).filter((c) => c.t != null);
+    source = 'timing.json';
   }
   return {
-    exists: fs.existsSync(mp4),
+    exists,
     chapterSource: source,
     src: '../marketing/out/organize-everything-explainer.mp4',
     poster: posterName ? `../marketing/out/${posterName}` : null,
     posterAbs: posterName ? path.join(out, posterName) : null,
-    duration: p?.duration || 0,
-    chapters: p?.chapters || [],
+    sheet: sheetName ? `../marketing/out/${sheetName}` : null,
+    renderCmd: 'bun marketing/render.ts',
+    duration: probed?.duration || timing?.duration || 0,
+    chapters,
   };
 }
 
@@ -128,7 +135,7 @@ export function guideSpec(session, video) {
               { label: 'Visual', desc: 'Clipstral finds the lighthouse art with no matching words' },
               { label: 'Speech', desc: 'A Whisper transcript Match with its exact range' },
             ],
-            note: { kicker: 'Search by example', text: '`oe search --image <file>` finds look-alike Images and Segments. The reference is left out unless you pass `--include-self`.' },
+            note: { kicker: 'Search by example', text: '`oe --visual search --image <file>` finds look-alike Images and Segments. The reference is left out unless you pass `--include-self`.' },
             cli: S.search_text.display,
           },
           {
@@ -150,9 +157,10 @@ export function guideSpec(session, video) {
             paragraphs: [
               '`oe triage` asks a typed question: `noul` for yes or no, `choice` for one of your options, `score` for a number.',
               'Each **Decision** stores its outcome, probabilities, and confidence. Search filters and your Approval policy can both use it.',
+              'The 0.80 bar here is a synthetic demo threshold for this small corpus. The eval suite gates auto-approval at 0.85.',
             ],
             bullets: [
-              { label: 'Clutter', desc: `${f.clutterSelected} of ${f.screensEvaluated} screenshots cleared the 0.80 bar` },
+              { label: 'Clutter', desc: `${f.clutterSelected} of ${f.screensEvaluated} screenshots cleared the 0.80 demo bar` },
               tax ? { label: 'Keepers', desc: `The tax summary came back no at ${tax.confidence.toFixed(2)} confidence` } : null,
               { label: 'Choice', desc: `The hotel receipt landed in ${session.choice.outcome} at ${choiceP} probability` },
             ].filter(Boolean),
@@ -168,11 +176,11 @@ export function guideSpec(session, video) {
           rows: [
             ['`oe search "words"`', 'Compact Matches with short snippets'],
             ['`oe --visual search "a scene"`', 'Adds visual Matches above the 0.18 floor'],
-            ['`oe search --image <file>`', 'Look-alike Images and video Segments'],
+            ['`oe --visual search --image <file>`', 'Look-alike Images and video Segments'],
             ['`oe search --decision key=outcome`', 'Items filtered by a stored Decision'],
             ['`oe peek <locator> --keyframe`', 'One bounded JPEG frame'],
             ['`oe peek <locator> --transcript`', 'One bounded transcript window'],
-            ['`oe triage --kind noul`', 'Calibrated yes or no Decisions (also `choice` and `score`)'],
+            ['`oe triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85`', 'Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`)'],
           ],
           foot: 'Matches stay small on purpose. Your Agent peeks only at what it needs.',
         },
@@ -181,19 +189,21 @@ export function guideSpec(session, video) {
         nav: 'Act',
         title: 'Approval-Gated Actions, Undo & Always-On MCP',
         short: 'Action plans, policy, journal, watch, MCP',
-        lead: 'Every change is staged first. Your **Approval policy** decides what may run. The **Action journal** makes every step reversible.',
+        lead: 'Every change is staged first. Your **Approval policy** decides what may run. The **Action journal** records every step for one-command undo.',
         steps: [
           {
             plate: '05-plan-policy-undo',
             title: 'Stage, approve, execute, undo',
             paragraphs: [
               '`oe plan propose` stages an **Action plan** without touching disk. Actions are move, rename, archive, export, and tag. Permanent deletion is never offered.',
-              'The default policy is confirm-all. This `policy.toml` auto-approves one thing: archiving screens clutter that Clef marked yes at 0.80 or higher. The tax summary still waits for `--yes`.',
+              'The default policy is confirm-all. This `policy.toml` auto-approves only archiving screens clutter that Clef marked yes at the 0.80 demo bar. The tax summary still waits for `--yes`.',
+              '`oe undo` reverses your Actions and refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.',
             ],
             bullets: [
               { label: 'Executed', desc: `${f.archivedCount} files archived, each written to the Action journal` },
               { label: 'Undone', desc: f.restored ? 'Both files back in place after `oe undo --plan`' : 'Undo did not restore every file' },
             ],
+            note: { kicker: 'Absolute paths', text: '`destination_prefix` needs an absolute path. The matcher does not expand `~/`; the plate shows it only to scrub your home directory.' },
             cli: [S.propose_auto.display, 'oe plan execute <PLAN_ID>', 'oe undo --plan <PLAN_ID>'].join('\n'),
           },
           {
@@ -218,7 +228,7 @@ export function guideSpec(session, video) {
             ['**Approval policy**', 'Confirm-all by default. Opt-in rules by Action kind, Source, destination, and Decision.'],
             ['`--policy-only-execution`', 'MCP Agents cannot approve their own plans.'],
             ['**Action journal**', 'An append-only record of every executed Action.'],
-            ['`oe undo`', 'Reverses the latest plan, a named plan, or one journal entry.'],
+            ['`oe undo`', 'Reverses the latest plan, a named plan, or one journal entry. Refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.'],
             ['**Privacy boundary**', 'Indexing stays local. An Agent provider sees only what tools return.'],
           ],
           foot: 'MCP tools: search, peek, triage, propose_action_plan, execute_action_plan, action_status, undo_action.',

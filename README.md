@@ -17,7 +17,7 @@ Instead of copying files into another vault, `organize-everything` keeps a light
 | **Connectors** | Index **Items** in place across local and cloud **Sources** without hoarding copies | Local Mac folders, macOS iCloud Drive (`SF_DATALESS`-aware), Apple Photos (read-only `Photos.sqlite` + media-filtered derivatives, export-only), `rclone` remotes (Google Drive) |
 | **Interpreters** | Extract searchable meaning locally on Apple Silicon; cached per stage in `interpreter_runs` | **Apple Vision OCR**, **`pdftotext`**, **Clipstral MLX** (`8bit` default, `15s` video **Segments**, macOS `sips`/`ffmpeg` fallback for `.HEIC` & oversized PNGs), **Whisper** (`whisper-cli -mc 0 -sns`), **Clef** (`clef-flash` 9B default; `clef` 27B via `--clef-model clef`, `<= 1024px` JPEG render) |
 | **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**), reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
-| **Actions & Safety** | Stage, gate, journal, and reverse every mutation | **Action plans** (`move`, `rename`, `archive`, `export`, `tag` — never delete), TOML **Approval policy** (`confirm-all` default + `--policy-only-execution`), append-only **Action journal**, one-command `oe undo` |
+| **Actions & Safety** | Stage, gate, journal, and reverse mutations | **Action plans** (`move`, `rename`, `archive`, `export`, `tag` — never delete), TOML **Approval policy** (`confirm-all` default + `--policy-only-execution`), append-only **Action journal**, one-command `oe undo` (refuses unsafe conflicts such as missing files, occupied targets, modified exports, or `cloud_only` Items) |
 
 ---
 

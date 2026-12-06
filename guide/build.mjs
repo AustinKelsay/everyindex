@@ -8,6 +8,7 @@
 //          guide/organize-everything-guide.pdf
 // Requires: Node 22+ (global WebSocket), Google Chrome. Capture also needs
 //           target/release/oe, Ollama with the Clef model, and the Clipstral helper.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,11 +39,29 @@ function assertClean(label, text) {
     [/\/Users\//, '/Users/ path'],
     [/\/tmp\/oe-guide-|\/private\/tmp/, 'temp path'],
     [/\bfinite\b/i, 'Finite branding'],
+    [/undo anything/i, 'overstated undo guarantee'],
   ];
   for (const [re, what] of checks) {
     const m = text.match(re);
     if (m) throw new Error(`Copy QA failed (${label}): contains ${what} near "${text.slice(Math.max(0, m.index - 40), m.index + 40)}"`);
   }
+}
+
+// The printed PDF must carry no URI annotation that points at this machine
+// (file://, /var/folders, /Users, /tmp). Internal #page links are fine.
+function assertPdfLinksClean(pdf) {
+  let uris = [];
+  const r = spawnSync('pdfinfo', ['-url', pdf], { encoding: 'utf8' });
+  if (r.status === 0) {
+    uris = r.stdout.split('\n').slice(1).map((l) => l.trim().split(/\s+/).slice(2).join(' ')).filter(Boolean);
+  } else {
+    // No poppler: scan the raw PDF for /URI actions instead.
+    const raw = fs.readFileSync(pdf, 'latin1');
+    uris = [...raw.matchAll(/\/URI\s*\(([^)]*)\)/g)].map((m) => m[1]);
+  }
+  const bad = uris.filter((u) => /^file:|\/var\/folders\/|\/Users\/|\/private\/|\/tmp\//i.test(u) || u.includes(RH));
+  if (bad.length) throw new Error(`PDF link QA failed: host-specific URI annotation(s): ${bad.join(', ')}`);
+  return { uris: uris.length, via: r.status === 0 ? 'pdfinfo -url' : 'raw /URI scan' };
 }
 
 async function main() {
@@ -129,7 +148,9 @@ async function main() {
     if (pp.errors.length) throw new Error(`PDF JS errors: ${pp.errors.join('; ')}`);
     await pp.pdf(PDF_OUT);
     await pp.close();
+    const links = assertPdfLinksClean(PDF_OUT);
     log(`  organize-everything-guide.pdf  ${total} pages, ${qa.imgs} images, 0 layout issues`);
+    log(`  link QA (${links.via}): ${links.uris} URI annotation(s), 0 file:// or host paths`);
 
     // 5. Interactive HTML QA at desktop and phone widths.
     log('[5/5] QA on index.html ...');
@@ -157,6 +178,24 @@ async function main() {
         throw new Error(`index.html QA failed at ${w}x${h}: ${JSON.stringify({ ...r, errors: page.errors })}`);
       }
       log(`  ${w}x${h}: ${r.images} images, 0 broken, no horizontal overflow, lightbox ok, ${r.chapters} chapter buttons, ${r.copies} copy buttons`);
+      // Fresh-checkout fallback: the MP4 is gitignored, so force a missing source and
+      // confirm the tracked poster and render banner replace the player.
+      if (r.chapters) {
+        const fb = await page.eval(`(async () => {
+          const vid = document.getElementById('guide-video');
+          const missing = document.getElementById('video-missing');
+          vid.src = 'missing-walkthrough-' + Date.now() + '.mp4';
+          await new Promise((res) => { const t = setTimeout(res, 4000); const tick = () => { if (!missing.hidden) { clearTimeout(t); res(); } else setTimeout(tick, 50); }; tick(); });
+          const img = missing.querySelector('img');
+          if (img) await new Promise((res) => { if (img.complete) res(); else { img.onload = img.onerror = res; } });
+          const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
+          return { shown: !missing.hidden, vidHidden: vid.hidden, posterOk: !img || img.naturalWidth > 0, banner: missing.innerText.includes('kept out of git'), sheet: !!missing.querySelector('a[href*="contact-sheet"]'), chapters: document.querySelectorAll('.ch').length, overflowX };
+        })()`);
+        if (!fb.shown || !fb.vidHidden || !fb.posterOk || !fb.banner || (video.sheet && !fb.sheet) || fb.chapters !== r.chapters || fb.overflowX || page.errors.length) {
+          throw new Error(`index.html missing-MP4 fallback QA failed at ${w}x${h}: ${JSON.stringify({ ...fb, errors: page.errors })}`);
+        }
+        log(`  ${w}x${h}: missing-MP4 fallback shows poster + render banner${video.sheet ? ' + contact sheet' : ''}, ${fb.chapters} chapters kept`);
+      }
       await page.close();
     }
     log(`  video: mp4 ${video.exists ? 'present' : 'NOT present at build time'}, poster ${video.poster || 'missing'}, ${video.chapters.length} chapters from ${video.chapterSource || 'nowhere'}`);

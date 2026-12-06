@@ -83,7 +83,14 @@
   tr:last-child td { border-bottom: 0; }
   .ref-foot { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
   .video-card { border-radius: 18px; overflow: hidden; background: #0b0e0e; border: 1px solid var(--line-strong); box-shadow: 0 22px 58px rgba(0,0,0,0.44); }
+  .player { position: relative; }
   .video-card video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
+  .video-missing { position: relative; aspect-ratio: 16 / 9; background: #000; }
+  .video-missing img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .vm-banner { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: 12px; background: rgba(14,18,18,0.9); border: 1px solid rgba(175,197,142,0.5); font-size: 14px; color: #dce5d8; }
+  .vm-banner strong { color: #f3f5f0; }
+  .vm-banner a, .video-links a { color: var(--sage); font-weight: 600; }
+  .video-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: #101615; font-size: 13px; color: var(--muted); }
   .chapters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 12px 16px; background: #131918; border-top: 1px solid var(--line); }
   .ch-label { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--sage); margin-right: 4px; }
   .ch { font: 500 12.5px/1 var(--body); padding: 7px 11px; border-radius: 999px; cursor: pointer; border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: #d6dfd2; display: inline-flex; gap: 7px; }
@@ -116,6 +123,9 @@
   .lb-close { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(255,255,255,0.08); color: var(--fg); cursor: pointer; font: 600 12.5px var(--body); }
   @media (max-width: 900px) { .card { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 560px) {
+    .vm-banner { position: static; border-radius: 0; border-width: 1px 0 0; }
+    .video-missing { aspect-ratio: auto; }
+    .video-missing img { height: auto; aspect-ratio: 16 / 9; }
     .brand span { display: none; }
     .hero { padding: 40px 16px 40px; } .hero-inner { padding: 28px 18px; } .hero p { font-size: 16px; }
     main { padding: 8px 16px 32px; } .card { padding: 14px; gap: 18px; } .ref { padding: 16px; }
@@ -163,20 +173,30 @@
   </div>
 </section>
 <main>
-  
+
     <section class="part" id="video">
       <div class="part-kicker">Watch first · 1080p walkthrough</div>
       <h2>The 60 second tour</h2>
-      <p class="lead">See the whole flow, from indexing in place to an undoable cleanup. Jump to any chapter below.</p>
+      <p class="lead">See the whole flow, from indexing in place to a cleanup you can undo with one command. Jump to any chapter below.</p>
       <div class="video-card">
-        <video id="guide-video" controls playsinline preload="metadata" poster="../marketing/out/poster.png" src="../marketing/out/organize-everything-explainer.mp4" aria-label="Organize Everything walkthrough video"></video>
+        <div class="player">
+          <video id="guide-video" controls playsinline preload="metadata" poster="../marketing/out/poster.png" src="../marketing/out/organize-everything-explainer.mp4" aria-label="Organize Everything walkthrough video"></video>
+          <div class="video-missing" id="video-missing" hidden>
+            <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
+            <div class="vm-banner" role="status">
+              <strong>Video not rendered yet.</strong>
+              <span>The 24 MB walkthrough MP4 is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+            </div>
+          </div>
+        </div>
         <div class="chapters" aria-label="Video chapters">
           <span class="ch-label">Chapters</span>
-          <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Organize Everything</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>Three ideas</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="31.4"><strong>0:31</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="37"><strong>0:37</strong>Policy-gated actions and Undo</button><button class="ch" type="button" data-seek="47.4"><strong>0:47</strong>Always on, private by default</button><button class="ch" type="button" data-seek="53"><strong>0:53</strong>Index in place. Undo anything.</button>
+          <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Organize Everything</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>Three ideas</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="31.4"><strong>0:31</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="37"><strong>0:37</strong>Policy-gated actions and Undo</button><button class="ch" type="button" data-seek="47.4"><strong>0:47</strong>Always on, private by default</button><button class="ch" type="button" data-seek="53"><strong>0:53</strong>Index in place. Undo your Actions.</button>
         </div>
+        <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
     </section>
-  
+
     <section class="part" id="part-1">
       <div class="part-kicker">Part 1 of 3</div>
       <h2>Connect &amp; Index in Place</h2>
@@ -234,7 +254,7 @@ oe --visual \
           <h3>Search words, pictures, and speech at once</h3>
           <p><code>oe search</code> ranks in tiers: exact text first, then visual matches above a 0.18 similarity floor, then a looser text fallback.</p><p>Video hits come back as <strong>Segments</strong>. The locator carries the time range, like <code>#15000-30000</code>.</p>
           <ul class="facts"><li><strong>Exact text</strong><span>OCR, PDF text, and notes, ranked first</span></li><li><strong>Visual</strong><span>Clipstral finds the lighthouse art with no matching words</span></li><li><strong>Speech</strong><span>A Whisper transcript Match with its exact range</span></li></ul>
-          <div class="note"><strong>Search by example:</strong> <code>oe search --image &lt;file&gt;</code> finds look-alike Images and Segments. The reference is left out unless you pass <code>--include-self</code>.</div>
+          <div class="note"><strong>Search by example:</strong> <code>oe --visual search --image &lt;file&gt;</code> finds look-alike Images and Segments. The reference is left out unless you pass <code>--include-self</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="oe --visual search &quot;canary 503&quot; --limit 4">Copy</button></div>
             <pre><code>oe --visual search &quot;canary 503&quot; --limit 4</code></pre>
@@ -253,7 +273,7 @@ oe --visual \
           <h3>Peek at one Match, not the whole file</h3>
           <p>Pass any Match locator to <code>oe peek</code>. Add <code>--keyframe</code> for one JPEG frame or <code>--transcript</code> for a transcript window.</p><p>Every view is bounded. Excerpts cap at 1000 characters by default and page with <code>--offset</code>. Keyframes default to 512 px.</p>
           <ul class="facts"><li><strong>This Segment</strong><span>109 OCR characters and one 17 KB frame</span></li><li><strong>Over MCP</strong><span>Keyframes arrive as native image blocks your Agent can see</span></li></ul>
-          
+
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="oe peek ~/&quot;Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000&quot; --keyframe">Copy</button></div>
             <pre><code>oe peek ~/&quot;Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000&quot; --keyframe</code></pre>
@@ -263,15 +283,15 @@ oe --visual \
       <article class="card" id="step-4">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/04-clef-triage.png" data-cap="4. Triage with calibrated Clef Decisions" aria-label="Enlarge Triage with calibrated Clef Decisions">
-            <img src="annotated/04-clef-triage.png" loading="lazy" width="1440" height="900" alt="Clef triage scores every screenshot with a calibrated yes or no, and only two clear the 0.80 confidence bar.">
+            <img src="annotated/04-clef-triage.png" loading="lazy" width="1440" height="900" alt="Clef triage scores every screenshot with a calibrated yes or no, and only two clear the synthetic 0.80 demo confidence bar.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">04</span> Part 2 · Step 3 of 3</div>
           <h3>Triage with calibrated Clef Decisions</h3>
-          <p><code>oe triage</code> asks a typed question: <code>noul</code> for yes or no, <code>choice</code> for one of your options, <code>score</code> for a number.</p><p>Each <strong>Decision</strong> stores its outcome, probabilities, and confidence. Search filters and your Approval policy can both use it.</p>
-          <ul class="facts"><li><strong>Clutter</strong><span>2 of 12 screenshots cleared the 0.80 bar</span></li><li><strong>Keepers</strong><span>The tax summary came back no at 0.98 confidence</span></li><li><strong>Choice</strong><span>The hotel receipt landed in receipt at 0.95 probability</span></li></ul>
+          <p><code>oe triage</code> asks a typed question: <code>noul</code> for yes or no, <code>choice</code> for one of your options, <code>score</code> for a number.</p><p>Each <strong>Decision</strong> stores its outcome, probabilities, and confidence. Search filters and your Approval policy can both use it.</p><p>The 0.80 bar here is a synthetic demo threshold for this small corpus. The eval suite gates auto-approval at 0.85.</p>
+          <ul class="facts"><li><strong>Clutter</strong><span>2 of 12 screenshots cleared the 0.80 demo bar</span></li><li><strong>Keepers</strong><span>The tax summary came back no at 0.98 confidence</span></li><li><strong>Choice</strong><span>The hotel receipt landed in receipt at 0.95 probability</span></li></ul>
           <div class="note"><strong>Model:</strong> This guide uses the 27B <code>clef</code> model with <code>--clef-model clef</code>. The default is <code>clef-flash</code> 9B.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="oe --clef-model clef triage --source screens --all \
@@ -290,7 +310,7 @@ oe --visual \
         <h3>Search and Peek at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Command</th><th>Returns</th></tr></thead>
-          <tbody><tr><td><code>oe search &quot;words&quot;</code></td><td>Compact Matches with short snippets</td></tr><tr><td><code>oe --visual search &quot;a scene&quot;</code></td><td>Adds visual Matches above the 0.18 floor</td></tr><tr><td><code>oe search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>oe search --decision key=outcome</code></td><td>Items filtered by a stored Decision</td></tr><tr><td><code>oe peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>oe peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>oe triage --kind noul</code></td><td>Calibrated yes or no Decisions (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
+          <tbody><tr><td><code>oe search &quot;words&quot;</code></td><td>Compact Matches with short snippets</td></tr><tr><td><code>oe --visual search &quot;a scene&quot;</code></td><td>Adds visual Matches above the 0.18 floor</td></tr><tr><td><code>oe --visual search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>oe search --decision key=outcome</code></td><td>Items filtered by a stored Decision</td></tr><tr><td><code>oe peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>oe peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>oe triage --source screens --all --question is_clutter --kind noul --instructions &quot;Is this throwaway clutter?&quot; --expect yes --min-confidence 0.85</code></td><td>Calibrated yes or no Decisions at the 0.85 eval bar (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
         </table></div>
         <p class="ref-foot">Matches stay small on purpose. Your Agent peeks only at what it needs.</p>
       </div>
@@ -298,21 +318,21 @@ oe --visual \
     <section class="part" id="part-3">
       <div class="part-kicker">Part 3 of 3</div>
       <h2>Approval-Gated Actions, Undo &amp; Always-On MCP</h2>
-      <p class="lead">Every change is staged first. Your <strong>Approval policy</strong> decides what may run. The <strong>Action journal</strong> makes every step reversible.</p>
+      <p class="lead">Every change is staged first. Your <strong>Approval policy</strong> decides what may run. The <strong>Action journal</strong> records every step for one-command undo.</p>
       <div class="stack">
       <article class="card" id="step-5">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/05-plan-policy-undo.png" data-cap="5. Stage, approve, execute, undo" aria-label="Enlarge Stage, approve, execute, undo">
-            <img src="annotated/05-plan-policy-undo.png" loading="lazy" width="1440" height="900" alt="An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files.">
+            <img src="annotated/05-plan-policy-undo.png" loading="lazy" width="1440" height="900" alt="An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files. The policy shows your home directory as ~/ only for privacy; destination_prefix needs an absolute path.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">05</span> Part 3 · Step 1 of 2</div>
           <h3>Stage, approve, execute, undo</h3>
-          <p><code>oe plan propose</code> stages an <strong>Action plan</strong> without touching disk. Actions are move, rename, archive, export, and tag. Permanent deletion is never offered.</p><p>The default policy is confirm-all. This <code>policy.toml</code> auto-approves one thing: archiving screens clutter that Clef marked yes at 0.80 or higher. The tax summary still waits for <code>--yes</code>.</p>
+          <p><code>oe plan propose</code> stages an <strong>Action plan</strong> without touching disk. Actions are move, rename, archive, export, and tag. Permanent deletion is never offered.</p><p>The default policy is confirm-all. This <code>policy.toml</code> auto-approves only archiving screens clutter that Clef marked yes at the 0.80 demo bar. The tax summary still waits for <code>--yes</code>.</p><p><code>oe undo</code> reverses your Actions and refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.</p>
           <ul class="facts"><li><strong>Executed</strong><span>2 files archived, each written to the Action journal</span></li><li><strong>Undone</strong><span>Both files back in place after <code>oe undo --plan</code></span></li></ul>
-          
+          <div class="note"><strong>Absolute paths:</strong> <code>destination_prefix</code> needs an absolute path. The matcher does not expand <code>~/</code>; the plate shows it only to scrub your home directory.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="oe plan propose --policy ~/.config/oe/policy.toml \
   --archive ~/&quot;Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png&quot; \
@@ -357,18 +377,18 @@ oe mcp setup --policy ~/.config/oe/policy.toml --policy-only-execution</code></p
         <h3>Safety at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
-          <tbody><tr><td><strong>Action plan</strong></td><td>A staged preview. Nothing moves until it executes.</td></tr><tr><td><strong>Approval policy</strong></td><td>Confirm-all by default. Opt-in rules by Action kind, Source, destination, and Decision.</td></tr><tr><td><code>--policy-only-execution</code></td><td>MCP Agents cannot approve their own plans.</td></tr><tr><td><strong>Action journal</strong></td><td>An append-only record of every executed Action.</td></tr><tr><td><code>oe undo</code></td><td>Reverses the latest plan, a named plan, or one journal entry.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. An Agent provider sees only what tools return.</td></tr></tbody>
+          <tbody><tr><td><strong>Action plan</strong></td><td>A staged preview. Nothing moves until it executes.</td></tr><tr><td><strong>Approval policy</strong></td><td>Confirm-all by default. Opt-in rules by Action kind, Source, destination, and Decision.</td></tr><tr><td><code>--policy-only-execution</code></td><td>MCP Agents cannot approve their own plans.</td></tr><tr><td><strong>Action journal</strong></td><td>An append-only record of every executed Action.</td></tr><tr><td><code>oe undo</code></td><td>Reverses the latest plan, a named plan, or one journal entry. Refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. An Agent provider sees only what tools return.</td></tr></tbody>
         </table></div>
         <p class="ref-foot">MCP tools: search, peek, triage, propose_action_plan, execute_action_plan, action_status, undo_action.</p>
       </div>
     </section>
-  
+
     <section class="part" id="prompts">
       <div class="part-kicker">Try it with your Agent</div>
       <h2>Agent prompts to try</h2>
       <p class="lead">Connect any MCP Agent with <code>oe mcp setup</code>, then paste one of these.</p>
       <div class="prompts">
-        
+
         <div class="prompt">
           <div class="pm-head"><span class="pm-tag">1. Find a moment</span><span class="pm-sub">search + peek</span></div>
           <blockquote>Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.</blockquote>
@@ -438,11 +458,28 @@ oe mcp setup --policy ~/.config/oe/policy.toml --policy-only-execution</code></p
     setTimeout(() => { b.textContent = label; }, 1400);
   }));
   const vid = document.getElementById('guide-video');
-  if (vid) document.querySelectorAll('.ch[data-seek]').forEach((b) => b.addEventListener('click', () => {
-    const t = Number(b.dataset.seek || 0);
-    const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
-    if (vid.readyState >= 1) go(); else { vid.addEventListener('loadedmetadata', go, { once: true }); vid.load(); }
-  }));
+  const missing = document.getElementById('video-missing');
+  let vidFailed = false;
+  // The MP4 is gitignored: in a fresh checkout it 404s, so swap in the tracked poster and a render hint.
+  const showMissing = () => {
+    if (vidFailed || !vid || !missing) return;
+    vidFailed = true;
+    vid.hidden = true;
+    missing.hidden = false;
+    document.querySelectorAll('.ch[data-seek]').forEach((b) => { b.title = 'Render the MP4 locally to jump to this chapter'; });
+  };
+  if (vid) {
+    vid.addEventListener('error', showMissing);
+    const srcEl = vid.querySelector('source');
+    if (srcEl) srcEl.addEventListener('error', showMissing);
+    if (vid.error || vid.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) showMissing();
+    document.querySelectorAll('.ch[data-seek]').forEach((b) => b.addEventListener('click', () => {
+      if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
+      const t = Number(b.dataset.seek || 0);
+      const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
+      if (vid.readyState >= 1) go(); else { vid.addEventListener('loadedmetadata', go, { once: true }); vid.load(); }
+    }));
+  }
 </script>
 </body>
 </html>

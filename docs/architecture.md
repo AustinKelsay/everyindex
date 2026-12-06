@@ -64,7 +64,7 @@ flowchart TB
   - Index-in-place: only locators, **Segment** timestamps, **Interpretations**, and **Decisions** are stored; no source bytes (ADR 0002).
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
   - Cross-process advisory `<catalog>.mutation.lock` held by Sync, plan execution, and undo.
-  - `interpreter_runs (item_id, stage)` records each `pdf` / `ocr` / `visual` / `speech` stage that completed, including empty output. An idle Sync reports `updated=0`. The marker clears when the content hash changes, the **Item** turns `cloud_only`, or the Interpreter version changes.
+  - `interpreter_runs (item_id, stage)` records each of the four backfillable stages (`pdf`, `ocr`, `visual`, `speech`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
 - **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`.
 
 ### Connector (`src/connector/`)
@@ -84,7 +84,7 @@ flowchart TB
 
 ### Interpreter (`src/interpreter/`)
 
-- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_visual`, `with_speech`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. Every Adapter reports `name()` + `version()`. The version is what invalidates `interpreter_runs`.
+- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_visual`, `with_speech`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The four sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
 - **Seams and Adapters:**
 
   | Seam (trait) | Production Adapter | Runtime |
@@ -115,7 +115,7 @@ flowchart TB
 - **Tools:**
   - `search`, `peek`, `propose_action_plan`, `action_status` are annotated `readOnlyHint: true`. Proposing stages a plan but changes no **Item**.
   - `triage` (persists **Decisions**), `execute_action_plan`, `undo_action` are non-destructive writes.
-  - Hard caps bound every reply: search ≤ 50, snippet ≤ 400 chars, peek ≤ 4 000 chars, keyframe 64–1 024 px.
+  - Retrieval and list bounds enforced on MCP calls: `search` limit `1..=50` and per-**Match** snippet `1..=400` chars; `peek` `max_chars` `1..=4 000` (default `1 000`) applied per **Interpretation** excerpt or transcript slice, and `keyframe_max_dim` `64..=1 024` px (default `512`); `triage` and `action_status` list limits `1..=100`. **Action plan** payloads (`propose_action_plan`, `execute_action_plan`, `undo_action`, single-plan `action_status`) return the plan's full action/journal entries without retrieval truncation.
 - **Invariants:**
   - The two-stage `search` → `peek` contract (ADR 0004).
   - The **Privacy boundary** notice ships in `initialize` instructions and `oe mcp setup` (ADR 0006).

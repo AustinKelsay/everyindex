@@ -8,5 +8,5 @@ Agent retrieval is strictly split into two calls: `search` returns a compact ran
 
 ## Amendments / Current State
 
-- The MCP server caps every reply: `search` ≤ 50 **Matches**, snippets ≤ 400 chars, `peek` ≤ 4 000 chars, keyframes 64–1 024 px.
+- MCP retrieval and list bounds: `search` limit `1..=50` **Matches** and per-**Match** snippet `1..=400` chars; `peek` `max_chars` `1..=4 000` (default `1 000`) applied **per Interpretation excerpt or transcript slice**, and `keyframe_max_dim` `64..=1 024` px (default `512`); `triage` and `action_status` list limits `1..=100`. **Action plan** responses (`propose_action_plan`, `execute_action_plan`, `undo_action`, single-plan `action_status`) return their full action and journal arrays without retrieval caps.
 - **Peek** views are `metadata`, `excerpts`, `ocr`, `keyframe`, `transcript`, and `decisions`.

@@ -27,7 +27,7 @@
     { "startId": "clef", "title": "Calibrated Clef triage", "label": "Part 2" },
     { "startId": "part3", "title": "Policy-gated actions and Undo", "label": "Part 3" },
     { "startId": "always", "title": "Always on, private by default", "label": "Part 3" },
-    { "startId": "dawn", "title": "Index in place. Undo anything.", "label": "Outro" }
+    { "startId": "dawn", "title": "Index in place. Undo your Actions.", "label": "Outro" }
   ],
   "poster": 3.4,
   "contactSheet": {

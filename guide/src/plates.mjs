@@ -179,7 +179,7 @@ function boardCard(session) {
   const choiceRows = Object.entries(c.probabilities).sort((a, b) => b[1] - a[1]).map(([k, v]) => `
       <div class="cr"><span class="ck">${esc(k)}</span><span class="track"><span class="fill ${k === c.outcome ? 'yes' : 'no'}" style="width:${(v * 100).toFixed(1)}%"></span></span><span class="pv">${v.toFixed(2)}</span></div>`).join('');
   return `
-    ${win(`triage --json · is_throwaway_clutter · ${session.clefModel}`, `
+    ${win(`triage --json · is_throwaway_clutter · ${session.clefModel} · 0.80 is a synthetic demo bar`, `
       <div class="board fit" data-max="14.5">
         <div class="bh"><span class="bn">Item in screens</span><span>Call</span><span>P(yes) <em>· 0.80 bar</em></span><span></span><span class="cv">Conf</span></div>
         ${rows}
@@ -289,7 +289,7 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '04-clef-triage',
-      alt: 'Clef triage scores every screenshot with a calibrated yes or no, and only two clear the 0.80 confidence bar.',
+      alt: 'Clef triage scores every screenshot with a calibrated yes or no, and only two clear the synthetic 0.80 demo confidence bar.',
       html: page(`
         <div class="col" style="flex: 1;">${boardCard(session)}</div>
         <div class="col" style="flex: 1.12;">${term(T, [
@@ -301,7 +301,7 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '05-plan-policy-undo',
-      alt: 'An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files.',
+      alt: 'An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files. The policy shows your home directory as ~/ only for privacy; destination_prefix needs an absolute path.',
       html: page(`
         <div class="col" style="flex: 0.78;">${policyCard(session)}${term('Action journal', [block(S.journal, {}, { took: false })], { style: 'flex: 1;', font: 12.5, max: 14 })}</div>
         <div class="col" style="flex: 1.22;">${term(T, [

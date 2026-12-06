@@ -2,11 +2,15 @@
 
 **Index files where they live. Find them by words, pictures, or speech. Let your Agent tidy up behind an Approval policy, with one-command undo.**
 
-Open the interactive version at [`index.html`](index.html), the widescreen PDF at [`organize-everything-guide.pdf`](organize-everything-guide.pdf), or the walkthrough video at [`../marketing/out/organize-everything-explainer.mp4`](../marketing/out/organize-everything-explainer.mp4).
+Open the interactive version at [`index.html`](index.html) or the widescreen PDF at [`organize-everything-guide.pdf`](organize-everything-guide.pdf).
 
 > For Mac users and the AI Agents they trust with their files. Every plate is real `oe` output, captured on 2026-12-06 against the synthetic `evals/corpus/` in a throwaway Catalog.
 
 ## Walkthrough video
+
+[![Walkthrough video poster](../marketing/out/poster.png)](../marketing/out/poster.png)
+
+The walkthrough MP4 (`marketing/out/organize-everything-explainer.mp4`, about 24 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
 
 | Time | Chapter |
 | --- | --- |
@@ -17,7 +21,7 @@ Open the interactive version at [`index.html`](index.html), the widescreen PDF a
 | 0:31 | Calibrated Clef triage |
 | 0:37 | Policy-gated actions and Undo |
 | 0:47 | Always on, private by default |
-| 0:53 | Index in place. Undo anything. |
+| 0:53 | Index in place. Undo your Actions. |
 
 ---
 
@@ -76,7 +80,7 @@ Video hits come back as **Segments**. The locator carries the time range, like `
 - **Visual:** Clipstral finds the lighthouse art with no matching words
 - **Speech:** A Whisper transcript Match with its exact range
 
-> **Search by example:** `oe search --image <file>` finds look-alike Images and Segments. The reference is left out unless you pass `--include-self`.
+> **Search by example:** `oe --visual search --image <file>` finds look-alike Images and Segments. The reference is left out unless you pass `--include-self`.
 
 ```bash
 oe --visual search "canary 503" --limit 4
@@ -99,13 +103,15 @@ oe peek ~/"Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#150
 
 ### 4. Triage with calibrated Clef Decisions
 
-![Clef triage scores every screenshot with a calibrated yes or no, and only two clear the 0.80 confidence bar.](annotated/04-clef-triage.png)
+![Clef triage scores every screenshot with a calibrated yes or no, and only two clear the synthetic 0.80 demo confidence bar.](annotated/04-clef-triage.png)
 
 `oe triage` asks a typed question: `noul` for yes or no, `choice` for one of your options, `score` for a number.
 
 Each **Decision** stores its outcome, probabilities, and confidence. Search filters and your Approval policy can both use it.
 
-- **Clutter:** 2 of 12 screenshots cleared the 0.80 bar
+The 0.80 bar here is a synthetic demo threshold for this small corpus. The eval suite gates auto-approval at 0.85.
+
+- **Clutter:** 2 of 12 screenshots cleared the 0.80 demo bar
 - **Keepers:** The tax summary came back no at 0.98 confidence
 - **Choice:** The hotel receipt landed in receipt at 0.95 probability
 
@@ -124,11 +130,11 @@ oe --clef-model clef triage --source screens --all \
 | --- | --- |
 | `oe search "words"` | Compact Matches with short snippets |
 | `oe --visual search "a scene"` | Adds visual Matches above the 0.18 floor |
-| `oe search --image <file>` | Look-alike Images and video Segments |
+| `oe --visual search --image <file>` | Look-alike Images and video Segments |
 | `oe search --decision key=outcome` | Items filtered by a stored Decision |
 | `oe peek <locator> --keyframe` | One bounded JPEG frame |
 | `oe peek <locator> --transcript` | One bounded transcript window |
-| `oe triage --kind noul` | Calibrated yes or no Decisions (also `choice` and `score`) |
+| `oe triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85` | Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`) |
 
 Matches stay small on purpose. Your Agent peeks only at what it needs.
 
@@ -136,18 +142,22 @@ Matches stay small on purpose. Your Agent peeks only at what it needs.
 
 ## Part 3: Approval-Gated Actions, Undo & Always-On MCP
 
-Every change is staged first. Your **Approval policy** decides what may run. The **Action journal** makes every step reversible.
+Every change is staged first. Your **Approval policy** decides what may run. The **Action journal** records every step for one-command undo.
 
 ### 5. Stage, approve, execute, undo
 
-![An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files.](annotated/05-plan-policy-undo.png)
+![An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files. The policy shows your home directory as ~/ only for privacy; destination_prefix needs an absolute path.](annotated/05-plan-policy-undo.png)
 
 `oe plan propose` stages an **Action plan** without touching disk. Actions are move, rename, archive, export, and tag. Permanent deletion is never offered.
 
-The default policy is confirm-all. This `policy.toml` auto-approves one thing: archiving screens clutter that Clef marked yes at 0.80 or higher. The tax summary still waits for `--yes`.
+The default policy is confirm-all. This `policy.toml` auto-approves only archiving screens clutter that Clef marked yes at the 0.80 demo bar. The tax summary still waits for `--yes`.
+
+`oe undo` reverses your Actions and refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.
 
 - **Executed:** 2 files archived, each written to the Action journal
 - **Undone:** Both files back in place after `oe undo --plan`
+
+> **Absolute paths:** `destination_prefix` needs an absolute path. The matcher does not expand `~/`; the plate shows it only to scrub your home directory.
 
 ```bash
 oe plan propose --policy ~/.config/oe/policy.toml \
@@ -184,7 +194,7 @@ oe mcp setup --policy ~/.config/oe/policy.toml --policy-only-execution
 | **Approval policy** | Confirm-all by default. Opt-in rules by Action kind, Source, destination, and Decision. |
 | `--policy-only-execution` | MCP Agents cannot approve their own plans. |
 | **Action journal** | An append-only record of every executed Action. |
-| `oe undo` | Reverses the latest plan, a named plan, or one journal entry. |
+| `oe undo` | Reverses the latest plan, a named plan, or one journal entry. Refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items. |
 | **Privacy boundary** | Indexing stays local. An Agent provider sees only what tools return. |
 
 MCP tools: search, peek, triage, propose_action_plan, execute_action_plan, action_status, undo_action.

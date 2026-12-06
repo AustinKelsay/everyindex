@@ -1,0 +1,2 @@
+# Upstream verbatim SIL OFL-1.1 license files include a trailing space on line 21.
+OFL-*.txt -whitespace

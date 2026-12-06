@@ -1,6 +1,10 @@
-# Bundled fonts
+# Font Licenses
 
-- **Funnel Sans** (400, 500, 600, 700) by NORD ID, SIL Open Font License 1.1.
-- **JetBrains Mono** (400, 500) by JetBrains, SIL Open Font License 1.1.
+All bundled fonts in this directory are distributed under the SIL Open Font License, Version 1.1 (OFL-1.1):
 
-Both are redistributed unmodified under the SIL OFL 1.1 (https://openfontlicense.org).
+- **Funnel Sans** (`funnel-sans-{400,500,600,700}.ttf`):
+  - **Font binary copyright:** `Copyright 2023 The Funnel Project Authors (https://github.com/Dicotype/Funnel)`
+  - **Full upstream license text:** [`OFL-FunnelSans.txt`](./OFL-FunnelSans.txt)
+- **JetBrains Mono** (`jetbrains-mono-{400,500}.woff2`):
+  - **Upstream copyright:** `Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)`
+  - **Full upstream license text:** [`OFL-JetBrainsMono.txt`](./OFL-JetBrainsMono.txt)

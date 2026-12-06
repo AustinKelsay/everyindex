@@ -14,12 +14,15 @@ export function buildMarkdown(spec) {
   const L = [];
   L.push(`# ${spec.title}`, '');
   L.push(`**${spec.subtitle}**`, '');
-  L.push('Open the interactive version at [`index.html`](index.html), the widescreen PDF at [`organize-everything-guide.pdf`](organize-everything-guide.pdf), or the walkthrough video at [`../marketing/out/organize-everything-explainer.mp4`](../marketing/out/organize-everything-explainer.mp4).', '');
+  const v = spec.video;
+  L.push('Open the interactive version at [`index.html`](index.html) or the widescreen PDF at [`organize-everything-guide.pdf`](organize-everything-guide.pdf).', '');
   L.push(`> ${spec.audience}. ${spec.capturedNote}`, '');
-  if (spec.video.chapters.length) {
+  if (v.chapters.length) {
     L.push('## Walkthrough video', '');
+    if (v.poster) L.push(`[![Walkthrough video poster](${v.poster})](${v.poster})`, '');
+    L.push(`The walkthrough MP4 (\`marketing/out/organize-everything-explainer.mp4\`, about 24 MB) is kept out of git and generated locally: run \`${v.renderCmd}\` from the repo root, then open [\`index.html\`](index.html) to play it with chapter buttons.${v.sheet ? ` Without rendering, browse the tracked [video contact sheet](${v.sheet}) or the [poster](${v.poster}).` : ''}`, '');
     L.push('| Time | Chapter |', '| --- | --- |');
-    for (const c of spec.video.chapters) L.push(`| ${c.label} | ${c.name} |`);
+    for (const c of v.chapters) L.push(`| ${c.label} | ${c.name} |`);
     L.push('');
   }
   L.push('---', '');
@@ -50,8 +53,11 @@ export function buildMarkdown(spec) {
   L.push(`## ${spec.closing.title}`, '');
   L.push('```bash', spec.closing.command, '```', '');
   L.push('Rebuild this guide with `node guide/build.mjs` (add `--capture` to re-run every `oe` command).', '');
-  return L.join('\n');
+  return trimLines(L.join('\n'));
 }
+
+// Generated files must pass `git diff --check`: no trailing whitespace on any line.
+export const trimLines = (text) => text.split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n');
 
 // ---------------------------------------------------------------- HTML
 export function buildHtml(spec) {
@@ -104,13 +110,23 @@ export function buildHtml(spec) {
     <section class="part" id="video">
       <div class="part-kicker">Watch first · 1080p walkthrough</div>
       <h2>The ${Math.round(v.duration)} second tour</h2>
-      <p class="lead">See the whole flow, from indexing in place to an undoable cleanup. Jump to any chapter below.</p>
+      <p class="lead">See the whole flow, from indexing in place to a cleanup you can undo with one command. Jump to any chapter below.</p>
       <div class="video-card">
-        <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Organize Everything walkthrough video"></video>
+        <div class="player">
+          <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Organize Everything walkthrough video"></video>
+          <div class="video-missing" id="video-missing" hidden>
+            ${v.poster ? `<img src="${esc(v.poster)}" alt="Walkthrough video poster" width="1920" height="1080">` : ''}
+            <div class="vm-banner" role="status">
+              <strong>Video not rendered yet.</strong>
+              <span>The 24 MB walkthrough MP4 is kept out of git. Run <code>${esc(v.renderCmd)}</code> from the repo root to render it locally${v.sheet ? `, or browse the <a href="${esc(v.sheet)}">video contact sheet</a>` : ''}.</span>
+            </div>
+          </div>
+        </div>
         <div class="chapters" aria-label="Video chapters">
           <span class="ch-label">Chapters</span>
           ${v.chapters.map((c) => `<button class="ch" type="button" data-seek="${c.t}"><strong>${esc(c.label)}</strong>${esc(c.name)}</button>`).join('')}
         </div>
+        ${v.sheet ? `<div class="video-links"><a href="${esc(v.sheet)}">Video contact sheet</a><span>·</span><a href="${esc(v.poster || v.sheet)}">Poster</a><span>·</span><span>MP4 generated locally with <code>${esc(v.renderCmd)}</code></span></div>` : ''}
       </div>
     </section>` : '';
 
@@ -129,7 +145,7 @@ export function buildHtml(spec) {
       </div>
     </section>`;
 
-  return `<!doctype html>
+  return trimLines(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -214,7 +230,14 @@ export function buildHtml(spec) {
   tr:last-child td { border-bottom: 0; }
   .ref-foot { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
   .video-card { border-radius: 18px; overflow: hidden; background: #0b0e0e; border: 1px solid var(--line-strong); box-shadow: 0 22px 58px rgba(0,0,0,0.44); }
+  .player { position: relative; }
   .video-card video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
+  .video-missing { position: relative; aspect-ratio: 16 / 9; background: #000; }
+  .video-missing img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .vm-banner { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: 12px; background: rgba(14,18,18,0.9); border: 1px solid rgba(175,197,142,0.5); font-size: 14px; color: #dce5d8; }
+  .vm-banner strong { color: #f3f5f0; }
+  .vm-banner a, .video-links a { color: var(--sage); font-weight: 600; }
+  .video-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: #101615; font-size: 13px; color: var(--muted); }
   .chapters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 12px 16px; background: #131918; border-top: 1px solid var(--line); }
   .ch-label { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--sage); margin-right: 4px; }
   .ch { font: 500 12.5px/1 var(--body); padding: 7px 11px; border-radius: 999px; cursor: pointer; border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: #d6dfd2; display: inline-flex; gap: 7px; }
@@ -247,6 +270,9 @@ export function buildHtml(spec) {
   .lb-close { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(255,255,255,0.08); color: var(--fg); cursor: pointer; font: 600 12.5px var(--body); }
   @media (max-width: 900px) { .card { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 560px) {
+    .vm-banner { position: static; border-radius: 0; border-width: 1px 0 0; }
+    .video-missing { aspect-ratio: auto; }
+    .video-missing img { height: auto; aspect-ratio: 16 / 9; }
     .brand span { display: none; }
     .hero { padding: 40px 16px 40px; } .hero-inner { padding: 28px 18px; } .hero p { font-size: 16px; }
     main { padding: 8px 16px 32px; } .card { padding: 14px; gap: 18px; } .ref { padding: 16px; }
@@ -313,15 +339,32 @@ export function buildHtml(spec) {
     setTimeout(() => { b.textContent = label; }, 1400);
   }));
   const vid = document.getElementById('guide-video');
-  if (vid) document.querySelectorAll('.ch[data-seek]').forEach((b) => b.addEventListener('click', () => {
-    const t = Number(b.dataset.seek || 0);
-    const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
-    if (vid.readyState >= 1) go(); else { vid.addEventListener('loadedmetadata', go, { once: true }); vid.load(); }
-  }));
+  const missing = document.getElementById('video-missing');
+  let vidFailed = false;
+  // The MP4 is gitignored: in a fresh checkout it 404s, so swap in the tracked poster and a render hint.
+  const showMissing = () => {
+    if (vidFailed || !vid || !missing) return;
+    vidFailed = true;
+    vid.hidden = true;
+    missing.hidden = false;
+    document.querySelectorAll('.ch[data-seek]').forEach((b) => { b.title = 'Render the MP4 locally to jump to this chapter'; });
+  };
+  if (vid) {
+    vid.addEventListener('error', showMissing);
+    const srcEl = vid.querySelector('source');
+    if (srcEl) srcEl.addEventListener('error', showMissing);
+    if (vid.error || vid.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) showMissing();
+    document.querySelectorAll('.ch[data-seek]').forEach((b) => b.addEventListener('click', () => {
+      if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
+      const t = Number(b.dataset.seek || 0);
+      const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
+      if (vid.readyState >= 1) go(); else { vid.addEventListener('loadedmetadata', go, { once: true }); vid.load(); }
+    }));
+  }
 </script>
 </body>
 </html>
-`;
+`);
 }
 
 // ---------------------------------------------------------------- PDF
@@ -383,11 +426,11 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
     if (e.kind === 'video') {
       pages.push(chrome(e.page, 'Watch first · 1080p walkthrough', `
       <div class="split">
-        <div class="media"><a class="poster" href="${esc(v.src)}"><img src="${img(v.posterAbs)}" alt="Walkthrough video poster"><span class="play">▶ Play the walkthrough</span></a></div>
+        <div class="media"><div class="poster"><img src="${img(v.posterAbs)}" alt="Walkthrough video poster"><span class="play">▶ Play it in guide/index.html</span></div></div>
         <aside class="copy">
           <div class="cp-kicker">Walkthrough video</div><div class="cp-rule"></div>
           <h2>The ${Math.round(v.duration)} second tour</h2>
-          <div class="cp-body"><p>The whole flow in one pass, from indexing in place to an undoable cleanup. Open <code>marketing/out/organize-everything-explainer.mp4</code> or use the chapters in <code>guide/index.html</code>.</p></div>
+          <div class="cp-body"><p>The whole flow in one pass, from indexing in place to a cleanup you can undo with one command.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>
         </aside>
       </div>`, 'video'));
