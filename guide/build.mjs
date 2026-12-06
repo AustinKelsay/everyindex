@@ -178,6 +178,23 @@ async function main() {
         throw new Error(`index.html QA failed at ${w}x${h}: ${JSON.stringify({ ...r, errors: page.errors })}`);
       }
       log(`  ${w}x${h}: ${r.images} images, 0 broken, no horizontal overflow, lightbox ok, ${r.chapters} chapter buttons, ${r.copies} copy buttons`);
+      // Present-MP4 check (when MP4 exists locally): video stays visible and reaches metadata; fallback stays hidden.
+      if (r.chapters && video.exists) {
+        const ok = await page.eval(`(async () => {
+          const vid = document.getElementById('guide-video');
+          const missing = document.getElementById('video-missing');
+          await new Promise((res) => { const t = setTimeout(res, 4000); const tick = () => { if (vid.readyState >= 1 || !missing.hidden) { clearTimeout(t); res(); } else setTimeout(tick, 50); }; tick(); });
+          const vidDisplay = getComputedStyle(vid).display;
+          const vidHeight = vid.getBoundingClientRect().height;
+          const missingDisplay = getComputedStyle(missing).display;
+          const missingHeight = missing.getBoundingClientRect().height;
+          return { readyState: vid.readyState, vidVisible: !vid.hidden && vidDisplay !== 'none' && vidHeight > 0, missingHidden: missing.hidden && missingDisplay === 'none' && missingHeight === 0, vidDisplay, vidHeight, missingDisplay, missingHeight };
+        })()`);
+        if (ok.readyState < 1 || !ok.vidVisible || !ok.missingHidden || page.errors.length) {
+          throw new Error(`index.html present-MP4 QA failed at ${w}x${h}: ${JSON.stringify({ ...ok, errors: page.errors })}`);
+        }
+        log(`  ${w}x${h}: present-MP4 player visible (readyState=${ok.readyState}, height=${Math.round(ok.vidHeight)}px), fallback hidden`);
+      }
       // Fresh-checkout fallback: the MP4 is gitignored, so force a missing source and
       // confirm the tracked poster and render banner replace the player.
       if (r.chapters) {

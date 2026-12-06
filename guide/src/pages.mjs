@@ -354,7 +354,8 @@ export function buildHtml(spec) {
     vid.addEventListener('error', showMissing);
     const srcEl = vid.querySelector('source');
     if (srcEl) srcEl.addEventListener('error', showMissing);
-    if (vid.error || vid.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) showMissing();
+    if (vid.error) showMissing();
+    else if (vid.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) vid.load();
     document.querySelectorAll('.ch[data-seek]').forEach((b) => b.addEventListener('click', () => {
       if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
       const t = Number(b.dataset.seek || 0);
