@@ -1,4 +1,4 @@
-use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use organize_everything::action::{
     ActionPlan, ActionPlanInput, ApprovalPolicy, ProposedAction, execute_plan, get_action_plan,
     list_action_journal, list_action_plans, propose_action_plan, undo_action, undo_last_plan,
@@ -17,10 +17,19 @@ use organize_everything::interpreter::{
     OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
     WhisperCliSpeechInterpreter,
 };
-use organize_everything::mcp::{McpServer, build_mcp_client_config, privacy_boundary_notice};
+use organize_everything::launchd::{
+    DEFAULT_LAUNCHD_INTERVAL_SECS, DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS,
+    LaunchdConfig, default_launchd_path_env, default_log_paths, default_plist_path, launchd_load,
+    launchd_status, launchd_unload, remove_launchd_plist, render_launchd_plist,
+    write_launchd_plist,
+};
+use organize_everything::mcp::{
+    McpServer, build_mcp_client_config_with_options, privacy_boundary_notice,
+};
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -149,6 +158,26 @@ enum Commands {
         /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
         #[arg(long)]
         segment_window_secs: Option<u64>,
+    },
+    /// Continuously sync registered Sources incrementally in the background on a fixed interval
+    Watch {
+        /// Watch only the named Source
+        #[arg(long)]
+        source: Option<String>,
+        /// Delay in seconds between incremental sync passes (default: 60)
+        #[arg(long, default_value_t = 60)]
+        interval_secs: u64,
+        /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
+        #[arg(long)]
+        segment_window_secs: Option<u64>,
+        /// Optional maximum number of sync ticks to run before exiting (useful for scripts/tests)
+        #[arg(long)]
+        max_runs: Option<usize>,
+    },
+    /// Generate and manage a macOS LaunchAgent for automatic background Catalog sync
+    Launchd {
+        #[command(subcommand)]
+        command: LaunchdCommands,
     },
     /// Search the Catalog and return compact Matches (lexical, hybrid RRF visual, reference image, or Decision filters)
     Search {
@@ -287,6 +316,66 @@ enum Commands {
     },
 }
 
+#[derive(Debug, Args)]
+struct LaunchdSyncArgs {
+    /// Sync only the named Source
+    #[arg(long)]
+    source: Option<String>,
+    /// Fallback periodic sync interval in seconds (default: 300)
+    #[arg(long, default_value_t = DEFAULT_LAUNCHD_INTERVAL_SECS)]
+    interval_secs: u64,
+    /// Video Segment window duration in seconds
+    #[arg(long)]
+    segment_window_secs: Option<u64>,
+    /// LaunchAgent label (default: com.organize-everything.sync)
+    #[arg(long)]
+    label: Option<String>,
+    /// Omit WatchPaths and rely solely on StartInterval
+    #[arg(long, default_value_t = false)]
+    no_watch_paths: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum LaunchdCommands {
+    /// Print the generated macOS LaunchAgent XML plist to stdout without installing it
+    Print {
+        #[command(flatten)]
+        sync: LaunchdSyncArgs,
+    },
+    /// Write the macOS LaunchAgent plist and bootstrap it with launchctl (unless --no-load)
+    Install {
+        #[command(flatten)]
+        sync: LaunchdSyncArgs,
+        /// Override destination plist path (default: ~/Library/LaunchAgents/<label>.plist)
+        #[arg(long)]
+        plist_path: Option<PathBuf>,
+        /// Write the plist file without calling launchctl bootstrap
+        #[arg(long, default_value_t = false)]
+        no_load: bool,
+    },
+    /// Check whether the LaunchAgent plist is installed and loaded in launchctl
+    Status {
+        /// LaunchAgent label (default: com.organize-everything.sync)
+        #[arg(long)]
+        label: Option<String>,
+        /// Override plist path (default: ~/Library/LaunchAgents/<label>.plist)
+        #[arg(long)]
+        plist_path: Option<PathBuf>,
+    },
+    /// Unload the LaunchAgent from launchctl (unless --no-load) and remove its plist file
+    Uninstall {
+        /// LaunchAgent label (default: com.organize-everything.sync)
+        #[arg(long)]
+        label: Option<String>,
+        /// Override plist path (default: ~/Library/LaunchAgents/<label>.plist)
+        #[arg(long)]
+        plist_path: Option<PathBuf>,
+        /// Remove the plist file without calling launchctl bootout
+        #[arg(long, default_value_t = false)]
+        no_load: bool,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum McpCommands {
     /// Serve the Catalog and Action interface over standard MCP JSON-RPC 2.0 stdio transport
@@ -294,12 +383,18 @@ enum McpCommands {
         /// Optional path to an ApprovalPolicy JSON or TOML file (defaults to confirm-all)
         #[arg(long)]
         policy: Option<PathBuf>,
+        /// Reject `approved_by_owner: true` from MCP Agents so only Actions matched by the Approval policy execute
+        #[arg(long, env = "OE_MCP_POLICY_ONLY_EXECUTION", default_value_t = false)]
+        policy_only_execution: bool,
     },
     /// Print the explicit Privacy boundary warning and copy-paste MCP client JSON configuration
     Setup {
         /// Optional path to an ApprovalPolicy JSON or TOML file to include in the generated args
         #[arg(long)]
         policy: Option<PathBuf>,
+        /// Include `--policy-only-execution` in the generated MCP client configuration
+        #[arg(long, default_value_t = false)]
+        policy_only_execution: bool,
     },
 }
 
@@ -448,6 +543,157 @@ fn build_visual_interpreter(
     Ok(None)
 }
 
+fn build_sync_interpreters(
+    cli: &Cli,
+    segment_window_secs: Option<u64>,
+) -> Result<InterpreterSuite, Box<dyn std::error::Error>> {
+    let mut interpreters = InterpreterSuite::native();
+    if let Some(secs) = segment_window_secs {
+        let window_ms = (secs as i64).saturating_mul(1000);
+        interpreters = interpreters.with_video_segment_window_ms(window_ms);
+    } else {
+        interpreters =
+            interpreters.with_video_segment_window_ms(DEFAULT_VIDEO_SEGMENT_WINDOW_MS);
+    }
+    if let Some(visual) = build_visual_interpreter(cli)? {
+        interpreters = interpreters.with_visual(visual);
+    }
+    if let Some(speech) = build_speech_interpreter(cli)? {
+        interpreters = interpreters.with_speech(speech);
+    }
+    Ok(interpreters)
+}
+
+fn absolutize_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn build_launchd_config_from_cli(
+    cli: &Cli,
+    catalog: &Catalog,
+    catalog_path: &Path,
+    args: &LaunchdSyncArgs,
+) -> Result<LaunchdConfig, Box<dyn std::error::Error>> {
+    let source = args.source.as_deref();
+    let interval_secs = args.interval_secs;
+    let segment_window_secs = args.segment_window_secs;
+    let label = args
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_LAUNCHD_LABEL)
+        .to_string();
+    let no_watch_paths = args.no_watch_paths;
+
+    let sources = catalog.list_sources()?;
+    if let Some(target_source) = source
+        && !sources.iter().any(|s| s.name == target_source)
+    {
+        return Err(format!("source '{target_source}' is not registered in this Catalog").into());
+    }
+
+    let watch_paths: Vec<String> = if no_watch_paths {
+        Vec::new()
+    } else {
+        sources
+            .iter()
+            .filter(|s| source.is_none_or(|name| s.name == name))
+            .filter(|s| matches!(s.kind, SourceKind::LocalFolder | SourceKind::IcloudDrive))
+            .map(|s| s.root_locator.clone())
+            .collect()
+    };
+
+    let exe_path = std::env::current_exe()
+        .map(|p| absolutize_path(&p).to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "oe".to_string());
+
+    let mut program_arguments = vec![
+        exe_path,
+        "--catalog".to_string(),
+        absolutize_path(catalog_path).to_string_lossy().into_owned(),
+    ];
+
+    if cli.visual {
+        program_arguments.push("--visual".to_string());
+    }
+    if let Some(ref cmd) = cli.clipstral_cmd {
+        program_arguments.push("--clipstral-cmd".to_string());
+        program_arguments.push(cmd.clone());
+    } else if let Some(ref helper) = cli.clipstral_helper {
+        program_arguments.push("--clipstral-helper".to_string());
+        program_arguments.push(absolutize_path(helper).to_string_lossy().into_owned());
+    } else if cli.visual {
+        let resolved_helper = resolve_default_helper_script();
+        if resolved_helper.is_file() {
+            program_arguments.push("--clipstral-helper".to_string());
+            program_arguments.push(
+                absolutize_path(&resolved_helper)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
+        program_arguments.push("--clipstral-model".to_string());
+        program_arguments.push(cli.clipstral_model.clone());
+    }
+    if let Some(ref preset) = cli.clipstral_preset {
+        program_arguments.push("--clipstral-preset".to_string());
+        program_arguments.push(preset.clone());
+    }
+    if let Some(ref speech_cmd) = cli.speech_cmd {
+        program_arguments.push("--speech-cmd".to_string());
+        program_arguments.push(speech_cmd.clone());
+    }
+    if let Some(ref whisper_model) = cli.whisper_model {
+        program_arguments.push("--whisper-model".to_string());
+        program_arguments.push(
+            absolutize_path(whisper_model)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    if cli.whisper_bin != Path::new(DEFAULT_WHISPER_BIN) {
+        program_arguments.push("--whisper-bin".to_string());
+        program_arguments.push(cli.whisper_bin.to_string_lossy().into_owned());
+    }
+    if let Some(ref rclone_bin) = cli.rclone_bin {
+        program_arguments.push("--rclone-bin".to_string());
+        program_arguments.push(rclone_bin.to_string_lossy().into_owned());
+    }
+
+    program_arguments.push("sync".to_string());
+    if let Some(src) = source {
+        program_arguments.push("--source".to_string());
+        program_arguments.push(src.to_string());
+    }
+    if let Some(secs) = segment_window_secs {
+        program_arguments.push("--segment-window-secs".to_string());
+        program_arguments.push(secs.to_string());
+    }
+
+    let (stdout_log_path, stderr_log_path) = default_log_paths(&label);
+    Ok(LaunchdConfig {
+        label,
+        program_arguments,
+        watch_paths,
+        start_interval_secs: interval_secs,
+        throttle_interval_secs: DEFAULT_LAUNCHD_THROTTLE_SECS,
+        stdout_log_path,
+        stderr_log_path,
+        env_path: Some(default_launchd_path_env()),
+    })
+}
+
 fn build_speech_interpreter(
     cli: &Cli,
 ) -> Result<Option<Box<dyn SpeechInterpreter>>, Box<dyn std::error::Error>> {
@@ -539,17 +785,22 @@ fn load_triage_messages(source: &str) -> Result<Vec<TriageTextInput>, Box<dyn st
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     // Handle `oe mcp setup` without requiring or creating a Catalog SQLite file.
     if let Commands::Mcp {
-        command: McpCommands::Setup { ref policy },
+        command:
+            McpCommands::Setup {
+                ref policy,
+                policy_only_execution,
+            },
     } = cli.command
     {
         let command = std::env::current_exe()
             .ok()
             .and_then(|p| p.to_str().map(str::to_string))
             .unwrap_or_else(|| "oe".to_string());
-        let snippet = build_mcp_client_config(
+        let snippet = build_mcp_client_config_with_options(
             &command,
             cli.catalog.as_deref(),
             policy.as_deref(),
+            policy_only_execution,
         );
         if cli.json {
             let payload = serde_json::json!({
@@ -563,6 +814,77 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!();
             println!("Add this snippet to your MCP client configuration:");
             println!("{}", serde_json::to_string_pretty(&snippet)?);
+        }
+        return Ok(());
+    }
+
+    // Handle `oe launchd status` and `oe launchd uninstall` without requiring a Catalog file.
+    if let Commands::Launchd {
+        command: LaunchdCommands::Status { ref label, ref plist_path },
+    } = cli.command
+    {
+        let resolved_label = label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_LAUNCHD_LABEL);
+        let resolved_plist = plist_path
+            .clone()
+            .unwrap_or_else(|| default_plist_path(resolved_label));
+        let status = launchd_status(&resolved_plist, resolved_label);
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&status)?);
+        } else {
+            println!("LaunchAgent '{}':", status.label);
+            println!("  plist:  {} (installed={})", status.plist_path, status.plist_installed);
+            println!("  loaded: {}", status.loaded);
+            if let Some(ref detail) = status.launchctl_detail {
+                println!("  detail: {detail}");
+            }
+        }
+        return Ok(());
+    }
+    if let Commands::Launchd {
+        command:
+            LaunchdCommands::Uninstall {
+                ref label,
+                ref plist_path,
+                no_load,
+            },
+    } = cli.command
+    {
+        let resolved_label = label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_LAUNCHD_LABEL);
+        let resolved_plist = plist_path
+            .clone()
+            .unwrap_or_else(|| default_plist_path(resolved_label));
+        let unloaded = if no_load {
+            false
+        } else {
+            launchd_unload(resolved_label)?
+        };
+        let removed = remove_launchd_plist(&resolved_plist)?;
+        if cli.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "label": resolved_label,
+                    "plist_path": resolved_plist.display().to_string(),
+                    "unloaded": unloaded,
+                    "removed": removed,
+                }))?
+            );
+        } else {
+            println!(
+                "Uninstalled LaunchAgent '{}' (unloaded={}, removed={}, plist={})",
+                resolved_label,
+                unloaded,
+                removed,
+                resolved_plist.display()
+            );
         }
         return Ok(());
     }
@@ -694,21 +1016,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             source,
             segment_window_secs,
         } => {
-            let mut interpreters = InterpreterSuite::native();
-            if let Some(secs) = segment_window_secs {
-                let window_ms = (*secs as i64).saturating_mul(1000);
-                interpreters = interpreters.with_video_segment_window_ms(window_ms);
-            } else {
-                interpreters =
-                    interpreters.with_video_segment_window_ms(DEFAULT_VIDEO_SEGMENT_WINDOW_MS);
-            }
-            if let Some(visual) = build_visual_interpreter(&cli)? {
-                interpreters = interpreters.with_visual(visual);
-            }
-            if let Some(speech) = build_speech_interpreter(&cli)? {
-                interpreters = interpreters.with_speech(speech);
-            }
-
+            let interpreters = build_sync_interpreters(&cli, *segment_window_secs)?;
             let reports = match source {
                 Some(name) => vec![catalog.sync_source(name, &interpreters)?],
                 None => catalog.sync_all_sources(&interpreters)?,
@@ -732,6 +1040,133 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        Commands::Watch {
+            source,
+            interval_secs,
+            segment_window_secs,
+            max_runs,
+        } => {
+            if let Some(target_source) = source {
+                let sources = catalog.list_sources()?;
+                if !sources.iter().any(|s| &s.name == target_source) {
+                    return Err(
+                        format!("source '{target_source}' is not registered in this Catalog").into(),
+                    );
+                }
+            }
+            let interpreters = build_sync_interpreters(&cli, *segment_window_secs)?;
+            let mut tick: usize = 0;
+            loop {
+                if let Some(limit) = max_runs
+                    && tick >= *limit
+                {
+                    break;
+                }
+                tick += 1;
+                let reports = match source {
+                    Some(name) => vec![catalog.sync_source(name, &interpreters)?],
+                    None => catalog.sync_all_sources(&interpreters)?,
+                };
+                if cli.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&serde_json::json!({
+                            "tick": tick,
+                            "reports": reports,
+                        }))?
+                    );
+                } else {
+                    for r in &reports {
+                        println!(
+                            "[watch #{tick}] '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
+                            r.source_name,
+                            r.indexed,
+                            r.updated,
+                            r.skipped,
+                            r.marked_stale,
+                            r.errors.len()
+                        );
+                        for err in &r.errors {
+                            eprintln!("  error [{}]: {}", err.locator, err.message);
+                        }
+                    }
+                }
+                if let Some(limit) = max_runs
+                    && tick >= *limit
+                {
+                    break;
+                }
+                if *interval_secs > 0 {
+                    std::thread::sleep(Duration::from_secs(*interval_secs));
+                }
+            }
+        }
+        Commands::Launchd { command } => match command {
+            LaunchdCommands::Status { .. } | LaunchdCommands::Uninstall { .. } => {
+                unreachable!("handled prior to opening Catalog")
+            }
+            LaunchdCommands::Print { sync } => {
+                let cfg = build_launchd_config_from_cli(&cli, &catalog, &catalog_path, sync)?;
+                let xml = render_launchd_plist(&cfg);
+                if cli.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "label": cfg.label,
+                            "program_arguments": cfg.program_arguments,
+                            "watch_paths": cfg.watch_paths,
+                            "start_interval_secs": cfg.start_interval_secs,
+                            "plist_xml": xml,
+                        }))?
+                    );
+                } else {
+                    print!("{xml}");
+                }
+            }
+            LaunchdCommands::Install {
+                sync,
+                plist_path,
+                no_load,
+            } => {
+                let cfg = build_launchd_config_from_cli(&cli, &catalog, &catalog_path, sync)?;
+                let target_plist = plist_path
+                    .clone()
+                    .unwrap_or_else(|| default_plist_path(&cfg.label));
+                write_launchd_plist(&target_plist, &cfg)?;
+                let loaded = if *no_load {
+                    false
+                } else {
+                    launchd_load(&target_plist, &cfg.label)?;
+                    true
+                };
+                if cli.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "label": cfg.label,
+                            "plist_path": target_plist.display().to_string(),
+                            "loaded": loaded,
+                            "watch_paths": cfg.watch_paths,
+                            "start_interval_secs": cfg.start_interval_secs,
+                            "stdout_log_path": cfg.stdout_log_path.display().to_string(),
+                            "stderr_log_path": cfg.stderr_log_path.display().to_string(),
+                        }))?
+                    );
+                } else {
+                    println!(
+                        "Installed LaunchAgent '{}' -> {} (loaded={})",
+                        cfg.label,
+                        target_plist.display(),
+                        loaded
+                    );
+                    println!(
+                        "Logs: {} | {}",
+                        cfg.stdout_log_path.display(),
+                        cfg.stderr_log_path.display()
+                    );
+                }
+            }
+        },
         Commands::Search {
             query,
             image,
@@ -1180,7 +1615,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Commands::Mcp { command } => match command {
             McpCommands::Setup { .. } => unreachable!("handled prior to opening Catalog"),
-            McpCommands::Serve { policy } => {
+            McpCommands::Serve {
+                policy,
+                policy_only_execution,
+            } => {
                 if let Some(visual) = build_visual_interpreter(&cli)? {
                     catalog.set_visual_interpreter(Some(visual));
                 }
@@ -1192,10 +1630,16 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
 
                 eprintln!("organize-everything MCP server ready on stdio.");
+                if *policy_only_execution {
+                    eprintln!(
+                        "Policy-only execution enabled: MCP Agents cannot set approved_by_owner=true."
+                    );
+                }
                 eprintln!("{}", privacy_boundary_notice());
 
                 let mut server = McpServer::new(catalog, approval_policy)
-                    .with_decision_interpreter(Box::new(decision_interpreter));
+                    .with_decision_interpreter(Box::new(decision_interpreter))
+                    .with_policy_only_execution(*policy_only_execution);
                 let stdin = std::io::stdin();
                 let stdout = std::io::stdout();
                 server.serve_stdio(stdin.lock(), stdout.lock())?;

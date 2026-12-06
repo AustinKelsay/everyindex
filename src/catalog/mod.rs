@@ -771,6 +771,7 @@ impl Catalog {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(15))?;
         conn.execute_batch(schema::SCHEMA_SQL)?;
         ensure_schema_migrations(&conn)?;
         Ok(Self {

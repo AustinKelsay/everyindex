@@ -1,0 +1,360 @@
+//! macOS `launchd` LaunchAgent plist generation and lifecycle helpers for background Catalog sync.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const DEFAULT_LAUNCHD_LABEL: &str = "com.organize-everything.sync";
+pub const DEFAULT_LAUNCHD_INTERVAL_SECS: u64 = 300;
+pub const DEFAULT_LAUNCHD_THROTTLE_SECS: u64 = 30;
+pub const MIN_LAUNCHD_INTERVAL_SECS: u64 = 10;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchdConfig {
+    pub label: String,
+    pub program_arguments: Vec<String>,
+    pub watch_paths: Vec<String>,
+    pub start_interval_secs: u64,
+    pub throttle_interval_secs: u64,
+    pub stdout_log_path: PathBuf,
+    pub stderr_log_path: PathBuf,
+    pub env_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchdStatus {
+    pub label: String,
+    pub plist_path: String,
+    pub plist_installed: bool,
+    pub loaded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launchctl_detail: Option<String>,
+}
+
+/// Returns the default macOS LaunchAgent plist path (`~/Library/LaunchAgents/<label>.plist`).
+pub fn default_plist_path(label: &str) -> PathBuf {
+    let filename = format!("{label}.plist");
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("LaunchAgents")
+            .join(filename);
+    }
+    PathBuf::from(filename)
+}
+
+/// Returns default stdout/stderr log paths under `~/.local/share/organize-everything/logs/`.
+pub fn default_log_paths(label: &str) -> (PathBuf, PathBuf) {
+    let safe_label = label.replace('/', "_");
+    let dir = if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("organize-everything")
+            .join("logs")
+    } else {
+        PathBuf::from("logs")
+    };
+    (
+        dir.join(format!("{safe_label}.out.log")),
+        dir.join(format!("{safe_label}.err.log")),
+    )
+}
+
+/// Builds a practical `PATH` for macOS `launchd` so Homebrew (`ffmpeg`, `pdftotext`, `whisper-cli`)
+/// and user-local tools (`uv`) remain discoverable outside an interactive shell.
+pub fn default_launchd_path_env() -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut push_unique = |entry: String| {
+        if !entry.is_empty() && !parts.contains(&entry) {
+            parts.push(entry);
+        }
+    };
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        push_unique(format!("{home}/.local/bin"));
+        push_unique(format!("{home}/.cargo/bin"));
+    }
+    for std_dir in [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ] {
+        push_unique(std_dir.to_string());
+    }
+    if let Ok(current) = std::env::var("PATH") {
+        for segment in current.split(':') {
+            push_unique(segment.to_string());
+        }
+    }
+    parts.join(":")
+}
+
+/// Escapes special XML characters for safe plist `<string>` values.
+pub fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Renders a standard Apple LaunchAgent XML property list for incremental Catalog sync.
+pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str(
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+    );
+    xml.push_str("<plist version=\"1.0\">\n<dict>\n");
+
+    xml.push_str("  <key>Label</key>\n");
+    xml.push_str(&format!("  <string>{}</string>\n", xml_escape(&config.label)));
+
+    xml.push_str("  <key>ProgramArguments</key>\n  <array>\n");
+    for arg in &config.program_arguments {
+        xml.push_str(&format!("    <string>{}</string>\n", xml_escape(arg)));
+    }
+    xml.push_str("  </array>\n");
+
+    let unique_watch_paths: Vec<&String> = {
+        let mut seen = BTreeSet::new();
+        config
+            .watch_paths
+            .iter()
+            .filter(|p| !p.trim().is_empty() && seen.insert((*p).clone()))
+            .collect()
+    };
+    if !unique_watch_paths.is_empty() {
+        xml.push_str("  <key>WatchPaths</key>\n  <array>\n");
+        for path in unique_watch_paths {
+            xml.push_str(&format!("    <string>{}</string>\n", xml_escape(path)));
+        }
+        xml.push_str("  </array>\n");
+    }
+
+    if config.start_interval_secs > 0 {
+        let clamped = config.start_interval_secs.max(MIN_LAUNCHD_INTERVAL_SECS);
+        xml.push_str("  <key>StartInterval</key>\n");
+        xml.push_str(&format!("  <integer>{clamped}</integer>\n"));
+    }
+
+    if config.throttle_interval_secs > 0 {
+        xml.push_str("  <key>ThrottleInterval</key>\n");
+        xml.push_str(&format!(
+            "  <integer>{}</integer>\n",
+            config.throttle_interval_secs
+        ));
+    }
+
+    if let Some(ref env_path) = config.env_path
+        && !env_path.trim().is_empty()
+    {
+        xml.push_str("  <key>EnvironmentVariables</key>\n  <dict>\n");
+        xml.push_str("    <key>PATH</key>\n");
+        xml.push_str(&format!(
+            "    <string>{}</string>\n",
+            xml_escape(env_path)
+        ));
+        xml.push_str("  </dict>\n");
+    }
+
+    xml.push_str("  <key>StandardOutPath</key>\n");
+    xml.push_str(&format!(
+        "  <string>{}</string>\n",
+        xml_escape(&config.stdout_log_path.to_string_lossy())
+    ));
+    xml.push_str("  <key>StandardErrorPath</key>\n");
+    xml.push_str(&format!(
+        "  <string>{}</string>\n",
+        xml_escape(&config.stderr_log_path.to_string_lossy())
+    ));
+
+    xml.push_str("  <key>ProcessType</key>\n  <string>Background</string>\n");
+    xml.push_str("</dict>\n</plist>\n");
+    xml
+}
+
+/// Atomically writes the LaunchAgent plist file and creates parent/log directories.
+pub fn write_launchd_plist(path: &Path, config: &LaunchdConfig) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    for log_path in [&config.stdout_log_path, &config.stderr_log_path] {
+        if let Some(parent) = log_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    let content = render_launchd_plist(config);
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = tempfile::Builder::new()
+        .prefix(".oe-launchd-")
+        .suffix(".plist.tmp")
+        .tempfile_in(parent)?;
+    std::fs::write(tmp.path(), content)?;
+    tmp.persist(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// Removes an installed LaunchAgent plist file if present, returning whether a file was removed.
+pub fn remove_launchd_plist(path: &Path) -> std::io::Result<bool> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+fn current_uid() -> Result<String, String> {
+    let out = Command::new("id")
+        .arg("-u")
+        .output()
+        .map_err(|e| format!("failed to run 'id -u': {e}"))?;
+    if !out.status.success() {
+        return Err(format!("'id -u' exited with {}", out.status));
+    }
+    let uid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if uid.is_empty() {
+        return Err("'id -u' returned empty UID".to_string());
+    }
+    Ok(uid)
+}
+
+/// Loads (or reloads) a LaunchAgent plist into the current macOS GUI domain via `launchctl`.
+pub fn launchd_load(plist_path: &Path, label: &str) -> Result<(), String> {
+    let uid = current_uid()?;
+    let domain = format!("gui/{uid}");
+    let service = format!("{domain}/{label}");
+
+    // Best-effort bootout first so reinstalls reload cleanly.
+    let _ = Command::new("launchctl")
+        .args(["bootout", &service])
+        .output();
+
+    let out = Command::new("launchctl")
+        .args(["bootstrap", &domain])
+        .arg(plist_path)
+        .output()
+        .map_err(|e| format!("failed to invoke launchctl bootstrap: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("launchctl bootstrap exited with {}", out.status)
+        } else {
+            format!("launchctl bootstrap failed: {stderr}")
+        });
+    }
+    Ok(())
+}
+
+/// Unloads a LaunchAgent from the current macOS GUI domain via `launchctl bootout`.
+pub fn launchd_unload(label: &str) -> Result<bool, String> {
+    let uid = current_uid()?;
+    let service = format!("gui/{uid}/{label}");
+    let out = Command::new("launchctl")
+        .args(["bootout", &service])
+        .output()
+        .map_err(|e| format!("failed to invoke launchctl bootout: {e}"))?;
+    Ok(out.status.success())
+}
+
+/// Queries whether the plist file exists on disk and whether `launchctl` currently tracks the agent.
+pub fn launchd_status(plist_path: &Path, label: &str) -> LaunchdStatus {
+    let plist_installed = plist_path.is_file();
+    let (loaded, launchctl_detail) = match current_uid() {
+        Ok(uid) => {
+            let service = format!("gui/{uid}/{label}");
+            match Command::new("launchctl").args(["print", &service]).output() {
+                Ok(out) if out.status.success() => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    let summary = stdout
+                        .lines()
+                        .find(|l| l.contains("state ="))
+                        .map(|l| l.trim().to_string());
+                    (true, summary)
+                }
+                Ok(_) => (false, None),
+                Err(err) => (false, Some(format!("launchctl unavailable: {err}"))),
+            }
+        }
+        Err(err) => (false, Some(err)),
+    };
+
+    LaunchdStatus {
+        label: label.to_string(),
+        plist_path: plist_path.display().to_string(),
+        plist_installed,
+        loaded,
+        launchctl_detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_escape_handles_all_special_characters() {
+        assert_eq!(
+            xml_escape("A & B <C> \"D\" 'E'"),
+            "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;"
+        );
+    }
+
+    #[test]
+    fn render_launchd_plist_escapes_arguments_and_deduplicates_watch_paths() {
+        let cfg = LaunchdConfig {
+            label: "com.test.oe".to_string(),
+            program_arguments: vec![
+                "/usr/local/bin/oe".to_string(),
+                "--catalog".to_string(),
+                "/tmp/a & b/catalog.sqlite".to_string(),
+                "sync".to_string(),
+            ],
+            watch_paths: vec![
+                "/Users/demo/Screens & Pics".to_string(),
+                "/Users/demo/Screens & Pics".to_string(),
+                "/Users/demo/Downloads".to_string(),
+            ],
+            start_interval_secs: 5, // clamps to MIN_LAUNCHD_INTERVAL_SECS (10)
+            throttle_interval_secs: DEFAULT_LAUNCHD_THROTTLE_SECS,
+            stdout_log_path: PathBuf::from("/tmp/out.log"),
+            stderr_log_path: PathBuf::from("/tmp/err.log"),
+            env_path: Some("/opt/homebrew/bin:/usr/bin".to_string()),
+        };
+        let plist = render_launchd_plist(&cfg);
+        assert!(plist.contains("<string>com.test.oe</string>"));
+        assert!(plist.contains("<string>/tmp/a &amp; b/catalog.sqlite</string>"));
+        assert_eq!(
+            plist.matches("<string>/Users/demo/Screens &amp; Pics</string>").count(),
+            1,
+            "duplicate WatchPaths must be deduplicated"
+        );
+        assert!(plist.contains("<integer>10</integer>"));
+        assert!(plist.contains("<key>ThrottleInterval</key>"));
+        assert!(plist.contains("<key>PATH</key>"));
+    }
+}

@@ -53,6 +53,17 @@ pub fn build_mcp_client_config(
     catalog_path: Option<&std::path::Path>,
     policy_path: Option<&std::path::Path>,
 ) -> Value {
+    build_mcp_client_config_with_options(command, catalog_path, policy_path, false)
+}
+
+/// Builds a copy-paste MCP client JSON configuration object for `oe mcp serve`,
+/// optionally enabling `--policy-only-execution`.
+pub fn build_mcp_client_config_with_options(
+    command: &str,
+    catalog_path: Option<&std::path::Path>,
+    policy_path: Option<&std::path::Path>,
+    policy_only_execution: bool,
+) -> Value {
     let mut args: Vec<String> = Vec::new();
     if let Some(catalog) = catalog_path {
         args.push("--catalog".to_string());
@@ -63,6 +74,9 @@ pub fn build_mcp_client_config(
     if let Some(policy) = policy_path {
         args.push("--policy".to_string());
         args.push(policy.to_string_lossy().into_owned());
+    }
+    if policy_only_execution {
+        args.push("--policy-only-execution".to_string());
     }
 
     json!({
@@ -79,6 +93,7 @@ pub struct McpServer {
     catalog: Catalog,
     policy: ApprovalPolicy,
     decision_interpreter: Box<dyn DecisionInterpreter>,
+    policy_only_execution: bool,
 }
 
 impl McpServer {
@@ -90,6 +105,7 @@ impl McpServer {
                 DEFAULT_OLLAMA_URL,
                 DEFAULT_CLEF_MODEL,
             )),
+            policy_only_execution: false,
         }
     }
 
@@ -99,6 +115,17 @@ impl McpServer {
     ) -> Self {
         self.decision_interpreter = interpreter;
         self
+    }
+
+    /// When enabled, rejects MCP `execute_action_plan` requests with `approved_by_owner: true`
+    /// so only Actions matched by the server-side Approval policy can execute over MCP.
+    pub fn with_policy_only_execution(mut self, enabled: bool) -> Self {
+        self.policy_only_execution = enabled;
+        self
+    }
+
+    pub fn policy_only_execution(&self) -> bool {
+        self.policy_only_execution
     }
 
     /// Runs the newline-delimited JSON-RPC 2.0 MCP stdio loop until EOF.
@@ -170,7 +197,10 @@ impl McpServer {
         match method {
             "initialize" => Some(self.handle_initialize(req_id, &params)),
             "ping" => Some(jsonrpc_ok(req_id, json!({}))),
-            "tools/list" => Some(jsonrpc_ok(req_id, json!({ "tools": tool_definitions() }))),
+            "tools/list" => Some(jsonrpc_ok(
+                req_id,
+                json!({ "tools": tool_definitions_for_config(self.policy_only_execution) }),
+            )),
             "tools/call" => Some(self.handle_tool_call(req_id, &params)),
             other => Some(jsonrpc_error(
                 req_id,
@@ -529,12 +559,17 @@ impl McpServer {
         if input.plan_id.trim().is_empty() {
             return Err("execute_action_plan requires non-empty 'plan_id'".to_string());
         }
-        let report = execute_plan(
-            &mut self.catalog,
-            &input.plan_id,
-            input.approved_by_owner.unwrap_or(false),
-        )
-        .map_err(|e| e.to_string())?;
+        let approved_by_owner = input.approved_by_owner.unwrap_or(false);
+        if self.policy_only_execution && approved_by_owner {
+            return Err(
+                "execute_action_plan rejected: server is running with --policy-only-execution; \
+                 MCP Agents cannot set approved_by_owner=true (Actions must satisfy the Owner's \
+                 Approval policy or be executed out of band via 'oe plan execute --yes')"
+                    .to_string(),
+            );
+        }
+        let report = execute_plan(&mut self.catalog, &input.plan_id, approved_by_owner)
+            .map_err(|e| e.to_string())?;
         serde_json::to_value(&report).map_err(|e| e.to_string())
     }
 
@@ -828,6 +863,25 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
 
 /// Returns the 7 standard MCP tool definitions with explicit ADR 0004 & ADR 0005 annotations.
 pub fn tool_definitions() -> Vec<Value> {
+    tool_definitions_for_config(false)
+}
+
+fn tool_definitions_for_config(policy_only_execution: bool) -> Vec<Value> {
+    let execute_description = if policy_only_execution {
+        "Execute a staged, reversible Action plan after pre-flight verification and append every \
+         change to the Action journal for undo. Server is in --policy-only-execution mode: \
+         `approved_by_owner: true` is rejected over MCP; only plans whose Actions all satisfy the \
+         Owner's server-side Approval policy auto-approve rules may execute here."
+    } else {
+        "Execute a staged, reversible Action plan after pre-flight verification and append every \
+         change to the Action journal for undo. Unapproved plans remain staged unless \
+         `approved_by_owner: true` or all Actions satisfy the Owner's Approval policy auto-approve rules."
+    };
+    let approved_by_owner_description = if policy_only_execution {
+        "Disabled in --policy-only-execution mode (passing true is rejected by the server)."
+    } else {
+        "Set to true only after explicit Owner approval for plans requiring confirmation."
+    };
     vec![
         json!({
             "name": "search",
@@ -1141,7 +1195,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "execute_action_plan",
-            "description": "Execute a staged, reversible Action plan after pre-flight verification and append every change to the Action journal for undo. Unapproved plans remain staged unless `approved_by_owner: true` or all Actions satisfy the Owner's Approval policy auto-approve rules.",
+            "description": execute_description,
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1152,7 +1206,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "approved_by_owner": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Set to true only after explicit Owner approval for plans requiring confirmation."
+                        "description": approved_by_owner_description
                     }
                 },
                 "required": ["plan_id"]

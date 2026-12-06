@@ -1535,3 +1535,202 @@ fn mcp_peek_keyframe_returns_native_mcp_image_block_without_base64_in_text_json(
     let b64 = content[1]["data"].as_str().unwrap();
     assert!(b64.len() > 100, "expected non-empty JPEG base64 image block");
 }
+
+#[test]
+fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approved_plans() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let inbox = tmp.path().join("Inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let note = inbox.join("note.txt");
+    std::fs::write(&note, "Important contract draft").unwrap();
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog.register_local_source(&inbox, Some("inbox")).unwrap();
+    catalog.sync_all_sources(&InterpreterSuite::native()).unwrap();
+
+    // Policy allows auto-approving `tag` only; `move` still requires Owner confirmation.
+    let policy = ApprovalPolicy::with_auto_rules(vec![
+        AutoApproveRule::new("auto_tag_inbox")
+            .with_action_kind(ActionKind::Tag)
+            .with_source_name("inbox"),
+    ]);
+    let mut server = McpServer::new(catalog, policy).with_policy_only_execution(true);
+    assert!(server.policy_only_execution());
+
+    // 1. tools/list advertises the policy-only restriction on execute_action_plan.
+    let list_resp = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 90,
+            "method": "tools/list",
+            "params": {}
+        }))
+        .unwrap();
+    let tools = list_resp["result"]["tools"].as_array().unwrap();
+    let exec_tool = tools
+        .iter()
+        .find(|t| t["name"] == "execute_action_plan")
+        .expect("execute_action_plan tool");
+    assert!(
+        exec_tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("--policy-only-execution"),
+        "expected policy-only notice in tools/list: {exec_tool}"
+    );
+
+    let locator = std::fs::canonicalize(&note)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let moved_dst = inbox.join("Moved").join("note.txt");
+
+    // 2. Propose a move (NOT covered by policy) and attempt `approved_by_owner: true` -> rejected!
+    let (move_plan, is_error) = call_tool(
+        &mut server,
+        91,
+        "propose_action_plan",
+        json!({
+            "actions": [{
+                "kind": "move",
+                "locator": locator,
+                "destination": moved_dst.to_string_lossy(),
+                "reason": "test move blocked in policy-only mode"
+            }]
+        }),
+    );
+    assert!(!is_error, "propose move failed: {move_plan}");
+    let move_plan_id = move_plan["id"].as_str().unwrap().to_string();
+
+    let (rejected, is_error) = call_tool(
+        &mut server,
+        92,
+        "execute_action_plan",
+        json!({
+            "plan_id": move_plan_id,
+            "approved_by_owner": true
+        }),
+    );
+    assert!(is_error, "approved_by_owner=true must be rejected: {rejected}");
+    assert!(
+        rejected
+            .as_str()
+            .unwrap_or("")
+            .contains("--policy-only-execution"),
+        "expected clear policy-only rejection message, got: {rejected}"
+    );
+    assert!(note.exists(), "file must remain untouched on disk");
+    assert!(!moved_dst.exists(), "destination must not be created");
+
+    // Verify plan stays staged and Action journal remains empty.
+    let (status_after, is_error) = call_tool(
+        &mut server,
+        93,
+        "action_status",
+        json!({ "plan_id": move_plan_id }),
+    );
+    assert!(!is_error);
+    assert_eq!(status_after["plan"]["status"], "staged");
+    assert!(status_after["journal_entries"].as_array().unwrap().is_empty());
+
+    // 3. Propose a `tag` (covered by Approval policy) and execute WITHOUT approved_by_owner -> succeeds!
+    let (tag_plan, is_error) = call_tool(
+        &mut server,
+        94,
+        "propose_action_plan",
+        json!({
+            "actions": [{
+                "kind": "tag",
+                "locator": locator,
+                "tag": "reviewed",
+                "reason": "covered by policy"
+            }]
+        }),
+    );
+    assert!(!is_error, "propose tag failed: {tag_plan}");
+    let tag_plan_id = tag_plan["id"].as_str().unwrap().to_string();
+
+    let (exec_ok, is_error) = call_tool(
+        &mut server,
+        95,
+        "execute_action_plan",
+        json!({
+            "plan_id": tag_plan_id
+        }),
+    );
+    assert!(
+        !is_error,
+        "policy-approved plan must execute without approved_by_owner: {exec_ok}"
+    );
+    assert_eq!(exec_ok["auto_approved"], true);
+    assert_eq!(exec_ok["approved_by_owner"], false);
+
+    // 4. `oe mcp setup --policy-only-execution --json` includes the flag in generated args.
+    let setup_out = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "mcp",
+            "setup",
+            "--policy-only-execution",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(setup_out.status.success());
+    let setup_json: Value = serde_json::from_slice(&setup_out.stdout).unwrap();
+    let args = setup_json["mcpServers"]["organize-everything"]["args"]
+        .as_array()
+        .unwrap();
+    assert!(
+        args.iter().any(|v| v == "--policy-only-execution"),
+        "expected --policy-only-execution in setup args: {args:?}"
+    );
+
+    // 5. Real CLI `oe mcp serve --policy-only-execution` enforces the flag over stdio.
+    let mut child = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "mcp",
+            "serve",
+            "--policy-only-execution",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": 96,
+        "method": "tools/call",
+        "params": {
+            "name": "execute_action_plan",
+            "arguments": {
+                "plan_id": move_plan_id,
+                "approved_by_owner": true
+            }
+        }
+    });
+    writeln!(stdin, "{req}").unwrap();
+    stdin.flush().unwrap();
+    drop(stdin);
+
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let resp: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(resp["result"]["isError"], true, "CLI stdio must reject: {resp}");
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("--policy-only-execution"),
+        "expected policy-only error over CLI stdio: {text}"
+    );
+    let exit_status = child.wait().unwrap();
+    assert!(exit_status.success());
+}
