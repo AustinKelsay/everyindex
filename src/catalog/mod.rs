@@ -7,13 +7,14 @@ use crate::connector::{
     ItemStatus, LocalFolderConnector, RcloneConnector, ScannedItem, Source, SourceKind,
 };
 use crate::interpreter::{
-    AlignedSegmentTranscript, DEFAULT_KEYFRAME_MAX_DIM, DecisionImage, DecisionInput,
-    DecisionInterpreter, DecisionQuestion, DecisionResult, Interpretation, InterpretationKind,
-    InterpreterError, InterpreterSuite, MAX_KEYFRAME_MAX_DIM, MAX_SEGMENT_SAMPLE_FRAMES,
-    OcrInterpreter, SpeechInterpreter, VideoSegmentSpec, VisualEmbeddingInterpreter,
-    align_transcript_to_segments, embedding_to_le_bytes, encode_base64, extract_audio_wav,
-    extract_keyframe_jpeg, l2_normalize_embedding, probe_has_audio_stream, probe_has_video_stream,
-    sample_segment_frames, validate_decision_results,
+    AlignedSegmentTranscript, DEFAULT_DECISION_IMAGE_MAX_DIM, DEFAULT_KEYFRAME_MAX_DIM,
+    DecisionImage, DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionResult,
+    Interpretation, InterpretationKind, InterpreterError, InterpreterSuite, MAX_KEYFRAME_MAX_DIM,
+    MAX_SEGMENT_SAMPLE_FRAMES, OcrInterpreter, SpeechInterpreter, VideoSegmentSpec,
+    VisualEmbeddingInterpreter, align_transcript_to_segments, embedding_to_le_bytes, encode_base64,
+    extract_audio_wav, extract_keyframe_jpeg, l2_normalize_embedding, probe_has_audio_stream,
+    probe_has_video_stream, render_bounded_image_jpeg, sample_segment_frames,
+    validate_decision_results,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -3828,11 +3829,19 @@ impl Catalog {
                 if let Some(source) = self.load_source_for_item(item.item_id)?
                     && let Ok(connector) = self.connector_for_source(&source)
                     && let Ok(materialized) = connector.materialize(&item.locator)
-                    && let Ok(bytes) = std::fs::read(materialized.path())
                 {
-                    let mime = infer_image_mime_type(materialized.path());
-                    drop(materialized);
-                    input = input.with_image(DecisionImage::from_bytes(bytes, mime));
+                    if let Ok(bounded) = render_bounded_image_jpeg(
+                        materialized.path(),
+                        DEFAULT_DECISION_IMAGE_MAX_DIM,
+                    ) {
+                        drop(materialized);
+                        input = input
+                            .with_image(DecisionImage::from_bytes(bounded.bytes, bounded.mime_type));
+                    } else if let Ok(bytes) = std::fs::read(materialized.path()) {
+                        let mime = infer_image_mime_type(materialized.path());
+                        drop(materialized);
+                        input = input.with_image(DecisionImage::from_bytes(bytes, mime));
+                    }
                 }
             }
             ItemMediaKind::Video => {

@@ -289,6 +289,9 @@ pub const DEFAULT_KEYFRAME_MAX_DIM: u32 = 512;
 /// Hard upper bound on keyframe dimensions returned by `peek` to protect Agent context windows.
 pub const MAX_KEYFRAME_MAX_DIM: u32 = 1024;
 
+/// Default maximum width/height in pixels for bounded JPEG images sent to Decision models (Clef).
+pub const DEFAULT_DECISION_IMAGE_MAX_DIM: u32 = MAX_KEYFRAME_MAX_DIM;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedKeyframe {
     pub timestamp_ms: i64,
@@ -357,6 +360,70 @@ pub fn extract_keyframe_jpeg(
 
     Ok(ExtractedKeyframe {
         timestamp_ms: ts_ms,
+        mime_type: "image/jpeg".to_string(),
+        width,
+        height,
+        bytes: output.stdout,
+    })
+}
+
+/// Renders a still image as a bounded JPEG directly over stdout (no temp files),
+/// downscaling oversized Retina captures while preserving aspect ratio and never upscaling.
+pub fn render_bounded_image_jpeg(
+    path: &Path,
+    max_dim: u32,
+) -> Result<ExtractedKeyframe, InterpreterError> {
+    let clamped_dim = max_dim.clamp(32, MAX_KEYFRAME_MAX_DIM);
+    let vf = format!(
+        "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
+    );
+
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args([
+            "-vf",
+            &vf,
+            "-frames:v",
+            "1",
+            "-q:v",
+            "4",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke ffmpeg for bounded image rendering: {err}"),
+        })?;
+
+    if !output.status.success() || output.stdout.is_empty() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!(
+                    "ffmpeg bounded image rendering produced no data (status {})",
+                    output.status
+                )
+            } else {
+                stderr
+            },
+        });
+    }
+
+    let (width, height) = parse_jpeg_dimensions(&output.stdout).ok_or_else(|| {
+        InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: "failed to parse JPEG dimensions from rendered image".to_string(),
+        }
+    })?;
+
+    Ok(ExtractedKeyframe {
+        timestamp_ms: 0,
         mime_type: "image/jpeg".to_string(),
         width,
         height,
@@ -445,4 +512,61 @@ pub fn encode_base64(input: &[u8]) -> String {
         i += 3;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_bounded_image_jpeg_downscales_oversized_and_preserves_small() {
+        let dir = TempDir::new().unwrap();
+        let big_png = dir.path().join("retina.png");
+        let small_png = dir.path().join("icon.png");
+
+        let status_big = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=navy:s=2048x1536",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&big_png)
+            .status()
+            .expect("ffmpeg must be installed");
+        assert!(status_big.success());
+
+        let status_small = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=160x120",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&small_png)
+            .status()
+            .expect("ffmpeg must be installed");
+        assert!(status_small.success());
+
+        let downscaled = render_bounded_image_jpeg(&big_png, DEFAULT_DECISION_IMAGE_MAX_DIM)
+            .expect("downscale big png");
+        assert_eq!(downscaled.mime_type, "image/jpeg");
+        assert_eq!(downscaled.width, 1024);
+        assert_eq!(downscaled.height, 768);
+        assert!(!downscaled.bytes.is_empty());
+
+        let preserved = render_bounded_image_jpeg(&small_png, DEFAULT_DECISION_IMAGE_MAX_DIM)
+            .expect("preserve small png");
+        assert_eq!(preserved.mime_type, "image/jpeg");
+        assert_eq!(preserved.width, 160);
+        assert_eq!(preserved.height, 120);
+    }
 }

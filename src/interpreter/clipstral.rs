@@ -12,6 +12,9 @@ use std::sync::Mutex;
 /// Default HuggingFace MLX repo for Clipstral on Apple Silicon.
 pub const DEFAULT_CLIPSTRAL_MODEL: &str = "notnotsamuel/mistral-multimodal-embed-1B-MLX";
 
+/// Default Clipstral MLX weight preset (8-bit eliminates 4-bit quantization noise with faster query latency).
+pub const DEFAULT_CLIPSTRAL_PRESET: &str = "8bit";
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum HelperRequest<'a> {
@@ -154,7 +157,7 @@ impl ClipstralSubprocessInterpreter {
         args.push("--model".to_string());
         args.push(model_id.clone());
         let mut interp = Self::from_command("uv", args, model_id);
-        interp.version = format!("{}@4bit", interp.model_id);
+        interp.version = format!("{}@{}", interp.model_id, DEFAULT_CLIPSTRAL_PRESET);
         interp
     }
 

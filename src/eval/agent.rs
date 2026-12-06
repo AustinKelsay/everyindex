@@ -14,7 +14,7 @@ use crate::eval::{
     segment_temporal_iou,
     sqlite_footprint_bytes, summarize_sync_reports_for_key, utc_timestamp_iso8601,
 };
-use crate::interpreter::InterpreterSuite;
+use crate::interpreter::{DEFAULT_CLIPSTRAL_PRESET, InterpreterSuite};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -2887,7 +2887,7 @@ pub fn run_agent_eval_scorecard(
     } else {
         opts.clipstral_preset
             .clone()
-            .or_else(|| Some("4bit".to_string()))
+            .or_else(|| Some(DEFAULT_CLIPSTRAL_PRESET.to_string()))
     };
 
     Ok(Scorecard {

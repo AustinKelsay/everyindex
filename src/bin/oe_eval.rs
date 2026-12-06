@@ -10,8 +10,8 @@ use organize_everything::eval::{
 };
 use organize_everything::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
-    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER_BIN, InterpreterSuite,
-    OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
+    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER_BIN,
+    InterpreterSuite, OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
     WhisperCliSpeechInterpreter,
 };
 use organize_everything::mcp::privacy_boundary_notice;
@@ -496,7 +496,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             } else {
                 clipstral_preset
                     .clone()
-                    .or_else(|| Some("4bit".to_string()))
+                    .or_else(|| Some(DEFAULT_CLIPSTRAL_PRESET.to_string()))
             };
 
             let mut interpreters = InterpreterSuite::native()

@@ -469,7 +469,10 @@ fn custom_clipstral_cmd_does_not_inject_preset_and_preset_change_invalidates_syn
     );
     assert_eq!(
         helper_default.version(),
-        format!("{DEFAULT_CLIPSTRAL_MODEL}@4bit")
+        format!(
+            "{DEFAULT_CLIPSTRAL_MODEL}@{}",
+            organize_everything::interpreter::DEFAULT_CLIPSTRAL_PRESET
+        )
     );
     let helper_8bit = ClipstralSubprocessInterpreter::for_uv_helper(
         helper_script_path(),

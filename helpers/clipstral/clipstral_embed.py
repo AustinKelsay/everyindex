@@ -43,7 +43,7 @@ import sys
 from typing import Any
 
 DEFAULT_MODEL_ID = "notnotsamuel/mistral-multimodal-embed-1B-MLX"
-DEFAULT_PRESET = "4bit"
+DEFAULT_PRESET = "8bit"
 DEFAULT_IMAGE_SIZE = 448
 DEFAULT_FRAME_BATCH = 4
 EMBEDDING_DIM = 1024
