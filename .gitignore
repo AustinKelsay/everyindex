@@ -17,7 +17,12 @@ data/
 *.lance/
 
 # Python / JS / Rust build artifacts & rendered marketing/eval outputs
-marketing/out/
+# Track lightweight poster, contact sheet, and chapter manifest so README/guide render cleanly;
+# ignore the 24 MB MP4 binary (reproducible via `bun marketing/render.ts`).
+marketing/out/*
+!marketing/out/poster.png
+!marketing/out/video-contact-sheet.png
+!marketing/out/chapters.json
 evals/results/
 helpers/clipstral/uv.lock
 __pycache__/

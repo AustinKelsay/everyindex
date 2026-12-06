@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// Organize Everything visual guide builder.
+//
+//   node guide/build.mjs            # reuse guide/captures/session.json (or capture if missing)
+//   node guide/build.mjs --capture  # re-run every oe command against a temp Catalog first
+//
+// Outputs: guide/annotated/*.png, guide/index.html, guide/GUIDE.md,
+//          guide/organize-everything-guide.pdf
+// Requires: Node 22+ (global WebSocket), Google Chrome. Capture also needs
+//           target/release/oe, Ollama with the Clef model, and the Clipstral helper.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runCapture } from './src/capture.mjs';
+import { launchChrome } from './src/chrome.mjs';
+import { guideSpec, videoSpec } from './src/content.mjs';
+import { buildHtml, buildMarkdown, buildPdfHtml, PDF_QA_SCRIPT } from './src/pages.mjs';
+import { FIT_SCRIPT, PLATE_H, PLATE_W, plateSpecs, SPOT_SCRIPT } from './src/plates.mjs';
+
+const GUIDE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(GUIDE, '..');
+const CAPTURES = path.join(GUIDE, 'captures');
+const ANNOTATED = path.join(GUIDE, 'annotated');
+const ASSETS = path.join(GUIDE, 'assets');
+const FONT = path.join(ASSETS, 'SpaceGrotesk.ttf');
+const PDF_OUT = path.join(GUIDE, 'organize-everything-guide.pdf');
+const args = new Set(process.argv.slice(2));
+
+const log = (m) => process.stdout.write(`${m}\n`);
+
+// Forbidden in any authored or rendered text.
+const RH = os.homedir();
+function assertClean(label, text) {
+  const checks = [
+    [/—/, 'em-dash'],
+    [new RegExp(RH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'real home path'],
+    [/\/Users\//, '/Users/ path'],
+    [/\/tmp\/oe-guide-|\/private\/tmp/, 'temp path'],
+    [/\bfinite\b/i, 'Finite branding'],
+  ];
+  for (const [re, what] of checks) {
+    const m = text.match(re);
+    if (m) throw new Error(`Copy QA failed (${label}): contains ${what} near "${text.slice(Math.max(0, m.index - 40), m.index + 40)}"`);
+  }
+}
+
+async function main() {
+  fs.mkdirSync(CAPTURES, { recursive: true });
+  fs.mkdirSync(ANNOTATED, { recursive: true });
+  fs.mkdirSync(ASSETS, { recursive: true });
+  // guide/assets/SpaceGrotesk.ttf is the guide's own copy (seeded once from marketing/assets).
+  const fontSrc = path.join(REPO, 'marketing/assets/SpaceGrotesk.ttf');
+  if (!fs.existsSync(FONT) && fs.existsSync(fontSrc)) fs.copyFileSync(fontSrc, FONT);
+  if (!fs.existsSync(FONT)) throw new Error('Missing guide/assets/SpaceGrotesk.ttf');
+
+  // 1. Real captures.
+  const sessionPath = path.join(CAPTURES, 'session.json');
+  let session;
+  if (args.has('--capture') || !fs.existsSync(sessionPath)) {
+    log('[1/5] Capturing real oe output against a temp Catalog over evals/corpus/ ...');
+    session = runCapture({ repo: REPO, outDir: CAPTURES });
+  } else {
+    log('[1/5] Reusing guide/captures/session.json (pass --capture to re-run oe)');
+    session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+  }
+  assertClean('captures/session.json', JSON.stringify(session));
+
+  const video = videoSpec(REPO);
+  const spec = guideSpec(session, video);
+  spec.capturedOn = session.capturedOn;
+  const plates = plateSpecs(session, CAPTURES);
+  const altById = Object.fromEntries(plates.map((p) => [p.id, p.alt]));
+  let n = 0;
+  spec.parts.forEach((part) => part.steps.forEach((st, idx) => { st.num = ++n; st.idx = idx; st.alt = altById[st.plate]; }));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-guide-build-'));
+  const chrome = await launchChrome();
+  try {
+    // 2. Plates.
+    log('[2/5] Rendering 2x spotlight plates ...');
+    const spots = {};
+    for (const p of plates) {
+      const page = await chrome.newPage();
+      await page.setViewport(PLATE_W, PLATE_H, 2);
+      const file = path.join(tmp, `${p.id}.html`);
+      fs.writeFileSync(file, p.html);
+      await page.goto(file);
+      const fit = await page.eval(FIT_SCRIPT);
+      const over = fit.filter((f) => f.overflow);
+      if (over.length) throw new Error(`Plate ${p.id} clips text: ${JSON.stringify(over)}`);
+      const text = await page.eval('document.body.innerText');
+      assertClean(`plate ${p.id}`, text);
+      const rects = await page.eval(SPOT_SCRIPT);
+      if (!rects.length) throw new Error(`Plate ${p.id} has no spotlight targets`);
+      for (const r of rects) {
+        if (r.x < 0 || r.y < 0 || r.x + r.w > PLATE_W || r.y + r.h > PLATE_H) throw new Error(`Plate ${p.id} ring ${r.id} leaves the canvas`);
+      }
+      if (page.errors.length) throw new Error(`Plate ${p.id} JS errors: ${page.errors.join('; ')}`);
+      await page.screenshot(path.join(ANNOTATED, `${p.id}.png`), PLATE_W, PLATE_H);
+      spots[p.id] = { fonts: fit.map((f) => f.font), rings: rects.map((r) => ({ id: r.id, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })) };
+      await page.close();
+      log(`  ${p.id}.png  rings=${rects.length}  fonts=${fit.map((f) => f.font).join('/')}`);
+    }
+    fs.writeFileSync(path.join(ANNOTATED, 'spots.json'), JSON.stringify(spots, null, 2) + '\n');
+
+    // 3. Markdown + HTML.
+    log('[3/5] Writing GUIDE.md and index.html ...');
+    const md = buildMarkdown(spec);
+    assertClean('GUIDE.md', md);
+    fs.writeFileSync(path.join(GUIDE, 'GUIDE.md'), md);
+    const html = buildHtml(spec);
+    assertClean('index.html', html);
+    fs.writeFileSync(path.join(GUIDE, 'index.html'), html);
+
+    // 4. PDF.
+    log('[4/5] Printing 16:9 PDF ...');
+    const { html: pdfHtml, total } = buildPdfHtml(spec, { guideDir: GUIDE, fontPath: FONT });
+    assertClean('PDF', pdfHtml.replace(/data:[^"')]+/g, ''));
+    const pdfFile = path.join(tmp, 'pdf.html');
+    fs.writeFileSync(pdfFile, pdfHtml);
+    const pp = await chrome.newPage();
+    await pp.setViewport(1280, 720, 1);
+    await pp.goto(pdfFile);
+    const qa = await pp.eval(PDF_QA_SCRIPT);
+    if (qa.broken.length) throw new Error(`PDF broken images: ${qa.broken.join(', ')}`);
+    if (qa.issues.length) throw new Error(`PDF layout issues: ${JSON.stringify(qa.issues)}`);
+    if (qa.pages !== total) throw new Error(`PDF page count ${qa.pages} != ${total}`);
+    if (pp.errors.length) throw new Error(`PDF JS errors: ${pp.errors.join('; ')}`);
+    await pp.pdf(PDF_OUT);
+    await pp.close();
+    log(`  organize-everything-guide.pdf  ${total} pages, ${qa.imgs} images, 0 layout issues`);
+
+    // 5. Interactive HTML QA at desktop and phone widths.
+    log('[5/5] QA on index.html ...');
+    for (const [w, h] of [[1440, 900], [390, 844]]) {
+      const page = await chrome.newPage();
+      await page.setViewport(w, h, 1);
+      await page.goto(path.join(GUIDE, 'index.html'));
+      const r = await page.eval(`(async () => {
+        const imgs = [...document.images].filter((i) => i.getAttribute('src'));
+        imgs.forEach((i) => { i.loading = 'eager'; });
+        await Promise.all(imgs.map((i) => i.complete && i.naturalWidth ? 1 : new Promise((res) => { i.onload = i.onerror = res; if (i.complete) res(); })));
+        const broken = imgs.filter((i) => !i.naturalWidth).map((i) => i.getAttribute('src'));
+        const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
+        document.querySelector('.zoom').click();
+        const lbOpen = document.getElementById('lb').open;
+        const lbImgOk = await new Promise((res) => { const i = document.getElementById('lb-img'); if (i.complete && i.naturalWidth) res(true); else { i.onload = () => res(true); i.onerror = () => res(false); } });
+        document.querySelector('.lb-close').click();
+        const wide = [...document.querySelectorAll('body *')].filter((el) => {
+          const b = el.getBoundingClientRect();
+          return b.width > 0 && b.right > window.innerWidth + 1 && !el.closest('.ref-scroll, .cli pre, .nav');
+        }).map((el) => el.className || el.tagName).slice(0, 5);
+        return { images: imgs.length, broken, overflowX, wide, lbOpen, lbImgOk, chapters: document.querySelectorAll('.ch').length, copies: document.querySelectorAll('.copy').length };
+      })()`);
+      if (r.broken.length || r.overflowX || r.wide.length || !r.lbOpen || !r.lbImgOk || page.errors.length) {
+        throw new Error(`index.html QA failed at ${w}x${h}: ${JSON.stringify({ ...r, errors: page.errors })}`);
+      }
+      log(`  ${w}x${h}: ${r.images} images, 0 broken, no horizontal overflow, lightbox ok, ${r.chapters} chapter buttons, ${r.copies} copy buttons`);
+      await page.close();
+    }
+    log(`  video: mp4 ${video.exists ? 'present' : 'NOT present at build time'}, poster ${video.poster || 'missing'}, ${video.chapters.length} chapters from ${video.chapterSource || 'nowhere'}`);
+  } finally {
+    await chrome.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  log('Done.');
+}
+
+main().catch((e) => {
+  console.error(e.stack || e.message);
+  process.exit(1);
+});

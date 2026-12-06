@@ -1,0 +1,42 @@
+[
+  {
+    "title": "Organize Everything",
+    "startSec": 0,
+    "label": "Intro"
+  },
+  {
+    "title": "Three ideas",
+    "startSec": 4.6,
+    "label": "Overview"
+  },
+  {
+    "title": "Index without copying",
+    "startSec": 12.6,
+    "label": "Part 1"
+  },
+  {
+    "title": "Search, then Peek",
+    "startSec": 21.4,
+    "label": "Part 2"
+  },
+  {
+    "title": "Calibrated Clef triage",
+    "startSec": 31.4,
+    "label": "Part 2"
+  },
+  {
+    "title": "Policy-gated actions and Undo",
+    "startSec": 37,
+    "label": "Part 3"
+  },
+  {
+    "title": "Always on, private by default",
+    "startSec": 47.4,
+    "label": "Part 3"
+  },
+  {
+    "title": "Index in place. Undo anything.",
+    "startSec": 53,
+    "label": "Outro"
+  }
+]
