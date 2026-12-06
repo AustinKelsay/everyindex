@@ -1011,6 +1011,8 @@ pub fn execute_plan_with_policy(
         });
     }
 
+    let mut execution_action_approvals: Option<Vec<(usize, ActionApprovalStatus, Option<String>)>> =
+        None;
     let executed_auto_approved = if !approved_by_owner {
         let owned_policy;
         let active_policy: &ApprovalPolicy = if let Some(current_policy) = policy_override {
@@ -1040,9 +1042,10 @@ pub fn execute_plan_with_policy(
             &owned_policy
         };
         let mut unapproved_now = 0usize;
+        let mut approvals = Vec::with_capacity(plan.actions.len());
         for action in &plan.actions {
             let decisions = catalog.load_item_decisions(action.item_id)?;
-            let (status, _) = active_policy.evaluate_action(
+            let (status, matched_rule) = active_policy.evaluate_action(
                 action.kind,
                 &action.source_name,
                 &action.after_locator,
@@ -1051,6 +1054,7 @@ pub fn execute_plan_with_policy(
             if status != ActionApprovalStatus::AutoApproved {
                 unapproved_now += 1;
             }
+            approvals.push((action.action_index, status, matched_rule));
         }
         if unapproved_now > 0 {
             return Err(ActionError::ApprovalRequired {
@@ -1058,6 +1062,7 @@ pub fn execute_plan_with_policy(
                 unapproved_actions: unapproved_now,
             });
         }
+        execution_action_approvals = Some(approvals);
         true
     } else {
         plan.all_auto_approved
@@ -1194,18 +1199,55 @@ pub fn execute_plan_with_policy(
         });
     }
 
-    catalog.conn().execute(
-        "UPDATE action_plans
-         SET status = ?1, executed_at_ms = ?2, approved_by_owner = ?3, all_auto_approved = ?4
-         WHERE id = ?5",
-        params![
-            PlanStatus::Executed.as_str(),
-            now_ms,
-            if approved_by_owner { 1i64 } else { 0i64 },
-            if executed_auto_approved { 1i64 } else { 0i64 },
-            plan.id
-        ],
-    )?;
+    let tx = catalog.conn_mut().transaction()?;
+    if let Some(current_policy) = policy_override
+        && !approved_by_owner
+    {
+        let current_policy_json = serde_json::to_string(current_policy)
+            .map_err(|err| ActionError::InvalidPolicy(err.to_string()))?;
+        tx.execute(
+            "UPDATE action_plans
+             SET status = ?1, executed_at_ms = ?2, approved_by_owner = ?3, all_auto_approved = ?4, policy_json = ?5
+             WHERE id = ?6",
+            params![
+                PlanStatus::Executed.as_str(),
+                now_ms,
+                0i64,
+                if executed_auto_approved { 1i64 } else { 0i64 },
+                current_policy_json,
+                plan.id
+            ],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE action_plans
+             SET status = ?1, executed_at_ms = ?2, approved_by_owner = ?3, all_auto_approved = ?4
+             WHERE id = ?5",
+            params![
+                PlanStatus::Executed.as_str(),
+                now_ms,
+                if approved_by_owner { 1i64 } else { 0i64 },
+                if executed_auto_approved { 1i64 } else { 0i64 },
+                plan.id
+            ],
+        )?;
+    }
+    if let Some(ref approvals) = execution_action_approvals {
+        for (action_index, status, matched_rule) in approvals {
+            tx.execute(
+                "UPDATE action_plan_items
+                 SET approval_status = ?1, matched_rule = ?2
+                 WHERE plan_id = ?3 AND action_index = ?4",
+                params![
+                    status.as_str(),
+                    matched_rule.as_deref(),
+                    plan.id,
+                    *action_index as i64
+                ],
+            )?;
+        }
+    }
+    tx.commit()?;
 
     Ok(ExecutionReport {
         plan_id: plan.id,

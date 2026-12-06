@@ -1816,4 +1816,13 @@ fn mcp_policy_only_execution_blocks_owner_override_but_allows_policy_auto_approv
     );
     assert!(!is_error);
     assert_eq!(status_updated["plan"]["all_auto_approved"], true);
+    assert_eq!(status_updated["plan"]["requires_confirmation"], false);
+    assert_eq!(
+        status_updated["plan"]["actions"][0]["approval_status"],
+        "auto_approved"
+    );
+    assert_eq!(
+        status_updated["plan"]["actions"][0]["matched_rule"],
+        "auto_tag_inbox"
+    );
 }
