@@ -12,7 +12,7 @@ use crate::connector::{
     LocalFolderConnector, MaterializedItem, ScannedItem, SourceKind,
 };
 use rusqlite::{Connection, OpenFlags};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -246,11 +246,23 @@ impl ApplePhotosConnector {
 
     /// Resolve a materialized local file inside the `.photoslibrary` bundle for `asset`:
     /// 1. Full original under `originals/<dir>/<filename>` (or `masters/...`)
-    /// 2. Lightweight preview/derivative under `resources/derivatives/<bucket>/<uuid>*` or `resources/renders/...`
+    /// 2. Lightweight media-kind-compatible preview/derivative under
+    ///    `resources/derivatives/<bucket>/<uuid>*` or `resources/renders/...`
     ///
+    /// Ignores non-media sidecars and thumbnail packs (e.g. `.plist`, `.aae`, `.thm`, `.ithmb`)
+    /// and never returns image-only derivatives for `ItemMediaKind::Video` assets.
     /// Never opens or triggers downloads of `SF_DATALESS` files.
     fn resolve_local_media_path(&self, asset: &PhotosItemRow) -> Option<PathBuf> {
         let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        self.resolve_local_media_path_in_root(&canonical_root, asset, None)
+    }
+
+    fn resolve_local_media_path_in_root(
+        &self,
+        canonical_root: &Path,
+        asset: &PhotosItemRow,
+        mut preview_cache: Option<&mut HashMap<PathBuf, Vec<(String, PathBuf)>>>,
+    ) -> Option<PathBuf> {
         let first_bucket = asset
             .uuid
             .chars()
@@ -263,11 +275,11 @@ impl ApplePhotosConnector {
             if let Some(ref dir) = asset.directory
                 && !dir.is_empty()
             {
-                candidate_dirs.push(canonical_root.join("originals").join(dir));
-                candidate_dirs.push(canonical_root.join("masters").join(dir));
+                push_unique(&mut candidate_dirs, canonical_root.join("originals").join(dir));
+                push_unique(&mut candidate_dirs, canonical_root.join("masters").join(dir));
             }
             if let Some(ref bucket) = first_bucket {
-                candidate_dirs.push(canonical_root.join("originals").join(bucket));
+                push_unique(&mut candidate_dirs, canonical_root.join("originals").join(bucket));
             }
             for dir in candidate_dirs {
                 let candidate = dir.join(filename);
@@ -277,31 +289,61 @@ impl ApplePhotosConnector {
             }
         }
 
-        // 2. Check lightweight derivatives / renders matching `<uuid>*`.
+        // 2. Check lightweight derivatives / renders matching `<uuid>` with a compatible media extension.
         let mut preview_dirs = Vec::new();
         if let Some(ref dir) = asset.directory
             && !dir.is_empty()
         {
-            preview_dirs.push(canonical_root.join("resources").join("derivatives").join(dir));
-            preview_dirs.push(canonical_root.join("resources").join("renders").join(dir));
+            push_unique(
+                &mut preview_dirs,
+                canonical_root.join("resources").join("derivatives").join(dir),
+            );
+            push_unique(
+                &mut preview_dirs,
+                canonical_root.join("resources").join("renders").join(dir),
+            );
         }
         if let Some(ref bucket) = first_bucket {
-            preview_dirs.push(canonical_root.join("resources").join("derivatives").join(bucket));
-            preview_dirs.push(canonical_root.join("resources").join("renders").join(bucket));
+            push_unique(
+                &mut preview_dirs,
+                canonical_root.join("resources").join("derivatives").join(bucket),
+            );
+            push_unique(
+                &mut preview_dirs,
+                canonical_root.join("resources").join("renders").join(bucket),
+            );
         }
 
         for dir in preview_dirs {
+            if let Some(cache) = preview_cache.as_deref_mut() {
+                let entries = cache
+                    .entry(dir.clone())
+                    .or_insert_with(|| load_materialized_preview_entries(&dir));
+                if let Some((_, found)) = entries.iter().find(|(name, path)| {
+                    matches_asset_uuid(name, &asset.uuid)
+                        && is_compatible_preview_file(path, asset.media_kind)
+                }) {
+                    return Some(found.clone());
+                }
+                continue;
+            }
+
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
             let mut matches: Vec<PathBuf> = entries
                 .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|name| name.starts_with(&asset.uuid))
-                        && is_materialized_regular_file(p)
+                .filter_map(|e| {
+                    let path = e.path();
+                    let name = path.file_name()?.to_str()?;
+                    if matches_asset_uuid(name, &asset.uuid)
+                        && is_compatible_preview_file(&path, asset.media_kind)
+                        && is_materialized_regular_file(&path)
+                    {
+                        Some(path)
+                    } else {
+                        None
+                    }
                 })
                 .collect();
             matches.sort();
@@ -336,6 +378,8 @@ impl Connector for ApplePhotosConnector {
 
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
         let assets = self.load_items(None)?;
+        let canonical_root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        let mut preview_cache: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
         let mut items = Vec::with_capacity(assets.len());
 
         for asset in assets {
@@ -353,7 +397,9 @@ impl Connector for ApplePhotosConnector {
                     format!("{}.{ext}", asset.uuid)
                 });
 
-            if let Some(local_path) = self.resolve_local_media_path(&asset) {
+            if let Some(local_path) =
+                self.resolve_local_media_path_in_root(&canonical_root, &asset, Some(&mut preview_cache))
+            {
                 let meta = std::fs::symlink_metadata(&local_path)?;
                 let size_bytes = meta.len();
                 let modified_ns = if asset.date_created_ns > 0 {
@@ -481,4 +527,67 @@ fn is_materialized_regular_file(path: &Path) -> bool {
         return false;
     };
     meta.file_type().is_file() && !IcloudDriveConnector::is_dataless_metadata(&meta)
+}
+
+fn push_unique(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.contains(&dir) {
+        dirs.push(dir);
+    }
+}
+
+fn matches_asset_uuid(file_name: &str, uuid: &str) -> bool {
+    if file_name.len() < uuid.len() {
+        return false;
+    }
+    let Some(prefix) = file_name.get(..uuid.len()) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case(uuid) {
+        return false;
+    }
+    matches!(
+        file_name.as_bytes().get(uuid.len()),
+        None | Some(b'.' | b'_')
+    )
+}
+
+fn is_compatible_preview_file(path: &Path, media_kind: ItemMediaKind) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    match media_kind {
+        ItemMediaKind::Image => matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png" | "heic" | "heif" | "webp" | "gif" | "bmp" | "tif" | "tiff"
+        ),
+        ItemMediaKind::Video => matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "mov" | "mp4" | "m4v" | "mkv" | "avi" | "webm" | "3gp" | "mts" | "m2ts"
+        ),
+        _ => false,
+    }
+}
+
+fn is_any_supported_preview_file(path: &Path) -> bool {
+    is_compatible_preview_file(path, ItemMediaKind::Image)
+        || is_compatible_preview_file(path, ItemMediaKind::Video)
+}
+
+fn load_materialized_preview_entries(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if !is_any_supported_preview_file(&path) || !is_materialized_regular_file(&path) {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?.to_string();
+            Some((name, path))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
 }
