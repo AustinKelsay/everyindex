@@ -23,7 +23,7 @@ Resolve the six critical architectural and ergonomic questions required to flip 
 
 ## Not yet specified
 
-- **Background sync rhythm:** Continuous macOS FSEvents watcher vs. scheduled polling vs. on-demand sync before search (depends on runtime stack and first dogfood **Source**).
+- ~~**Background sync rhythm**~~: settled by `.scratch/ops-hardening-and-watch/`. Interval polling via `oe watch`, plus a `launchd` LaunchAgent using `WatchPaths` with a `StartInterval` fallback.
 - **Web / local Firecrawl capture Connector:** How saved URLs or local web crawls enter the **Catalog** alongside files and media (likely a v1.1 spec after local + first cloud **Connector** work).
 - **Optional LLM summarizer routing:** Which local or privacy-preserving LLM handles selective summarization once Clef **Decisions** filter a long message list or document set.
 - **Thin human preview UI:** Whether a tiny Spotlight/QuickLook preview surface is needed once the **Agent** interface is running daily.

@@ -10,3 +10,9 @@ We build the core engine—CLI, MCP server, SQLite **Catalog**, **Connectors**, 
 ## Consequences
 
 - The Clipstral boundary must stay a narrow JSON/stdin-stdout or local-socket embedding contract so the Python helper can be deleted cleanly once Ollama or Rust (`candle` / `mlx-rs`) adds native Clipstral support.
+
+## Amendments / Current State
+
+- Python is still confined to the Clipstral helper (`helpers/clipstral/`, `uv` + `mlx-vlm`, default preset `8bit`).
+- Other local **Interpreters** shell out to native binaries: Poppler `pdftotext`, `ffmpeg`/`ffprobe`, and `whisper-cli` (whisper.cpp).
+- Apple Vision OCR is compiled Objective-C (`native/apple_vision_ocr.m` via `build.rs`).

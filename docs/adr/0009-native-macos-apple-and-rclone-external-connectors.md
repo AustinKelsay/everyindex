@@ -11,3 +11,13 @@ Apple **Sources** (iCloud Drive and Apple Photos) use native macOS integration f
 
 - Ticket `07` delivers the Apple **Connector** (iCloud Drive / Apple Photos) first, followed by Google Drive via `rclone`.
 - Google Photos imposes stricter third-party API restrictions than Google Drive and will require separate handling if added later.
+
+## Amendments / Current State
+
+- Shipped **Connectors**:
+  - `LocalFolderConnector`
+  - `IcloudDriveConnector` (dataless placeholders indexed but never downloaded)
+  - `ApplePhotosConnector`: read-only `Photos.sqlite`, `photos://<Library>/<UUID>` locators, mutation refused, `export` only. Derivatives are filtered by media-kind-compatible extension.
+  - `RcloneConnector`: `rclone://<remote>/<path>`, `lsjson --hash`, temporary materialization.
+- Google Photos remains unsupported.
+- Live checks: `docs/cloud-smoke-checks.md`.

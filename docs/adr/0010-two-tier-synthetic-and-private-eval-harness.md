@@ -11,3 +11,10 @@ Quality evaluation runs through a dedicated `oe-eval` harness against real local
 
 - Every eval run outputs a timestamped **Scorecard** and prints a clear pass/regression diff against the **Baseline**, enforcing hard failure gates on **Action** safety/undo compliance and Clef keeper false-positive rate at auto-approve thresholds.
 - Model A/B experiments (such as Clipstral `4bit` vs. `8bit`, `15s` vs. `30s` **Segments**, or `clef-flash` vs. `clef` 27B) are compared reproducibly via `oe-eval compare`.
+
+## Amendments / Current State
+
+- The Clipstral `4bit` vs. `8bit` A/B settled on `8bit` as the default preset.
+- Clef auto-approve threshold is `0.85`, with a keeper false-positive cap of `0.0`.
+- Retrieval regression tolerance is `0.05`.
+- The `agent` suite drives live Pi sessions against `oe mcp serve`. How to run it: `evals/README.md`.

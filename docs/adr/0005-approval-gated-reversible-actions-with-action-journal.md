@@ -10,3 +10,12 @@ Every mutating **Action** (rename, tag, move, archive, or cross-**Source** trans
 ## Consequences
 
 - **Approval policy** can start strictly confirm-all via the calling harness and optionally enable low-risk auto-approve rules (for example, archiving Desktop screenshots when a **Decision model** scores clutter above a configured confidence threshold), while still recording every change in the **Action journal** for quick undo.
+
+## Amendments / Current State
+
+- Shipped **Action** kinds: `move` (within or across **Sources**), `rename`, `archive`, `export`, `tag`. Undo works per plan, per **Action**, or on the last plan.
+- MCP annotations:
+  - `search`, `peek`, `propose_action_plan`, and `action_status` are `readOnlyHint: true`.
+  - `triage`, `execute_action_plan`, and `undo_action` are non-destructive writes.
+- `oe mcp serve --policy-only-execution` (also emitted by `oe mcp setup --policy-only-execution`) hardens unattended **Agents**. It rejects `approved_by_owner: true` with an explicit error, so only plans the **Approval policy** auto-approves run over MCP. The **Owner** can still run `oe plan execute <id> --yes`.
+- Execute and undo hold a cross-process advisory **Catalog** mutation lock, shared with **Sync** (see ADR 0008).

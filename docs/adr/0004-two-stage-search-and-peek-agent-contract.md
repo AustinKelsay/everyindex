@@ -5,3 +5,8 @@ Agent retrieval is strictly split into two calls: `search` returns a compact ran
 ## Considered Options
 
 - **Single-call RAG dump returning full text/images per hit:** Rejected because multimodal hits (high-res images, video frames, long PDFs) rapidly exhaust agent context budgets when 10–50 candidates match.
+
+## Amendments / Current State
+
+- The MCP server caps every reply: `search` ≤ 50 **Matches**, snippets ≤ 400 chars, `peek` ≤ 4 000 chars, keyframes 64–1 024 px.
+- **Peek** views are `metadata`, `excerpts`, `ocr`, `keyframe`, `transcript`, and `decisions`.

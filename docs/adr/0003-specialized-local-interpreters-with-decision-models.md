@@ -11,3 +11,14 @@ Understanding is split across small, swappable local **Interpreters** rather tha
 
 - **Decision models** do not generate prose; summarization workflows must use **Decisions** as a filter/gate to choose which **Items** or message lists warrant a separate summarization step.
 - Each **Interpreter** writes versioned **Interpretations** independently into the **Catalog**, so models can be swapped or upgraded without re-running unrelated **Interpreters**.
+
+## Amendments / Current State
+
+- Shipped **Interpreters**:
+  - Apple Vision OCR
+  - Poppler `pdftotext`
+  - Clipstral MLX (default preset `8bit`)
+  - `whisper-cli` speech (`-mc 0 -sns`, to suppress hallucinated repeats and non-speech tokens)
+  - Clef through Ollama (default `clef-flash`; swap to `clef` 27B with `--clef-model`)
+- The optional generative summarizer is not built yet.
+- Versioned **Interpretations** are backed by the `interpreter_runs` table. It records one marker per **Item** and stage (`pdf`, `ocr`, `visual`, `speech`), including empty results, so unchanged **Items** skip re-interpretation. A changed **Interpreter** version re-runs that stage once.

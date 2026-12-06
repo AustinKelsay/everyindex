@@ -5,3 +5,7 @@ All **Catalog** storage and local **Interpreters** run exclusively on the **Owne
 ## Considered Options
 
 - **Per-folder sensitivity labels and built-in caller redaction in v1:** Rejected for now to keep v1 simple; the **Owner** intends to pair this tool only with local models or trusted private cloud providers, and per-**Source** scoping can be added later if mixed-trust **Agents** become necessary.
+
+## Amendments / Current State
+
+- The **Privacy boundary** notice is shipped in three places: MCP `initialize` instructions, `oe mcp setup` output (text and `--json`), and on stderr when `oe mcp serve` starts.

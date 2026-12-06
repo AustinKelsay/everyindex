@@ -1,36 +1,29 @@
 # AGENTS.md
 
-`organize-everything` is a local, private, agent-first **Catalog** and **Action** interface that gives **Agents** eyes and hands across an **Owner**'s local Mac folders and cloud **Sources** without hoarding copies of files.
+`organize-everything` is a local, private, agent-first **Catalog** and **Action** interface. It is a Rust core with three entry points: the `oe` CLI, the `oe mcp serve` MCP server, and the `oe-eval` harness. It gives **Agents** eyes and hands across an **Owner**'s Mac folders and cloud **Sources** without copying files.
 
-Read `GLOSSARY.md` and relevant files in `docs/adr/` before designing features, naming interfaces, or filing issues.
+## Context pointers
 
-## Agent skills
+- **Naming** a domain concept (issue, test, interface, doc): `GLOSSARY.md`. Use its terms and skip its _Avoid_ words.
+- **Changing code** in `src/` or `tests/`: `docs/architecture.md` lists each Module with its Interface, Seams, Adapters, safety invariants, and the tests that cover it.
+- **Revisiting a settled trade-off** (storage, Interpreters, Connectors, approvals, privacy, evals): read `docs/adr/README.md`, then the ADR. Flag any contradiction explicitly.
+- **Filing, triaging, or closing work**: `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`. Work lives in `.scratch/<feature>/` (`spec.md` plus `issues/NN-*.md`). Wayfinder maps live in `.scratch/<effort>/map.md`.
+- **Editing `GLOSSARY.md` or an ADR**: `docs/agents/domain.md`.
+- **Measuring model, ranking, or Clef quality**: `evals/README.md` (`oe-eval run`, `oe-eval compare`, **Baseline**).
+- **Verifying live iCloud, Apple Photos, or `rclone` Connectors** before a release: `docs/cloud-smoke-checks.md`.
+- **Owner-facing usage**: `README.md` for the quick start, `guide/GUIDE.md` for the full guide.
+- **Demo video and marketing render**: `marketing/`.
 
-### Issue tracker
+## Invariants
 
-Issues, specs, and wayfinding maps live as local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+- **Index in place** (ADR 0002): the **Catalog** holds locators and **Interpretations** only. Cloud bytes are materialized temporarily and dropped.
+- **Gate every mutation** (ADR 0005): **Action plan**, then **Approval policy**, then **Action journal** with undo. Cleanup is reversible (archive or move); **Agents** have no delete.
+- **Keep retrieval two-stage and bounded** (ADR 0004): `search` returns compact **Matches**, and `peek` returns capped detail.
+- **Keep the Privacy boundary explicit** (ADR 0006). Repo files carry only synthetic data: no host paths, real filenames, or private **Answer keys** (ADR 0010).
+- **Version Interpreter changes**: bump `version()` so `interpreter_runs` re-runs the stage once, then A/B it with `oe-eval compare`.
 
-### Triage labels
+## Workflow
 
-The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single context: `GLOSSARY.md` at the root, decisions in `docs/adr/`. See `docs/agents/domain.md`.
-
-## Repository layout
-
-- `GLOSSARY.md` — canonical domain language (single context)
-- `docs/adr/` — architectural decision records
-- `docs/agents/` — Matt Pocock skill configuration (`issue-tracker.md`, `triage-labels.md`, `domain.md`)
-- `.scratch/open-questions/` — wayfinder map and decision tickets for unresolved architecture questions
-- `.scratch/v1-local-tracer-bullet/` — v1 specification and vertical tracer-bullet tickets
-
-## Working rules
-
-- Branch off `main` for every change; keep `main` clean until reviewed.
-- Preserve the index-in-place boundary (ADR 0002): the **Catalog** stores locators and **Interpretations**, never duplicate copies of source **Items**.
-- Route every mutating **Action** through an **Action plan**, the **Approval policy**, and the **Action journal** with undo (ADR 0005).
-- Surface the **Privacy boundary** explicitly on setup and caller connection (ADR 0006): local indexing stays on-host, while connecting a non-private cloud LLM sends returned data off-host.
-- Keep agent retrieval two-stage (ADR 0004): `search` returns compact **Matches**; `peek` returns bounded detail on demand.
-- Follow `/tdd` when building **Connectors**, **Interpreters**, **Catalog** queries, and **Action** execution: test external behavior and safety invariants rather than internal implementation details.
+- Branch off `main` for every change.
+- Build test-first with `/tdd` through Module Interfaces. Integration tests in `tests/` exercise external behaviour and safety invariants using fake Adapters at the Seams.
+- Done means `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --quiet` all pass. CI runs the same checks on `macos-15`.

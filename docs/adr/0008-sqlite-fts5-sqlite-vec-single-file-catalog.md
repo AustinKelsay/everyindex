@@ -10,3 +10,8 @@ The local **Catalog** uses a single SQLite database with native FTS5 for BM25 ke
 ## Consequences
 
 - Hybrid lexical + vector ranking is implemented via Reciprocal Rank Fusion (RRF) inside SQL/Rust. If a library ever outgrows `sqlite-vec` brute-force SIMD latency, only the vector table needs swapping.
+
+## Amendments / Current State
+
+- Concurrency: WAL journal mode plus a 15 s `busy_timeout`. Writes that touch both filesystem and **Catalog** (**Sync**, plan execute, undo) serialize on an advisory `<catalog>.mutation.lock` file, so `oe watch`/`launchd` and live MCP sessions coexist.
+- The `interpreter_runs` table (ADR 0003 amendment) lives in the same file.

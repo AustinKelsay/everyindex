@@ -1,5 +1,7 @@
 # Spec: Filter Compatible Apple Photos Derivatives & Cache Preview Bucket Scans
 
+**Status:** done (shipped `2017177`, review fixes `232ad61`)
+
 ## Problem
 On a real macOS Apple Photos library (`~/Pictures/Photos Library.photoslibrary`), `ApplePhotosConnector::resolve_local_media_path` matches *any* file in `resources/derivatives/` or `resources/renders/` starting with `<ZUUID>`, sorted lexicographically.
 

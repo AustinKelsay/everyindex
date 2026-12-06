@@ -10,3 +10,9 @@ The **Catalog** stores only **Item** locators, **Segment** timestamps, and **Int
 
 - External cloud **Connectors** must fetch lightweight previews, thumbnails, or temporary streams for **Interpreters** without retaining full local copies unless the **Owner** explicitly executes an **Action** that moves an **Item** onto the local Mac.
 - **Catalog** entries can go stale when **Items** move outside our **Connectors**, so **Connectors** must detect missing or moved locators on sync and before executing any **Action**.
+
+## Amendments / Current State
+
+- Shipped as `MaterializedItem`: `Borrowed` for files already on disk, or `Temporary` (an owned temp dir deleted on drop) for `rclone` fetches. **Interpreters** never leave copies behind.
+- Evicted iCloud placeholders are cataloged as `cloud_only` without downloading and are refused on mutation. Missing **Items** are marked `stale` on **Sync**.
+- `Export` is the one **Action** that creates a copy (out of read-only Apple Photos). It is explicit, approval-gated, and undone by removing the copy.

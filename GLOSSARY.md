@@ -21,11 +21,11 @@ _Avoid_: Sandbox, fence, security model
 ### Sources & Index
 
 **Source**:
-A local or cloud location where the **Owner**'s files live (such as a Mac directory, iCloud Drive, iCloud Photos, Google Drive, or Google Photos).
+A local or cloud location where the **Owner**'s files live (such as a Mac folder, iCloud Drive, an Apple Photos library, or a Google Drive remote).
 _Avoid_: Provider, storage, drive, backend
 
 **Connector**:
-The read/write boundary for one **Source** that lists, reads, inspects, and mutates **Items** in place.
+The read/write boundary for one **Source** that lists, reads, and inspects **Items** in place, and mutates them where the **Source** allows it (an Apple Photos library is read-only).
 _Avoid_: Adapter, plugin, integration
 
 **Item**:
@@ -35,6 +35,10 @@ _Avoid_: File, asset, artifact, record, object
 **Segment**:
 A bounded time window of a video or audio **Item** (such as a 15–60 second slice of a screen recording) indexed independently so search resolves to a specific moment.
 _Avoid_: Clip, chunk, window, slice
+
+**Sync**:
+An incremental pass that reconciles the **Catalog** with a **Source**: it records new, changed, and missing **Items** and runs **Interpreters** only where **Interpretations** are absent or outdated, never copying **Items**.
+_Avoid_: Ingest, import, crawl, backup
 
 **Catalog**:
 The local index storing **Item** locators, **Segment** timestamps, and **Interpretations** without hoarding copies of source **Items**.
@@ -69,7 +73,7 @@ _Avoid_: Fetch, open, dump, read
 ### Organization & Safety
 
 **Action**:
-A reversible change applied to one or more **Items** through their **Connectors**, such as renaming, tagging, moving within a **Source**, or transferring between **Sources**.
+A reversible change applied to one or more **Items** through their **Connectors**, such as renaming, tagging, archiving, moving within or between **Sources**, or exporting a copy out of a read-only **Source**.
 _Avoid_: Operation, mutation, job, command
 
 **Action plan**:
@@ -87,7 +91,7 @@ _Avoid_: Audit log, history, undo stack
 ### Evaluation
 
 **Eval corpus**:
-A fixed, reproducible collection of non-private sample **Items** (documents, PDFs, screenshots including macOS `U+202F` filenames, photos, and multi-scene screen recordings) paired with an **Answer key** used to measure real-model quality.
+A fixed, reproducible collection of non-private synthetic **Items** (documents, PDFs, screenshots, photos, and multi-scene screen recordings) paired with an **Answer key** used to measure real-model quality.
 _Avoid_: Test set, fixture dump, dataset
 
 **Answer key**:
@@ -99,5 +103,5 @@ The structured JSON and terminal summary produced by one eval run measuring retr
 _Avoid_: Report, metrics dump, log
 
 **Baseline**:
-The pinned **Scorecard** (`evals/baseline.json`) that every new eval run diffs against to catch regressions and verify model or code improvements.
+The pinned **Scorecard** that every new eval run diffs against to catch regressions and verify model or code improvements.
 _Avoid_: Control, incumbent, reference

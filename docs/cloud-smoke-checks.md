@@ -2,7 +2,7 @@
 
 Automated tests cover iCloud Drive, Apple Photos, and `rclone` Connectors using local fixtures and a deterministic fake `rclone` binary. Before tagging a release or trusting a new macOS/rclone version with live data, run these short manual smoke checks against dedicated test folders so real Apple FileProvider flags, macOS Photos TCC permissions, and live Google Drive `rclone` APIs are verified end to end.
 
-> **Privacy boundary (ADR 0006):** All commands below run 100% locally on your Mac. The **Catalog** stores only **Item** locators, **Segment** timestamps, and **Interpretations**—never copies of source files (ADR 0002). Use a disposable Catalog file (`/tmp/oe-smoke.sqlite`) so your primary Catalog stays clean.
+> **Privacy boundary (ADR 0006):** All commands below run 100% locally on your Mac. The **Catalog** stores only **Item** locators, **Segment** timestamps, and **Interpretations**—never copies of source files (ADR 0002). Use a disposable Catalog file (`$OE_CATALOG` below) so your primary Catalog stays clean.
 
 ## Prerequisites
 
@@ -62,6 +62,7 @@ Goal: Verify read-only `Photos.sqlite` indexing, OCR/keyframe peek, refusal of i
    oe sync --source photos-smoke
    ```
    - **Verify:** Sync completes without modifying any file inside `.photoslibrary` (`Photos.sqlite` is opened `SQLITE_OPEN_READ_ONLY`).
+   - **Verify (iCloud-optimized libraries):** The sync report shows zero errors for videos that have only `.THM`/`.jpeg` poster derivatives locally, or images with `.plist` adjustment renders. Incompatible derivatives are skipped rather than handed to `ffprobe` or Apple Vision.
 2. Search and peek a known photo locator (`photos://<LibraryName>/<UUID>`):
    ```bash
    oe search "<word-from-a-known-photo-or-filename>" --source photos-smoke

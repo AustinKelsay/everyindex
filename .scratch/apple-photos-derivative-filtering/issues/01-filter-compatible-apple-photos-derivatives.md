@@ -1,6 +1,7 @@
 # Issue 01: Filter compatible Apple Photos derivatives and cache bucket scans
 
-- **Status:** done
+**Status:** done (shipped `2017177`, review fixes `232ad61`)
+
 - **Scope:** `src/connector/apple_photos.rs`, `tests/external_connectors_e2e.rs`
 - **Acceptance:**
   - `resources/renders/*.plist`, `*.THM`, `*.ithmb`, and image-only derivatives for `Video` Items are never returned by `ApplePhotosConnector::resolve_local_media_path`.
