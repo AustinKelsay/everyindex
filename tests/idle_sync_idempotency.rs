@@ -331,3 +331,210 @@ fn audio_only_mp4_backfill_on_legacy_catalog_reports_zero_updates_and_content_ed
     assert_eq!(rep_final.skipped, 1);
     assert_eq!(vis_calls.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn photos_empty_ocr_upgrades_and_content_edit_clears_stale_ocr_fts() {
+    use organize_everything::catalog::SearchQuery;
+    use organize_everything::connector::SourceKind;
+
+    struct ConfigurableOcr {
+        version: String,
+        text: String,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl OcrInterpreter for ConfigurableOcr {
+        fn name(&self) -> &str {
+            "configurable_ocr"
+        }
+        fn version(&self) -> &str {
+            &self.version
+        }
+        fn extract_text(&self, _image_path: &Path) -> Result<String, InterpreterError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.text.clone())
+        }
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let lib = tmp.path().join("Fixture.photoslibrary");
+    std::fs::create_dir_all(lib.join("database")).unwrap();
+    std::fs::create_dir_all(lib.join("originals/A")).unwrap();
+    let orig = lib.join("originals/A/A-fixture.png");
+    std::fs::write(&orig, b"v1 image bytes").unwrap();
+
+    let photos_db = rusqlite::Connection::open(lib.join("database/Photos.sqlite")).unwrap();
+    photos_db
+        .execute_batch(
+            "CREATE TABLE ZASSET (
+                 Z_PK INTEGER PRIMARY KEY,
+                 ZUUID TEXT,
+                 ZDIRECTORY TEXT,
+                 ZFILENAME TEXT,
+                 ZKIND INTEGER,
+                 ZDATECREATED REAL
+             );
+             INSERT INTO ZASSET VALUES (1, 'A-fixture', 'A', 'A-fixture.png', 0, 760000000.0);",
+        )
+        .unwrap();
+
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_source(
+            SourceKind::ApplePhotos,
+            &lib.to_string_lossy(),
+            Some("photos"),
+        )
+        .unwrap();
+
+    // 1. Initially textless Photos item gets OCR v1 -> empty -> falls back to locator_summary.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let suite_v1_empty = InterpreterSuite::new(
+        Box::new(ConfigurableOcr {
+            version: "v1".to_string(),
+            text: String::new(),
+            calls: Arc::clone(&calls),
+        }),
+        Box::new(PdftotextInterpreter::new()),
+    );
+    let r1 = catalog.sync_source("photos", &suite_v1_empty).unwrap();
+    assert_eq!(r1.indexed, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // 2. Upgrading OCR to v2 MUST re-run on the previously-textless Photos item (S2).
+    let suite_v2_found = InterpreterSuite::new(
+        Box::new(ConfigurableOcr {
+            version: "v2".to_string(),
+            text: "staleocrword".to_string(),
+            calls: Arc::clone(&calls),
+        }),
+        Box::new(PdftotextInterpreter::new()),
+    );
+    let r2 = catalog.sync_source("photos", &suite_v2_found).unwrap();
+    assert_eq!(r2.updated, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("staleocrword"))
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 3. Content edit producing empty OCR must clear stale OCR + FTS entry (S3).
+    std::fs::write(&orig, b"v2 modified image bytes with different size").unwrap();
+    let suite_v3_empty = InterpreterSuite::new(
+        Box::new(ConfigurableOcr {
+            version: "v3".to_string(),
+            text: String::new(),
+            calls: Arc::clone(&calls),
+        }),
+        Box::new(PdftotextInterpreter::new()),
+    );
+    let r3 = catalog.sync_source("photos", &suite_v3_empty).unwrap();
+    assert_eq!(r3.updated, 1);
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("staleocrword"))
+            .unwrap()
+            .len(),
+        0,
+        "stale OCR text must be purged from FTS when content edit yields empty OCR"
+    );
+
+    // Next idle pass skips cleanly without re-invoking OCR.
+    let calls_before_idle = calls.load(Ordering::SeqCst);
+    let r4 = catalog.sync_source("photos", &suite_v3_empty).unwrap();
+    assert_eq!(r4.updated, 0);
+    assert_eq!(r4.skipped, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), calls_before_idle);
+}
+
+#[cfg(unix)]
+#[test]
+fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let media_dir = tmp.path().join("Media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    generate_audio_only_mp4(&media_dir.join("voice_only.mp4"));
+
+    // Minimal NDJSON visual helper script returning a unit vector.
+    let helper = tmp.path().join("stub_vis.py");
+    std::fs::write(
+        &helper,
+        "#!/usr/bin/env python3\nimport json, sys\nfor line in sys.stdin:\n    req = json.loads(line)\n    op = req.get('op')\n    if op == 'ping':\n        print(json.dumps({'ok': True, 'model': 'stub'}))\n    else:\n        v = [0.0]*1024; v[0] = 1.0\n        print(json.dumps({'ok': True, 'embedding': v}))\n    sys.stdout.flush()\n",
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&helper).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&helper, perms).unwrap();
+    let cmd_str = format!("python3 {}", helper.display());
+
+    let oe = env!("CARGO_BIN_EXE_oe");
+    assert!(
+        Command::new(oe)
+            .args([
+                "--catalog",
+                catalog_path.to_str().unwrap(),
+                "source",
+                "add",
+                media_dir.to_str().unwrap(),
+                "--name",
+                "media",
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    // Pass 1: real ffprobe on PATH indexes voice_only.mp4 and records visual interpreter_runs marker.
+    let p1 = Command::new(oe)
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "--clipstral-cmd",
+            &cmd_str,
+            "--json",
+            "sync",
+        ])
+        .output()
+        .unwrap();
+    assert!(p1.status.success(), "{}", String::from_utf8_lossy(&p1.stderr));
+
+    // Pass 2: prepend a poisoned ffprobe that exits 99 if invoked — idle sync must NOT invoke it!
+    let poison_dir = tmp.path().join("poison-bin");
+    std::fs::create_dir_all(&poison_dir).unwrap();
+    let poison_ffprobe = poison_dir.join("ffprobe");
+    std::fs::write(&poison_ffprobe, "#!/bin/sh\necho 'ffprobe invoked unexpectedly' >&2\nexit 99\n")
+        .unwrap();
+    let mut p_perms = std::fs::metadata(&poison_ffprobe).unwrap().permissions();
+    p_perms.set_mode(0o755);
+    std::fs::set_permissions(&poison_ffprobe, p_perms).unwrap();
+
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let p2 = Command::new(oe)
+        .env("PATH", format!("{}:{orig_path}", poison_dir.display()))
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "--clipstral-cmd",
+            &cmd_str,
+            "--json",
+            "sync",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        p2.status.success(),
+        "idle sync failed: {}",
+        String::from_utf8_lossy(&p2.stderr)
+    );
+    let rep: serde_json::Value = serde_json::from_slice(&p2.stdout).unwrap();
+    assert_eq!(rep[0]["updated"], 0);
+    assert_eq!(rep[0]["skipped"], 1);
+    assert_eq!(rep[0]["errors"].as_array().unwrap().len(), 0);
+}

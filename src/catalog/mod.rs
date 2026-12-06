@@ -1492,6 +1492,7 @@ impl Catalog {
                             existing.id
                         ],
                     )?;
+                    clear_item_level_interpretations(&tx, existing.id)?;
                     replace_item_interpretation(
                         &tx,
                         existing.id,
@@ -1724,6 +1725,7 @@ impl Catalog {
                         existing.id
                     ],
                 )?;
+                clear_item_level_interpretations(&tx, existing.id)?;
                 replace_item_interpretation(
                     &tx,
                     existing.id,
@@ -2191,9 +2193,13 @@ impl Catalog {
                     params![item_id],
                     |row| row.get(0),
                 )?;
-                // If an Apple Photos image had empty OCR and fell back to a connector summary,
-                // avoid re-running OCR unless an older OCR interpretation actually existed.
-                if scanned.metadata_note.is_some() && any_ocr == 0 {
+                let has_any_ocr_run =
+                    has_any_interpreter_run(&self.conn, item_id, InterpreterStage::Ocr)?;
+                // For legacy Catalogs (no `interpreter_runs` marker yet), if an Apple Photos image
+                // had empty OCR and fell back to a connector summary, avoid re-running OCR unless
+                // an older OCR interpretation existed. When an older `interpreter_runs` marker
+                // exists, always re-run the upgraded OCR interpreter.
+                if scanned.metadata_note.is_some() && any_ocr == 0 && !has_any_ocr_run {
                     return Ok(Some(false));
                 }
 
@@ -4486,6 +4492,20 @@ fn has_current_interpreter_run(
     Ok(count > 0)
 }
 
+fn has_any_interpreter_run(
+    conn: &Connection,
+    item_id: i64,
+    stage: InterpreterStage,
+) -> rusqlite::Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM interpreter_runs
+         WHERE item_id = ?1 AND stage = ?2",
+        params![item_id, stage.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
 fn record_interpreter_run(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
@@ -4745,6 +4765,26 @@ fn replace_item_segments(
         inserted.push((tx.last_insert_rowid(), *seg));
     }
     Ok(inserted)
+}
+
+fn clear_item_level_interpretations(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM interpretations_fts
+         WHERE rowid IN (
+             SELECT id FROM interpretations
+             WHERE item_id = ?1 AND segment_id IS NULL
+         )",
+        params![item_id],
+    )?;
+    tx.execute(
+        "DELETE FROM interpretations
+         WHERE item_id = ?1 AND segment_id IS NULL",
+        params![item_id],
+    )?;
+    Ok(())
 }
 
 fn replace_item_interpretation(
