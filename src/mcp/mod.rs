@@ -56,7 +56,7 @@ pub fn build_mcp_client_config(
     build_mcp_client_config_with_options(command, catalog_path, policy_path, false)
 }
 
-/// Builds a copy-paste MCP client JSON configuration object for `oe mcp serve`,
+/// Builds a copy-paste MCP Agent JSON configuration object for `oe mcp serve`,
 /// optionally enabling `--policy-only-execution`.
 pub fn build_mcp_client_config_with_options(
     command: &str,

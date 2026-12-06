@@ -32,34 +32,38 @@ pub struct LaunchdStatus {
     pub launchctl_detail: Option<String>,
 }
 
+fn home_dir() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Returns the default macOS LaunchAgent plist path (`~/Library/LaunchAgents/<label>.plist`).
 pub fn default_plist_path(label: &str) -> PathBuf {
     let filename = format!("{label}.plist");
-    if let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
-    {
-        return PathBuf::from(home)
-            .join("Library")
-            .join("LaunchAgents")
-            .join(filename);
+    if let Some(home) = home_dir() {
+        return home.join("Library").join("LaunchAgents").join(filename);
     }
     PathBuf::from(filename)
 }
 
-/// Returns default stdout/stderr log paths under `~/.local/share/organize-everything/logs/`.
-pub fn default_log_paths(label: &str) -> (PathBuf, PathBuf) {
+/// Returns stdout/stderr log paths under `<catalog_dir>/logs/` (keeping custom/temp Catalogs hermetic).
+pub fn default_log_paths_for_catalog(catalog_path: &Path, label: &str) -> (PathBuf, PathBuf) {
     let safe_label = label.replace('/', "_");
-    let dir = if let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
-    {
-        PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("organize-everything")
-            .join("logs")
-    } else {
-        PathBuf::from("logs")
-    };
+    let base_dir = catalog_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            home_dir().map(|h| {
+                h.join(".local")
+                    .join("share")
+                    .join("organize-everything")
+            })
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = base_dir.join("logs");
     (
         dir.join(format!("{safe_label}.out.log")),
         dir.join(format!("{safe_label}.err.log")),
@@ -75,11 +79,9 @@ pub fn default_launchd_path_env() -> String {
             parts.push(entry);
         }
     };
-    if let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
-    {
-        push_unique(format!("{home}/.local/bin"));
-        push_unique(format!("{home}/.cargo/bin"));
+    if let Some(home) = home_dir() {
+        push_unique(home.join(".local/bin").to_string_lossy().into_owned());
+        push_unique(home.join(".cargo/bin").to_string_lossy().into_owned());
     }
     for std_dir in [
         "/opt/homebrew/bin",
@@ -195,13 +197,8 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
 
 /// Atomically writes the LaunchAgent plist file and creates parent/log directories.
 pub fn write_launchd_plist(path: &Path, config: &LaunchdConfig) -> std::io::Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    for log_path in [&config.stdout_log_path, &config.stderr_log_path] {
-        if let Some(parent) = log_path.parent()
+    for target in [path, &config.stdout_log_path, &config.stderr_log_path] {
+        if let Some(parent) = target.parent()
             && !parent.as_os_str().is_empty()
         {
             std::fs::create_dir_all(parent)?;

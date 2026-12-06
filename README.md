@@ -43,6 +43,7 @@ cargo build --release --bin oe --bin oe-eval
 ./target/release/oe --clef-model clef triage --source screens --all \
   --question is_clutter --kind noul --expect yes --min-confidence 0.85 \
   --instructions "Is this temporary throwaway clutter safe to archive?"
+./target/release/oe plan propose --archive ~/Desktop/Screens/sample.png --dest ~/Desktop/Screens/_ClutterArchive
 ./target/release/oe plan list
 ./target/release/oe plan execute <PLAN_ID> --yes
 ./target/release/oe undo --plan <PLAN_ID>
@@ -72,7 +73,7 @@ Keep your local **Catalog** automatically fresh as new screenshots, PDFs, or rec
 Expose the **Catalog** and **Action** layer to any MCP **Agent** (such as Pi or Claude):
 
 ```bash
-# Print the Privacy boundary warning and copy-paste MCP client JSON
+# Print the Privacy boundary warning and copy-paste MCP Agent JSON
 ./target/release/oe mcp setup --policy ~/.config/oe/policy.toml --policy-only-execution
 
 # Start the stdio MCP server

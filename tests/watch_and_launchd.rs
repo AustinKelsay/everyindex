@@ -8,17 +8,32 @@ fn oe_bin() -> Command {
 }
 
 #[test]
-fn catalog_open_configures_sqlite_busy_timeout() {
+fn catalog_open_waits_through_brief_write_lock_via_busy_timeout() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
-    let _catalog = Catalog::open(&catalog_path).unwrap();
+    let source_dir = tmp.path().join("Inbox");
+    std::fs::create_dir_all(&source_dir).unwrap();
 
-    // Verify WAL journal mode persisted on the SQLite database.
-    let conn = rusqlite::Connection::open(&catalog_path).unwrap();
-    let journal_mode: String = conn
+    let catalog = Catalog::open(&catalog_path).unwrap();
+
+    // Hold an exclusive SQLite write lock on a second connection for 150ms.
+    // Without busy_timeout, register_local_source fails immediately with SQLITE_BUSY.
+    let locker = rusqlite::Connection::open(&catalog_path).unwrap();
+    let journal_mode: String = locker
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
     assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+    locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        locker.execute_batch("COMMIT;").unwrap();
+    });
+
+    catalog
+        .register_local_source(&source_dir, Some("inbox"))
+        .expect("Catalog::open busy_timeout must wait for transient write lock to release");
+    handle.join().unwrap();
 }
 
 #[test]
@@ -177,6 +192,37 @@ fn oe_launchd_print_install_status_uninstall_hermetic_lifecycle() {
     let install_json: Value = serde_json::from_slice(&installed.stdout).unwrap();
     assert_eq!(install_json["label"], "com.test.oe");
     assert_eq!(install_json["loaded"], false);
+    // Log paths stay hermetic inside the custom Catalog directory (never touching real $HOME).
+    let expected_logs_dir = std::fs::canonicalize(tmp.path())
+        .unwrap()
+        .join("logs")
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        install_json["stdout_log_path"]
+            .as_str()
+            .unwrap()
+            .starts_with(&expected_logs_dir),
+        "stdout log must stay inside catalog dir: {install_json}"
+    );
+
+    // Triggerless configuration (--interval-secs 0 --no-watch-paths) fails loudly.
+    let triggerless = oe_bin()
+        .args([
+            "--catalog",
+            catalog_path.to_str().unwrap(),
+            "launchd",
+            "print",
+            "--interval-secs",
+            "0",
+            "--no-watch-paths",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !triggerless.status.success(),
+        "triggerless LaunchAgent must be rejected"
+    );
 
     // 3. `oe launchd status` reports plist_installed=true, loaded=false.
     let status = oe_bin()

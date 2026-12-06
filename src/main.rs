@@ -19,9 +19,9 @@ use organize_everything::interpreter::{
 };
 use organize_everything::launchd::{
     DEFAULT_LAUNCHD_INTERVAL_SECS, DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS,
-    LaunchdConfig, default_launchd_path_env, default_log_paths, default_plist_path, launchd_load,
-    launchd_status, launchd_unload, remove_launchd_plist, render_launchd_plist,
-    write_launchd_plist,
+    LaunchdConfig, MIN_LAUNCHD_INTERVAL_SECS, default_launchd_path_env,
+    default_log_paths_for_catalog, default_plist_path, launchd_load, launchd_status,
+    launchd_unload, remove_launchd_plist, render_launchd_plist, write_launchd_plist,
 };
 use organize_everything::mcp::{
     McpServer, build_mcp_client_config_with_options, privacy_boundary_notice,
@@ -387,13 +387,13 @@ enum McpCommands {
         #[arg(long, env = "OE_MCP_POLICY_ONLY_EXECUTION", default_value_t = false)]
         policy_only_execution: bool,
     },
-    /// Print the explicit Privacy boundary warning and copy-paste MCP client JSON configuration
+    /// Print the explicit Privacy boundary warning and copy-paste MCP Agent JSON configuration
     Setup {
         /// Optional path to an ApprovalPolicy JSON or TOML file to include in the generated args
         #[arg(long)]
         policy: Option<PathBuf>,
-        /// Include `--policy-only-execution` in the generated MCP client configuration
-        #[arg(long, default_value_t = false)]
+        /// Include `--policy-only-execution` in the generated MCP Agent configuration
+        #[arg(long, env = "OE_MCP_POLICY_ONLY_EXECUTION", default_value_t = false)]
         policy_only_execution: bool,
     },
 }
@@ -576,6 +576,33 @@ fn absolutize_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn resolve_launchd_label(label: Option<&str>) -> String {
+    label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_LAUNCHD_LABEL)
+        .to_string()
+}
+
+fn resolve_plist_path(plist_path: Option<&Path>, label: &str) -> PathBuf {
+    plist_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_plist_path(label))
+}
+
+fn ensure_registered_source(
+    catalog: &Catalog,
+    source: Option<&str>,
+) -> Result<Vec<organize_everything::connector::Source>, Box<dyn std::error::Error>> {
+    let sources = catalog.list_sources()?;
+    if let Some(target_source) = source
+        && !sources.iter().any(|s| s.name == target_source)
+    {
+        return Err(format!("source '{target_source}' is not registered in this Catalog").into());
+    }
+    Ok(sources)
+}
+
 fn build_launchd_config_from_cli(
     cli: &Cli,
     catalog: &Catalog,
@@ -583,23 +610,11 @@ fn build_launchd_config_from_cli(
     args: &LaunchdSyncArgs,
 ) -> Result<LaunchdConfig, Box<dyn std::error::Error>> {
     let source = args.source.as_deref();
-    let interval_secs = args.interval_secs;
     let segment_window_secs = args.segment_window_secs;
-    let label = args
-        .label
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_LAUNCHD_LABEL)
-        .to_string();
+    let label = resolve_launchd_label(args.label.as_deref());
     let no_watch_paths = args.no_watch_paths;
 
-    let sources = catalog.list_sources()?;
-    if let Some(target_source) = source
-        && !sources.iter().any(|s| s.name == target_source)
-    {
-        return Err(format!("source '{target_source}' is not registered in this Catalog").into());
-    }
+    let sources = ensure_registered_source(catalog, source)?;
 
     let watch_paths: Vec<String> = if no_watch_paths {
         Vec::new()
@@ -612,6 +627,18 @@ fn build_launchd_config_from_cli(
             .collect()
     };
 
+    let start_interval_secs = if args.interval_secs == 0 {
+        if watch_paths.is_empty() {
+            return Err(
+                "LaunchAgent requires either WatchPaths or --interval-secs >= 10".into(),
+            );
+        }
+        0
+    } else {
+        args.interval_secs.max(MIN_LAUNCHD_INTERVAL_SECS)
+    };
+
+    let resolved_catalog = absolutize_path(catalog_path);
     let exe_path = std::env::current_exe()
         .map(|p| absolutize_path(&p).to_string_lossy().into_owned())
         .unwrap_or_else(|_| "oe".to_string());
@@ -619,7 +646,7 @@ fn build_launchd_config_from_cli(
     let mut program_arguments = vec![
         exe_path,
         "--catalog".to_string(),
-        absolutize_path(catalog_path).to_string_lossy().into_owned(),
+        resolved_catalog.to_string_lossy().into_owned(),
     ];
 
     if cli.visual {
@@ -681,12 +708,13 @@ fn build_launchd_config_from_cli(
         program_arguments.push(secs.to_string());
     }
 
-    let (stdout_log_path, stderr_log_path) = default_log_paths(&label);
+    let (stdout_log_path, stderr_log_path) =
+        default_log_paths_for_catalog(&resolved_catalog, &label);
     Ok(LaunchdConfig {
         label,
         program_arguments,
         watch_paths,
-        start_interval_secs: interval_secs,
+        start_interval_secs,
         throttle_interval_secs: DEFAULT_LAUNCHD_THROTTLE_SECS,
         stdout_log_path,
         stderr_log_path,
@@ -823,15 +851,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         command: LaunchdCommands::Status { ref label, ref plist_path },
     } = cli.command
     {
-        let resolved_label = label
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_LAUNCHD_LABEL);
-        let resolved_plist = plist_path
-            .clone()
-            .unwrap_or_else(|| default_plist_path(resolved_label));
-        let status = launchd_status(&resolved_plist, resolved_label);
+        let resolved_label = resolve_launchd_label(label.as_deref());
+        let resolved_plist = resolve_plist_path(plist_path.as_deref(), &resolved_label);
+        let status = launchd_status(&resolved_plist, &resolved_label);
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&status)?);
         } else {
@@ -853,18 +875,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             },
     } = cli.command
     {
-        let resolved_label = label
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_LAUNCHD_LABEL);
-        let resolved_plist = plist_path
-            .clone()
-            .unwrap_or_else(|| default_plist_path(resolved_label));
+        let resolved_label = resolve_launchd_label(label.as_deref());
+        let resolved_plist = resolve_plist_path(plist_path.as_deref(), &resolved_label);
         let unloaded = if no_load {
             false
         } else {
-            launchd_unload(resolved_label)?
+            launchd_unload(&resolved_label)?
         };
         let removed = remove_launchd_plist(&resolved_plist)?;
         if cli.json {
@@ -1046,22 +1062,13 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             segment_window_secs,
             max_runs,
         } => {
-            if let Some(target_source) = source {
-                let sources = catalog.list_sources()?;
-                if !sources.iter().any(|s| &s.name == target_source) {
-                    return Err(
-                        format!("source '{target_source}' is not registered in this Catalog").into(),
-                    );
-                }
+            ensure_registered_source(&catalog, source.as_deref())?;
+            if *max_runs == Some(0) {
+                return Ok(());
             }
             let interpreters = build_sync_interpreters(&cli, *segment_window_secs)?;
             let mut tick: usize = 0;
             loop {
-                if let Some(limit) = max_runs
-                    && tick >= *limit
-                {
-                    break;
-                }
                 tick += 1;
                 let reports = match source {
                     Some(name) => vec![catalog.sync_source(name, &interpreters)?],
@@ -1091,9 +1098,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                if let Some(limit) = max_runs
-                    && tick >= *limit
-                {
+                if max_runs.is_some_and(|limit| tick >= limit) {
                     break;
                 }
                 if *interval_secs > 0 {
@@ -1129,9 +1134,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 no_load,
             } => {
                 let cfg = build_launchd_config_from_cli(&cli, &catalog, &catalog_path, sync)?;
-                let target_plist = plist_path
-                    .clone()
-                    .unwrap_or_else(|| default_plist_path(&cfg.label));
+                let target_plist = resolve_plist_path(plist_path.as_deref(), &cfg.label);
                 write_launchd_plist(&target_plist, &cfg)?;
                 let loaded = if *no_load {
                     false
