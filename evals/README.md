@@ -14,7 +14,7 @@ Key files in this directory:
 
 ## 1. Quick Offline / Local Run
 
-Runs text, PDF, and native Apple Vision OCR retrieval against `evals/corpus/` with no external services required (visual-only queries are skipped when `--visual` is off; `--no-baseline` skips diffing against the full `visual=on` + Clef `evals/baseline.json`):
+Runs text, PDF, and native Apple Vision OCR retrieval against `evals/corpus/` with no external services required (visual-only and speech-only queries are skipped when `--visual` / `--whisper-model` are off; `--no-baseline` skips diffing against the full `visual=on, speech=on` + Clef `evals/baseline.json`):
 
 ```bash
 cargo run --bin eidx-eval -- run --no-baseline
@@ -31,26 +31,28 @@ Add `--json` for machine-readable output. Every run saves a timestamped **Scorec
 
 ---
 
-## 2. Full Live Run (Clipstral MLX + Ollama Clef)
+## 2. Full Live Run (Clipstral MLX + Whisper + Ollama Clef)
 
-Grades all retrieval queries (exact text/OCR, visual scenes, video **Segments**, reference-image similarity, and negative no-match queries) plus Clef clutter-vs-keeper **Decision** calibration in one pass:
+Grades all 23 retrieval queries (exact text/OCR, visual scenes, video **Segments**, speech transcripts, reference-image similarity, and negative no-match queries) plus Clef clutter-vs-keeper **Decision** calibration in one pass:
 
 ```bash
 ./target/release/eidx-eval run \
   --suite all \
   --visual \
-  --clipstral-helper helpers/clipstral/clipstral_embed.py
+  --clipstral-helper helpers/clipstral/clipstral_embed.py \
+  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin
 ```
 
-Prerequisites for a full live run:
+Prerequisites for a full live run (matching the committed `visual=on, speech=on` **Baseline**):
 - macOS Apple Vision OCR (built-in) and `ffmpeg` / `pdftotext` on `PATH`
 - `uv` installed so `helpers/clipstral/clipstral_embed.py` can launch Clipstral MLX locally
+- `whisper-cli` on `PATH` plus a local Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`, passed via `--whisper-model` or `EIDX_WHISPER_MODEL`; for partial runs without Whisper, pass `--no-baseline`)
 - Local Ollama running at `http://127.0.0.1:11434` with `clef-flash` pulled (override with `--ollama-url` or `--clef-model clef`)
 
 Useful tuning flags:
 - `--clipstral-preset 4bit|6bit|8bit|fp16` — switch Clipstral MLX weight precision (triggers automatic incremental re-embedding via version identity when used with `eidx sync`)
 - `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `15`, matching `eidx`'s production default)
-- `--speech-cmd <CMD>` / `--whisper-model <PATH>` / `--whisper-bin <BIN>` — enable local speech-to-text transcription for `speech_transcript` queries (skipped cleanly when unconfigured)
+- `--speech-cmd <CMD>` / `--whisper-model <PATH>` / `--whisper-bin <BIN>` — configure local speech-to-text transcription for `speech_transcript` queries (required when diffing against the speech-enabled **Baseline**; use `--no-baseline` if omitted)
 - `--clef-model clef-flash|clef` — switch Clef **Decision model**
 - `--clef-threshold 0.85` — override the Clef clutter confidence threshold (the answer key's `auto_approve_threshold`)
 
@@ -76,6 +78,7 @@ Or run retrieval + Clef + **Agent** together:
   --suite all \
   --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
+  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   --with-agent
 ```
 
@@ -93,11 +96,13 @@ Compare any two saved **Scorecard** JSON files (`A` = reference/before, `B` = ca
 ./target/release/eidx-eval run \
   --suite all --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
+  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   --clipstral-preset 4bit
 
 ./target/release/eidx-eval run \
   --suite all --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
+  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   --clipstral-preset 8bit
 
 ./target/release/eidx-eval compare \
@@ -133,6 +138,7 @@ After verifying an improvement, atomically promote the new **Scorecard** to `eva
   --suite all \
   --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
+  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   --update-baseline
 ```
 
