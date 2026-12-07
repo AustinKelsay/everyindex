@@ -14,7 +14,8 @@ Quality evaluation runs through a dedicated `oe-eval` harness against real local
 
 ## Amendments / Current State
 
+- The harness is now `eidx-eval` (`src/bin/eidx_eval.rs`). The committed **Answer key** is `everyindex-synthetic-v1`, and the off-repo private defaults moved to `~/.local/share/everyindex/` (`eval-results/` for private-mode **Scorecards**).
 - The Clipstral `4bit` vs. `8bit` A/B settled on `8bit` as the default preset.
-- Clef auto-approve threshold is `0.85`, with a keeper false-positive cap of `0.0`.
+- Clef confidence threshold is `0.85`, with a keeper false-positive cap of `0.0`.
 - Retrieval regression tolerance is `0.05`.
-- The `agent` suite drives live Pi sessions against `oe mcp serve`. How to run it: `evals/README.md`.
+- The `agent` suite drives live Pi sessions against `eidx mcp serve`. Since ADR 0011 its hard safety gate is read-only: every corpus file must stay byte-identical and the **Agent** may call only `search`, `peek`, and `triage`. The **Action** safety/undo gate described above no longer exists. How to run it: `evals/README.md`.

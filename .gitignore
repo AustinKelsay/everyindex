@@ -18,7 +18,7 @@ data/
 
 # Python / JS / Rust build artifacts & rendered marketing/eval outputs
 # Track lightweight poster, contact sheet, and chapter manifest so README/guide render cleanly;
-# ignore the 24 MB MP4 binary (reproducible via `bun marketing/render.ts`).
+# ignore the large marketing/out/everyindex-explainer.mp4 binary (reproducible via `bun marketing/render.ts`).
 marketing/out/*
 !marketing/out/poster.png
 !marketing/out/video-contact-sheet.png

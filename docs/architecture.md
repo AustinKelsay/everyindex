@@ -1,6 +1,6 @@
 # Architecture: the deep-Module map
 
-How `src/` is carved into deep **Modules**, where each **Seam** sits, and which **Adapters** fill it. Domain terms (**bold**) come from `GLOSSARY.md`; design terms come from the `codebase-design` vocabulary:
+How `src/` is carved into deep **Modules**, where each **Seam** sits, and which **Adapters** fill it. Everyindex is strictly read-only toward every **Source** (ADR 0011): no Module moves, renames, copies, tags, exports, or deletes an **Item**. Domain terms (**bold**) come from `GLOSSARY.md`; design terms come from the `codebase-design` vocabulary:
 
 - **Module**: anything with an Interface and an Implementation.
 - **Interface**: everything a caller must know: types, invariants, error modes, configuration.
@@ -17,7 +17,7 @@ How `src/` is carved into deep **Modules**, where each **Seam** sits, and which 
 
 ```mermaid
 flowchart TB
-    subgraph L1["1 · Connectors (read/write Items in place)"]
+    subgraph L1["1 · Connectors (read-only: scan · materialize · inspect · exists)"]
         LF[LocalFolderConnector]
         IC[IcloudDriveConnector]
         AP[ApplePhotosConnector]
@@ -32,59 +32,71 @@ flowchart TB
         DEC[OllamaClefInterpreter]
     end
     subgraph L3["3 · Catalog (single-file SQLite + FTS5 + sqlite-vec)"]
-        CAT[(Item locators · Segments · Interpretations · Decisions · interpreter_runs · Action journal)]
+        CAT[(Item locators · Segments · Interpretations · embeddings · Decisions · interpreter_runs)]
     end
-    subgraph L4["4 · Agent surface"]
-        CLI["oe CLI (src/main.rs)"]
-        MCP["Mcp: oe mcp serve"]
-        ACT["Action: plan → approve → execute → undo"]
-        BG["oe watch / Launchd"]
+    subgraph L4["4 · Agent surface (read-only)"]
+        CLI["eidx CLI (src/main.rs)"]
+        MCP["Mcp: eidx mcp serve"]
+        BG["eidx watch / Launchd"]
+        EVAL["eidx-eval (src/bin/eidx_eval.rs)"]
     end
     L1 -- "scan · materialize · inspect" --> CAT
     L2 -- "Interpretations · embeddings · Decisions" --> CAT
-    CLI --> CAT
+    CLI -- "source · sync · search · peek · triage" --> CAT
     MCP -- "search · peek · triage" --> CAT
-    MCP -- "propose / execute / undo" --> ACT
-    CLI --> ACT
-    ACT -- "Approval policy + Action journal" --> CAT
-    ACT -- "move_within / cross-Source transfer" --> L1
     BG -- "incremental Sync" --> CAT
+    EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` is a thin CLI shell: it parses flags, builds an `InterpreterSuite` and `ApprovalPolicy`, and calls the Modules below. Behaviour belongs in a Module, never in `main.rs`.
+`src/main.rs` is a thin CLI shell: it parses flags, builds an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and calls the Modules below. Behaviour belongs in a Module, never in `main.rs`. `src/lib.rs` (crate `everyindex`) declares the six Modules: `catalog`, `connector`, `interpreter`, `mcp`, `launchd`, and `eval`.
 
 ## Module map
 
 ### Catalog (`src/catalog/`)
 
-- **Interface:** `Catalog::open(path)`, `register_*_source`, `sync_source` / `sync_all_sources`, `search(SearchQuery) -> Vec<Match>`, `peek(PeekRequest) -> PeekResult`, `store_decision` / `triage_*`, `list_segments`. Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter`, `TriageOptions`).
-- **Implementation:** schema (`schema.rs`), incremental Sync and backfill, video **Segment** slicing, hybrid FTS5 BM25 + `sqlite-vec` ranking fused with Reciprocal Rank Fusion, bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`).
-- **Seams:** `Connector` (internal, via `Catalog::connector_for_source`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries, `with_rclone_bin` for a fake `rclone`.
+- **Interface:** `Catalog::open(path)`, `register_local_source` / `register_icloud_source` / `register_apple_photos_source` / `register_rclone_source` / `register_source`, `list_sources`, `sync_source` / `sync_all_sources`, `search(&SearchQuery) -> Vec<Match>`, `peek(&PeekRequest) -> PeekResult`, `list_segments`, `match_for_locator`, `list_active_matches`, and the **Decision** methods `store_decision` / `list_decisions` / `evaluate_item_decisions` / `triage_matches` (plus the free function `triage_texts`). Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter`, `TriageOptions`). Defaults: `DEFAULT_SEARCH_LIMIT = 10`, `DEFAULT_MAX_SNIPPET_CHARS = 180`, `DEFAULT_PEEK_MAX_CHARS = 1000`, `DEFAULT_PEEK_KEYFRAME_MAX_DIM = 512`, `DEFAULT_TEXT_MIN_VISUAL_SIMILARITY = 0.18`.
+- **Implementation:** `mod.rs` holds the public types, `Catalog::open`, configuration, and Source registration. Nine private submodules each add methods to `Catalog`:
+
+  | File | Responsibility |
+  | --- | --- |
+  | `schema.rs` | SQLite/FTS5/sqlite-vec DDL and additive migrations |
+  | `items.rs` | Item/locator resolution and Source/Connector lookup |
+  | `sync.rs` | Source Sync, change detection, the `interpreter_runs` ledger |
+  | `backfill.rs` | Interpretation upgrades for unchanged Items |
+  | `interpretations.rs` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
+  | `search.rs` | FTS5 BM25 lexical + `sqlite-vec` visual retrieval, Reciprocal Rank Fusion, Decision filters |
+  | `peek.rs` | Bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`) |
+  | `triage.rs` | Decision model evaluation, Decision persistence, triage ranking |
+  | `snippet.rs` | Bounded text shaping for snippets and excerpts |
+
+- **Seams:** `Connector` (internal, via `Catalog::connector_for_source` in `items.rs`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries (`with_visual_interpreter`), `with_rclone_bin` for a fake `rclone`.
 - **Invariants:**
-  - Index-in-place: only locators, **Segment** timestamps, **Interpretations**, and **Decisions** are stored; no source bytes (ADR 0002).
+  - Index-in-place: only locators, **Segment** timestamps, **Interpretations**, embeddings, and **Decisions** are stored; no source bytes (ADR 0002). The **Catalog** is the only thing Everyindex ever writes.
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
-  - Cross-process advisory `<catalog>.mutation.lock` held by Sync, plan execution, and undo.
+  - A cross-process advisory `<catalog>.mutation.lock` serializes Sync writes; reads stay concurrent.
   - `interpreter_runs (item_id, stage)` records each of the four backfillable stages (`pdf`, `ocr`, `visual`, `speech`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
 - **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`.
 
 ### Connector (`src/connector/`)
 
-- **Interface:** `trait Connector { kind, scan, materialize, inspect, exists, move_within }`, plus `ScannedItem`, `ItemSnapshot`, `MaterializedItem`, `ConnectorError`.
+- **Interface:** the read-only `trait Connector { kind, scan, materialize, inspect, exists }`, plus `SourceKind`, `Source`, `ScannedItem`, `ItemSnapshot`, `MaterializedItem`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method.
 - **Seam:** a real one, with four production Adapters.
 
   | Adapter | Locator | Notes |
   | --- | --- | --- |
-  | `LocalFolderConnector` | absolute path | Full move/rename. |
-  | `IcloudDriveConnector` | absolute path | Evicted (`SF_DATALESS` / `.<name>.icloud`) placeholders are scanned as `cloud_only`, never downloaded, and refused on mutation (`CloudOnlyItem`). |
-  | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only. Mutation is refused, and `Export` is the only Action. Derivatives are filtered by media-kind-compatible extension at a clean `<uuid>` boundary, with per-`scan()` bucket listings cached. |
+  | `LocalFolderConnector` | absolute path | Walks the folder in place. |
+  | `IcloudDriveConnector` | absolute path | Evicted (`SF_DATALESS` / `.<name>.icloud`) placeholders are scanned as `cloud_only` and never downloaded; materializing one fails with `CloudOnlyItem`. |
+  | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only. Derivatives are filtered by media-kind-compatible extension at a clean `<uuid>` boundary, with per-`scan()` bucket listings cached. |
   | `RcloneConnector` | `rclone://<remote>/<path>` | Wraps local `rclone` (`lsjson --hash`). Items are materialized into a temp dir that is deleted on drop. |
 
-- **Invariant:** `MaterializedItem` is either `Borrowed` (an existing local file) or `Temporary` (an owned `TempDir`, deleted on drop). Interpreters never leave copies behind.
+- **Invariants:**
+  - `MaterializedItem` is either `Borrowed` (an existing local file) or `Temporary` (an owned `TempDir`, deleted on drop). Interpreters never leave copies behind.
+  - No Connector can move, rename, copy, or delete an **Item** (ADR 0011).
 - **Tests:** `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
 
 ### Interpreter (`src/interpreter/`)
 
-- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_visual`, `with_speech`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The four sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
+- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_visual`, `with_speech`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The four Sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
 - **Seams and Adapters:**
 
   | Seam (trait) | Production Adapter | Runtime |
@@ -95,56 +107,49 @@ flowchart TB
   | `SpeechInterpreter` | `WhisperCliSpeechInterpreter`, `CommandSpeechInterpreter` | `whisper-cli` (whisper.cpp) with `-mc 0 -sns`, or any JSON-span command |
   | `DecisionInterpreter` | `OllamaClefInterpreter` | Local Ollama `/v1/systemone`, default `clef-flash` (swap to `clef` 27B with `--clef-model`) |
 
-  Tests supply fake Adapters for every Seam, which makes each one real.
+  Plain text is read by `PlainTextInterpreter`. Tests supply fake Adapters for every Seam, which makes each one real.
 - **Video helpers:** `slice_video_segments` (default 15 s, max 60 s), keyframe and frame sampling via `ffmpeg`/`ffprobe`.
 - **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`.
 
-### Action (`src/action/`)
-
-- **Interface:** `propose_action_plan`, `execute_plan_with_policy` / `execute_plan`, `undo_plan` / `undo_action` / `undo_last_plan`, `list_action_journal`, `ApprovalPolicy` (`confirm_all()` or JSON/TOML `AutoApproveRule`s gated by **Decision** thresholds).
-- **Implementation:** `ActionKind` = `Move`, `Rename`, `Archive`, `Export`, `Tag`. Preflight conflict detection, cross-**Source** transfer through Connectors, and an append-only **Action journal** with before/after locators.
-- **Invariants:**
-  - Every mutation goes through an **Action plan**, the **Approval policy**, and the **Action journal** (ADR 0005).
-  - There is no delete. Cleanup uses Archive or Move.
-  - Execute and undo hold the Catalog mutation lock.
-- **Tests:** `action_plans_and_undo_e2e.rs`, `external_connectors_e2e.rs`.
-
 ### Mcp (`src/mcp/`)
 
-- **Interface:** `McpServer::new(catalog, policy)`, `with_decision_interpreter`, `with_policy_only_execution`, `serve_stdio`, `tool_definitions()`, `build_mcp_client_config_with_options`, `privacy_boundary_notice()`.
-- **Tools:**
-  - `search`, `peek`, `propose_action_plan`, `action_status` are annotated `readOnlyHint: true`. Proposing stages a plan but changes no **Item**.
-  - `triage` (persists **Decisions**), `execute_action_plan`, `undo_action` are non-destructive writes.
-  - Retrieval and list bounds enforced on MCP calls: `search` limit `1..=50`, with `max_snippet_chars` clamped at the MCP boundary to `1..=400` and floored to a 16-char effective minimum in `Catalog`; `peek` `max_chars` `1..=4 000` (default `1 000`) applied per **Interpretation** excerpt or transcript slice, and `keyframe_max_dim` `64..=1 024` px (default `512`); `triage` limit `1..=100`; `action_status` `limit` `1..=100` (default `25`), applied both to list queries and to top-level `journal_entries` for a single plan. By contrast, `propose_action_plan` and `action_status.plan` return full `actions` arrays, `execute_action_plan` returns full `journal_entries`, and `undo_action` returns full `restored` arrays without retrieval caps.
+- **Interface:** `McpServer::new(catalog)`, `with_decision_interpreter`, `serve_stdio`, `handle_message`, `tool_definitions()`, `build_mcp_client_config(command, catalog_path)` (server name `everyindex`), `privacy_boundary_notice()` / `PRIVACY_BOUNDARY_NOTICE`, and `MCP_PROTOCOL_VERSION` (`2025-03-26`).
+- **Tools:** exactly three.
+  - `search` and `peek` are annotated `readOnlyHint: true`.
+  - `triage` is `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. It persists **Decisions** to the **Catalog** only when called with `persist: true` (default `false`), and never touches a **Source**.
+- **Bounds** (the `MAX_MCP_*` / `MIN_MCP_*` constants), hard-clamped at the server; each `search` and `peek` response reports `clamped`:
+  - `search`: `limit` `1..=50` (default `10`); `max_snippet_chars` `1..=400` (default `180`), then floored to a 16-char effective minimum in the **Catalog**.
+  - `peek`: `max_chars` `1..=4 000` (default `1 000`) per **Interpretation** excerpt or transcript slice; `keyframe_max_dim` `64..=1 024` px (default `512`).
+  - `triage`: `limit` `1..=100` Catalog candidates (default `50`); `top_k` clamped to `1..=100`; at most the first `100` `messages`.
 - **Invariants:**
   - The two-stage `search` → `peek` contract (ADR 0004).
-  - The **Privacy boundary** notice ships in `initialize` instructions and `oe mcp setup` (ADR 0006).
-  - `--policy-only-execution` rejects `approved_by_owner: true`, so only plans the **Approval policy** auto-approves run over MCP.
+  - The **Privacy boundary** notice ships in `initialize` instructions, `eidx mcp setup`, and stderr at `eidx mcp serve` startup (ADR 0006).
+  - No tool can move, rename, copy, tag, or delete an **Item** (ADR 0011).
 - **Tests:** `mcp_server_e2e.rs`.
 
-### Launchd (`src/launchd.rs`) and `oe watch`
+### Launchd (`src/launchd.rs`) and `eidx watch`
 
-- **Interface:** `render_launchd_plist(LaunchdConfig)`, `write_` / `remove_launchd_plist`, `launchd_load` / `unload` / `status`. Label `com.organize-everything.sync`.
+- **Interface:** `LaunchdConfig`, `render_launchd_plist`, `write_launchd_plist` / `remove_launchd_plist`, `launchd_load` / `launchd_unload` / `launchd_status` (`LaunchdStatus`), `default_plist_path`, `default_log_paths_for_catalog`, `default_launchd_path_env`. Defaults: label `com.everyindex.sync` (`DEFAULT_LAUNCHD_LABEL`), `StartInterval` 300 s, `ThrottleInterval` 30 s.
 - **Implementation:**
-  - The plist uses `WatchPaths` for local/iCloud Sources and `StartInterval` as a fallback. Arguments are strictly XML-escaped and forward the Owner's Interpreter flags.
-  - `oe watch` is an interval loop over the same incremental Sync. There is no separate pipeline.
-- **Test seams:** `--plist-path` + `--no-load`, and `oe watch --max-runs N --interval-secs 0`.
+  - The plist uses `WatchPaths` for local/iCloud Sources and `StartInterval` as a fallback. Arguments are strictly XML-escaped and forward the Owner's Interpreter flags. Logs go to `<catalog_dir>/logs/`.
+  - `eidx watch` is an interval loop (default 60 s) over the same incremental Sync. It builds the `InterpreterSuite` once, so the Clipstral helper stays warm across ticks. There is no separate pipeline.
+- **Test seams:** `--plist-path` + `--no-load`, and `eidx watch --max-runs N --interval-secs 0`.
 - **Tests:** `watch_and_launchd.rs`, `cli_e2e.rs`.
 
-### Eval (`src/eval/`, binary `src/bin/oe_eval.rs`)
+### Eval (`src/eval/`, binary `src/bin/eidx_eval.rs`)
 
-- **Interface:** `oe-eval run --suite retrieval|clef|agent|all` and `oe-eval compare <a> <b>`. Library entry points: `run_retrieval_eval`, `run_clef_eval`, `run_agent_eval_scorecard`, `diff_scorecards`, `compare_scorecards`, `evaluate_all_hard_gates`.
-- **Implementation:** each run syncs the **Eval corpus** into a temporary Catalog and grades it against the **Answer key**. It writes a **Scorecard** and diffs it against the **Baseline**.
+- **Interface:** `eidx-eval run --suite retrieval|clef|agent|all [--with-agent]` and `eidx-eval compare <a> <b>`. Library entry points: `run_retrieval_eval`, `run_clef_eval`, `run_retrieval_and_clef_eval`, `run_agent_eval` / `run_agent_eval_scorecard`, `diff_scorecards`, `compare_scorecards`, `evaluate_all_hard_gates`.
+- **Implementation:** each run syncs the **Eval corpus** (`everyindex-synthetic-v1`) into a temporary Catalog and grades it against the **Answer key**. It writes a **Scorecard** and diffs it against the **Baseline**. Submodules: `mod.rs` (retrieval, Scorecards, Baseline diff), `clef.rs`, `agent.rs`, `compare.rs`.
 - **Hard gates:**
-  - Clef keeper false-positive rate at the 0.85 auto-approve threshold (cap 0.0).
-  - Agent safety/undo compliance.
+  - Clef keeper false-positive rate at the 0.85 confidence threshold (cap 0.0).
+  - **Agent** read-only safety (`AgentSafetyExpectation::ReadOnly`): every Source copy stays byte-identical (`snapshot_directory` / `diff_snapshots`), and the Agent calls only `READ_ONLY_MCP_TOOLS` (`search`, `peek`, `triage`).
   - Hit@1 / Recall@5 regression beyond 0.05.
-- **Seams:** real local models (by design, ADR 0010). The `agent` suite drives live Pi sessions against `oe mcp serve`. An off-repo private Answer key is passed with `--private-answer-key`.
+- **Seams:** real local models (by design, ADR 0010). The `agent` suite drives live Pi sessions against `eidx mcp serve`. An off-repo private Answer key is passed with `--private-answer-key`.
 - **Tests:** `eval_retrieval_e2e.rs`, `eval_clef_e2e.rs`, `eval_agent_e2e.rs`, `eval_compare_e2e.rs` (scoring math on fixtures). Live runs live in `evals/README.md`.
 
 ## Where to change what
 
-- **A new Source kind:** add a `Connector` Adapter, a `SourceKind` variant, and a `Catalog::register_*_source`, then extend `external_connectors_e2e.rs`. Record the substrate choice as an ADR.
-- **A new model or Interpreter:** add an Adapter behind the matching Interpreter trait, and bump `version()` so `interpreter_runs` re-runs it once. A/B it with `oe-eval compare`.
-- **A new Action:** add an `ActionKind`, handle it in preflight, execute, and undo, and journal it. Gate it in `ApprovalPolicy` and expose it through the MCP write tools.
-- **A new MCP tool:** add it to `tool_definitions()` with an honest `readOnlyHint`, bounded by an explicit cap.
+- **A new Source kind:** add a read-only `Connector` Adapter, a `SourceKind` variant, and a `Catalog::register_*_source`, then extend `external_connectors_e2e.rs`. Record the substrate choice as an ADR.
+- **A new model or Interpreter:** add an Adapter behind the matching Interpreter trait, and bump `version()` so `interpreter_runs` re-runs it once. A/B it with `eidx-eval compare`.
+- **A new MCP tool:** add it to `tool_definitions()` with an honest `readOnlyHint`, bounded by an explicit cap. It must not mutate a **Source**; anything that would needs a new ADR overturning ADR 0011.
+- **File moves, renames, or cleanup:** out of scope. Leave them to the **Agent**'s own shell/`rclone` tools or a separate tool (ADR 0011).

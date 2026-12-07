@@ -5,3 +5,8 @@ We build `organize-everything` as a headless local service exposed first as an *
 ## Considered Options
 
 - **Desktop GUI first (Distill-style app):** Rejected for v1 because visual browsing is secondary to agentic retrieval and cleanup, and a thin human preview/search UI can sit on top of the exact same **Catalog** and **Action** engine later without rework.
+
+## Amendments / Current State
+
+- Renamed to **Everyindex** (`eidx`) by ADR 0011, which also removed the **Action** engine mentioned above. The tool gives **Agents** read-only eyes over the **Owner**'s **Sources**; cleanup and other file changes are left to the **Agent**'s own tools.
+- Shipped entry points: the `eidx` CLI (`src/main.rs`), the `eidx mcp serve` stdio MCP server (`src/mcp/`), and the `eidx-eval` harness (`src/bin/eidx_eval.rs`). There is still no GUI; a human search/preview UI could sit on the same **Catalog** later.

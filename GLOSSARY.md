@@ -1,21 +1,21 @@
-# Organize Everything
+# Everyindex
 
-A local, private, agent-first indexing and organization interface across an **Owner**'s local folders and cloud **Sources**. It builds a lightweight local **Catalog** using specialized local **Interpreters** and exposes search, inspection, and approval-gated, reversible **Actions** to **Agents** without copying source files into a separate vault.
+**Everyindex** (`eidx`) is a local, private, read-only, agent-first multimodal index across an **Owner**'s local folders and cloud **Sources**. It builds a lightweight local **Catalog** with specialized local **Interpreters** and gives **Agents** bounded search, inspection, and **Decision** triage. It never copies source files into a separate vault, and it never moves, renames, tags, exports, or deletes them (ADR 0011).
 
 ## Language
 
 ### Actors & Boundaries
 
 **Owner**:
-The person whose local machine and cloud **Sources** are indexed and who configures the **Approval policy** and approves or undoes **Action plans**.
+The person whose local machine and cloud **Sources** are indexed, and who registers those **Sources** and chooses which **Agents** may query the **Catalog**.
 _Avoid_: User, human, operator
 
 **Agent**:
-An AI caller (local or trusted private cloud) that queries the **Catalog** and proposes **Action plans** through the tool interface.
+An AI caller (local or trusted private cloud) that queries the **Catalog** through the read-only tool interface: `search`, `peek`, and `triage`.
 _Avoid_: Client, assistant, bot
 
 **Privacy boundary**:
-The explicit separation keeping the **Catalog** and **Interpreters** local to the **Owner**'s machine while making clear that connecting a non-private cloud LLM to the agent interface sends returned data off-host.
+The explicit separation keeping the **Catalog** and **Interpreters** local to the **Owner**'s machine, while making clear that connecting a non-private cloud LLM as an **Agent** sends the data the tools return (**Matches**, **Peek** excerpts, keyframes, transcripts, **Decisions**) off-host.
 _Avoid_: Sandbox, fence, security model
 
 ### Sources & Index
@@ -25,7 +25,7 @@ A local or cloud location where the **Owner**'s files live (such as a Mac folder
 _Avoid_: Provider, storage, drive, backend
 
 **Connector**:
-The read/write boundary for one **Source** that lists, reads, and inspects **Items** in place, and mutates them where the **Source** allows it (an Apple Photos library is read-only).
+The read-only boundary for one **Source** that lists, inspects, and temporarily materializes **Items** in place, without ever changing them.
 _Avoid_: Adapter, plugin, integration
 
 **Item**:
@@ -41,7 +41,7 @@ An incremental pass that reconciles the **Catalog** with a **Source**: it record
 _Avoid_: Ingest, import, crawl, backup
 
 **Catalog**:
-The local index storing **Item** locators, **Segment** timestamps, and **Interpretations** without hoarding copies of source **Items**.
+The local index storing **Item** locators, **Segment** timestamps, **Interpretations**, and **Decisions** without hoarding copies of source **Items**.
 _Avoid_: Store, vault, archive, database, locker
 
 ### Understanding & Retrieval
@@ -70,24 +70,6 @@ _Avoid_: Hit, result, row
 A bounded, targeted inspection of a specific **Match**—such as a keyframe, short OCR excerpt, transcript window, or **Decisions**—that gives an **Agent** detail without flooding its context.
 _Avoid_: Fetch, open, dump, read
 
-### Organization & Safety
-
-**Action**:
-A reversible change applied to one or more **Items** through their **Connectors**, such as renaming, tagging, archiving, moving within or between **Sources**, or exporting a copy out of a read-only **Source**.
-_Avoid_: Operation, mutation, job, command
-
-**Action plan**:
-A proposed batch of **Actions** assembled for review and gated by the **Approval policy** before execution.
-_Avoid_: Batch, changeset, diff, queue
-
-**Approval policy**:
-The **Owner**'s configuration defining which **Actions** require explicit approval and which may run automatically (including confidence thresholds on **Decisions**).
-_Avoid_: Permissions, guardrails, ruleset
-
-**Action journal**:
-The append-only local history of executed **Actions** that records before/after locators so the **Owner** can quickly undo any change.
-_Avoid_: Audit log, history, undo stack
-
 ### Evaluation
 
 **Eval corpus**:
@@ -95,13 +77,17 @@ A fixed, reproducible collection of non-private synthetic **Items** (documents, 
 _Avoid_: Test set, fixture dump, dataset
 
 **Answer key**:
-The expected search **Matches**, **Segment** timestamp windows, **Decisions**, and **Agent** task outcomes used to grade a run against an **Eval corpus** or a private local **Source**.
+The expected search **Matches**, **Segment** timestamp windows, **Decisions**, and read-only **Agent** task outcomes used to grade a run against an **Eval corpus** or a private local **Source**.
 _Avoid_: Ground truth, labels, golden file
 
 **Scorecard**:
-The structured JSON and terminal summary produced by one eval run measuring retrieval accuracy, **Decision** accuracy and keeper false-positive rate, **Agent** task smoothness, and latency.
+The structured JSON and terminal summary produced by one eval run measuring retrieval accuracy, **Decision** accuracy and keeper false-positive rate, **Agent** task smoothness and read-only safety, and latency.
 _Avoid_: Report, metrics dump, log
 
 **Baseline**:
 The pinned **Scorecard** that every new eval run diffs against to catch regressions and verify model or code improvements.
 _Avoid_: Control, incumbent, reference
+
+## Retired terms
+
+**Action**, **Action plan**, **Approval policy**, and **Action journal** named the mutation layer of the former Organize Everything (`oe`) design. ADR 0011 deleted that layer; ADR 0005 keeps them as history. Don't use them for current behaviour.

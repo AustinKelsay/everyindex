@@ -13,5 +13,6 @@ The local **Catalog** uses a single SQLite database with native FTS5 for BM25 ke
 
 ## Amendments / Current State
 
-- Concurrency: WAL journal mode plus a 15 s `busy_timeout`. Writes that touch both filesystem and **Catalog** (**Sync**, plan execute, undo) serialize on an advisory `<catalog>.mutation.lock` file, so `oe watch`/`launchd` and live MCP sessions coexist.
+- Concurrency: WAL journal mode plus a 15 s `busy_timeout`. **Sync** writes serialize on an advisory `<catalog>.mutation.lock` file while reads stay concurrent, so `eidx watch`, the `launchd` LaunchAgent, and live MCP sessions coexist.
 - The `interpreter_runs` table (ADR 0003 amendment) lives in the same file.
+- ADR 0011 removed the **Action journal** tables. The **Catalog** now holds `sources`, `items`, `segments`, `interpretations` (+ `interpretations_fts`), `interpreter_runs`, `embeddings` (+ `vec_embeddings`), and `decisions`. The default path is `~/.local/share/everyindex/catalog.sqlite` (override with `--catalog` or `EIDX_CATALOG`).

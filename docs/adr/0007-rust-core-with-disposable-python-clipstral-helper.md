@@ -16,3 +16,4 @@ We build the core engine—CLI, MCP server, SQLite **Catalog**, **Connectors**, 
 - Python is still confined to the Clipstral helper (`helpers/clipstral/`, `uv` + `mlx-vlm`, default preset `8bit`).
 - Other local **Interpreters** shell out to native binaries: Poppler `pdftotext`, `ffmpeg`/`ffprobe`, and `whisper-cli` (whisper.cpp).
 - Apple Vision OCR is compiled Objective-C (`native/apple_vision_ocr.m` via `build.rs`).
+- The Rust crate is now `everyindex` (binaries `eidx` and `eidx-eval`). ADR 0011 removed the **Action journal** from the Rust core.

@@ -8,5 +8,9 @@ Agent retrieval is strictly split into two calls: `search` returns a compact ran
 
 ## Amendments / Current State
 
-- MCP retrieval and list bounds: `search` limit `1..=50` **Matches**, with `max_snippet_chars` clamped at the MCP boundary to `1..=400` (the **Catalog** enforces an effective minimum snippet budget of `16` chars); `peek` `max_chars` `1..=4 000` (default `1 000`) applied **per Interpretation excerpt or transcript slice**, and `keyframe_max_dim` `64..=1 024` px (default `512`); `triage` limit `1..=100`; `action_status` `limit` `1..=100` (default `25`), applied both when listing plans/journal rows and to top-level `journal_entries` for a single plan. By contrast, `propose_action_plan` and `action_status.plan` return full `actions` arrays, `execute_action_plan` returns full `journal_entries`, and `undo_action` returns full `restored` arrays without retrieval caps.
+- Since ADR 0011 the MCP server exposes exactly three tools: `search`, `peek`, and `triage`. The former `propose_action_plan`, `execute_action_plan`, `action_status`, and `undo_action` tools are gone.
+- MCP bounds (`src/mcp/mod.rs`), hard-clamped at the server with a `clamped` flag in the response:
+  - `search`: `limit` `1..=50` **Matches** (default `10`); `max_snippet_chars` `1..=400` (default `180`). The **Catalog** then floors the effective snippet budget at `16` chars.
+  - `peek`: `max_chars` `1..=4 000` (default `1 000`) applied **per Interpretation** excerpt or transcript slice; `keyframe_max_dim` `64..=1 024` px (default `512`).
+  - `triage`: `limit` `1..=100` Catalog candidates (default `50`); `top_k` is clamped to `1..=100` and `messages` are truncated to the first `100`.
 - **Peek** views are `metadata`, `excerpts`, `ocr`, `keyframe`, `transcript`, and `decisions`.

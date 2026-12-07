@@ -14,5 +14,5 @@ The **Catalog** stores only **Item** locators, **Segment** timestamps, and **Int
 ## Amendments / Current State
 
 - Shipped as `MaterializedItem`: `Borrowed` for files already on disk, or `Temporary` (an owned temp dir deleted on drop) for `rclone` fetches. **Interpreters** never leave copies behind.
-- Evicted iCloud placeholders are cataloged as `cloud_only` without downloading and are refused on mutation. Missing **Items** are marked `stale` on **Sync**.
-- `Export` is the one **Action** that creates a copy (out of read-only Apple Photos). It is explicit, approval-gated, and undone by removing the copy.
+- Evicted iCloud placeholders are cataloged as `cloud_only` without downloading. Missing **Items** are marked `stale` on **Sync**.
+- ADR 0011 made Everyindex strictly read-only, so the **Action**-related consequences above no longer apply: Everyindex never moves an **Item** onto the Mac, and the `Export` **Action** (the one explicit copy out of Apple Photos) is gone. **Items** are only read in place.

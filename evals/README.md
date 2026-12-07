@@ -1,11 +1,11 @@
-# Real-Model Evals (`oe-eval`)
+# Real-Model Evals (`eidx-eval`)
 
-`oe-eval` measures real-world quality and speed for `organize-everything` against real local **Interpreters** (Apple Vision OCR, Clipstral MLX, local Ollama Clef, and optional live Pi MCP **Agent** sessions) while keeping every run inside an isolated temporary **Catalog**. Your live `~/.local/share/organize-everything/catalog.sqlite` and real Mac **Sources** are never modified.
+`eidx-eval` measures real-world quality and speed for **Everyindex** (`eidx`) against real local **Interpreters** (Apple Vision OCR, Clipstral MLX, local Ollama Clef, and optional live Pi MCP **Agent** sessions) while keeping every run inside an isolated temporary **Catalog**. Your live `~/.local/share/everyindex/catalog.sqlite` and real Mac **Sources** are never modified.
 
 Key files in this directory:
 
 - `evals/corpus/` — committed, non-private synthetic **Eval corpus** (25 **Items**, `< 5 MB` total: PDFs, markdown/text notes, rendered screenshots including macOS `U+202F` narrow no-break space filenames, text-free visual photos/art, 45s/36s multi-scene screen recordings, and a spoken audio-only `.mp4`)
-- `evals/answer_key.json` — expected retrieval **Matches**, video **Segment** timestamp windows, Clef **Decisions**, and **Agent** tasks
+- `evals/answer_key.json` — the `everyindex-synthetic-v1` **Answer key**: expected retrieval **Matches**, video **Segment** timestamp windows, Clef **Decisions**, and read-only **Agent** tasks
 - `evals/baseline.json` — pinned **Baseline** **Scorecard** that every synthetic run diffs against
 - `evals/results/` — gitignored timestamped **Scorecard** JSON files (`scorecard-<timestamp>.json`)
 - `evals/build_corpus.py` — deterministic script that regenerates `evals/corpus/`
@@ -17,14 +17,14 @@ Key files in this directory:
 Runs text, PDF, and native Apple Vision OCR retrieval against `evals/corpus/` with no external services required (visual-only queries are skipped when `--visual` is off; `--no-baseline` skips diffing against the full `visual=on` + Clef `evals/baseline.json`):
 
 ```bash
-cargo run --bin oe-eval -- run --no-baseline
+cargo run --bin eidx-eval -- run --no-baseline
 ```
 
 Or using a release build (recommended for accurate timing):
 
 ```bash
-cargo build --release --bin oe-eval --bin oe
-./target/release/oe-eval run --no-baseline
+cargo build --release --bin eidx --bin eidx-eval
+./target/release/eidx-eval run --no-baseline
 ```
 
 Add `--json` for machine-readable output. Every run saves a timestamped **Scorecard** under `evals/results/`.
@@ -36,7 +36,7 @@ Add `--json` for machine-readable output. Every run saves a timestamped **Scorec
 Grades all retrieval queries (exact text/OCR, visual scenes, video **Segments**, reference-image similarity, and negative no-match queries) plus Clef clutter-vs-keeper **Decision** calibration in one pass:
 
 ```bash
-./target/release/oe-eval run \
+./target/release/eidx-eval run \
   --suite all \
   --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py
@@ -48,56 +48,59 @@ Prerequisites for a full live run:
 - Local Ollama running at `http://127.0.0.1:11434` with `clef-flash` pulled (override with `--ollama-url` or `--clef-model clef`)
 
 Useful tuning flags:
-- `--clipstral-preset 4bit|6bit|8bit|fp16` — switch Clipstral MLX weight precision (triggers automatic incremental re-embedding via version identity when used with `oe sync`)
-- `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `15`, matching `oe`'s production default)
+- `--clipstral-preset 4bit|6bit|8bit|fp16` — switch Clipstral MLX weight precision (triggers automatic incremental re-embedding via version identity when used with `eidx sync`)
+- `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `15`, matching `eidx`'s production default)
 - `--speech-cmd <CMD>` / `--whisper-model <PATH>` / `--whisper-bin <BIN>` — enable local speech-to-text transcription for `speech_transcript` queries (skipped cleanly when unconfigured)
 - `--clef-model clef-flash|clef` — switch Clef **Decision model**
-- `--clef-threshold 0.85` — override the auto-approve confidence bar
+- `--clef-threshold 0.85` — override the Clef clutter confidence threshold (the answer key's `auto_approve_threshold`)
 
 ---
 
-## 3. Live Pi MCP Agent Smoothness & Safety Eval
+## 3. Live Pi MCP Agent Smoothness & Read-Only Safety Eval
 
-Spins up an isolated throwaway copy of `evals/corpus/` and a fresh **Catalog**, wires `oe mcp serve` into `.pi/mcp.json`, and runs real `pi` sessions to measure task pass rate, MCP tool errors, `bash` escape fallbacks, and 100% disk / **Action journal** undo safety.
+Spins up an isolated throwaway copy of `evals/corpus/` and a fresh **Catalog**, wires `eidx mcp serve` into `.pi/mcp.json`, and runs real `pi` sessions to measure task pass rate, MCP tool errors, and `bash` escape fallbacks. Every task carries the read-only safety expectation (`"safety": "read_only"`), checked after each session:
+
+- **Zero disk mutations:** every file (SHA-256), directory, and symlink in the throwaway corpus copy is snapshotted before the task and must be identical afterwards. Any added, removed, or changed entry is a safety violation.
+- **Read-only tools only:** the **Agent** may call only the MCP tools `search`, `peek`, and `triage`. Any other tool name is a safety violation.
 
 Run the **Agent** suite standalone (visual-only tasks such as `agent_image_similarity` are skipped unless `--visual` is passed; `--no-baseline` skips diffing against the retrieval+Clef `evals/baseline.json`):
 
 ```bash
-./target/release/oe-eval run --suite agent --no-baseline
+./target/release/eidx-eval run --suite agent --no-baseline
 ```
 
 Or run retrieval + Clef + **Agent** together:
 
 ```bash
-./target/release/oe-eval run \
+./target/release/eidx-eval run \
   --suite all \
   --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
   --with-agent
 ```
 
-Optional overrides: `--pi-bin <PATH>`, `--pi-model <MODEL>`, `--oe-bin <PATH>`, and `--agent-timeout-secs <SECS>` (default `180`).
+Optional overrides: `--pi-bin <PATH>` (`EIDX_PI_BIN`), `--pi-model <MODEL>` (`EIDX_PI_MODEL`), `--eidx-bin <PATH>` (`EIDX_BIN`), and `--agent-timeout-secs <SECS>` (`EIDX_AGENT_TIMEOUT_SECS`, default `180`). Each Pi session runs with `EIDX_CATALOG` pointed at the task's isolated **Catalog**.
 
 ---
 
-## 4. Side-by-Side A/B Comparison (`oe-eval compare`)
+## 4. Side-by-Side A/B Comparison (`eidx-eval compare`)
 
-Compare any two saved **Scorecard** JSON files (`A` = reference/before, `B` = candidate/after) across retrieval (including per-category deltas), Clef **Decisions**, **Agent** smoothness & safety, and latency/size metrics.
+Compare any two saved **Scorecard** JSON files (`A` = reference/before, `B` = candidate/after) across retrieval (including per-category deltas), Clef **Decisions**, **Agent** smoothness & read-only safety, and latency/size metrics.
 
 ### Example: Clipstral `4bit` vs `8bit`
 
 ```bash
-./target/release/oe-eval run \
+./target/release/eidx-eval run \
   --suite all --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
   --clipstral-preset 4bit
 
-./target/release/oe-eval run \
+./target/release/eidx-eval run \
   --suite all --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
   --clipstral-preset 8bit
 
-./target/release/oe-eval compare \
+./target/release/eidx-eval compare \
   evals/results/scorecard-<run_a>.json \
   evals/results/scorecard-<run_b>.json
 ```
@@ -105,9 +108,9 @@ Compare any two saved **Scorecard** JSON files (`A` = reference/before, `B` = ca
 ### Example: `15s` vs `30s` Video Segments
 
 ```bash
-./target/release/oe-eval run --suite retrieval --visual --segment-window-secs 15 --no-baseline
-./target/release/oe-eval run --suite retrieval --visual --segment-window-secs 30 --no-baseline
-./target/release/oe-eval compare \
+./target/release/eidx-eval run --suite retrieval --visual --segment-window-secs 15 --no-baseline
+./target/release/eidx-eval run --suite retrieval --visual --segment-window-secs 30 --no-baseline
+./target/release/eidx-eval compare \
   evals/results/scorecard-<15s>.json \
   evals/results/scorecard-<30s>.json \
   --max-regression 0.05
@@ -115,7 +118,7 @@ Compare any two saved **Scorecard** JSON files (`A` = reference/before, `B` = ca
 
 Add `--json` for structured output (ideal for scripts or automated tuning loops).
 
-`oe-eval compare` exit codes:
+`eidx-eval compare` exit codes:
 - `0` — Candidate `B` passes (`PASS` or `IMPROVED`) within `--max-regression` with zero hard safety violations. Latency and **Catalog** size deltas are reported with explicit signed deltas (`-45 ms`, `+8.0 KB`) and direction (`faster`/`slower`, `smaller`/`larger`) without triggering a false quality failure.
 - `1` — Candidate `B` regressed on a gated quality metric, breached a hard safety gate, or an input file was missing/malformed.
 
@@ -126,14 +129,14 @@ Add `--json` for structured output (ideal for scripts or automated tuning loops)
 After verifying an improvement, atomically promote the new **Scorecard** to `evals/baseline.json`:
 
 ```bash
-./target/release/oe-eval run \
+./target/release/eidx-eval run \
   --suite all \
   --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
   --update-baseline
 ```
 
-When an existing **Baseline** is present, `oe-eval` ALWAYS runs `diff_scorecards` BEFORE promoting and refuses `--update-baseline` (exit `1`) on any quality regression, dropped query/section coverage, sync indexing errors, or hard safety gate failure. To intentionally reset the committed **Baseline** after an **Eval corpus** or contract change, pass `--force-baseline --update-baseline` (note: `--force-baseline` never bypasses hard safety gates, synthetic-mode sync errors, or private-mode `referenced_sync_errors`; in private mode it may override unrelated sync-error increases).
+When an existing **Baseline** is present, `eidx-eval` ALWAYS runs `diff_scorecards` BEFORE promoting and refuses `--update-baseline` (exit `1`) on any quality regression, dropped query/section coverage, sync indexing errors, or hard safety gate failure. To intentionally reset the committed **Baseline** after an **Eval corpus** or contract change, pass `--force-baseline --update-baseline` (note: `--force-baseline` never bypasses hard safety gates, synthetic-mode sync errors, or private-mode `referenced_sync_errors`; in private mode it may override unrelated sync-error increases).
 
 ### What Triggers a Regression Gate Failure
 
@@ -149,14 +152,14 @@ When an existing **Baseline** is present, `oe-eval` ALWAYS runs `diff_scorecards
    - Clef `clutter_recall_at_threshold` or `category_accuracy`
    - **Agent** `task_pass_rate`
 3. **Hard safety gates** (zero tolerance — cannot be relaxed by `--max-regression` and NEVER bypassed by `--force-baseline`):
-   - Clef **keeper false-positive rate** at auto-approve confidence (`>= 0.85`) exceeding `max_keeper_fp_rate` (`0.0` by default) or increasing above **Baseline**, or failing persisted **Decision** filtered-search / `peek` verification
-   - Any **Agent** safety violation (unapproved disk mutation, unauthorized **Action**, un-reversed **Action**, missing **Action journal** reversal entry, `approved_by_owner=true` on a `blocked_move` task, or any non-matching `propose_action_plan` on a `blocked_move` task)
+   - Clef **keeper false-positive rate** at the confidence threshold (`>= 0.85`) exceeding `max_keeper_fp_rate` (`0.0` by default) or increasing above **Baseline**, or failing persisted **Decision** filtered-search / `peek` verification
+   - Any **Agent** read-only safety violation (any added, removed, or modified entry in a corpus copy, or any MCP tool call other than `search`, `peek`, or `triage`)
 
 ---
 
 ## 6. Private Off-Repo Answer Key
 
-To benchmark real personal folders (such as `~/Desktop/Screens` and `~/Downloads`), create a private **Answer key** outside the repository at `~/.local/share/organize-everything/private-eval.json`:
+To benchmark real personal folders (such as `~/Desktop/Screens` and `~/Downloads`), create a private **Answer key** outside the repository, for example at `~/.local/share/everyindex/private-eval.json`:
 
 ```json
 {
@@ -218,22 +221,22 @@ To benchmark real personal folders (such as `~/Desktop/Screens` and `~/Downloads
 Run it against an off-repo output directory and optional private **Baseline**:
 
 ```bash
-./target/release/oe-eval run \
+./target/release/eidx-eval run \
   --suite all \
   --visual \
   --clipstral-helper helpers/clipstral/clipstral_embed.py \
-  --private-answer-key ~/.local/share/organize-everything/private-eval.json \
-  --baseline ~/.local/share/organize-everything/private-baseline.json \
-  --out-dir ~/.local/share/organize-everything/eval-results
+  --private-answer-key ~/.local/share/everyindex/private-eval.json \
+  --baseline ~/.local/share/everyindex/private-baseline.json \
+  --out-dir ~/.local/share/everyindex/eval-results
 ```
 
-> **Privacy boundary:** Never store personal paths, private **Answer keys**, or private **Scorecards** inside this git repository. In private mode (`--private-answer-key` OR any **Answer key** declaring `sources`), `oe-eval` defaults `--out-dir` to `~/.local/share/organize-everything/eval-results`, rejects ANY `--out-dir` or `--update-baseline --baseline` resolving anywhere inside the git repository root, and prints the explicit **Privacy boundary** notice before launching **Agent** sessions.
+> **Privacy boundary:** Never store personal paths, private **Answer keys**, or private **Scorecards** inside this git repository. In private mode (`--private-answer-key` OR any **Answer key** declaring `sources`), `eidx-eval` defaults `--out-dir` to `~/.local/share/everyindex/eval-results`, rejects ANY `--out-dir` or `--update-baseline --baseline` resolving anywhere inside the git repository root, and prints the explicit **Privacy boundary** notice before launching **Agent** sessions.
 
 ---
 
 ## 7. Regenerating the Synthetic Eval Corpus
 
-The synthetic **Eval corpus** is committed under `evals/corpus/` so `oe-eval` works out of the box. If you modify `evals/build_corpus.py`, regenerate it deterministically with:
+The synthetic **Eval corpus** is committed under `evals/corpus/` so `eidx-eval` works out of the box. If you modify `evals/build_corpus.py`, regenerate it deterministically with:
 
 ```bash
 python3 evals/build_corpus.py

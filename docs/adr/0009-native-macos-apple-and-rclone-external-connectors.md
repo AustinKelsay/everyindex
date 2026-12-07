@@ -14,10 +14,11 @@ Apple **Sources** (iCloud Drive and Apple Photos) use native macOS integration f
 
 ## Amendments / Current State
 
-- Shipped **Connectors**:
+- Shipped **Connectors**, all read-only behind `trait Connector { kind, scan, materialize, inspect, exists }`:
   - `LocalFolderConnector`
-  - `IcloudDriveConnector` (dataless placeholders indexed but never downloaded)
-  - `ApplePhotosConnector`: read-only `Photos.sqlite`, `photos://<Library>/<UUID>` locators, mutation refused, `export` only. Derivatives are filtered by media-kind-compatible extension.
+  - `IcloudDriveConnector` (dataless placeholders indexed as `cloud_only` but never downloaded)
+  - `ApplePhotosConnector`: read-only `Photos.sqlite`, `photos://<Library>/<UUID>` locators. Derivatives are filtered by media-kind-compatible extension.
   - `RcloneConnector`: `rclone://<remote>/<path>`, `lsjson --hash`, temporary materialization.
+- ADR 0011 removed `move_within`, cross-**Source** transfer, and Apple Photos `export`. `rclone` is used only to list and fetch.
 - Google Photos remains unsupported.
 - Live checks: `docs/cloud-smoke-checks.md`.
