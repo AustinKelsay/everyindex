@@ -1,9 +1,9 @@
-//! Clef Decision calibration & keeper-safety evaluation suite (ADR 0010, Eval Ticket 02).
+//! Clef Decision calibration & keeper-safety evaluation suite (ADR 0010).
 //!
 //! Grades non-generative **Decision** calibration (`noul` clutter vs. keeper triage and
 //! `choice` category classification) through `Catalog::evaluate_item_decisions`, tracking
-//! clutter recall and keeper false-positive rate at the configured auto-approve confidence
-//! threshold (`>= 0.85` by default).
+//! clutter recall and keeper false-positive rate at the configured confidence threshold
+//! (`>= 0.85` by default).
 
 use crate::catalog::{Catalog, DecisionFilter, PeekRequest, PeekView, SearchQuery};
 use crate::eval::{
@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub const DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD: f64 = 0.85;
+pub const DEFAULT_CLEF_CONFIDENCE_THRESHOLD: f64 = 0.85;
 pub const DEFAULT_MAX_KEEPER_FP_RATE: f64 = 0.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,8 +39,12 @@ pub struct ClefSection {
     pub clutter_question: Option<DecisionQuestion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_question: Option<DecisionQuestion>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_approve_threshold: Option<f64>,
+    #[serde(
+        default,
+        alias = "auto_approve_threshold",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub confidence_threshold: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_keeper_fp_rate: Option<f64>,
     #[serde(default)]
@@ -49,13 +53,13 @@ pub struct ClefSection {
 
 impl ClefSection {
     pub fn validate_schema(&self, path_str: &str) -> Result<()> {
-        if let Some(threshold) = self.auto_approve_threshold
+        if let Some(threshold) = self.confidence_threshold
             && (!threshold.is_finite() || !(0.0..=1.0).contains(&threshold))
         {
             return Err(EvalError::InvalidAnswerKey {
                 path: path_str.to_string(),
                 reason: format!(
-                    "clef.auto_approve_threshold must be finite in 0.0..=1.0, got {threshold}"
+                    "clef.confidence_threshold must be finite in 0.0..=1.0, got {threshold}"
                 ),
             });
         }
@@ -183,7 +187,7 @@ pub struct ClefEvalOptions {
     pub private_mode: bool,
     pub suite_label: String,
     pub segment_window_secs: Option<u64>,
-    pub auto_approve_threshold: Option<f64>,
+    pub confidence_threshold: Option<f64>,
     pub max_keeper_fp_rate: Option<f64>,
     pub max_regression: f64,
 }
@@ -216,7 +220,8 @@ fn default_decision_filter_verified() -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClefScorecard {
     pub model_id: String,
-    pub auto_approve_threshold: f64,
+    #[serde(alias = "auto_approve_threshold")]
+    pub confidence_threshold: f64,
     pub max_keeper_fp_rate: f64,
     pub evaluated_count: usize,
     pub clutter_total: usize,
@@ -239,7 +244,7 @@ pub struct ClefScorecard {
 }
 
 impl ClefScorecard {
-    /// Returns true when the keeper false-positive rate at auto-approve threshold exceeds
+    /// Returns true when the keeper false-positive rate at the confidence threshold exceeds
     /// the configured `max_keeper_fp_rate` safety ceiling (failing closed on non-finite values).
     pub fn exceeds_keeper_fp_ceiling(&self) -> bool {
         const EPS: f64 = 1e-9;
@@ -257,7 +262,7 @@ impl ClefScorecard {
                 self.keeper_fp_rate_at_threshold,
                 self.keeper_false_positives_at_threshold,
                 self.keeper_total,
-                self.auto_approve_threshold,
+                self.confidence_threshold,
                 self.max_keeper_fp_rate,
             ))
         } else {
@@ -272,7 +277,7 @@ pub fn evaluate_clef_on_catalog(
     catalog: &Catalog,
     sources: &[AnswerKeySource],
     clef: &ClefSection,
-    auto_approve_threshold_override: Option<f64>,
+    confidence_threshold_override: Option<f64>,
     max_keeper_fp_rate_override: Option<f64>,
     decision_interpreter: &dyn DecisionInterpreter,
 ) -> Result<ClefScorecard> {
@@ -288,12 +293,12 @@ pub fn evaluate_clef_on_catalog(
         )
     })?;
 
-    let auto_approve_threshold = auto_approve_threshold_override
-        .or(clef.auto_approve_threshold)
-        .unwrap_or(DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD);
-    if !auto_approve_threshold.is_finite() || !(0.0..=1.0).contains(&auto_approve_threshold) {
+    let confidence_threshold = confidence_threshold_override
+        .or(clef.confidence_threshold)
+        .unwrap_or(DEFAULT_CLEF_CONFIDENCE_THRESHOLD);
+    if !confidence_threshold.is_finite() || !(0.0..=1.0).contains(&confidence_threshold) {
         return Err(EvalError::InvalidConfig(format!(
-            "auto_approve_threshold must be finite in 0.0..=1.0, got {auto_approve_threshold}"
+            "confidence_threshold must be finite in 0.0..=1.0, got {confidence_threshold}"
         )));
     }
 
@@ -359,7 +364,7 @@ pub fn evaluate_clef_on_catalog(
             });
 
         let flagged_clutter_at_threshold = clutter_decision.outcome == "yes"
-            && clutter_decision.confidence >= auto_approve_threshold;
+            && clutter_decision.confidence >= confidence_threshold;
         if flagged_clutter_at_threshold {
             flagged_locators.insert(norm_loc);
         }
@@ -419,7 +424,7 @@ pub fn evaluate_clef_on_catalog(
     // End-to-end persisted-Decision filtered-search + peek verification on the real Catalog path.
     let decision_filter = DecisionFilter::new(&clutter_question.key)
         .with_outcome("yes")
-        .with_min_confidence(auto_approve_threshold);
+        .with_min_confidence(confidence_threshold);
     let filter_query =
         SearchQuery::from_decisions(vec![decision_filter]).with_limit(clef.cases.len().max(50));
     let filtered_matches = catalog.search(&filter_query)?;
@@ -437,7 +442,7 @@ pub fn evaluate_clef_on_catalog(
                 Ok(peeked) => peeked.decisions.iter().any(|d| {
                     d.question_key == clutter_question.key
                         && d.outcome == "yes"
-                        && d.confidence >= auto_approve_threshold - 1e-9
+                        && d.confidence >= confidence_threshold - 1e-9
                 }),
                 Err(_) => false,
             }
@@ -466,7 +471,7 @@ pub fn evaluate_clef_on_catalog(
 
     Ok(ClefScorecard {
         model_id: decision_interpreter.model_id().to_string(),
-        auto_approve_threshold,
+        confidence_threshold,
         max_keeper_fp_rate,
         evaluated_count: case_results.len(),
         clutter_total,
@@ -501,7 +506,7 @@ pub fn run_clef_eval(
         &catalog,
         &resolved_sources,
         &answer_key.clef,
-        opts.auto_approve_threshold,
+        opts.confidence_threshold,
         opts.max_keeper_fp_rate,
         decision_interpreter,
     )?;
@@ -605,7 +610,7 @@ fn aggregate_clef_subset(template: &ClefScorecard, subset: Vec<ClefCaseResult>) 
 
     ClefScorecard {
         model_id: template.model_id.clone(),
-        auto_approve_threshold: template.auto_approve_threshold,
+        confidence_threshold: template.confidence_threshold,
         max_keeper_fp_rate: template.max_keeper_fp_rate,
         evaluated_count: subset.len(),
         clutter_total,
@@ -1000,12 +1005,12 @@ pub(crate) fn format_clef_terminal(
     out.push_str(&format!(
         "\nClef Decision Triage (model: {}, threshold: >= {:.2}, max keeper FP: {:.1}%):\n",
         clef.model_id,
-        clef.auto_approve_threshold,
+        clef.confidence_threshold,
         clef.max_keeper_fp_rate * 100.0,
     ));
     out.push_str(&format!(
         "  Clutter recall (@{:.2}): {:5.1}% ({}/{} clutter caught){}\n",
-        clef.auto_approve_threshold,
+        clef.confidence_threshold,
         clef.clutter_recall_at_threshold * 100.0,
         clef.clutter_caught_at_threshold,
         clef.clutter_total,
@@ -1013,7 +1018,7 @@ pub(crate) fn format_clef_terminal(
     ));
     out.push_str(&format!(
         "  Keeper FP rate (@{:.2}): {:5.1}% ({}/{} keepers flagged){}\n",
-        clef.auto_approve_threshold,
+        clef.confidence_threshold,
         clef.keeper_fp_rate_at_threshold * 100.0,
         clef.keeper_false_positives_at_threshold,
         clef.keeper_total,
@@ -1041,4 +1046,46 @@ pub(crate) fn format_clef_terminal(
         "  Decision latency:       p50 {:.2} ms | p95 {:.2} ms | Total: {} ms | Evaluated: {}\n",
         clef.p50_latency_ms, clef.p95_latency_ms, clef.total_elapsed_ms, clef.evaluated_count,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_auto_approve_threshold_deserializes_and_serializes_as_confidence_threshold() {
+        let section: ClefSection =
+            serde_json::from_str(r#"{"auto_approve_threshold": 0.91}"#).unwrap();
+        assert_eq!(section.confidence_threshold, Some(0.91));
+        let serialized = serde_json::to_string(&section).unwrap();
+        assert!(serialized.contains("\"confidence_threshold\":0.91"));
+        assert!(!serialized.contains("auto_approve_threshold"));
+
+        let scorecard: ClefScorecard = serde_json::from_str(
+            r#"{
+                "model_id": "clef-flash",
+                "auto_approve_threshold": 0.85,
+                "max_keeper_fp_rate": 0.0,
+                "evaluated_count": 0,
+                "clutter_total": 0,
+                "clutter_caught_at_threshold": 0,
+                "clutter_recall_at_threshold": 1.0,
+                "keeper_total": 0,
+                "keeper_false_positives_at_threshold": 0,
+                "keeper_fp_rate_at_threshold": 0.0,
+                "category_correct": 0,
+                "category_total": 0,
+                "category_accuracy": 1.0,
+                "p50_latency_ms": 0.0,
+                "p95_latency_ms": 0.0,
+                "total_elapsed_ms": 0,
+                "case_results": []
+            }"#,
+        )
+        .unwrap();
+        assert!((scorecard.confidence_threshold - 0.85).abs() < 1e-9);
+        let sc_json = serde_json::to_string(&scorecard).unwrap();
+        assert!(sc_json.contains("\"confidence_threshold\":0.85"));
+        assert!(!sc_json.contains("auto_approve_threshold"));
+    }
 }

@@ -1,4 +1,4 @@
-//! Side-by-side **Scorecard** A/B comparison (Eval Ticket 04, ADR 0010).
+//! Side-by-side **Scorecard** A/B comparison (ADR 0010).
 //!
 //! Compares any two saved **Scorecards** (`A` as reference/before, `B` as candidate/after)
 //! across Retrieval (including per-category deltas), Clef Decision triage, Agent smoothness
@@ -537,8 +537,8 @@ pub fn compare_scorecards(
         let cb = cb_common;
         let threshold = cb
             .or(ca)
-            .map(|c| c.auto_approve_threshold)
-            .unwrap_or(crate::eval::DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD);
+            .map(|c| c.confidence_threshold)
+            .unwrap_or(crate::eval::DEFAULT_CLEF_CONFIDENCE_THRESHOLD);
         let keeper_ceiling_breach = scorecard_b
             .clef
             .as_ref()

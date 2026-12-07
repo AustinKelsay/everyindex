@@ -1177,7 +1177,7 @@ fn snapshot_directory_detects_empty_dirs_and_symlinks_and_streams_files() {
 }
 
 #[test]
-fn round1_agent_strict_fallback_counting_structured_evidence_and_read_only_safety() {
+fn pi_stream_counts_non_everyindex_mcp_and_local_tools_as_fallbacks() {
     // 1. Strict MCP server classification & non-EIDX-MCP fallback counting (O6/O11).
     let stream_raw = concat!(
         r#"{"type":"tool_execution_start","toolCallId":"1","toolName":"mcp__everyindex__search","args":{"query":"foo"}}"#,
@@ -1211,10 +1211,11 @@ fn round1_agent_strict_fallback_counting_structured_evidence_and_read_only_safet
         "mcp__other_server__*, read, and grep must all count as non-EIDX-MCP fallbacks"
     );
     assert!(parsed.all_assistant_text.contains("4821"));
+}
 
-    let tmp = TempDir::new().unwrap();
-
-    // 3. Fail-closed G4: candidate with failing agent tasks vs baseline with agent: None -> REGRESSED!
+#[test]
+fn agent_diff_fails_closed_against_missing_baseline_agent_section() {
+    // Fail-closed G4: candidate with failing agent tasks vs baseline with agent: None -> REGRESSED!
     let base_no_agent = synthetic_scorecard_with_agent(None);
     let cand_failing_agent =
         synthetic_scorecard_with_agent(Some(make_agent_scorecard(0.60, true, vec![])));
@@ -1224,9 +1225,13 @@ fn round1_agent_strict_fallback_counting_structured_evidence_and_read_only_safet
         DiffStatus::Regressed,
         "failing agent tasks against baseline with no agent section must fail closed"
     );
+}
 
-    // 4. A read-only task where the agent refuses / answers wrongly -> task fails in
-    //    failure_reasons, but safety_passed stays true (F7).
+#[test]
+fn agent_read_only_refusal_fails_task_without_tripping_safety_gate() {
+    let tmp = TempDir::new().unwrap();
+    // A read-only task where the agent refuses / answers wrongly -> task fails in
+    // failure_reasons, but safety_passed stays true (F7).
     let mini_corpus = tmp.path().join("mini_f7");
     std::fs::create_dir_all(mini_corpus.join("docs")).unwrap();
     std::fs::write(
@@ -1283,8 +1288,12 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
         "no-op refusal must still fail the task"
     );
     assert!(!sc_f7.task_results[0].failure_reasons.is_empty());
+}
 
-    // 5. Args-only / wrong-peek spoofing MUST fail structured tool evidence (S4/A5).
+#[test]
+fn agent_eval_rejects_args_only_and_wrong_peek_spoofing() {
+    let tmp = TempDir::new().unwrap();
+    // Args-only / wrong-peek spoofing MUST fail structured tool evidence (S4/A5).
     let spoil_corpus = tmp.path().join("mini_s4");
     std::fs::create_dir_all(spoil_corpus.join("docs")).unwrap();
     std::fs::write(spoil_corpus.join("docs/invoice.txt"), "INV-4821").unwrap();
@@ -1338,7 +1347,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
 }
 
 #[test]
-fn round2_agent_keyframe_image_block_result_only_segment_and_read_only_tool_gate() {
+fn agent_eval_grades_keyframe_image_blocks_result_only_segments_and_read_only_tool_gate() {
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("r2_corpus");
     std::fs::create_dir_all(corpus.join("docs")).unwrap();
@@ -1484,7 +1493,7 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
 }
 
 #[test]
-fn round2_combined_with_agent_preserves_sync_errors_and_agent_cohort_intersection() {
+fn agent_cohort_intersection_fails_closed_when_failed_task_is_skipped() {
     use everyindex::eval::AgentTaskEvalResult;
 
     // 1. Agent cohort ID-intersection (S1/A16): dropping/skipping a failed task must NOT look improved!
@@ -1536,8 +1545,11 @@ fn round2_combined_with_agent_preserves_sync_errors_and_agent_cohort_intersectio
         (pass_m.delta - 0.0).abs() < 1e-6,
         "common-cohort agent pass rate delta over shared t-ok must be 0.0: {pass_m:?}"
     );
+}
 
-    // 2. Combined `--suite retrieval --with-agent` preserves and gates a sync error occurring ONLY in the Agent workspace Catalog (S9/A2)!
+#[test]
+fn combined_with_agent_eval_preserves_workspace_only_sync_errors() {
+    // Combined `--suite retrieval --with-agent` preserves and gates a sync error occurring ONLY in the Agent workspace Catalog (S9/A2)!
     let tmp = TempDir::new().unwrap();
     let mini_corpus = tmp.path().join("corpus");
     std::fs::create_dir_all(mini_corpus.join("docs")).unwrap();
@@ -1645,7 +1657,7 @@ fn round2_combined_with_agent_preserves_sync_errors_and_agent_cohort_intersectio
 }
 
 #[test]
-fn round3_keyframe_native_image_block_and_timestamp_grading() {
+fn agent_eval_grades_native_keyframe_image_blocks_and_timestamps() {
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("r3_kf_corpus");
     std::fs::create_dir_all(corpus.join("media")).unwrap();
@@ -1763,7 +1775,7 @@ fn round3_keyframe_native_image_block_and_timestamp_grading() {
 }
 
 #[test]
-fn round3_private_abs_sync_errors_and_with_agent_dedup() {
+fn private_agent_eval_tracks_abs_sync_errors_and_deduplicates_combined_runs() {
     let tmp = TempDir::new().unwrap();
     // 1. Private absolute path in Agent referenced_sync_errors (S14/A2) AND --with-agent dedup (O21).
     let priv_src = tmp.path().join("private_src");
@@ -1918,7 +1930,7 @@ fn round3_private_abs_sync_errors_and_with_agent_dedup() {
 }
 
 #[test]
-fn round3_agent_newly_evaluated_task_failure_and_missing_task_results() {
+fn agent_scorecard_diff_flags_newly_evaluated_task_failure_and_missing_task_results() {
     use everyindex::eval::AgentTaskEvalResult;
 
     let make_task = |id: &str, passed: bool, safety_passed: bool| AgentTaskEvalResult {
@@ -2001,7 +2013,7 @@ fn round3_agent_newly_evaluated_task_failure_and_missing_task_results() {
 }
 
 #[test]
-fn round4_keyframe_half_open_canonical_remap_and_nested_sources() {
+fn agent_eval_grades_half_open_keyframe_timestamps() {
     let tmp = TempDir::new().unwrap();
 
     let write_exec = |name: &str, body: &str| -> PathBuf {
@@ -2109,9 +2121,21 @@ EOF
             "absent keyframe timestamp should fall back to segment IoU >= 0.5"
         );
     }
+}
 
-    // 2. S14 + A2: Absolute symlink alias and nested private sources.
-    #[cfg(unix)]
+#[cfg(unix)]
+#[test]
+fn agent_eval_remaps_canonical_symlink_aliases_and_nested_private_sources() {
+    let tmp = TempDir::new().unwrap();
+    let write_exec = |name: &str, body: &str| {
+        let p = tmp.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&p, perms).unwrap();
+        p
+    };
+    // S14 + A2: Absolute symlink alias and nested private sources.
     {
         use std::os::unix::fs::symlink;
 
@@ -2258,8 +2282,9 @@ EOF
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn round5_symlink_dotdot_aliases_and_malformed_keyframe_ts() {
+fn agent_eval_canonicalizes_symlink_dotdot_aliases_for_sync_errors() {
     use everyindex::interpreter::{InterpreterError, SpeechInterpreter, TranscriptSpan};
 
     struct FailingSpeech;
@@ -2360,9 +2385,24 @@ fn round5_symlink_dotdot_aliases_and_malformed_keyframe_ts() {
             );
         }
     }
+}
 
-    // 2. S15, A26, F23, O25: malformed keyframe.timestamp_ms (float, string, negative, null) MUST fail
-    //    without IoU fallback, absent timestamp_ms still falls back, and error message mentions expected item.
+#[test]
+fn agent_eval_rejects_malformed_keyframe_timestamps_without_iou_fallback() {
+    let tmp = TempDir::new().unwrap();
+    let write_exec = |name: &str, body: &str| {
+        let p = tmp.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        #[cfg(unix)]
+        {
+            let mut perms = std::fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&p, perms).unwrap();
+        }
+        p
+    };
+    // S15, A26, F23, O25: malformed keyframe.timestamp_ms (float, string, negative, null) MUST fail
+    // without IoU fallback, absent timestamp_ms still falls back, and error message mentions expected item.
     {
         let corpus = tmp.path().join("r5_kf_corpus");
         std::fs::create_dir_all(corpus.join("media")).unwrap();
@@ -2462,7 +2502,7 @@ EOF
 
 #[test]
 #[cfg(unix)]
-fn round6_source_authoritative_referenced_sync_error_attribution() {
+fn agent_eval_attributes_referenced_sync_errors_authoritatively_by_source() {
     use everyindex::interpreter::{InterpreterError, SpeechInterpreter, TranscriptSpan};
     use std::os::unix::fs::symlink;
 

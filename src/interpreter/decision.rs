@@ -506,7 +506,7 @@ pub fn validate_decision_results(
     Ok(())
 }
 
-pub fn format_score_outcome(value: f64) -> String {
+pub(crate) fn format_score_outcome(value: f64) -> String {
     if !value.is_finite() {
         return value.to_string();
     }

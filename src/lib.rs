@@ -9,7 +9,7 @@
 //! ## Module map
 //!
 //! - [`connector`] — the read-only boundary for each **Source** (local folders,
-//!   Apple iCloud Drive and Photos, `rclone` clouds); lists, inspects, and temporarily
+//!   Apple iCloud Drive and Photos, `rclone` clouds); lists and temporarily
 //!   materializes **Items** in place without ever mutating them.
 //! - [`interpreter`] — local **Interpreters** (PDF text, OCR, speech-to-text,
 //!   Clipstral visual embeddings, video Segment slicing, **Decision models**) that
@@ -20,8 +20,9 @@
 //! - [`mcp`] — the Model Context Protocol stdio server exposing exactly three read-only
 //!   index tools (`search`, `peek`, `triage`) to **Agents**, plus the explicit
 //!   **Privacy boundary** notice.
-//! - [`eval`] — the synthetic and private Eval & regression harness (retrieval,
-//!   Clef Decision calibration, live Agent runs, Scorecard comparison).
+//! - `eval` (behind the `eval` Cargo feature) — the synthetic and private Eval &
+//!   regression harness (retrieval, Clef Decision calibration, live Agent runs,
+//!   Scorecard comparison).
 //! - [`launchd`] — macOS LaunchAgent helpers for background Catalog sync.
 //!
 //! The `eidx` binary (`src/main.rs`) is the Owner/Agent CLI over these modules and
@@ -29,6 +30,7 @@
 
 pub mod catalog;
 pub mod connector;
+#[cfg(feature = "eval")]
 pub mod eval;
 pub mod interpreter;
 pub mod launchd;

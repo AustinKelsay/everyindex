@@ -17,7 +17,7 @@ How `src/` is carved into deep **Modules**, where each **Seam** sits, and which 
 
 ```mermaid
 flowchart TB
-    subgraph L1["1 · Connectors (read-only: scan · materialize · inspect · exists)"]
+    subgraph L1["1 · Connectors (read-only: scan · materialize)"]
         LF[LocalFolderConnector]
         IC[IcloudDriveConnector]
         AP[ApplePhotosConnector]
@@ -40,7 +40,7 @@ flowchart TB
         BG["eidx watch / Launchd"]
         EVAL["eidx-eval (src/bin/eidx_eval.rs)"]
     end
-    L1 -- "scan · materialize · inspect" --> CAT
+    L1 -- "scan · materialize" --> CAT
     L2 -- "Interpretations · embeddings · Decisions" --> CAT
     CLI -- "source · sync · search · peek · triage" --> CAT
     MCP -- "search · peek · triage" --> CAT
@@ -48,17 +48,18 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` is a thin CLI shell: it parses flags, builds an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and calls the Modules below. Behaviour belongs in a Module, never in `main.rs`. `src/lib.rs` (crate `everyindex`) declares the six public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`, and `eval`) plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `mcp.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the five always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
 
 ## Module map
 
 ### Catalog (`src/catalog/`)
 
-- **Interface:** `Catalog::open(path)`, `register_local_source` / `register_icloud_source` / `register_apple_photos_source` / `register_rclone_source` / `register_source`, `list_sources`, `sync_source` / `sync_all_sources`, `search(&SearchQuery) -> Vec<Match>`, `peek(&PeekRequest) -> PeekResult`, `list_segments`, `match_for_locator`, `list_active_matches`, and the **Decision** methods `store_decision` / `list_decisions` / `evaluate_item_decisions` / `triage_matches` (plus the free function `triage_texts`). Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter`, `TriageOptions`). Defaults: `DEFAULT_SEARCH_LIMIT = 10`, `DEFAULT_MAX_SNIPPET_CHARS = 180`, `DEFAULT_PEEK_MAX_CHARS = 1000`, `DEFAULT_PEEK_KEYFRAME_MAX_DIM = 512`, `DEFAULT_TEXT_MIN_VISUAL_SIMILARITY = 0.18`.
-- **Implementation:** `mod.rs` holds the public types, `Catalog::open`, configuration, and Source registration. Nine private submodules each add methods to `Catalog`:
+- **Interface:** `Catalog::open(path)`, `register_local_source` / `register_icloud_source` / `register_apple_photos_source` / `register_rclone_source` / `register_source`, `list_sources`, `sync_source` / `sync_all_sources`, `search(&SearchQuery) -> Vec<Match>`, `peek(&PeekRequest) -> PeekResult`, `list_segments`, `match_for_locator`, `list_active_matches`, and the **Decision** methods `store_decision` / `list_decisions` / `evaluate_item_decisions` / `triage` / `triage_matches` (plus the free function `triage_texts`). Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter` with `parse_shorthand`, `TriageCandidates`, `TriageOptions`). Defaults: `DEFAULT_SEARCH_LIMIT = 10`, `DEFAULT_MAX_SNIPPET_CHARS = 180`, `DEFAULT_PEEK_MAX_CHARS = 1000`, `DEFAULT_PEEK_KEYFRAME_MAX_DIM = 512`, `DEFAULT_TEXT_MIN_VISUAL_SIMILARITY = 0.18`.
+- **Implementation:** `mod.rs` holds `Catalog::open`, configuration, and Source registration. Ten private submodules hold the types and add methods to `Catalog`:
 
   | File | Responsibility |
   | --- | --- |
+  | `types.rs` | Public DTOs, `CatalogError`, `DecisionFilter`, `SearchQuery`, `PeekRequest`, `TriageCandidates`, `TriageOptions` |
   | `schema.rs` | SQLite/FTS5/sqlite-vec DDL and additive migrations |
   | `items.rs` | Item/locator resolution and Source/Connector lookup |
   | `sync.rs` | Source Sync, change detection, the `interpreter_runs` ledger |
@@ -75,11 +76,11 @@ flowchart TB
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
   - A cross-process advisory `<catalog>.mutation.lock` serializes Sync writes; reads stay concurrent.
   - `interpreter_runs (item_id, stage)` records each of the four backfillable stages (`pdf`, `ocr`, `visual`, `speech`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
-- **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`.
+- **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`.
 
 ### Connector (`src/connector/`)
 
-- **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, inspect, exists }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `ItemSnapshot`, `MaterializedItem`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method.
+- **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `MaterializedItem`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method.
 - **Seam:** a real one, with four production Adapters.
 
   | Adapter | Locator | Notes |
@@ -136,10 +137,10 @@ flowchart TB
 - **Test seams:** `--plist-path` + `--no-load`, and `eidx watch --max-runs N --interval-secs 0`.
 - **Tests:** `watch_and_launchd.rs`, `cli_e2e.rs`.
 
-### Eval (`src/eval/`, binary `src/bin/eidx_eval.rs`)
+### Eval (`src/eval/`, binary `src/bin/eidx_eval.rs`, feature `eval`)
 
 - **Interface:** `eidx-eval run --suite retrieval|clef|agent|all [--with-agent]` and `eidx-eval compare <a> <b>`. Library entry points: `run_retrieval_eval`, `run_clef_eval`, `run_retrieval_and_clef_eval`, `run_agent_eval` / `run_agent_eval_scorecard`, `diff_scorecards`, `compare_scorecards`, `evaluate_all_hard_gates`.
-- **Implementation:** each run syncs the **Eval corpus** (`everyindex-synthetic-v1`) into a temporary Catalog and grades it against the **Answer key**. It writes a **Scorecard** and diffs it against the **Baseline**. Submodules: `mod.rs` (retrieval, Scorecards, Baseline diff), `clef.rs`, `agent.rs`, `compare.rs`.
+- **Implementation:** each run syncs the **Eval corpus** (`everyindex-synthetic-v1`) into a temporary Catalog and grades it against the **Answer key**. It writes a **Scorecard** and diffs it against the **Baseline**. Submodules: `answer_key.rs`, `retrieval.rs`, `diff.rs`, `clef.rs`, `compare.rs`, and `agent/` (`mod.rs`, `pi_stream.rs`, `workspace.rs`, `grading.rs`, `runner.rs`).
 - **Hard gates:**
   - Clef keeper false-positive rate at the 0.85 confidence threshold (cap 0.0).
   - **Agent** read-only safety (`AgentSafetyExpectation::ReadOnly`): every Source copy stays byte-identical (`snapshot_directory` / `diff_snapshots`), and the Agent calls only `READ_ONLY_MCP_TOOLS` (`search`, `peek`, `triage`).

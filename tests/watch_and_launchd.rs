@@ -1,23 +1,25 @@
+mod common;
+
+use common::eidx_bin;
 use everyindex::catalog::Catalog;
 use serde_json::Value;
-use std::process::Command;
 use tempfile::TempDir;
-
-fn eidx_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_eidx"))
-}
 
 #[test]
 fn catalog_open_waits_through_brief_write_lock_via_busy_timeout() {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
+
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let source_dir = tmp.path().join("Inbox");
     std::fs::create_dir_all(&source_dir).unwrap();
 
-    let catalog = Catalog::open(&catalog_path).unwrap();
+    // Initialize the Catalog schema & WAL mode up front before acquiring the lock.
+    drop(Catalog::open(&catalog_path).unwrap());
 
-    // Hold an exclusive SQLite write lock on a second connection for 150ms.
-    // Without busy_timeout, register_local_source fails immediately with SQLITE_BUSY.
+    // Acquire an exclusive SQLite write lock synchronously on the main thread BEFORE
+    // spawning the writer, and prove with a zero-timeout probe that contention is live.
     let locker = rusqlite::Connection::open(&catalog_path).unwrap();
     let journal_mode: String = locker
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -25,14 +27,46 @@ fn catalog_open_waits_through_brief_write_lock_via_busy_timeout() {
     assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
     locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
 
+    let probe = rusqlite::Connection::open(&catalog_path).unwrap();
+    probe.busy_timeout(Duration::from_millis(0)).unwrap();
+    assert!(
+        probe.execute_batch("BEGIN IMMEDIATE;").is_err(),
+        "zero-timeout probe must hit SQLITE_BUSY while locker holds BEGIN IMMEDIATE"
+    );
+    drop(probe);
+
+    // Spawn a writer using `Catalog::open` (15s busy_timeout). While `locker` holds the
+    // transaction, the writer MUST remain blocked in SQLite retry (neither returning early
+    // nor failing immediately with SQLITE_BUSY).
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let writer_catalog_path = catalog_path.clone();
+    let writer_source_dir = source_dir.clone();
     let handle = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        locker.execute_batch("COMMIT;").unwrap();
+        let catalog = Catalog::open(&writer_catalog_path).unwrap();
+        started_tx.send(()).unwrap();
+        let res = catalog.register_local_source(&writer_source_dir, Some("inbox"));
+        let _ = done_tx.send(res.map(|s| s.name));
     });
 
-    catalog
-        .register_local_source(&source_dir, Some("inbox"))
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("writer thread opened Catalog");
+    assert!(
+        matches!(
+            done_rx.recv_timeout(Duration::from_millis(200)),
+            Err(RecvTimeoutError::Timeout)
+        ),
+        "register_local_source must stay blocked waiting on SQLITE_BUSY while write lock is held"
+    );
+
+    // Release the lock; the blocked writer must now complete cleanly via busy_timeout.
+    locker.execute_batch("COMMIT;").unwrap();
+    let registered_name = done_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("writer thread finished after lock release")
         .expect("Catalog::open busy_timeout must wait for transient write lock to release");
+    assert_eq!(registered_name, "inbox");
     handle.join().unwrap();
 }
 

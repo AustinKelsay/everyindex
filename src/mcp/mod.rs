@@ -7,8 +7,8 @@
 
 use crate::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
-    DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, PeekView, SearchQuery, TriageOptions,
-    TriageTextInput, triage_texts,
+    DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, PeekView, SearchQuery, TriageCandidates,
+    TriageOptions, TriageTextInput, triage_texts,
 };
 use crate::interpreter::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionInterpreter,
@@ -482,27 +482,18 @@ impl McpServer {
             if locators.len() > limit {
                 clamped = true;
             }
-            let mut out = Vec::with_capacity(locators.len().min(limit));
-            for loc in locators.into_iter().take(limit) {
-                out.push(
-                    self.catalog
-                        .match_for_locator(&loc, DEFAULT_MAX_SNIPPET_CHARS)
-                        .map_err(|e| e.to_string())?,
-                );
-            }
-            out
+            TriageCandidates::Locators(locators.into_iter().take(limit).collect())
         } else if let Some(query_text) = input.query.filter(|s| !s.trim().is_empty()) {
-            let mut sq = SearchQuery::new(query_text)
-                .with_limit(limit)
-                .with_max_snippet_chars(DEFAULT_MAX_SNIPPET_CHARS);
-            if let Some(src) = non_empty_source {
-                sq = sq.with_source(src);
+            TriageCandidates::Query {
+                text: query_text,
+                source: non_empty_source.map(ToString::to_string),
+                limit,
             }
-            self.catalog.search(&sq).map_err(|e| e.to_string())?
         } else if input.all.unwrap_or(false) || non_empty_source.is_some() {
-            self.catalog
-                .list_active_matches(non_empty_source, limit, DEFAULT_MAX_SNIPPET_CHARS)
-                .map_err(|e| e.to_string())?
+            TriageCandidates::Active {
+                source: non_empty_source.map(ToString::to_string),
+                limit,
+            }
         } else {
             return Err(
                 "triage requires 'messages', 'locators', 'query', 'source', or 'all: true'"
@@ -512,7 +503,7 @@ impl McpServer {
 
         let report = self
             .catalog
-            .triage_matches(
+            .triage(
                 &candidates,
                 std::slice::from_ref(&q),
                 self.decision_interpreter.as_ref(),
@@ -596,24 +587,7 @@ fn parse_decision_filter_input(input: DecisionFilterInput) -> Result<DecisionFil
             }
             Ok(filter)
         }
-        DecisionFilterInput::Shorthand(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err("decision filter string must not be empty".to_string());
-            }
-            if let Some((key, outcome)) = trimmed.split_once('=') {
-                let key = key.trim();
-                let outcome = outcome.trim();
-                if key.is_empty() || outcome.is_empty() {
-                    return Err(format!(
-                        "invalid decision filter '{raw}'; expected 'key' or 'key=outcome'"
-                    ));
-                }
-                Ok(DecisionFilter::new(key).with_outcome(outcome))
-            } else {
-                Ok(DecisionFilter::new(trimmed))
-            }
-        }
+        DecisionFilterInput::Shorthand(raw) => DecisionFilter::parse_shorthand(&raw),
     }
 }
 

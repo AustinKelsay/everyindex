@@ -7,8 +7,8 @@
 //! modifies the remote (`rclone copyto` only streams one Item into a local `TempDir`).
 
 use crate::connector::{
-    Connector, ConnectorError, ItemMediaKind, ItemSnapshot, LocalFolderConnector, MaterializedItem,
-    ScannedItem, SourceKind,
+    Connector, ConnectorError, ItemMediaKind, LocalFolderConnector, MaterializedItem, ScannedItem,
+    SourceKind,
 };
 use crate::subprocess::{
     RCLONE_COPY_TIMEOUT, RCLONE_LIST_TIMEOUT, run_command_with_timeout,
@@ -39,8 +39,6 @@ pub struct RcloneConnector {
 struct RcloneLsEntry {
     #[serde(rename = "Path")]
     path: String,
-    #[serde(rename = "Name", default)]
-    name: String,
     #[serde(rename = "Size", default)]
     size: i64,
     #[serde(rename = "MimeType", default)]
@@ -428,41 +426,6 @@ impl Connector for RcloneConnector {
         }
 
         Ok(MaterializedItem::temporary(temp_file, temp_dir))
-    }
-
-    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
-        let remote_spec = Self::locator_to_remote_spec(locator)?;
-        let entry = self
-            .lsjson_single(&remote_spec)?
-            .ok_or_else(|| ConnectorError::SourceMissing(locator.to_string()))?;
-
-        let size_bytes = u64::try_from(entry.size).unwrap_or(0);
-        let modified_ns = parse_rfc3339_ns(&entry.mod_time).unwrap_or(0);
-        let content_hash = if let Some((_, sha256)) = entry
-            .hashes
-            .iter()
-            .find(|(k, v)| k.eq_ignore_ascii_case("sha256") && !v.is_empty())
-        {
-            sha256.to_ascii_lowercase()
-        } else {
-            // Materialize briefly into TempDir to compute exact SHA-256, then drop immediately (ADR 0002).
-            let materialized = self.materialize(locator)?;
-            let hash = LocalFolderConnector::hash_file(materialized.path())?;
-            drop(materialized);
-            hash
-        };
-
-        let _ = entry.name;
-        Ok(ItemSnapshot {
-            size_bytes,
-            modified_ns,
-            content_hash,
-        })
-    }
-
-    fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
-        let remote_spec = Self::locator_to_remote_spec(locator)?;
-        Ok(self.lsjson_single(&remote_spec)?.is_some())
     }
 }
 

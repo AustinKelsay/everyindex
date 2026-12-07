@@ -1,0 +1,496 @@
+//! `eidx source`, `eidx sync`, `eidx watch`, and `eidx launchd` subcommand handlers.
+
+use super::{
+    Cli, CliResult, LaunchdCommands, LaunchdSyncArgs, SourceCommands, absolutize_path,
+    build_sync_interpreters, resolve_default_helper_script,
+};
+use everyindex::catalog::Catalog;
+use everyindex::connector::{ApplePhotosConnector, IcloudDriveConnector, Source, SourceKind};
+use everyindex::interpreter::{DEFAULT_CLIPSTRAL_MODEL, DEFAULT_WHISPER_BIN};
+use everyindex::launchd::{
+    DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS, LaunchdConfig, default_launchd_path_env,
+    default_log_paths_for_catalog, default_plist_path, launchd_load, launchd_status,
+    launchd_unload, remove_launchd_plist, render_launchd_plist, validate_launchd_label,
+    write_launchd_plist,
+};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn resolve_launchd_label(label: Option<&str>) -> CliResult<String> {
+    let resolved = label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_LAUNCHD_LABEL)
+        .to_string();
+    validate_launchd_label(&resolved)?;
+    Ok(resolved)
+}
+
+fn resolve_plist_path(plist_path: Option<&Path>, label: &str) -> PathBuf {
+    plist_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_plist_path(label))
+}
+
+fn ensure_registered_source(catalog: &Catalog, source: Option<&str>) -> CliResult<Vec<Source>> {
+    let sources = catalog.list_sources()?;
+    if let Some(target_source) = source
+        && !sources.iter().any(|s| s.name == target_source)
+    {
+        return Err(format!("source '{target_source}' is not registered in this Catalog").into());
+    }
+    Ok(sources)
+}
+
+fn build_launchd_config_from_cli(
+    cli: &Cli,
+    catalog: &Catalog,
+    catalog_path: &Path,
+    args: &LaunchdSyncArgs,
+) -> CliResult<LaunchdConfig> {
+    let source = args.source.as_deref();
+    let segment_window_secs = args.segment_window_secs;
+    let label = resolve_launchd_label(args.label.as_deref())?;
+    let no_watch_paths = args.no_watch_paths;
+
+    let sources = ensure_registered_source(catalog, source)?;
+
+    let watch_paths: Vec<String> = if no_watch_paths {
+        Vec::new()
+    } else {
+        sources
+            .iter()
+            .filter(|s| source.is_none_or(|name| s.name == name))
+            .filter(|s| matches!(s.kind, SourceKind::LocalFolder | SourceKind::IcloudDrive))
+            .map(|s| s.root_locator.clone())
+            .collect()
+    };
+
+    let start_interval_secs = if args.interval_secs == 0 {
+        if watch_paths.is_empty() {
+            return Err(
+                "LaunchAgent requires either WatchPaths or a positive --interval-secs".into(),
+            );
+        }
+        0
+    } else {
+        args.interval_secs
+    };
+
+    let resolved_catalog = absolutize_path(catalog_path);
+    let exe_path = std::env::current_exe()
+        .map(|p| absolutize_path(&p).to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "eidx".to_string());
+
+    let mut program_arguments = vec![
+        exe_path,
+        "--catalog".to_string(),
+        resolved_catalog.to_string_lossy().into_owned(),
+    ];
+
+    if cli.visual {
+        program_arguments.push("--visual".to_string());
+    }
+    if let Some(ref cmd) = cli.clipstral_cmd {
+        program_arguments.push("--clipstral-cmd".to_string());
+        program_arguments.push(cmd.clone());
+    } else if let Some(ref helper) = cli.clipstral_helper {
+        program_arguments.push("--clipstral-helper".to_string());
+        program_arguments.push(absolutize_path(helper).to_string_lossy().into_owned());
+    } else if cli.visual {
+        let resolved_helper = resolve_default_helper_script();
+        if resolved_helper.is_file() {
+            program_arguments.push("--clipstral-helper".to_string());
+            program_arguments.push(
+                absolutize_path(&resolved_helper)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
+        program_arguments.push("--clipstral-model".to_string());
+        program_arguments.push(cli.clipstral_model.clone());
+    }
+    if let Some(ref preset) = cli.clipstral_preset {
+        program_arguments.push("--clipstral-preset".to_string());
+        program_arguments.push(preset.clone());
+    }
+    if let Some(ref speech_cmd) = cli.speech_cmd {
+        program_arguments.push("--speech-cmd".to_string());
+        program_arguments.push(speech_cmd.clone());
+    }
+    if let Some(ref whisper_model) = cli.whisper_model {
+        program_arguments.push("--whisper-model".to_string());
+        program_arguments.push(
+            absolutize_path(whisper_model)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    if cli.whisper_bin != Path::new(DEFAULT_WHISPER_BIN) {
+        program_arguments.push("--whisper-bin".to_string());
+        let resolved_bin = if cli.whisper_bin.components().count() > 1 {
+            absolutize_path(&cli.whisper_bin)
+        } else {
+            cli.whisper_bin.clone()
+        };
+        program_arguments.push(resolved_bin.to_string_lossy().into_owned());
+    }
+    if let Some(ref rclone_bin) = cli.rclone_bin {
+        program_arguments.push("--rclone-bin".to_string());
+        let resolved_bin = if rclone_bin.components().count() > 1 {
+            absolutize_path(rclone_bin)
+        } else {
+            rclone_bin.clone()
+        };
+        program_arguments.push(resolved_bin.to_string_lossy().into_owned());
+    }
+
+    program_arguments.push("sync".to_string());
+    if let Some(src) = source {
+        program_arguments.push("--source".to_string());
+        program_arguments.push(src.to_string());
+    }
+    if let Some(secs) = segment_window_secs {
+        program_arguments.push("--segment-window-secs".to_string());
+        program_arguments.push(secs.to_string());
+    }
+
+    let working_directory = std::env::current_dir().ok().map(|p| absolutize_path(&p));
+    let (stdout_log_path, stderr_log_path) =
+        default_log_paths_for_catalog(&resolved_catalog, &label);
+    Ok(LaunchdConfig {
+        label,
+        program_arguments,
+        watch_paths,
+        start_interval_secs,
+        throttle_interval_secs: DEFAULT_LAUNCHD_THROTTLE_SECS,
+        working_directory,
+        stdout_log_path,
+        stderr_log_path,
+        env_path: Some(default_launchd_path_env()),
+    })
+}
+
+pub(crate) fn run_launchd_status(
+    cli: &Cli,
+    label: Option<&str>,
+    plist_path: Option<&Path>,
+) -> CliResult {
+    let resolved_label = resolve_launchd_label(label)?;
+    let resolved_plist = resolve_plist_path(plist_path, &resolved_label);
+    let status = launchd_status(&resolved_plist, &resolved_label);
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&status)?);
+    } else {
+        println!("LaunchAgent '{}':", status.label);
+        println!(
+            "  plist:  {} (installed={})",
+            status.plist_path, status.plist_installed
+        );
+        println!("  loaded: {}", status.loaded);
+        if let Some(ref detail) = status.launchctl_detail {
+            println!("  detail: {detail}");
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_launchd_uninstall(
+    cli: &Cli,
+    label: Option<&str>,
+    plist_path: Option<&Path>,
+    no_load: bool,
+) -> CliResult {
+    let resolved_label = resolve_launchd_label(label)?;
+    let resolved_plist = resolve_plist_path(plist_path, &resolved_label);
+    let unloaded = if no_load {
+        false
+    } else {
+        launchd_unload(&resolved_label)?
+    };
+    let removed = remove_launchd_plist(&resolved_plist)?;
+    if cli.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "label": resolved_label,
+                "plist_path": resolved_plist.display().to_string(),
+                "unloaded": unloaded,
+                "removed": removed,
+            }))?
+        );
+    } else {
+        println!(
+            "Uninstalled LaunchAgent '{}' (unloaded={}, removed={}, plist={})",
+            resolved_label,
+            unloaded,
+            removed,
+            resolved_plist.display()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn run_source(cli: &Cli, catalog: &Catalog, command: &SourceCommands) -> CliResult {
+    match command {
+        SourceCommands::Add { root, name, kind } => {
+            let source_kind: SourceKind = (*kind).into();
+            let resolved_root = match root {
+                Some(r) if !r.trim().is_empty() => r.clone(),
+                _ => match source_kind {
+                    SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
+                        .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
+                        .to_string_lossy()
+                        .into_owned(),
+                    SourceKind::ApplePhotos => ApplePhotosConnector::default_root()
+                        .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
+                        .to_string_lossy()
+                        .into_owned(),
+                    SourceKind::LocalFolder => {
+                        return Err("local source requires a folder <ROOT> path".into());
+                    }
+                    SourceKind::Rclone => {
+                        return Err(
+                            "rclone source requires a remote <ROOT> (e.g. `gdrive:Documents`)"
+                                .into(),
+                        );
+                    }
+                },
+            };
+            let source = catalog.register_source(source_kind, &resolved_root, name.as_deref())?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&source)?);
+            } else {
+                println!(
+                    "Registered source '{}' ({}) -> {}",
+                    source.name, source.kind, source.root_locator
+                );
+                println!(
+                    "Privacy boundary: Catalog and Interpreters run locally on this Mac; \
+                     indexed data stays on-host unless you connect a non-private cloud Agent."
+                );
+            }
+        }
+        SourceCommands::List => {
+            let sources = catalog.list_sources()?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&sources)?);
+            } else if sources.is_empty() {
+                println!("No sources registered.");
+            } else {
+                for s in sources {
+                    println!("{} [{}] {}", s.name, s.kind, s.root_locator);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_sync(
+    cli: &Cli,
+    catalog: &mut Catalog,
+    source: Option<&str>,
+    segment_window_secs: Option<u64>,
+) -> CliResult {
+    let interpreters = build_sync_interpreters(cli, segment_window_secs)?;
+    let reports = match source {
+        Some(name) => vec![catalog.sync_source(name, &interpreters)?],
+        None => catalog.sync_all_sources(&interpreters)?,
+    };
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&reports)?);
+    } else {
+        for r in reports {
+            println!(
+                "Synced '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
+                r.source_name,
+                r.indexed,
+                r.updated,
+                r.skipped,
+                r.marked_stale,
+                r.errors.len()
+            );
+            for err in &r.errors {
+                eprintln!("  error [{}]: {}", err.locator, err.message);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_watch(
+    cli: &Cli,
+    catalog: &mut Catalog,
+    source: Option<&str>,
+    interval_secs: u64,
+    segment_window_secs: Option<u64>,
+    max_runs: Option<usize>,
+) -> CliResult {
+    ensure_registered_source(catalog, source)?;
+    if max_runs == Some(0) {
+        return Ok(());
+    }
+    let interpreters = build_sync_interpreters(cli, segment_window_secs)?;
+    let mut tick: usize = 0;
+    loop {
+        tick += 1;
+        let mut had_error = false;
+        let target_names: Vec<String> = match source {
+            Some(name) => vec![name.to_string()],
+            None => match catalog.list_sources() {
+                Ok(sources) => sources.into_iter().map(|s| s.name).collect(),
+                Err(err) => {
+                    had_error = true;
+                    if cli.json {
+                        eprintln!(
+                            "{}",
+                            serde_json::to_string(&serde_json::json!({
+                                "tick": tick,
+                                "error": err.to_string(),
+                            }))?
+                        );
+                    } else {
+                        eprintln!(
+                            "[watch #{tick}] transient catalog error listing sources (will retry): {err}"
+                        );
+                    }
+                    Vec::new()
+                }
+            },
+        };
+
+        let mut reports = Vec::with_capacity(target_names.len());
+        for name in &target_names {
+            match catalog.sync_source(name, &interpreters) {
+                Ok(report) => reports.push(report),
+                Err(err) => {
+                    had_error = true;
+                    if cli.json {
+                        eprintln!(
+                            "{}",
+                            serde_json::to_string(&serde_json::json!({
+                                "tick": tick,
+                                "source": name,
+                                "error": err.to_string(),
+                            }))?
+                        );
+                    } else {
+                        eprintln!(
+                            "[watch #{tick}] transient sync error for '{name}' (will retry): {err}"
+                        );
+                    }
+                }
+            }
+        }
+
+        if !reports.is_empty() || !had_error {
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({
+                        "tick": tick,
+                        "reports": reports,
+                    }))?
+                );
+            } else {
+                for r in &reports {
+                    println!(
+                        "[watch #{tick}] '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
+                        r.source_name,
+                        r.indexed,
+                        r.updated,
+                        r.skipped,
+                        r.marked_stale,
+                        r.errors.len()
+                    );
+                    for err in &r.errors {
+                        eprintln!("  error [{}]: {}", err.locator, err.message);
+                    }
+                }
+            }
+        }
+        if max_runs.is_some_and(|limit| tick >= limit) {
+            break;
+        }
+        if interval_secs > 0 {
+            std::thread::sleep(Duration::from_secs(interval_secs));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_launchd_with_catalog(
+    cli: &Cli,
+    catalog: &Catalog,
+    catalog_path: &Path,
+    command: &LaunchdCommands,
+) -> CliResult {
+    match command {
+        LaunchdCommands::Status { .. } | LaunchdCommands::Uninstall { .. } => {
+            unreachable!("handled prior to opening Catalog")
+        }
+        LaunchdCommands::Print { sync } => {
+            let cfg = build_launchd_config_from_cli(cli, catalog, catalog_path, sync)?;
+            let xml = render_launchd_plist(&cfg);
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "label": cfg.label,
+                        "program_arguments": cfg.program_arguments,
+                        "watch_paths": cfg.watch_paths,
+                        "start_interval_secs": cfg.start_interval_secs,
+                        "plist_xml": xml,
+                    }))?
+                );
+            } else {
+                print!("{xml}");
+            }
+        }
+        LaunchdCommands::Install {
+            sync,
+            plist_path,
+            no_load,
+        } => {
+            let cfg = build_launchd_config_from_cli(cli, catalog, catalog_path, sync)?;
+            let target_plist = resolve_plist_path(plist_path.as_deref(), &cfg.label);
+            write_launchd_plist(&target_plist, &cfg)?;
+            let loaded = if *no_load {
+                false
+            } else {
+                launchd_load(&target_plist, &cfg.label)?;
+                true
+            };
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "label": cfg.label,
+                        "plist_path": target_plist.display().to_string(),
+                        "loaded": loaded,
+                        "watch_paths": cfg.watch_paths,
+                        "start_interval_secs": cfg.start_interval_secs,
+                        "stdout_log_path": cfg.stdout_log_path.display().to_string(),
+                        "stderr_log_path": cfg.stderr_log_path.display().to_string(),
+                    }))?
+                );
+            } else {
+                println!(
+                    "Installed LaunchAgent '{}' -> {} (loaded={})",
+                    cfg.label,
+                    target_plist.display(),
+                    loaded
+                );
+                println!(
+                    "Logs: {} | {}",
+                    cfg.stdout_log_path.display(),
+                    cfg.stderr_log_path.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}

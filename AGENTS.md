@@ -26,4 +26,4 @@
 
 - Branch off `main` for every change.
 - Build test-first with `/tdd` through Module Interfaces. Integration tests in `tests/` exercise external behaviour and invariants using fake Adapters at the Seams.
-- Done means `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --quiet` all pass. CI runs the same checks on `macos-15`.
+- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15`.

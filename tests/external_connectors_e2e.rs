@@ -1,3 +1,6 @@
+mod common;
+
+use common::{create_fixture_photos_library, eidx_bin};
 use everyindex::catalog::{Catalog, PeekRequest, SearchQuery};
 use everyindex::connector::{
     ApplePhotosConnector, Connector, ConnectorError, IcloudDriveConnector, RcloneConnector,
@@ -9,10 +12,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
-
-fn eidx_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_eidx"))
-}
 
 /// Byte-level snapshot of every regular file (and symlink target) under `root`, keyed by
 /// relative path, used to assert the read-only invariant: Everyindex never mutates a Source.
@@ -139,15 +138,6 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
         "expected CloudOnlyItem error, got: {mat_err:?}"
     );
 
-    // Inspecting the evicted placeholder is refused too (never triggers a download).
-    let inspect_err = icloud_conn
-        .inspect(&evicted_hits[0].locator)
-        .expect_err("inspecting an evicted iCloud placeholder must fail safely");
-    assert!(
-        matches!(inspect_err, ConnectorError::CloudOnlyItem(_)),
-        "expected CloudOnlyItem error, got: {inspect_err:?}"
-    );
-
     // Materialized iCloud files are borrowed in place, never copied.
     let budget_mat = icloud_conn
         .materialize(budget_path.to_str().unwrap())
@@ -161,66 +151,6 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
         before,
         "Everyindex must never modify an iCloud Drive Source"
     );
-}
-
-fn create_fixture_photos_library(library_dir: &Path) {
-    let db_dir = library_dir.join("database");
-    let orig_a = library_dir.join("originals").join("A");
-    let deriv_b = library_dir.join("resources").join("derivatives").join("B");
-    std::fs::create_dir_all(&db_dir).unwrap();
-    std::fs::create_dir_all(&orig_a).unwrap();
-    std::fs::create_dir_all(&deriv_b).unwrap();
-
-    let png_fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
-    std::fs::copy(
-        &png_fixture,
-        orig_a.join("A1B2C3D4-E5F6-4789-ABCD-0123456789AB.png"),
-    )
-    .unwrap();
-    std::fs::copy(
-        &png_fixture,
-        deriv_b.join("B2C3D4E5-F6A7-4890-BCDE-112233445566_1_105_c.png"),
-    )
-    .unwrap();
-
-    let db_path = db_dir.join("Photos.sqlite");
-    let conn = Connection::open(&db_path).unwrap();
-    conn.execute_batch(
-        r#"
-        CREATE TABLE ZADDITIONALASSETATTRIBUTES (
-            Z_PK INTEGER PRIMARY KEY,
-            ZASSET INTEGER,
-            ZORIGINALFILENAME TEXT,
-            ZORIGINALFILESIZE INTEGER
-        );
-        CREATE TABLE ZASSET (
-            Z_PK INTEGER PRIMARY KEY,
-            ZUUID TEXT NOT NULL,
-            ZDIRECTORY TEXT,
-            ZFILENAME TEXT,
-            ZKIND INTEGER NOT NULL,
-            ZDATECREATED REAL,
-            ZTRASHEDSTATE INTEGER DEFAULT 0,
-            ZADDITIONALATTRIBUTES INTEGER
-        );
-
-        INSERT INTO ZADDITIONALASSETATTRIBUTES (Z_PK, ZASSET, ZORIGINALFILENAME, ZORIGINALFILESIZE)
-        VALUES
-            (1, 1, 'cafe_receipt.png', 12345),
-            (2, 2, 'whiteboard_preview.heic', 54321),
-            (3, 3, 'kyoto_sunset_clip.mov', 9876543),
-            (4, 4, 'deleted_photo.jpg', 1111);
-
-        INSERT INTO ZASSET (Z_PK, ZUUID, ZDIRECTORY, ZFILENAME, ZKIND, ZDATECREATED, ZTRASHEDSTATE, ZADDITIONALATTRIBUTES)
-        VALUES
-            (1, 'A1B2C3D4-E5F6-4789-ABCD-0123456789AB', 'A', 'A1B2C3D4-E5F6-4789-ABCD-0123456789AB.png', 0, 760000000.0, 0, 1),
-            (2, 'B2C3D4E5-F6A7-4890-BCDE-112233445566', 'B', 'B2C3D4E5-F6A7-4890-BCDE-112233445566.heic', 0, 760001000.0, 0, 2),
-            (3, 'C3D4E5F6-A7B8-4901-CDEF-223344556677', 'C', 'C3D4E5F6-A7B8-4901-CDEF-223344556677.mov', 1, 760002000.0, 0, 3),
-            (4, 'D4E5F6A7-B8C9-4012-DEF0-334455667788', 'D', 'D4E5F6A7-B8C9-4012-DEF0-334455667788.jpg', 0, 760003000.0, 1, 4);
-        "#,
-    )
-    .unwrap();
 }
 
 #[test]
@@ -507,9 +437,10 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
             std::fs::canonicalize(expected_path).unwrap(),
             "materialize mismatch for {uuid}"
         );
-        let inspected = photos_conn.inspect(&loc).unwrap();
-        assert_eq!(inspected.size_bytes, item.size_bytes);
-        assert_eq!(inspected.modified_ns, item.modified_ns);
+        assert_eq!(
+            std::fs::metadata(mat.path()).unwrap().len(),
+            item.size_bytes
+        );
     }
 
     // Sync all 5 Items (including real materialized derivative and original videos) end-to-end.
@@ -1165,19 +1096,19 @@ fn rclone_lsjson_passes_hash_flag_and_inspect_avoids_full_download() {
         scanned[0].content_hash_hint.is_some(),
         "scan() should populate sha256 content_hash_hint when rclone lsjson --hash is passed"
     );
-
-    let snap = conn.inspect("rclone://gdrive/Documents/spec.md").unwrap();
+    let expected_hash =
+        everyindex::connector::LocalFolderConnector::hash_file(&remote_file).unwrap();
     assert_eq!(
-        Some(snap.content_hash.as_str()),
-        scanned[0].content_hash_hint.as_deref()
+        scanned[0].content_hash_hint.as_deref(),
+        Some(expected_hash.as_str())
     );
 
     let traces = read_trace_entries(&trace_log);
     let lsjson_calls: Vec<&serde_json::Value> =
         traces.iter().filter(|e| e["cmd"] == "lsjson").collect();
     assert!(
-        lsjson_calls.len() >= 2,
-        "expected lsjson calls for scan + inspect, got: {lsjson_calls:?}"
+        !lsjson_calls.is_empty(),
+        "expected lsjson call for scan, got: {lsjson_calls:?}"
     );
     for call in &lsjson_calls {
         let args = call["args"].as_array().unwrap();
@@ -1190,6 +1121,6 @@ fn rclone_lsjson_passes_hash_flag_and_inspect_avoids_full_download() {
     let copyto_calls = traces.iter().filter(|e| e["cmd"] == "copyto").count();
     assert_eq!(
         copyto_calls, 0,
-        "inspect() must not fall back to full-file copyto download when lsjson --hash returns sha256"
+        "scan() must not download full files when lsjson --hash returns sha256"
     );
 }

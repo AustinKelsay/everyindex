@@ -31,7 +31,7 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 ### Build & Install
 
 ```bash
-cargo build --release --bin eidx --bin eidx-eval
+cargo build --release --features eval --bin eidx --bin eidx-eval
 
 # Optional: symlink onto PATH
 ln -sf "$PWD/target/release/eidx" ~/.local/bin/eidx

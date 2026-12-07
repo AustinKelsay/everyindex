@@ -12,7 +12,7 @@
     "clipstral_preset": "8bit",
     "segment_window_secs": 15,
     "max_regression": 0.05,
-    "corpus_fingerprint": "e1a2acee2915044cc02097eedb4055af89c312f3b3dfc2b38b838ba689d4cc3f"
+    "corpus_fingerprint": "062b5d0646bf9e5541dc93877d40f34c8b20049e063ed323ef9596ed406851c3"
   },
   "sync": {
     "items_indexed": 25,
@@ -878,7 +878,7 @@
   },
   "clef": {
     "model_id": "clef-flash",
-    "auto_approve_threshold": 0.85,
+    "confidence_threshold": 0.85,
     "max_keeper_fp_rate": 0.0,
     "evaluated_count": 20,
     "clutter_total": 6,

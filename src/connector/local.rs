@@ -2,8 +2,7 @@
 //! extension, hashes content for change detection. Strictly read-only.
 
 use crate::connector::{
-    Connector, ConnectorError, ItemMediaKind, ItemSnapshot, MaterializedItem, ScanError,
-    ScannedItem, SourceKind,
+    Connector, ConnectorError, ItemMediaKind, MaterializedItem, ScanError, ScannedItem, SourceKind,
 };
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -55,39 +54,6 @@ impl LocalFolderConnector {
         let mut hasher = Sha256::new();
         hasher.update(input.as_bytes());
         hex_encode(&hasher.finalize())
-    }
-
-    pub fn path_exists(path: &Path) -> bool {
-        std::fs::symlink_metadata(path).is_ok()
-    }
-
-    pub fn inspect_item(path: &Path) -> Result<ItemSnapshot, ConnectorError> {
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(m) => m,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Err(ConnectorError::SourceMissing(path.display().to_string()));
-            }
-            Err(err) => return Err(ConnectorError::Io(err)),
-        };
-        if !meta.file_type().is_file() {
-            return Err(ConnectorError::SourceMissing(format!(
-                "{} (not a regular file)",
-                path.display()
-            )));
-        }
-        let size_bytes = meta.len();
-        let modified_ns = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_nanos() as i64)
-            .unwrap_or(0);
-        let content_hash = Self::hash_file(path)?;
-        Ok(ItemSnapshot {
-            size_bytes,
-            modified_ns,
-            content_hash,
-        })
     }
 }
 
@@ -188,14 +154,6 @@ impl Connector for LocalFolderConnector {
             }
             Err(err) => Err(ConnectorError::Io(err)),
         }
-    }
-
-    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
-        Self::inspect_item(Path::new(locator))
-    }
-
-    fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
-        Ok(Self::path_exists(Path::new(locator)))
     }
 }
 

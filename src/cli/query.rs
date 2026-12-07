@@ -1,0 +1,369 @@
+//! `eidx search`, `eidx peek`, and `eidx triage` subcommand handlers.
+
+use super::{
+    Cli, CliDecisionKind, CliResult, PeekArgs, SearchArgs, TriageArgs, build_visual_interpreter,
+};
+use everyindex::catalog::{
+    Catalog, DecisionFilter, PeekRequest, SearchQuery, TriageCandidates, TriageOptions,
+    TriageTextInput, triage_texts,
+};
+use everyindex::interpreter::{DecisionQuestion, OllamaClefInterpreter};
+use std::io::Read;
+
+fn parse_decision_filter_arg(
+    raw: &str,
+    min_confidence: Option<f64>,
+    min_score: Option<f64>,
+) -> CliResult<DecisionFilter> {
+    let mut filter = DecisionFilter::parse_shorthand(raw)?;
+    if let Some(mc) = min_confidence {
+        filter = filter.with_min_confidence(mc);
+    }
+    if let Some(ms) = min_score {
+        filter = filter.with_min_score(ms);
+    }
+    Ok(filter)
+}
+
+fn build_cli_decision_question(
+    key: &str,
+    instructions: &str,
+    kind: CliDecisionKind,
+    options: &[String],
+    min: f64,
+    max: f64,
+    schema_version: &str,
+) -> CliResult<DecisionQuestion> {
+    let q = match kind {
+        CliDecisionKind::Noul => DecisionQuestion::noul(key, instructions),
+        CliDecisionKind::Choice => DecisionQuestion::choice(key, instructions, options.to_vec()),
+        CliDecisionKind::Score => DecisionQuestion::score(key, instructions, min, max),
+    }
+    .with_schema_version(schema_version);
+    q.validate()?;
+    Ok(q)
+}
+
+fn load_triage_messages(source: &str) -> CliResult<Vec<TriageTextInput>> {
+    let raw = if source == "-" {
+        let mut buf = String::new();
+        std::io::stdin().read_to_string(&mut buf)?;
+        buf
+    } else {
+        std::fs::read_to_string(source)?
+    };
+
+    let mut messages = Vec::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('{') {
+            let val: serde_json::Value = serde_json::from_str(trimmed)?;
+            let id = val
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("line-{}", idx + 1));
+            let text = val
+                .get("text")
+                .or_else(|| val.get("content"))
+                .or_else(|| val.get("body"))
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| {
+                    format!(
+                        "JSONL message on line {} missing string 'text' field",
+                        idx + 1
+                    )
+                })?
+                .to_string();
+            messages.push(TriageTextInput::new(id, text));
+        } else {
+            messages.push(TriageTextInput::new(
+                format!("line-{}", idx + 1),
+                trimmed.to_string(),
+            ));
+        }
+    }
+    Ok(messages)
+}
+
+pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) -> CliResult {
+    if let Some(visual) = build_visual_interpreter(cli)? {
+        catalog.set_visual_interpreter(Some(visual));
+    }
+    let mut decision_filters = Vec::with_capacity(args.decision.len());
+    for raw in &args.decision {
+        decision_filters.push(parse_decision_filter_arg(
+            raw,
+            args.min_confidence,
+            args.min_score,
+        )?);
+    }
+
+    let mut q = match (&args.query, &args.image) {
+        (Some(text), None) => SearchQuery::new(text),
+        (None, Some(img_path)) => {
+            SearchQuery::from_image(img_path).with_exclude_self(!args.include_self)
+        }
+        (None, None) if !decision_filters.is_empty() => {
+            SearchQuery::from_decisions(decision_filters.clone())
+        }
+        _ => {
+            return Err(
+                "provide a search <QUERY>, --image <PATH>, or --decision <KEY[=OUTCOME]>".into(),
+            );
+        }
+    }
+    .with_limit(args.limit)
+    .with_max_snippet_chars(args.max_snippet_chars);
+
+    if let Some(floor) = args.min_visual_similarity {
+        if !floor.is_finite() || !(-1.0..=1.0).contains(&floor) {
+            return Err(format!(
+                "--min-visual-similarity must be finite in -1.0..=1.0, got {floor}"
+            )
+            .into());
+        }
+        q = q.with_min_visual_similarity(floor);
+    }
+
+    if args.query.is_some() || args.image.is_some() {
+        for filter in decision_filters {
+            q = q.with_decision_filter(filter);
+        }
+    }
+
+    if let Some(ref src) = args.source {
+        q = q.with_source(src);
+    }
+
+    let matches = catalog.search(&q)?;
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&matches)?);
+    } else if matches.is_empty() {
+        println!("No matches.");
+    } else {
+        for m in matches {
+            let ts_suffix = match (m.start_ms, m.end_ms) {
+                (Some(s), Some(e)) => format!(" [{s}ms..{e}ms]"),
+                _ => String::new(),
+            };
+            println!(
+                "[{:.4}] ({}:{}) {}{} — {}",
+                m.score, m.source_name, m.interpretation_kind, m.locator, ts_suffix, m.snippet
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResult {
+    let mut req = PeekRequest::new(&args.locator)
+        .with_max_chars(args.max_chars)
+        .with_offset(args.offset)
+        .with_keyframe_max_dim(args.keyframe_max_dim);
+    if let Some(seg_id) = args.segment {
+        req = req.with_segment_id(seg_id);
+    }
+    if args.keyframe {
+        req = req.with_keyframe();
+    }
+    if args.transcript {
+        req = req.with_transcript();
+    }
+    if args.decisions {
+        req = req.with_decisions();
+    }
+
+    let result = catalog.peek(&req)?;
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        println!(
+            "{} [source={}, kind={}, status={}, bytes={}]",
+            result.locator, result.source_name, result.media_kind, result.status, result.size_bytes
+        );
+        if let Some(seg) = &result.segment {
+            println!(
+                "segment: id={} index={} range={}ms..{}ms locator={}",
+                seg.id, seg.segment_index, seg.start_ms, seg.end_ms, seg.timestamp_locator
+            );
+        }
+        if let Some(kf) = &result.keyframe {
+            println!(
+                "keyframe: {}x{} {} @ {}ms ({} bytes; pass --json for base64 payload)",
+                kf.width, kf.height, kf.mime_type, kf.timestamp_ms, kf.byte_len
+            );
+        }
+        if let Some(tr) = &result.transcript {
+            let range_suffix = match (tr.start_ms, tr.end_ms) {
+                (Some(s), Some(e)) => format!(" range={s}ms..{e}ms"),
+                _ => String::new(),
+            };
+            println!(
+                "--- transcript ({}@{}) [offset={}, total_chars={}, truncated={}{}] ---",
+                tr.interpreter_name,
+                tr.interpreter_version,
+                tr.offset,
+                tr.total_chars,
+                tr.truncated,
+                range_suffix
+            );
+            println!("{}", tr.text);
+        }
+        for dec in &result.decisions {
+            println!(
+                "decision: {}@v{} ({}, {}) = {} [confidence={:.4}]",
+                dec.question_key,
+                dec.schema_version,
+                dec.model_id,
+                dec.decision_type,
+                dec.outcome,
+                dec.confidence
+            );
+        }
+        for ex in result.excerpts {
+            if result.transcript.is_some() && ex.kind == "transcript" {
+                continue;
+            }
+            println!(
+                "--- {} ({}@{}) [offset={}, total_chars={}, truncated={}] ---",
+                ex.kind,
+                ex.interpreter_name,
+                ex.interpreter_version,
+                ex.offset,
+                ex.total_chars,
+                ex.truncated
+            );
+            println!("{}", ex.text);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_triage_messages(cli: &Cli, args: &TriageArgs, msg_source: &str) -> CliResult {
+    let q = build_cli_decision_question(
+        &args.question,
+        &args.instructions,
+        args.kind,
+        &args.options,
+        args.min,
+        args.max,
+        &args.schema_version,
+    )?;
+    let msgs = load_triage_messages(msg_source)?;
+    let interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
+    let mut opts = TriageOptions::default().with_persist(false);
+    if let Some(ref exp) = args.expect {
+        opts = opts.with_expected_outcome(exp);
+    }
+    if let Some(mc) = args.min_confidence {
+        opts = opts.with_min_confidence(mc);
+    }
+    if let Some(ms) = args.min_score {
+        opts = opts.with_min_score(ms);
+    }
+    if let Some(k) = args.top {
+        opts = opts.with_top_k(k);
+    }
+
+    let report = triage_texts(&msgs, std::slice::from_ref(&q), &interpreter, &opts)?;
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "Triaged {} messages -> {} selected:",
+            report.evaluated,
+            report.selected.len()
+        );
+        for item in &report.selected {
+            let summary = item
+                .decisions
+                .iter()
+                .map(|d| format!("{}={} ({:.2})", d.question_key, d.outcome, d.confidence))
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!(
+                "[{:.4}] {} ({}) — {}",
+                item.priority_score, item.id, summary, item.text
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run_triage_catalog(cli: &Cli, catalog: &mut Catalog, args: &TriageArgs) -> CliResult {
+    if let Some(visual) = build_visual_interpreter(cli)? {
+        catalog.set_visual_interpreter(Some(visual));
+    }
+    let q = build_cli_decision_question(
+        &args.question,
+        &args.instructions,
+        args.kind,
+        &args.options,
+        args.min,
+        args.max,
+        &args.schema_version,
+    )?;
+
+    let candidates = if !args.locators.is_empty() {
+        TriageCandidates::Locators(args.locators.clone())
+    } else if let Some(ref query_text) = args.query {
+        TriageCandidates::Query {
+            text: query_text.clone(),
+            source: args.source.clone(),
+            limit: args.limit,
+        }
+    } else if args.all || args.source.is_some() {
+        TriageCandidates::Active {
+            source: args.source.clone(),
+            limit: args.limit,
+        }
+    } else {
+        return Err(
+            "specify --query <TEXT>, --locator <PATH>, --all, --source <NAME>, or --messages <PATH>"
+                .into(),
+        );
+    };
+
+    let interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
+    let mut opts = TriageOptions::default().with_persist(!args.no_persist);
+    if let Some(ref exp) = args.expect {
+        opts = opts.with_expected_outcome(exp);
+    }
+    if let Some(mc) = args.min_confidence {
+        opts = opts.with_min_confidence(mc);
+    }
+    if let Some(ms) = args.min_score {
+        opts = opts.with_min_score(ms);
+    }
+    if let Some(k) = args.top {
+        opts = opts.with_top_k(k);
+    }
+
+    let report = catalog.triage(&candidates, std::slice::from_ref(&q), &interpreter, &opts)?;
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "Triaged {} catalog candidates -> {} selected:",
+            report.evaluated,
+            report.selected.len()
+        );
+        for item in &report.selected {
+            let summary = item
+                .decisions
+                .iter()
+                .map(|d| format!("{}={} ({:.2})", d.question_key, d.outcome, d.confidence))
+                .collect::<Vec<_>>()
+                .join(", ");
+            println!(
+                "[{:.4}] ({}) {} — {}",
+                item.priority_score, summary, item.matched.locator, item.matched.snippet
+            );
+        }
+    }
+    Ok(())
+}

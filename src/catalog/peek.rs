@@ -6,7 +6,7 @@
 //! Every view is capped (`max_chars`, keyframe max dimension) so an Agent gets
 //! detail without flooding its context.
 
-use super::items::{format_segment_locator, parse_item_id_locator, parse_segment_locator};
+use super::items::format_segment_locator;
 use super::{
     Catalog, CatalogError, PeekExcerpt, PeekKeyframe, PeekRequest, PeekResult, PeekSegment,
     PeekTranscript, PeekView, Result, Segment,
@@ -47,43 +47,8 @@ impl Catalog {
     }
 
     pub fn peek(&self, request: &PeekRequest) -> Result<PeekResult> {
-        let (base_locator, parsed_range) = parse_segment_locator(&request.locator);
-        let effective_item_id = request
-            .item_id
-            .or_else(|| parse_item_id_locator(base_locator));
-
-        let mut item_row = if let Some(item_id) = effective_item_id {
-            self.load_item_for_peek_by_id(item_id)?
-        } else {
-            self.load_item_for_peek(base_locator)?
-        };
-
-        if item_row.is_none()
-            && effective_item_id.is_none()
-            && let Ok(canonical) = std::fs::canonicalize(base_locator)
-        {
-            let canonical_str = canonical.to_string_lossy().into_owned();
-            if canonical_str != base_locator {
-                item_row = self.load_item_for_peek(&canonical_str)?;
-            }
-        }
-
-        if item_row.is_none()
-            && effective_item_id.is_none()
-            && let Some(matched_id) =
-                self.find_unique_item_id_by_normalized_whitespace(base_locator)?
-        {
-            item_row = self.load_item_for_peek_by_id(matched_id)?;
-        }
-
-        let mut result = item_row.ok_or_else(|| {
-            let label = if let Some(id) = request.item_id {
-                format!("item:{id}")
-            } else {
-                request.locator.clone()
-            };
-            CatalogError::ItemNotFound(label)
-        })?;
+        let (mut result, mut resolved_segment) =
+            self.resolve_item_and_segment(&request.locator, request.item_id, request.segment_id)?;
 
         let wants_excerpts = request.views.contains(&PeekView::Excerpts);
         let wants_ocr = request.views.contains(&PeekView::Ocr);
@@ -91,32 +56,10 @@ impl Catalog {
         let wants_transcript = request.views.contains(&PeekView::Transcript);
         let wants_decisions = request.views.contains(&PeekView::Decisions);
 
-        // Resolve Segment if segment_id, locator#start_ms-end_ms, or keyframe on video was requested.
-        let resolved_segment = if let Some(seg_id) = request.segment_id {
-            let seg = self
-                .load_segment_by_id(result.item_id, seg_id)?
-                .ok_or_else(|| {
-                    CatalogError::SegmentNotFound(format!(
-                        "segment_id={seg_id} for item '{}'",
-                        result.locator
-                    ))
-                })?;
-            Some(seg)
-        } else if let Some((start_ms, end_ms)) = parsed_range {
-            let seg = self
-                .load_segment_by_range(result.item_id, start_ms, end_ms)?
-                .ok_or_else(|| {
-                    CatalogError::SegmentNotFound(format!(
-                        "{start_ms}-{end_ms} for item '{}'",
-                        result.locator
-                    ))
-                })?;
-            Some(seg)
-        } else if wants_keyframe && result.media_kind == ItemMediaKind::Video {
-            self.load_first_segment(result.item_id)?
-        } else {
-            None
-        };
+        if resolved_segment.is_none() && wants_keyframe && result.media_kind == ItemMediaKind::Video
+        {
+            resolved_segment = self.load_first_segment(result.item_id)?;
+        }
 
         if let Some(ref seg) = resolved_segment {
             result.segment = Some(PeekSegment {
@@ -382,7 +325,7 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
-    fn load_item_for_peek_by_id(&self, item_id: i64) -> Result<Option<PeekResult>> {
+    pub(super) fn load_item_for_peek_by_id(&self, item_id: i64) -> Result<Option<PeekResult>> {
         self.conn
             .query_row(
                 "SELECT

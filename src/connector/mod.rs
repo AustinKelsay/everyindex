@@ -1,5 +1,5 @@
 //! Connectors provide the strictly read-only boundary for Sources (local folders, Apple
-//! iCloud/Photos, rclone clouds): they list, inspect, and temporarily materialize Items but
+//! iCloud/Photos, rclone clouds): they scan and temporarily materialize Items in place but
 //! never move, rename, copy, or delete them.
 
 pub mod apple_photos;
@@ -190,13 +190,6 @@ pub struct ScanError {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemSnapshot {
-    pub size_bytes: u64,
-    pub modified_ns: i64,
-    pub content_hash: String,
-}
-
 #[derive(Debug, Error)]
 pub enum ConnectorError {
     #[error("io error while accessing source: {0}")]
@@ -217,7 +210,7 @@ pub enum ConnectorError {
     Database(String),
 }
 
-/// Read-only Source access: scan, materialize, inspect, and existence checks only.
+/// Read-only Source access: scan and temporary materialization only (ADR 0011).
 pub trait Connector {
     fn kind(&self) -> SourceKind;
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError>;
@@ -226,6 +219,4 @@ pub trait Connector {
         Ok((self.scan()?, Vec::new()))
     }
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
-    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError>;
-    fn exists(&self, locator: &str) -> Result<bool, ConnectorError>;
 }

@@ -6,71 +6,27 @@
 //! its read-only Connector.
 
 use super::snippet::normalize_unicode_spaces;
-use super::{Catalog, CatalogError, CatalogItemRecord, Result, row_to_source};
+use super::{Catalog, CatalogError, Result, row_to_source};
 
 use crate::connector::{
-    ApplePhotosConnector, Connector, IcloudDriveConnector, ItemStatus, LocalFolderConnector,
-    RcloneConnector, Source, SourceKind,
+    ApplePhotosConnector, Connector, IcloudDriveConnector, LocalFolderConnector, RcloneConnector,
+    Source, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
 
 impl Catalog {
-    pub(crate) fn lookup_item_by_id(&self, item_id: i64) -> Result<Option<CatalogItemRecord>> {
+    pub(super) fn lookup_item_locator(&self, item_id: i64) -> Result<Option<String>> {
         self.conn
             .query_row(
-                "SELECT
-                    items.id,
-                    items.source_id,
-                    sources.name,
-                    sources.kind,
-                    sources.root_locator,
-                    items.locator,
-                    items.relative_path,
-                    items.size_bytes,
-                    items.modified_ns,
-                    items.content_hash,
-                    items.status
-                 FROM items
-                 JOIN sources ON sources.id = items.source_id
-                 WHERE items.id = ?1",
+                "SELECT locator FROM items WHERE id = ?1",
                 params![item_id],
-                |row| {
-                    let kind_str: String = row.get(3)?;
-                    let source_kind = SourceKind::parse(&kind_str).ok_or_else(|| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(CatalogError::UnknownSourceKind(kind_str)),
-                        )
-                    })?;
-                    let status_str: String = row.get(10)?;
-                    let status = ItemStatus::parse(&status_str).ok_or_else(|| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            10,
-                            rusqlite::types::Type::Text,
-                            Box::new(CatalogError::UnknownItemStatus(status_str)),
-                        )
-                    })?;
-                    Ok(CatalogItemRecord {
-                        id: row.get(0)?,
-                        source_id: row.get(1)?,
-                        source_name: row.get(2)?,
-                        source_kind,
-                        source_root: row.get(4)?,
-                        locator: row.get(5)?,
-                        relative_path: row.get(6)?,
-                        size_bytes: row.get::<_, i64>(7)? as u64,
-                        modified_ns: row.get(8)?,
-                        content_hash: row.get(9)?,
-                        status,
-                    })
-                },
+                |row| row.get(0),
             )
             .optional()
             .map_err(CatalogError::from)
     }
 
-    pub(crate) fn load_source_for_item(&self, item_id: i64) -> Result<Option<Source>> {
+    pub(super) fn load_source_for_item(&self, item_id: i64) -> Result<Option<Source>> {
         self.conn
             .query_row(
                 "SELECT sources.id, sources.name, sources.kind, sources.root_locator,
@@ -85,7 +41,7 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
-    pub(crate) fn connector_for_source(&self, source: &Source) -> Result<Box<dyn Connector>> {
+    pub(super) fn connector_for_source(&self, source: &Source) -> Result<Box<dyn Connector>> {
         match source.kind {
             SourceKind::LocalFolder => {
                 Ok(Box::new(LocalFolderConnector::new(&source.root_locator)))
@@ -157,9 +113,81 @@ impl Catalog {
         }
         Ok(matched)
     }
+
+    /// Unified Item + optional Segment resolution shared by `peek`, `list_decisions`, and `triage`.
+    /// Supports `item:<id>` references, raw locators, canonicalized paths, Unicode whitespace
+    /// normalization, explicit `segment_id`, and `<locator>#<start_ms>-<end_ms>` segment suffixes.
+    pub(super) fn resolve_item_and_segment(
+        &self,
+        locator: &str,
+        item_id: Option<i64>,
+        segment_id: Option<i64>,
+    ) -> Result<(super::PeekResult, Option<super::Segment>)> {
+        let (base_locator, parsed_range) = parse_segment_locator(locator);
+        let effective_item_id = item_id.or_else(|| parse_item_id_locator(base_locator));
+
+        let mut item_row = if let Some(id) = effective_item_id {
+            self.load_item_for_peek_by_id(id)?
+        } else {
+            self.load_item_for_peek(base_locator)?
+        };
+
+        if item_row.is_none()
+            && effective_item_id.is_none()
+            && let Ok(canonical) = std::fs::canonicalize(base_locator)
+        {
+            let canonical_str = canonical.to_string_lossy().into_owned();
+            if canonical_str != base_locator {
+                item_row = self.load_item_for_peek(&canonical_str)?;
+            }
+        }
+
+        if item_row.is_none()
+            && effective_item_id.is_none()
+            && let Some(matched_id) =
+                self.find_unique_item_id_by_normalized_whitespace(base_locator)?
+        {
+            item_row = self.load_item_for_peek_by_id(matched_id)?;
+        }
+
+        let item = item_row.ok_or_else(|| {
+            let label = if let Some(id) = item_id {
+                format!("item:{id}")
+            } else {
+                locator.to_string()
+            };
+            CatalogError::ItemNotFound(label)
+        })?;
+
+        let resolved_segment = if let Some(seg_id) = segment_id {
+            Some(
+                self.load_segment_by_id(item.item_id, seg_id)?
+                    .ok_or_else(|| {
+                        CatalogError::SegmentNotFound(format!(
+                            "segment_id={seg_id} for item '{}'",
+                            item.locator
+                        ))
+                    })?,
+            )
+        } else if let Some((start_ms, end_ms)) = parsed_range {
+            Some(
+                self.load_segment_by_range(item.item_id, start_ms, end_ms)?
+                    .ok_or_else(|| {
+                        CatalogError::SegmentNotFound(format!(
+                            "{start_ms}-{end_ms} for item '{}'",
+                            item.locator
+                        ))
+                    })?,
+            )
+        } else {
+            None
+        };
+
+        Ok((item, resolved_segment))
+    }
 }
 
-pub(crate) fn format_segment_locator(item_locator: &str, start_ms: i64, end_ms: i64) -> String {
+pub(super) fn format_segment_locator(item_locator: &str, start_ms: i64, end_ms: i64) -> String {
     format!("{item_locator}#{start_ms}-{end_ms}")
 }
 

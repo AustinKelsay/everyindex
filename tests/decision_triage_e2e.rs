@@ -1,3 +1,6 @@
+mod common;
+
+use common::{MockHttpResponse, MockHttpServer, eidx_bin, spawn_mock_http_server};
 use everyindex::catalog::{
     Catalog, DecisionFilter, PeekRequest, PeekView, SearchQuery, TriageOptions, TriageTextInput,
     triage_texts,
@@ -8,12 +11,9 @@ use everyindex::interpreter::{
     OllamaClefInterpreter, PdfInterpreter, encode_base64, validate_decision_results,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use tempfile::TempDir;
 
 type StubDecisionHandler = Box<
@@ -192,62 +192,29 @@ struct CapturedHttpRequest {
 
 fn spawn_mock_systemone_server(
     responses: Vec<(u16, String)>,
-) -> (
-    String,
-    Arc<Mutex<Vec<CapturedHttpRequest>>>,
-    thread::JoinHandle<()>,
-) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
+) -> (String, Arc<Mutex<Vec<CapturedHttpRequest>>>, MockHttpServer) {
+    let expected = responses.len();
+    let queue = Arc::new(Mutex::new(VecDeque::from(responses)));
     let captured = Arc::new(Mutex::new(Vec::new()));
-    let captured_clone = Arc::clone(&captured);
+    let captured_bg = Arc::clone(&captured);
 
-    let handle = thread::spawn(move || {
-        for (status, body_str) in responses {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut request_line = String::new();
-            reader.read_line(&mut request_line).unwrap();
+    let server = spawn_mock_http_server(move |req| {
+        let parsed_body: Value = serde_json::from_str(&req.body).unwrap();
+        captured_bg.lock().unwrap().push(CapturedHttpRequest {
+            request_line: req.request_line,
+            body: parsed_body,
+        });
+        let (status, body) = queue
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected extra HTTP request to mock systemone server");
+        MockHttpResponse::status(status, body)
+    })
+    .expect_requests(expected);
 
-            let mut content_length: usize = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" || line == "\n" || line.is_empty() {
-                    break;
-                }
-                if let Some((name, val)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    content_length = val.trim().parse().unwrap_or(0);
-                }
-            }
-
-            let mut body_buf = vec![0u8; content_length];
-            reader.read_exact(&mut body_buf).unwrap();
-            let parsed_body: Value = serde_json::from_slice(&body_buf).unwrap();
-
-            captured_clone.lock().unwrap().push(CapturedHttpRequest {
-                request_line: request_line.trim().to_string(),
-                body: parsed_body,
-            });
-
-            let status_text = match status {
-                200 => "OK",
-                400 => "Bad Request",
-                _ => "Internal Server Error",
-            };
-            let response = format!(
-                "HTTP/1.1 {status} {status_text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body_str.len(),
-                body_str
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.flush().unwrap();
-        }
-    });
-
-    (format!("http://{addr}"), captured, handle)
+    let url = server.url().to_string();
+    (url, captured, server)
 }
 
 #[test]
@@ -800,96 +767,61 @@ fn triage_matches_and_triage_texts_rank_filter_and_optionally_persist_high_prior
     assert_eq!(stored_clutter[0].relative_path, "old_dump.md");
 }
 
-fn spawn_dynamic_mock_systemone_server(
-    expected_requests: usize,
-) -> (String, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
+fn spawn_dynamic_mock_systemone_server(expected_requests: usize) -> (String, MockHttpServer) {
+    let server = spawn_mock_http_server(|req| {
+        let req_json: Value = serde_json::from_str(&req.body).unwrap();
+        let state = req_json["state"].as_str().unwrap_or("");
+        let model = req_json["model"].as_str().unwrap_or("clef-flash");
+        let questions = req_json["questions"].as_object().unwrap();
 
-    let handle = thread::spawn(move || {
-        for _ in 0..expected_requests {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut request_line = String::new();
-            reader.read_line(&mut request_line).unwrap();
-
-            let mut content_length: usize = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" || line == "\n" || line.is_empty() {
-                    break;
+        let mut answers = serde_json::Map::new();
+        for (key, spec) in questions {
+            match spec["type"].as_str().unwrap_or("") {
+                "noul" => {
+                    let p = if state.contains("TRASH_DEBUG_DUMP") {
+                        0.93
+                    } else if state.contains("BORDERLINE_DUMP") {
+                        0.62
+                    } else {
+                        0.07
+                    };
+                    answers.insert(
+                        key.clone(),
+                        serde_json::json!({ "type": "noul", "noul": p }),
+                    );
                 }
-                if let Some((name, val)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    content_length = val.trim().parse().unwrap_or(0);
+                "score" => {
+                    let raw_idx = if state.contains("OUTAGE_P0") {
+                        4.0
+                    } else if state.contains("LATENCY_P1") {
+                        3.2
+                    } else {
+                        0.5
+                    };
+                    answers.insert(
+                        key.clone(),
+                        serde_json::json!({
+                            "type": "score",
+                            "score": raw_idx,
+                            "confidence": 0.91,
+                            "legend": { "0": "0", "1": "2.5", "2": "5", "3": "7.5", "4": "10" },
+                            "probabilities": { "0": 0.02, "1": 0.02, "2": 0.02, "3": 0.03, "4": 0.91 }
+                        }),
+                    );
                 }
+                _ => {}
             }
-
-            let mut body_buf = vec![0u8; content_length];
-            reader.read_exact(&mut body_buf).unwrap();
-            let req_json: Value = serde_json::from_slice(&body_buf).unwrap();
-            let state = req_json["state"].as_str().unwrap_or("");
-            let model = req_json["model"].as_str().unwrap_or("clef-flash");
-            let questions = req_json["questions"].as_object().unwrap();
-
-            let mut answers = serde_json::Map::new();
-            for (key, spec) in questions {
-                match spec["type"].as_str().unwrap_or("") {
-                    "noul" => {
-                        let p = if state.contains("TRASH_DEBUG_DUMP") {
-                            0.93
-                        } else if state.contains("BORDERLINE_DUMP") {
-                            0.62
-                        } else {
-                            0.07
-                        };
-                        answers.insert(
-                            key.clone(),
-                            serde_json::json!({ "type": "noul", "noul": p }),
-                        );
-                    }
-                    "score" => {
-                        let raw_idx = if state.contains("OUTAGE_P0") {
-                            4.0
-                        } else if state.contains("LATENCY_P1") {
-                            3.2
-                        } else {
-                            0.5
-                        };
-                        answers.insert(
-                            key.clone(),
-                            serde_json::json!({
-                                "type": "score",
-                                "score": raw_idx,
-                                "confidence": 0.91,
-                                "legend": { "0": "0", "1": "2.5", "2": "5", "3": "7.5", "4": "10" },
-                                "probabilities": { "0": 0.02, "1": 0.02, "2": 0.02, "3": 0.03, "4": 0.91 }
-                            }),
-                        );
-                    }
-                    _ => {}
-                }
-            }
-
-            let resp_body = serde_json::json!({
-                "model": model,
-                "answers": answers,
-            })
-            .to_string();
-
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                resp_body.len(),
-                resp_body
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.flush().unwrap();
         }
-    });
 
-    (format!("http://{addr}"), handle)
+        MockHttpResponse::ok_json(&serde_json::json!({
+            "model": model,
+            "answers": answers,
+        }))
+    })
+    .expect_requests(expected_requests);
+
+    let url = server.url().to_string();
+    (url, server)
 }
 
 #[test]
@@ -915,7 +847,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     )
     .unwrap();
 
-    let eidx = || std::process::Command::new(env!("CARGO_BIN_EXE_eidx"));
+    let eidx = eidx_bin;
 
     // 1. Register source and sync
     let add = eidx()

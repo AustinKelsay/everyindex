@@ -15,14 +15,14 @@ pub use clipstral::{
 pub use decision::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionImage,
     DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, DecisionResult,
-    OllamaClefInterpreter, format_score_outcome, validate_decision_results,
+    OllamaClefInterpreter, validate_decision_results,
 };
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
 pub use speech::{
     AlignedSegmentTranscript, CommandSpeechInterpreter, DEFAULT_WHISPER_BIN, ExtractedAudio,
     SpeechInterpreter, TranscriptSpan, WhisperCliSpeechInterpreter, align_transcript_to_segments,
-    extract_audio_wav, parse_transcript_json, probe_has_audio_stream,
+    extract_audio_wav, probe_has_audio_stream,
 };
 pub use text::PlainTextInterpreter;
 pub use video::{

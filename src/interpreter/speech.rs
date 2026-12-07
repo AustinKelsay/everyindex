@@ -498,7 +498,7 @@ struct SpeechJsonEnvelope {
 }
 
 /// Parses transcript JSON in array, `{spans|segments}`, or `whisper.cpp` `{transcription}` form.
-pub fn parse_transcript_json(
+pub(crate) fn parse_transcript_json(
     audio_path: &Path,
     raw: &str,
 ) -> Result<Vec<TranscriptSpan>, InterpreterError> {

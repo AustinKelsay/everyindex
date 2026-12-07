@@ -32,11 +32,14 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check lean eidx binary without eval feature
+        run: cargo check --bin eidx --no-default-features
+
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Run unit and integration tests
-        run: cargo test --quiet
+        run: cargo test --all-features --quiet
 
       - name: Build release binaries
-        run: cargo build --release --bin eidx --bin eidx-eval
+        run: cargo build --release --all-features --bin eidx --bin eidx-eval

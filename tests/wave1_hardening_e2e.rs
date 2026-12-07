@@ -5,6 +5,7 @@ use everyindex::connector::{
     Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
     RcloneConnector, SourceKind,
 };
+#[cfg(feature = "eval")]
 use everyindex::eval::{
     BaselineDiff, ClefScorecard, DiffStatus, EvalConfig, MetricDiff, Scorecard, SyncMetrics,
     canonicalize_with_existing_ancestor, evaluate_all_hard_gates,
@@ -238,7 +239,8 @@ fn local_folder_sync_survives_unreadable_subdir_and_preserves_existing_items() {
     std::fs::write(root.join("visible.txt"), "quarterly roadmap notes").unwrap();
     std::fs::write(locked.join("secret.txt"), "protected memo").unwrap();
 
-    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
     let suite = InterpreterSuite::new(Box::new(EmptyOcr), Box::new(EmptyPdf));
     catalog.register_local_source(&root, Some("docs")).unwrap();
     let first = catalog.sync_source("docs", &suite).unwrap();
@@ -281,7 +283,8 @@ fn mcp_search_blocks_image_path_outside_registered_sources_and_fixes_clamping_an
     std::fs::write(&outside_img, b"fake-png-2").unwrap();
     std::fs::write(src_dir.join("note.txt"), "alpha beta gamma delta").unwrap();
 
-    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
     let suite = InterpreterSuite::new(Box::new(EmptyOcr), Box::new(EmptyPdf))
         .with_visual(Box::new(UnitVisual));
     catalog
@@ -341,6 +344,8 @@ fn mcp_search_blocks_image_path_outside_registered_sources_and_fixes_clamping_an
         );
 
         // A FIFO inside a registered Source must be rejected immediately without blocking (O_NONBLOCK).
+        // Run the MCP call in a helper thread with an independent channel timeout so any future
+        // regression fails promptly rather than hanging CI.
         let fifo_path = src_dir.join("trap.png");
         let mkfifo_ok = std::process::Command::new("mkfifo")
             .arg(&fifo_path)
@@ -348,25 +353,33 @@ fn mcp_search_blocks_image_path_outside_registered_sources_and_fixes_clamping_an
             .unwrap()
             .success();
         assert!(mkfifo_ok);
-        let fifo_start = Instant::now();
-        let resp_fifo = server
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 22,
-                "method": "tools/call",
-                "params": {
-                    "name": "search",
-                    "arguments": {
-                        "image_path": fifo_path.to_string_lossy()
+        let fifo_catalog_path = catalog_path.clone();
+        let fifo_path_str = fifo_path.to_string_lossy().into_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fifo_thread = std::thread::spawn(move || {
+            let mut cat = Catalog::open(&fifo_catalog_path).unwrap();
+            cat.set_visual_interpreter(Some(Box::new(UnitVisual)));
+            let mut srv = McpServer::new(cat);
+            let resp = srv
+                .handle_message(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 22,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "search",
+                        "arguments": {
+                            "image_path": fifo_path_str
+                        }
                     }
-                }
-            }))
-            .unwrap();
+                }))
+                .unwrap();
+            let _ = tx.send(resp);
+        });
+        let resp_fifo = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("FIFO reference image must fail fast without blocking");
+        fifo_thread.join().unwrap();
         assert_eq!(resp_fifo["result"]["isError"], json!(true));
-        assert!(
-            fifo_start.elapsed() < Duration::from_secs(2),
-            "FIFO reference image must fail fast without blocking"
-        );
     }
 
     // 2. MCP image_path inside registered Source works.
@@ -461,7 +474,8 @@ fn fts_punctuation_query_and_exact_one_visual_similarity_work() {
     std::fs::write(dir.join("budget.txt"), "Q1 budget approval signed").unwrap();
     std::fs::write(dir.join("photo.png"), b"fake-png").unwrap();
 
-    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
     let suite = InterpreterSuite::new(Box::new(EmptyOcr), Box::new(EmptyPdf))
         .with_visual(Box::new(UnitVisual));
     catalog.register_local_source(&dir, Some("docs")).unwrap();
@@ -522,7 +536,8 @@ fn icloud_eviction_preserves_item_id_and_decisions_and_clears_video_segments_and
         }
     }
 
-    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
     let suite = InterpreterSuite::new(Box::new(VideoFrameOcr), Box::new(EmptyPdf));
     catalog
         .register_source(
@@ -745,7 +760,8 @@ fn peek_keyframe_handles_apple_heic_images_and_heif_classification() {
         .unwrap();
     assert!(sips_status.success());
 
-    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
     let suite = InterpreterSuite::new(Box::new(EmptyOcr), Box::new(EmptyPdf));
     catalog.register_local_source(&dir, Some("photos")).unwrap();
     catalog.sync_source("photos", &suite).unwrap();
@@ -820,7 +836,7 @@ fn triage_errors_when_textless_image_cannot_be_materialized_and_legacy_duplicate
 }
 
 #[test]
-fn launchd_rejects_traversal_labels_and_eval_gates_and_symlink_containment_work() {
+fn launchd_rejects_traversal_labels() {
     assert!(validate_launchd_label("com.everyindex.sync").is_ok());
     assert!(validate_launchd_label("../evil").is_err());
     assert!(validate_launchd_label("a/b").is_err());
@@ -831,7 +847,11 @@ fn launchd_rejects_traversal_labels_and_eval_gates_and_symlink_containment_work(
         "default_plist_path must neutralize traversal: {}",
         plist.display()
     );
+}
 
+#[cfg(feature = "eval")]
+#[test]
+fn eval_hard_gates_and_symlink_containment_work() {
     // Eval hard gates must NOT drop clef.keeper_fp_rate_at_threshold when another failure is present.
     let scorecard = Scorecard {
         schema_version: "1".to_string(),
@@ -858,7 +878,7 @@ fn launchd_rejects_traversal_labels_and_eval_gates_and_symlink_containment_work(
         retrieval: None,
         clef: Some(ClefScorecard {
             model_id: "clef-flash".to_string(),
-            auto_approve_threshold: 0.85,
+            confidence_threshold: 0.85,
             max_keeper_fp_rate: 0.0,
             evaluated_count: 2,
             clutter_total: 1,

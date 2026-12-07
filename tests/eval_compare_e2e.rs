@@ -111,7 +111,7 @@ fn full_scorecard_a() -> Scorecard {
         }),
         clef: Some(ClefScorecard {
             model_id: "clef-flash".to_string(),
-            auto_approve_threshold: 0.85,
+            confidence_threshold: 0.85,
             max_keeper_fp_rate: 0.0,
             evaluated_count: 20,
             clutter_total: 6,
@@ -819,8 +819,8 @@ fn compare_computes_common_cohort_deltas_and_never_marks_dropped_coverage_as_imp
 }
 
 #[test]
-fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
-    // 1. Legacy baseline Scorecard lacking `mrr` and `segment_temporal_iou` must deserialize as None
+fn compare_handles_legacy_baseline_without_optional_mrr_or_iou() {
+    // Legacy baseline Scorecard lacking `mrr` and `segment_temporal_iou` must deserialize as None
     // and NEVER cause false regressions or treat missing metrics as 0.0.
     let mut base = full_scorecard_a();
     base.clef = None;
@@ -865,8 +865,11 @@ fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
             .any(|m| m.metric == "retrieval.segment_temporal_iou"),
         "diff must skip retrieval.segment_temporal_iou when baseline lacks it"
     );
+}
 
-    // 2. Gated `non_self_hit_at_1` regression fails compare_scorecards!
+#[test]
+fn compare_gates_non_self_hit_at_1_regression() {
+    // Gated `non_self_hit_at_1` regression fails compare_scorecards!
     let mut sim_base = full_scorecard_a();
     sim_base.clef = None;
     sim_base.agent = None;
@@ -902,7 +905,7 @@ fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
 }
 
 #[test]
-fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays() {
+fn compare_flags_newly_evaluated_failures_and_missing_candidate_detail_arrays() {
     use everyindex::eval::{AgentTaskEvalResult, ClefCaseResult};
 
     let make_clef_case = |id: &str, expected_clutter: bool, flagged: bool| ClefCaseResult {
@@ -1006,10 +1009,10 @@ fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays()
 }
 
 #[test]
-fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() {
-    use everyindex::eval::{ClefCaseResult, QueryEvalResult, RetrievalCategory};
+fn compare_fails_closed_when_candidate_drops_retrieval_query_results() {
+    use everyindex::eval::{QueryEvalResult, RetrievalCategory};
 
-    // 1. A28: Candidate missing retrieval `query_results` IDs against populated baseline fails closed!
+    // A28: Candidate missing retrieval `query_results` IDs against populated baseline fails closed!
     let mut base_ret = full_scorecard_a();
     base_ret.clef = None;
     base_ret.agent = None;
@@ -1061,8 +1064,13 @@ fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() 
         "expected retrieval unverifiable coverage regression: {:?}",
         cmp_missing_ret.regressions
     );
+}
 
-    // 2. A31: Baseline has NO Clef section; candidate adds Clef with missed clutter/category -> REGRESSED!
+#[test]
+fn compare_validates_newly_added_clef_section_against_baseline_without_clef() {
+    use everyindex::eval::ClefCaseResult;
+
+    // A31: Baseline has NO Clef section; candidate adds Clef with missed clutter/category -> REGRESSED!
     let make_clef_case =
         |id: &str, expected_clutter: bool, flagged: bool, cat_ok: Option<bool>| ClefCaseResult {
             id: id.to_string(),

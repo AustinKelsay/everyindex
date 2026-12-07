@@ -549,7 +549,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         private_mode,
                         suite_label,
                         segment_window_secs: Some(effective_segment_secs),
-                        auto_approve_threshold: clef_threshold,
+                        confidence_threshold: clef_threshold,
                         max_keeper_fp_rate,
                         max_regression,
                     };

@@ -6,8 +6,8 @@
 //! iCloud downloads (ADR 0002).
 
 use crate::connector::{
-    Connector, ConnectorError, ItemSnapshot, LocalFolderConnector, MaterializedItem, ScanError,
-    ScannedItem, SourceKind,
+    Connector, ConnectorError, LocalFolderConnector, MaterializedItem, ScanError, ScannedItem,
+    SourceKind,
 };
 use std::collections::HashMap;
 use std::fs::Metadata;
@@ -271,25 +271,6 @@ impl Connector for IcloudDriveConnector {
             return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
         }
         LocalFolderConnector::new(&self.root).materialize(locator)
-    }
-
-    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
-        let path = Path::new(locator);
-        if Self::is_cloud_only_path(path) {
-            return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
-        }
-        LocalFolderConnector::inspect_item(path)
-    }
-
-    fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
-        let path = Path::new(locator);
-        if LocalFolderConnector::path_exists(path) {
-            return Ok(true);
-        }
-        if let Some(placeholder) = Self::placeholder_path_for(path) {
-            return Ok(LocalFolderConnector::path_exists(&placeholder));
-        }
-        Ok(false)
     }
 }
 

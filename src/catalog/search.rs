@@ -913,18 +913,18 @@ impl Catalog {
     ) -> Result<PreparedReferenceImage> {
         let raw_str = raw_path.to_string_lossy();
         let candidate = if let Some(item_id) = parse_item_id_locator(&raw_str) {
-            if let Some(rec) = self.lookup_item_by_id(item_id)? {
-                PathBuf::from(rec.locator)
+            if let Some(locator) = self.lookup_item_locator(item_id)? {
+                PathBuf::from(locator)
             } else {
                 return Err(CatalogError::ItemNotFound(format!("item:{item_id}")));
             }
         } else if raw_path.is_file() {
             raw_path.to_path_buf()
         } else if let Some(item_id) = self.find_unique_item_id_by_normalized_whitespace(&raw_str)?
-            && let Some(rec) = self.lookup_item_by_id(item_id)?
-            && Path::new(&rec.locator).is_file()
+            && let Some(locator) = self.lookup_item_locator(item_id)?
+            && Path::new(&locator).is_file()
         {
-            PathBuf::from(rec.locator)
+            PathBuf::from(locator)
         } else if !restrict_to_sources
             && let (Some(parent), Some(file_name)) = (raw_path.parent(), raw_path.file_name())
             && parent.is_dir()

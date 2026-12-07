@@ -17,13 +17,13 @@ Key files in this directory:
 Runs text, PDF, and native Apple Vision OCR retrieval against `evals/corpus/` with no external services required (visual-only and speech-only queries are skipped when `--visual` / `--whisper-model` are off; `--no-baseline` skips diffing against the full `visual=on, speech=on` + Clef `evals/baseline.json`):
 
 ```bash
-cargo run --bin eidx-eval -- run --no-baseline
+cargo run --features eval --bin eidx-eval -- run --no-baseline
 ```
 
 Or using a release build (recommended for accurate timing):
 
 ```bash
-cargo build --release --bin eidx --bin eidx-eval
+cargo build --release --features eval --bin eidx --bin eidx-eval
 ./target/release/eidx-eval run --no-baseline
 ```
 
@@ -54,7 +54,7 @@ Useful tuning flags:
 - `--segment-window-secs 6|15|30` — override video **Segment** window length (default: `15`, matching `eidx`'s production default)
 - `--speech-cmd <CMD>` / `--whisper-model <PATH>` / `--whisper-bin <BIN>` — configure local speech-to-text transcription for `speech_transcript` queries (required when diffing against the speech-enabled **Baseline**; use `--no-baseline` if omitted)
 - `--clef-model clef-flash|clef` — switch Clef **Decision model**
-- `--clef-threshold 0.85` — override the Clef clutter confidence threshold (the answer key's `auto_approve_threshold`)
+- `--clef-threshold 0.85` — override the Clef clutter confidence threshold (the answer key's `confidence_threshold`)
 
 ---
 
@@ -200,7 +200,7 @@ To benchmark real personal folders (such as `~/Desktop/Screens` and `~/Downloads
     ]
   },
   "clef": {
-    "auto_approve_threshold": 0.85,
+    "confidence_threshold": 0.85,
     "max_keeper_fp_rate": 0.0,
     "clutter_question": {
       "key": "clutter",

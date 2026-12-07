@@ -1,0 +1,610 @@
+//! Public data types, error definitions, and query/request builders for [`crate::catalog::Catalog`].
+
+use crate::connector::{ConnectorError, ItemMediaKind, ItemStatus};
+use crate::interpreter::{DEFAULT_KEYFRAME_MAX_DIM, DecisionResult, InterpreterError};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use thiserror::Error;
+
+pub const DEFAULT_SEARCH_LIMIT: usize = 10;
+pub const DEFAULT_MAX_SNIPPET_CHARS: usize = 180;
+pub const DEFAULT_PEEK_MAX_CHARS: usize = 1000;
+pub const DEFAULT_PEEK_KEYFRAME_MAX_DIM: u32 = DEFAULT_KEYFRAME_MAX_DIM;
+/// Default minimum text-to-image cosine similarity for hybrid visual retrieval.
+/// Calibrated for Clipstral embeddings so unrelated filler stays below the floor
+/// while semantic visual matches remain cleanly above it.
+pub const DEFAULT_TEXT_MIN_VISUAL_SIMILARITY: f32 = 0.18;
+/// Default minimum cosine similarity for reference-image similarity search, filtering out
+/// float32 orthogonal noise (`~3e-8`) while honoring explicit caller thresholds inclusively.
+pub const DEFAULT_IMAGE_MIN_VISUAL_SIMILARITY: f32 = 1e-4;
+
+#[derive(Debug, Error)]
+pub enum CatalogError {
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("connector error: {0}")]
+    Connector(#[from] ConnectorError),
+    #[error("invalid source path '{path}': {reason}")]
+    InvalidSourcePath { path: String, reason: String },
+    #[error("unknown source kind in catalog: {0}")]
+    UnknownSourceKind(String),
+    #[error("unknown media kind in catalog: {0}")]
+    UnknownMediaKind(String),
+    #[error("unknown item status in catalog: {0}")]
+    UnknownItemStatus(String),
+    #[error("source not found: {0}")]
+    SourceNotFound(String),
+    #[error("item not found for locator: {0}")]
+    ItemNotFound(String),
+    #[error("segment not found: {0}")]
+    SegmentNotFound(String),
+    #[error("visual embedding interpreter is required for image similarity search")]
+    VisualInterpreterRequired,
+    #[error(
+        "image_path '{0}' is outside registered Sources; pass an indexed locator, image_item_id, or a path inside a registered Source"
+    )]
+    UnauthorizedReferenceImage(String),
+    #[error("interpreter error: {0}")]
+    Interpreter(#[from] InterpreterError),
+}
+
+pub type Result<T> = std::result::Result<T, CatalogError>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncItemError {
+    pub locator: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncReport {
+    pub source_name: String,
+    pub indexed: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub marked_stale: usize,
+    pub errors: Vec<SyncItemError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionFilter {
+    pub question_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+}
+
+impl DecisionFilter {
+    pub fn new(question_key: impl Into<String>) -> Self {
+        Self {
+            question_key: question_key.into(),
+            expected_outcome: None,
+            min_confidence: None,
+            min_score: None,
+            schema_version: None,
+            model_id: None,
+        }
+    }
+
+    /// Parses shorthand `"key"` or `"key=outcome"` syntax shared by the CLI and MCP server.
+    pub fn parse_shorthand(raw: &str) -> std::result::Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("decision filter string must not be empty".to_string());
+        }
+        if let Some((key, outcome)) = trimmed.split_once('=') {
+            let key = key.trim();
+            let outcome = outcome.trim();
+            if key.is_empty() || outcome.is_empty() {
+                return Err(format!(
+                    "invalid decision filter '{raw}'; expected 'key' or 'key=outcome'"
+                ));
+            }
+            Ok(Self::new(key).with_outcome(outcome))
+        } else {
+            Ok(Self::new(trimmed))
+        }
+    }
+
+    pub fn with_outcome(mut self, outcome: impl Into<String>) -> Self {
+        self.expected_outcome = Some(outcome.into());
+        self
+    }
+
+    pub fn with_expected_outcome(self, outcome: impl Into<String>) -> Self {
+        self.with_outcome(outcome)
+    }
+
+    pub fn with_min_confidence(mut self, min_confidence: f64) -> Self {
+        self.min_confidence = Some(min_confidence);
+        self
+    }
+
+    pub fn with_min_score(mut self, min_score: f64) -> Self {
+        self.min_score = Some(min_score);
+        self
+    }
+
+    pub fn with_schema_version(mut self, schema_version: impl Into<String>) -> Self {
+        self.schema_version = Some(schema_version.into());
+        self
+    }
+
+    pub fn with_model_id(mut self, model_id: impl Into<String>) -> Self {
+        self.model_id = Some(model_id.into());
+        self
+    }
+
+    pub fn matches(&self, decision: &StoredDecision) -> bool {
+        if decision.question_key != self.question_key {
+            return false;
+        }
+        if let Some(ref expected) = self.expected_outcome
+            && &decision.outcome != expected
+        {
+            return false;
+        }
+        if let Some(min_conf) = self.min_confidence
+            && decision.confidence < min_conf
+        {
+            return false;
+        }
+        if let Some(min_score) = self.min_score {
+            match decision.score {
+                Some(val) if val >= min_score => {}
+                _ => return false,
+            }
+        }
+        if let Some(ref sv) = self.schema_version
+            && &decision.schema_version != sv
+        {
+            return false;
+        }
+        if let Some(ref mid) = self.model_id
+            && &decision.model_id != mid
+        {
+            return false;
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchQuery {
+    pub text: Option<String>,
+    pub image_path: Option<PathBuf>,
+    pub source: Option<String>,
+    pub decision_filters: Vec<DecisionFilter>,
+    pub limit: usize,
+    pub max_snippet_chars: usize,
+    pub min_visual_similarity: f32,
+    pub exclude_self: bool,
+    pub restrict_reference_image_to_sources: bool,
+}
+
+impl SearchQuery {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: Some(text.into()),
+            image_path: None,
+            source: None,
+            decision_filters: Vec::new(),
+            limit: DEFAULT_SEARCH_LIMIT,
+            max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
+            min_visual_similarity: DEFAULT_TEXT_MIN_VISUAL_SIMILARITY,
+            exclude_self: false,
+            restrict_reference_image_to_sources: false,
+        }
+    }
+
+    pub fn from_image(path: impl Into<PathBuf>) -> Self {
+        Self {
+            text: None,
+            image_path: Some(path.into()),
+            source: None,
+            decision_filters: Vec::new(),
+            limit: DEFAULT_SEARCH_LIMIT,
+            max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
+            min_visual_similarity: DEFAULT_IMAGE_MIN_VISUAL_SIMILARITY,
+            exclude_self: true,
+            restrict_reference_image_to_sources: false,
+        }
+    }
+
+    pub fn by_decision(filter: DecisionFilter) -> Self {
+        Self::from_decisions(vec![filter])
+    }
+
+    pub fn from_decisions(decision_filters: Vec<DecisionFilter>) -> Self {
+        Self {
+            text: None,
+            image_path: None,
+            source: None,
+            decision_filters,
+            limit: DEFAULT_SEARCH_LIMIT,
+            max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
+            min_visual_similarity: 0.0,
+            exclude_self: false,
+            restrict_reference_image_to_sources: false,
+        }
+    }
+
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    pub fn with_decision_filter(mut self, filter: DecisionFilter) -> Self {
+        self.decision_filters.push(filter);
+        self
+    }
+
+    pub fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    pub fn with_max_snippet_chars(mut self, max_snippet_chars: usize) -> Self {
+        self.max_snippet_chars = max_snippet_chars;
+        self
+    }
+
+    pub fn with_min_visual_similarity(mut self, min_visual_similarity: f32) -> Self {
+        self.min_visual_similarity = min_visual_similarity;
+        self
+    }
+
+    pub fn with_exclude_self(mut self, exclude_self: bool) -> Self {
+        self.exclude_self = exclude_self;
+        self
+    }
+
+    pub fn with_restrict_reference_image_to_sources(mut self, restrict: bool) -> Self {
+        self.restrict_reference_image_to_sources = restrict;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Match {
+    pub item_id: i64,
+    pub segment_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
+    pub locator: String,
+    pub relative_path: String,
+    pub source_name: String,
+    pub media_kind: ItemMediaKind,
+    pub interpretation_kind: String,
+    pub score: f64,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeekView {
+    Metadata,
+    Excerpts,
+    Ocr,
+    Keyframe,
+    Transcript,
+    Decisions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeekRequest {
+    pub locator: String,
+    pub item_id: Option<i64>,
+    pub segment_id: Option<i64>,
+    pub max_chars: usize,
+    pub offset: usize,
+    pub views: Vec<PeekView>,
+    pub keyframe_max_dim: u32,
+}
+
+impl PeekRequest {
+    pub fn new(locator: impl Into<String>) -> Self {
+        Self {
+            locator: locator.into(),
+            item_id: None,
+            segment_id: None,
+            max_chars: DEFAULT_PEEK_MAX_CHARS,
+            offset: 0,
+            views: vec![PeekView::Excerpts],
+            keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+        }
+    }
+
+    pub fn from_item_id(item_id: i64) -> Self {
+        Self {
+            locator: format!("item:{item_id}"),
+            item_id: Some(item_id),
+            segment_id: None,
+            max_chars: DEFAULT_PEEK_MAX_CHARS,
+            offset: 0,
+            views: vec![PeekView::Excerpts],
+            keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+        }
+    }
+
+    pub fn with_item_id(mut self, item_id: i64) -> Self {
+        self.item_id = Some(item_id);
+        self
+    }
+
+    pub fn with_segment_id(mut self, segment_id: i64) -> Self {
+        self.segment_id = Some(segment_id);
+        self
+    }
+
+    pub fn with_max_chars(mut self, max_chars: usize) -> Self {
+        self.max_chars = max_chars;
+        self
+    }
+
+    pub fn with_offset(mut self, offset: usize) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    pub fn with_view(mut self, view: PeekView) -> Self {
+        if !self.views.contains(&view) {
+            self.views.push(view);
+        }
+        self
+    }
+
+    pub fn metadata_only(locator: impl Into<String>) -> Self {
+        Self {
+            locator: locator.into(),
+            item_id: None,
+            segment_id: None,
+            max_chars: DEFAULT_PEEK_MAX_CHARS,
+            offset: 0,
+            views: vec![PeekView::Metadata],
+            keyframe_max_dim: DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+        }
+    }
+
+    pub fn with_ocr(self) -> Self {
+        self.with_view(PeekView::Ocr)
+    }
+
+    pub fn with_keyframe(self) -> Self {
+        self.with_view(PeekView::Keyframe)
+    }
+
+    pub fn with_transcript(self) -> Self {
+        self.with_view(PeekView::Transcript)
+    }
+
+    pub fn with_decisions(self) -> Self {
+        self.with_view(PeekView::Decisions)
+    }
+
+    pub fn with_keyframe_max_dim(mut self, max_dim: u32) -> Self {
+        self.keyframe_max_dim = max_dim;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Segment {
+    pub id: i64,
+    pub item_id: i64,
+    pub segment_index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekSegment {
+    pub id: i64,
+    pub segment_index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub timestamp_locator: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekKeyframe {
+    pub timestamp_ms: i64,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub byte_len: usize,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekExcerpt {
+    pub interpreter_name: String,
+    pub interpreter_version: String,
+    pub kind: String,
+    pub text: String,
+    pub offset: usize,
+    pub total_chars: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredDecision {
+    pub id: i64,
+    pub item_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment_id: Option<i64>,
+    pub model_id: String,
+    pub question_key: String,
+    pub schema_version: String,
+    pub decision_type: String,
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    pub confidence: f64,
+    pub probabilities: BTreeMap<String, f64>,
+    pub created_at_ms: i64,
+}
+
+/// Candidate selection source for [`crate::catalog::Catalog::triage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TriageCandidates {
+    /// Explicit Item or Segment locators.
+    Locators(Vec<String>),
+    /// Candidates returned by a Catalog search query (optionally scoped to a Source).
+    Query {
+        text: String,
+        source: Option<String>,
+        limit: usize,
+    },
+    /// Active Catalog Items (optionally scoped to a Source).
+    Active {
+        source: Option<String>,
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageOptions {
+    pub persist: bool,
+    pub primary_question_key: Option<String>,
+    pub expected_outcome: Option<String>,
+    pub min_confidence: Option<f64>,
+    pub min_score: Option<f64>,
+    pub top_k: Option<usize>,
+}
+
+impl Default for TriageOptions {
+    fn default() -> Self {
+        Self {
+            persist: true,
+            primary_question_key: None,
+            expected_outcome: None,
+            min_confidence: None,
+            min_score: None,
+            top_k: None,
+        }
+    }
+}
+
+impl TriageOptions {
+    pub fn with_persist(mut self, persist: bool) -> Self {
+        self.persist = persist;
+        self
+    }
+
+    pub fn with_primary_question(mut self, question_key: impl Into<String>) -> Self {
+        self.primary_question_key = Some(question_key.into());
+        self
+    }
+
+    pub fn with_expected_outcome(mut self, outcome: impl Into<String>) -> Self {
+        self.expected_outcome = Some(outcome.into());
+        self
+    }
+
+    pub fn with_min_confidence(mut self, min_confidence: f64) -> Self {
+        self.min_confidence = Some(min_confidence);
+        self
+    }
+
+    pub fn with_min_score(mut self, min_score: f64) -> Self {
+        self.min_score = Some(min_score);
+        self
+    }
+
+    pub fn with_top_k(mut self, top_k: usize) -> Self {
+        self.top_k = Some(top_k);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeekTranscript {
+    pub interpreter_name: String,
+    pub interpreter_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<i64>,
+    pub text: String,
+    pub offset: usize,
+    pub total_chars: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriageTextInput {
+    pub id: String,
+    pub text: String,
+}
+
+impl TriageTextInput {
+    pub fn new(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageTextItem {
+    pub id: String,
+    pub text: String,
+    pub decisions: Vec<DecisionResult>,
+    pub priority_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageTextsReport {
+    pub evaluated: usize,
+    pub selected: Vec<TriageTextItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageMatchItem {
+    pub matched: Match,
+    pub decisions: Vec<DecisionResult>,
+    pub priority_score: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriageMatchesReport {
+    pub evaluated: usize,
+    pub selected: Vec<TriageMatchItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeekResult {
+    pub item_id: i64,
+    pub locator: String,
+    pub relative_path: String,
+    pub source_name: String,
+    pub media_kind: ItemMediaKind,
+    pub status: ItemStatus,
+    pub size_bytes: u64,
+    pub modified_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment: Option<PeekSegment>,
+    pub excerpts: Vec<PeekExcerpt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyframe: Option<PeekKeyframe>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<PeekTranscript>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<StoredDecision>,
+}

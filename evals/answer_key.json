@@ -225,7 +225,7 @@
     ]
   },
   "clef": {
-    "auto_approve_threshold": 0.85,
+    "confidence_threshold": 0.85,
     "max_keeper_fp_rate": 0.0,
     "clutter_question": {
       "key": "clutter",

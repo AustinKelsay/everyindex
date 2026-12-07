@@ -1,0 +1,572 @@
+//! `eidx` — the Owner/Agent command-line interface over the local Catalog.
+//!
+//! Thin clap front end split into focused submodules (`source`, `query`, `mcp`).
+//! Everyindex never moves, renames, copies, or deletes files; all behavior lives
+//! in the `everyindex` library.
+
+mod mcp;
+mod query;
+mod source;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use everyindex::catalog::{
+    Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
+    DEFAULT_SEARCH_LIMIT,
+};
+use everyindex::connector::SourceKind;
+use everyindex::interpreter::{
+    ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
+    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
+    DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterSuite, SpeechInterpreter,
+    VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
+};
+use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
+use std::path::{Path, PathBuf};
+
+pub type CliResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "eidx",
+    about = "Everyindex: local, private, read-only, agent-first multimodal index"
+)]
+pub struct Cli {
+    /// Path to the local SQLite Catalog file
+    #[arg(long, global = true, env = "EIDX_CATALOG")]
+    pub catalog: Option<PathBuf>,
+
+    /// Emit machine-readable JSON output
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    /// Enable the local Clipstral MLX visual embedding helper for images and video Segments
+    #[arg(long, global = true, env = "EIDX_VISUAL")]
+    pub visual: bool,
+
+    /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
+    #[arg(long, global = true, env = "EIDX_CLIPSTRAL_CMD")]
+    pub clipstral_cmd: Option<String>,
+
+    /// Path to the disposable Python Clipstral helper script (default: helpers/clipstral/clipstral_embed.py)
+    #[arg(long, global = true, env = "EIDX_CLIPSTRAL_HELPER")]
+    pub clipstral_helper: Option<PathBuf>,
+
+    /// Clipstral MLX model ID or local path
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_CLIPSTRAL_MODEL",
+        default_value = DEFAULT_CLIPSTRAL_MODEL
+    )]
+    pub clipstral_model: String,
+
+    /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
+    #[arg(long, global = true, env = "EIDX_CLIPSTRAL_PRESET")]
+    pub clipstral_preset: Option<String>,
+
+    /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
+    #[arg(long, global = true, env = "EIDX_SPEECH_CMD")]
+    pub speech_cmd: Option<String>,
+
+    /// Path to a local whisper.cpp GGML model file for on-host speech transcription via whisper-cli
+    #[arg(long, global = true, env = "EIDX_WHISPER_MODEL")]
+    pub whisper_model: Option<PathBuf>,
+
+    /// Path or executable name for local whisper-cli
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_WHISPER_BIN",
+        default_value = DEFAULT_WHISPER_BIN
+    )]
+    pub whisper_bin: PathBuf,
+
+    /// Base URL for local Ollama server hosting Clef (/v1/systemone)
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_OLLAMA_URL",
+        default_value = DEFAULT_OLLAMA_URL
+    )]
+    pub ollama_url: String,
+
+    /// Clef Decision model name in Ollama (default: clef-flash 9B; e.g. clef 27B)
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_CLEF_MODEL",
+        default_value = DEFAULT_CLEF_MODEL
+    )]
+    pub clef_model: String,
+
+    /// Path or executable name for local `rclone` binary used by `--kind rclone` Sources
+    #[arg(long, global = true, env = "EIDX_RCLONE_BIN")]
+    pub rclone_bin: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CliSourceKind {
+    #[value(name = "local", alias = "local-folder", alias = "local_folder")]
+    Local,
+    #[value(name = "icloud-drive", alias = "icloud_drive", alias = "icloud")]
+    IcloudDrive,
+    #[value(name = "apple-photos", alias = "apple_photos", alias = "photos")]
+    ApplePhotos,
+    #[value(name = "rclone")]
+    Rclone,
+}
+
+impl From<CliSourceKind> for SourceKind {
+    fn from(value: CliSourceKind) -> Self {
+        match value {
+            CliSourceKind::Local => SourceKind::LocalFolder,
+            CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
+            CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
+            CliSourceKind::Rclone => SourceKind::Rclone,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CliDecisionKind {
+    Noul,
+    Choice,
+    Score,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Manage registered Sources
+    Source {
+        #[command(subcommand)]
+        command: SourceCommands,
+    },
+    /// Sync registered Sources incrementally into the local Catalog
+    Sync {
+        /// Sync only the named Source
+        #[arg(long)]
+        source: Option<String>,
+        /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
+        #[arg(long)]
+        segment_window_secs: Option<u64>,
+    },
+    /// Continuously sync registered Sources incrementally in the background on a fixed interval
+    Watch {
+        /// Watch only the named Source
+        #[arg(long)]
+        source: Option<String>,
+        /// Delay in seconds between incremental sync passes (default: 60)
+        #[arg(long, default_value_t = 60)]
+        interval_secs: u64,
+        /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
+        #[arg(long)]
+        segment_window_secs: Option<u64>,
+        /// Optional maximum number of sync ticks to run before exiting (useful for scripts/tests)
+        #[arg(long)]
+        max_runs: Option<usize>,
+    },
+    /// Generate and manage a macOS LaunchAgent for automatic background Catalog sync
+    Launchd {
+        #[command(subcommand)]
+        command: LaunchdCommands,
+    },
+    /// Search the Catalog and return compact Matches (lexical, hybrid RRF visual, reference image, or Decision filters)
+    Search(SearchArgs),
+    /// Inspect a single Match locator (or locator#start_ms-end_ms) with bounded excerpts, keyframe, or Decisions
+    Peek(PeekArgs),
+    /// Evaluate a typed Clef Decision question over Catalog Matches or a list of text messages
+    Triage(TriageArgs),
+    /// Run the standard MCP stdio server or print MCP client setup with the Privacy boundary notice
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommands,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct SearchArgs {
+    /// Natural-language search query text
+    #[arg(required_unless_present_any = ["image", "decision"])]
+    pub query: Option<String>,
+    /// Reference image path for visual similarity search across Images and video Segments
+    #[arg(long, conflicts_with = "query")]
+    pub image: Option<PathBuf>,
+    /// Restrict matches to a named Source
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Filter matches by stored Decision (`key=outcome` or `key`); repeatable
+    #[arg(long = "decision", value_name = "KEY[=OUTCOME]")]
+    pub decision: Vec<String>,
+    /// Minimum calibrated confidence threshold for `--decision` filters (0.0..=1.0)
+    #[arg(long)]
+    pub min_confidence: Option<f64>,
+    /// Minimum numeric score threshold for `--decision` filters on score questions
+    #[arg(long)]
+    pub min_score: Option<f64>,
+    /// Maximum number of Matches to return
+    #[arg(long, default_value_t = DEFAULT_SEARCH_LIMIT)]
+    pub limit: usize,
+    /// Maximum snippet length in characters
+    #[arg(long, default_value_t = DEFAULT_MAX_SNIPPET_CHARS)]
+    pub max_snippet_chars: usize,
+    /// Optional minimum cosine similarity floor for visual matches (default 0.18 for text queries, 0.0001 for --image)
+    #[arg(long, allow_hyphen_values = true)]
+    pub min_visual_similarity: Option<f32>,
+    /// Include the reference image itself in `--image` similarity search results
+    #[arg(long, default_value_t = false)]
+    pub include_self: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PeekArgs {
+    /// Item locator or Segment timestamp locator (path or path#start_ms-end_ms)
+    pub locator: String,
+    /// Explicit Segment ID to inspect on a video Item
+    #[arg(long)]
+    pub segment: Option<i64>,
+    /// Extract a bounded representative JPEG keyframe for a video Segment or Image
+    #[arg(long)]
+    pub keyframe: bool,
+    /// Return a bounded, paginated speech transcript window for an audio or video Match
+    #[arg(long)]
+    pub transcript: bool,
+    /// Include stored versioned Decisions for this Item or Segment
+    #[arg(long)]
+    pub decisions: bool,
+    /// Maximum width/height in pixels for extracted keyframes
+    #[arg(long, default_value_t = DEFAULT_PEEK_KEYFRAME_MAX_DIM)]
+    pub keyframe_max_dim: u32,
+    /// Maximum excerpt characters to return per Interpretation
+    #[arg(long, default_value_t = DEFAULT_PEEK_MAX_CHARS)]
+    pub max_chars: usize,
+    /// Character offset into each Interpretation
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct TriageArgs {
+    /// Search query selecting Catalog Matches to triage
+    #[arg(long)]
+    pub query: Option<String>,
+    /// Restrict Catalog triage to a named Source
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Explicit Item or Segment locator(s) to triage; repeatable
+    #[arg(long = "locator")]
+    pub locators: Vec<String>,
+    /// Triage all active Items in the Catalog (or `--source`)
+    #[arg(long)]
+    pub all: bool,
+    /// Path to JSONL or plain-line text messages to triage (`-` for stdin)
+    #[arg(long, conflicts_with_all = ["query", "locators", "all"])]
+    pub messages: Option<String>,
+    /// Question key (e.g. `clutter`, `bucket`, `urgency`)
+    #[arg(long)]
+    pub question: String,
+    /// Instructions describing the typed Decision question
+    #[arg(long)]
+    pub instructions: String,
+    /// Question kind: noul (yes/no), choice, or score
+    #[arg(long, value_enum, default_value_t = CliDecisionKind::Noul)]
+    pub kind: CliDecisionKind,
+    /// Allowed option for `--kind choice` (repeat at least twice)
+    #[arg(long = "option")]
+    pub options: Vec<String>,
+    /// Minimum numeric bound for `--kind score`
+    #[arg(long, default_value_t = 0.0)]
+    pub min: f64,
+    /// Maximum numeric bound for `--kind score`
+    #[arg(long, default_value_t = 10.0)]
+    pub max: f64,
+    /// Schema version tag stored alongside persisted Decisions
+    #[arg(long, default_value = DEFAULT_DECISION_SCHEMA_VERSION)]
+    pub schema_version: String,
+    /// Filter triage output to candidates matching this Decision outcome (e.g. `yes`)
+    #[arg(long)]
+    pub expect: Option<String>,
+    /// Minimum calibrated confidence threshold for selected candidates (0.0..=1.0)
+    #[arg(long)]
+    pub min_confidence: Option<f64>,
+    /// Minimum numeric score threshold for selected candidates
+    #[arg(long)]
+    pub min_score: Option<f64>,
+    /// Maximum number of top-ranked candidates to return
+    #[arg(long)]
+    pub top: Option<usize>,
+    /// Maximum number of Catalog candidates to evaluate
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+    /// Do not persist evaluated Decisions into the SQLite Catalog
+    #[arg(long)]
+    pub no_persist: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LaunchdSyncArgs {
+    /// Sync only the named Source
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Fallback periodic sync interval in seconds (default: 300; note launchd also applies ThrottleInterval=30s)
+    #[arg(long, default_value_t = DEFAULT_LAUNCHD_INTERVAL_SECS)]
+    pub interval_secs: u64,
+    /// Video Segment window duration in seconds
+    #[arg(long)]
+    pub segment_window_secs: Option<u64>,
+    /// LaunchAgent label (default: com.everyindex.sync)
+    #[arg(long)]
+    pub label: Option<String>,
+    /// Omit WatchPaths and rely solely on StartInterval
+    #[arg(long, default_value_t = false)]
+    pub no_watch_paths: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LaunchdCommands {
+    /// Print the generated macOS LaunchAgent XML plist to stdout without installing it
+    Print {
+        #[command(flatten)]
+        sync: LaunchdSyncArgs,
+    },
+    /// Write the macOS LaunchAgent plist and bootstrap it with launchctl (unless --no-load)
+    Install {
+        #[command(flatten)]
+        sync: LaunchdSyncArgs,
+        /// Override destination plist path (default: ~/Library/LaunchAgents/<label>.plist)
+        #[arg(long)]
+        plist_path: Option<PathBuf>,
+        /// Write the plist file without calling launchctl bootstrap
+        #[arg(long, default_value_t = false)]
+        no_load: bool,
+    },
+    /// Check whether the LaunchAgent plist is installed and loaded in launchctl
+    Status {
+        /// LaunchAgent label (default: com.everyindex.sync)
+        #[arg(long)]
+        label: Option<String>,
+        /// Override plist path (default: ~/Library/LaunchAgents/<label>.plist)
+        #[arg(long)]
+        plist_path: Option<PathBuf>,
+    },
+    /// Unload the LaunchAgent from launchctl (unless --no-load) and remove its plist file
+    Uninstall {
+        /// LaunchAgent label (default: com.everyindex.sync)
+        #[arg(long)]
+        label: Option<String>,
+        /// Override plist path (default: ~/Library/LaunchAgents/<label>.plist)
+        #[arg(long)]
+        plist_path: Option<PathBuf>,
+        /// Remove the plist file without calling launchctl bootout
+        #[arg(long, default_value_t = false)]
+        no_load: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpCommands {
+    /// Serve the read-only Catalog tools (search, peek, triage) over standard MCP JSON-RPC 2.0 stdio transport
+    Serve,
+    /// Print the explicit Privacy boundary warning and copy-paste MCP Agent JSON configuration
+    Setup,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SourceCommands {
+    /// Register a local folder, Apple iCloud Drive, Apple Photos library, or rclone remote as a Source (indexed in place, never copied)
+    Add {
+        /// Root path or rclone remote spec (optional for `--kind icloud-drive` / `--kind apple-photos` to use macOS defaults)
+        root: Option<String>,
+        /// Optional friendly name for this Source
+        #[arg(long)]
+        name: Option<String>,
+        /// Source connector kind (default: local)
+        #[arg(long, value_enum, default_value_t = CliSourceKind::Local)]
+        kind: CliSourceKind,
+    },
+    /// List registered Sources
+    List,
+}
+
+pub(crate) fn default_catalog_path() -> PathBuf {
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("everyindex")
+            .join("catalog.sqlite");
+    }
+    PathBuf::from("catalog.sqlite")
+}
+
+pub(crate) fn resolve_default_helper_script() -> PathBuf {
+    let relative = PathBuf::from("helpers/clipstral/clipstral_embed.py");
+    if relative.is_file() {
+        return relative;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    relative
+}
+
+pub(crate) fn build_visual_interpreter(
+    cli: &Cli,
+) -> CliResult<Option<Box<dyn VisualEmbeddingInterpreter>>> {
+    if let Some(ref cmd) = cli.clipstral_cmd {
+        let mut interp =
+            ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?;
+        if let Some(ref preset) = cli.clipstral_preset {
+            interp = interp.with_preset(preset);
+        }
+        return Ok(Some(Box::new(interp)));
+    }
+    if cli.visual || cli.clipstral_helper.is_some() {
+        let script = cli
+            .clipstral_helper
+            .clone()
+            .unwrap_or_else(resolve_default_helper_script);
+        let mut interp =
+            ClipstralSubprocessInterpreter::for_uv_helper(&script, &cli.clipstral_model);
+        if let Some(ref preset) = cli.clipstral_preset {
+            interp = interp.with_preset(preset);
+        }
+        return Ok(Some(Box::new(interp)));
+    }
+    Ok(None)
+}
+
+pub(crate) fn build_speech_interpreter(cli: &Cli) -> CliResult<Option<Box<dyn SpeechInterpreter>>> {
+    if let Some(ref cmd) = cli.speech_cmd {
+        let interp = CommandSpeechInterpreter::from_command_line(cmd)?;
+        return Ok(Some(Box::new(interp)));
+    }
+    if let Some(ref model_path) = cli.whisper_model {
+        let interp = WhisperCliSpeechInterpreter::new(model_path).with_binary(&cli.whisper_bin);
+        return Ok(Some(Box::new(interp)));
+    }
+    Ok(None)
+}
+
+pub(crate) fn build_sync_interpreters(
+    cli: &Cli,
+    segment_window_secs: Option<u64>,
+) -> CliResult<InterpreterSuite> {
+    let mut interpreters = InterpreterSuite::native();
+    if let Some(secs) = segment_window_secs {
+        let window_ms = (secs as i64).saturating_mul(1000);
+        interpreters = interpreters.with_video_segment_window_ms(window_ms);
+    } else {
+        interpreters = interpreters.with_video_segment_window_ms(DEFAULT_VIDEO_SEGMENT_WINDOW_MS);
+    }
+    if let Some(visual) = build_visual_interpreter(cli)? {
+        interpreters = interpreters.with_visual(visual);
+    }
+    if let Some(speech) = build_speech_interpreter(cli)? {
+        interpreters = interpreters.with_speech(speech);
+    }
+    Ok(interpreters)
+}
+
+pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| {
+                let abs_cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+                abs_cwd.join(path)
+            })
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut normalized = PathBuf::new();
+    for comp in joined.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
+pub fn run(cli: Cli) -> CliResult {
+    // Commands that do not require or create a Catalog SQLite file.
+    match &cli.command {
+        Commands::Mcp {
+            command: McpCommands::Setup,
+        } => return mcp::run_mcp_setup(&cli),
+        Commands::Launchd {
+            command: LaunchdCommands::Status { label, plist_path },
+        } => return source::run_launchd_status(&cli, label.as_deref(), plist_path.as_deref()),
+        Commands::Launchd {
+            command:
+                LaunchdCommands::Uninstall {
+                    label,
+                    plist_path,
+                    no_load,
+                },
+        } => {
+            return source::run_launchd_uninstall(
+                &cli,
+                label.as_deref(),
+                plist_path.as_deref(),
+                *no_load,
+            );
+        }
+        Commands::Triage(args) => {
+            if let Some(msg_source) = args.messages.as_deref() {
+                return query::run_triage_messages(&cli, args, msg_source);
+            }
+        }
+        _ => {}
+    }
+
+    let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
+    let mut catalog = Catalog::open(&catalog_path)?;
+    if let Some(ref rclone_bin) = cli.rclone_bin {
+        catalog.set_rclone_bin(Some(rclone_bin.clone()));
+    }
+
+    match &cli.command {
+        Commands::Source { command } => source::run_source(&cli, &catalog, command),
+        Commands::Sync {
+            source,
+            segment_window_secs,
+        } => source::run_sync(&cli, &mut catalog, source.as_deref(), *segment_window_secs),
+        Commands::Watch {
+            source,
+            interval_secs,
+            segment_window_secs,
+            max_runs,
+        } => source::run_watch(
+            &cli,
+            &mut catalog,
+            source.as_deref(),
+            *interval_secs,
+            *segment_window_secs,
+            *max_runs,
+        ),
+        Commands::Launchd { command } => {
+            source::run_launchd_with_catalog(&cli, &catalog, &catalog_path, command)
+        }
+        Commands::Search(args) => query::run_search(&cli, &mut catalog, args),
+        Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
+        Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
+        Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
+    }
+}

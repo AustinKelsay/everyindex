@@ -55,7 +55,6 @@ CREATE TABLE IF NOT EXISTS segments (
     segment_index INTEGER NOT NULL DEFAULT 0,
     start_ms INTEGER NOT NULL,
     end_ms INTEGER NOT NULL,
-    keyframe_locator TEXT,
     UNIQUE(item_id, start_ms, end_ms)
 );
 

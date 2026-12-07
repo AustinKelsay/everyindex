@@ -209,7 +209,8 @@ impl Catalog {
                 continue;
             }
 
-            if let Some(existing) = existing_items.get(&scanned.locator) {
+            let existing = existing_items.get(&scanned.locator);
+            if let Some(existing) = existing {
                 let unchanged_stat = existing.status == ItemStatus::Active
                     && existing.size_bytes == scanned.size_bytes
                     && existing.modified_ns == scanned.modified_ns;
@@ -245,64 +246,65 @@ impl Catalog {
                     }
                     continue;
                 }
+            }
 
-                let materialized = match connector.materialize(&scanned.locator) {
-                    Ok(m) => m,
-                    Err(err) => {
-                        report.errors.push(SyncItemError {
-                            locator: scanned.locator,
-                            message: err.to_string(),
-                        });
-                        continue;
-                    }
-                };
-                let local_path = materialized.path();
-
-                let content_hash = match LocalFolderConnector::hash_file(local_path) {
-                    Ok(h) => h,
-                    Err(err) => {
-                        report.errors.push(SyncItemError {
-                            locator: scanned.locator,
-                            message: err.to_string(),
-                        });
-                        continue;
-                    }
-                };
-
-                if existing.status == ItemStatus::Active && existing.content_hash == content_hash {
-                    metadata_only_updates.push((
-                        existing.id,
-                        scanned.size_bytes,
-                        scanned.modified_ns,
-                    ));
-                    // Hand the already-materialized copy into backfill so we materialize at most once.
-                    let outcome = self.backfill_unchanged_active_item(
-                        existing.id,
-                        &scanned,
-                        Some(materialized),
-                        connector.as_ref(),
-                        interpreters,
-                        &mut runs_cache,
-                        now,
-                        &mut report.errors,
-                    )?;
-                    if outcome.updated {
-                        report.updated += 1;
-                    } else if !outcome.had_error {
-                        report.skipped += 1;
-                    }
+            let materialized = match connector.materialize(&scanned.locator) {
+                Ok(m) => m,
+                Err(err) => {
+                    report.errors.push(SyncItemError {
+                        locator: scanned.locator,
+                        message: err.to_string(),
+                    });
                     continue;
                 }
+            };
+            let local_path = materialized.path();
 
-                let Some(outputs) =
-                    compute_item_outputs(local_path, &scanned, interpreters, &mut report.errors)
-                else {
+            let content_hash = match LocalFolderConnector::hash_file(local_path) {
+                Ok(h) => h,
+                Err(err) => {
+                    report.errors.push(SyncItemError {
+                        locator: scanned.locator,
+                        message: err.to_string(),
+                    });
                     continue;
-                };
-                // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
-                drop(materialized);
+                }
+            };
 
-                let tx = self.conn.transaction()?;
+            if let Some(existing) = existing
+                && existing.status == ItemStatus::Active
+                && existing.content_hash == content_hash
+            {
+                metadata_only_updates.push((existing.id, scanned.size_bytes, scanned.modified_ns));
+                // Hand the already-materialized copy into backfill so we materialize at most once.
+                let outcome = self.backfill_unchanged_active_item(
+                    existing.id,
+                    &scanned,
+                    Some(materialized),
+                    connector.as_ref(),
+                    interpreters,
+                    &mut runs_cache,
+                    now,
+                    &mut report.errors,
+                )?;
+                if outcome.updated {
+                    report.updated += 1;
+                } else if !outcome.had_error {
+                    report.skipped += 1;
+                }
+                continue;
+            }
+
+            let Some(outputs) =
+                compute_item_outputs(local_path, &scanned, interpreters, &mut report.errors)
+            else {
+                continue;
+            };
+            // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
+            drop(materialized);
+
+            let tx = self.conn.transaction()?;
+            if let Some(existing) = existing {
                 tx.execute(
                     "UPDATE items
                      SET relative_path = ?1,
@@ -336,38 +338,6 @@ impl Catalog {
                 tx.commit()?;
                 report.updated += 1;
             } else {
-                let materialized = match connector.materialize(&scanned.locator) {
-                    Ok(m) => m,
-                    Err(err) => {
-                        report.errors.push(SyncItemError {
-                            locator: scanned.locator,
-                            message: err.to_string(),
-                        });
-                        continue;
-                    }
-                };
-                let local_path = materialized.path();
-
-                let content_hash = match LocalFolderConnector::hash_file(local_path) {
-                    Ok(h) => h,
-                    Err(err) => {
-                        report.errors.push(SyncItemError {
-                            locator: scanned.locator,
-                            message: err.to_string(),
-                        });
-                        continue;
-                    }
-                };
-
-                let Some(outputs) =
-                    compute_item_outputs(local_path, &scanned, interpreters, &mut report.errors)
-                else {
-                    continue;
-                };
-                // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
-                drop(materialized);
-
-                let tx = self.conn.transaction()?;
                 tx.execute(
                     "INSERT INTO items (
                          source_id, locator, relative_path, media_kind,

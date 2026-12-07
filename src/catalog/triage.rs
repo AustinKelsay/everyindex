@@ -6,11 +6,10 @@
 //! triage (`triage_matches` over Catalog Matches, `triage_texts` over ad-hoc texts)
 //! by a primary question's expected outcome, confidence, and score.
 
-use super::items::parse_segment_locator;
 use super::{
-    Catalog, CatalogError, DEFAULT_PEEK_KEYFRAME_MAX_DIM, Match, Result, Segment, StoredDecision,
-    TriageMatchItem, TriageMatchesReport, TriageOptions, TriageTextInput, TriageTextItem,
-    TriageTextsReport, now_epoch_ms,
+    Catalog, CatalogError, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, Match, Result,
+    SearchQuery, Segment, StoredDecision, TriageCandidates, TriageMatchItem, TriageMatchesReport,
+    TriageOptions, TriageTextInput, TriageTextItem, TriageTextsReport, now_epoch_ms,
 };
 
 use crate::connector::ItemMediaKind;
@@ -64,28 +63,45 @@ impl Catalog {
         locator: &str,
         segment_id: Option<i64>,
     ) -> Result<Vec<StoredDecision>> {
-        let (base_locator, parsed_range) = parse_segment_locator(locator);
-        let item_id = self
-            .resolve_item_id(base_locator)?
-            .ok_or_else(|| CatalogError::ItemNotFound(locator.to_string()))?;
+        let (item, seg) = self.resolve_item_and_segment(locator, None, segment_id)?;
+        self.load_stored_decisions(item.item_id, seg.map(|s| s.id))
+    }
 
-        let resolved_seg_id = if let Some(seg_id) = segment_id {
-            Some(
-                self.load_segment_by_id(item_id, seg_id)?
-                    .ok_or_else(|| CatalogError::SegmentNotFound(format!("segment_id={seg_id}")))?
-                    .id,
-            )
-        } else if let Some((start_ms, end_ms)) = parsed_range {
-            Some(
-                self.load_segment_by_range(item_id, start_ms, end_ms)?
-                    .ok_or_else(|| CatalogError::SegmentNotFound(format!("{start_ms}-{end_ms}")))?
-                    .id,
-            )
-        } else {
-            None
+    /// Resolves Catalog triage candidates (explicit locators, search query, or active Items)
+    /// and evaluates + ranks them via [`Self::triage_matches`].
+    pub fn triage(
+        &self,
+        candidates: &TriageCandidates,
+        questions: &[DecisionQuestion],
+        interpreter: &dyn DecisionInterpreter,
+        options: &TriageOptions,
+    ) -> Result<TriageMatchesReport> {
+        let resolved = match candidates {
+            TriageCandidates::Locators(locators) => {
+                let mut out = Vec::with_capacity(locators.len());
+                for loc in locators {
+                    out.push(self.match_for_locator(loc, DEFAULT_MAX_SNIPPET_CHARS)?);
+                }
+                out
+            }
+            TriageCandidates::Query {
+                text,
+                source,
+                limit,
+            } => {
+                let mut sq = SearchQuery::new(text)
+                    .with_limit(*limit)
+                    .with_max_snippet_chars(DEFAULT_MAX_SNIPPET_CHARS);
+                if let Some(src) = source {
+                    sq = sq.with_source(src);
+                }
+                self.search(&sq)?
+            }
+            TriageCandidates::Active { source, limit } => {
+                self.list_active_matches(source.as_deref(), *limit, DEFAULT_MAX_SNIPPET_CHARS)?
+            }
         };
-
-        self.load_stored_decisions(item_id, resolved_seg_id)
+        self.triage_matches(&resolved, questions, interpreter, options)
     }
 
     pub fn triage_texts(
@@ -181,41 +197,7 @@ impl Catalog {
         locator: &str,
         segment_id: Option<i64>,
     ) -> Result<(i64, Option<Segment>, DecisionInput)> {
-        let (base_locator, parsed_range) = parse_segment_locator(locator);
-        let mut item_row = self.load_item_for_peek(base_locator)?;
-        if item_row.is_none()
-            && let Ok(canonical) = std::fs::canonicalize(base_locator)
-        {
-            let canonical_str = canonical.to_string_lossy().into_owned();
-            if canonical_str != base_locator {
-                item_row = self.load_item_for_peek(&canonical_str)?;
-            }
-        }
-        let item = item_row.ok_or_else(|| CatalogError::ItemNotFound(locator.to_string()))?;
-
-        let resolved_segment = if let Some(seg_id) = segment_id {
-            Some(
-                self.load_segment_by_id(item.item_id, seg_id)?
-                    .ok_or_else(|| {
-                        CatalogError::SegmentNotFound(format!(
-                            "segment_id={seg_id} for item '{}'",
-                            item.locator
-                        ))
-                    })?,
-            )
-        } else if let Some((start_ms, end_ms)) = parsed_range {
-            Some(
-                self.load_segment_by_range(item.item_id, start_ms, end_ms)?
-                    .ok_or_else(|| {
-                        CatalogError::SegmentNotFound(format!(
-                            "{start_ms}-{end_ms} for item '{}'",
-                            item.locator
-                        ))
-                    })?,
-            )
-        } else {
-            None
-        };
+        let (item, resolved_segment) = self.resolve_item_and_segment(locator, None, segment_id)?;
 
         let seg_filter = resolved_segment.as_ref().map(|s| s.id);
         let mut stmt = self.conn.prepare(

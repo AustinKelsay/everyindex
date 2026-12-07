@@ -134,7 +134,7 @@ pub fn default_launchd_path_env() -> String {
 }
 
 /// Escapes special XML characters for safe plist `<string>` values.
-pub fn xml_escape(input: &str) -> String {
+fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {

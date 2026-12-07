@@ -5,6 +5,10 @@ edition = "2024"
 description = "Local, private, read-only, agent-first multimodal index"
 default-run = "eidx"
 
+[features]
+default = []
+eval = []
+
 [lib]
 name = "everyindex"
 path = "src/lib.rs"
@@ -16,6 +20,23 @@ path = "src/main.rs"
 [[bin]]
 name = "eidx-eval"
 path = "src/bin/eidx_eval.rs"
+required-features = ["eval"]
+
+[[test]]
+name = "eval_agent_e2e"
+required-features = ["eval"]
+
+[[test]]
+name = "eval_clef_e2e"
+required-features = ["eval"]
+
+[[test]]
+name = "eval_compare_e2e"
+required-features = ["eval"]
+
+[[test]]
+name = "eval_retrieval_e2e"
+required-features = ["eval"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }

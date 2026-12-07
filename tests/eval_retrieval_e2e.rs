@@ -1082,10 +1082,8 @@ fn eidx_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fail
 }
 
 #[test]
-fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_containment() {
-    use everyindex::eval::{
-        QueryEvalResult, match_hits_expected_item_in_sources, segment_temporal_iou,
-    };
+fn retrieval_scoring_enforces_segment_iou_and_multi_source_prefix_disambiguation() {
+    use everyindex::eval::{match_hits_expected_item_in_sources, segment_temporal_iou};
 
     // 1. Cargo.toml declares default-run = "eidx" (A14).
     let cargo_toml =
@@ -1163,8 +1161,13 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
         "receipts/invoice.txt",
         &["receipts", "archive"],
     ));
+}
 
-    // 4. Cohort-intersection diffing: skipping a failed baseline query MUST NOT look IMPROVED (F2/O3/A1/S1/G1).
+#[test]
+fn retrieval_cohort_diff_never_marks_skipped_baseline_failure_as_improved() {
+    use everyindex::eval::QueryEvalResult;
+
+    // Cohort-intersection diffing: skipping a failed baseline query MUST NOT look IMPROVED (F2/O3/A1/S1/G1).
     let mut base_sc = sample_scorecard(0.50, 0.50, 1.0, 0.0);
     base_sc.config.visual_enabled = true;
     base_sc.retrieval.as_mut().unwrap().query_results = vec![
@@ -1226,8 +1229,11 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
         (hit1_metric.delta - 0.0).abs() < 1e-6,
         "common-cohort delta over shared q-text must be 0.0, not +0.50: {hit1_metric:?}"
     );
+}
 
-    // 5. Negative query without explicit min_visual_similarity does NOT inject eval-only 0.45 floor (F1/O1/S5/G3).
+#[test]
+fn retrieval_negative_query_reports_real_visual_matches_without_eval_floor() {
+    // Negative query without explicit min_visual_similarity does NOT inject eval-only 0.45 floor (F1/O1/S5/G3).
     let tmp = TempDir::new().unwrap();
     let neg_corpus = tmp.path().join("neg_corpus");
     std::fs::create_dir_all(&neg_corpus).unwrap();
@@ -1273,8 +1279,12 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
         1,
         "negative query must faithfully report real visual matches when product search returns them"
     );
+}
 
-    // 6. Speech eval end-to-end via --speech-cmd (F6/O5/A8/S6/G5).
+#[test]
+fn retrieval_eval_runs_speech_cmd_and_gates_baseline_promotion_until_force_baseline() {
+    let tmp = TempDir::new().unwrap();
+    // Speech eval end-to-end via --speech-cmd (F6/O5/A8/S6/G5) and baseline promotion gating (A2/G1/G2).
     let speech_stub = tmp.path().join("fake_speech.py");
     std::fs::write(
         &speech_stub,
@@ -1409,8 +1419,12 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
         "--force-baseline --update-baseline should allow intentional non-safety baseline promotion; stderr={}",
         String::from_utf8_lossy(&forced_update.stderr)
     );
+}
 
-    // 8. Full-repo private containment (S11/A12/O9): reject --out-dir anywhere inside repo root,
+#[test]
+fn private_eval_refuses_out_dir_anywhere_inside_git_repo_root() {
+    let tmp = TempDir::new().unwrap();
+    // Full-repo private containment (S11/A12/O9): reject --out-dir anywhere inside repo root,
     // even when private mode is inferred solely from answer_key.sources!
     let ext_src = tmp.path().join("ext_private_src");
     std::fs::create_dir_all(&ext_src).unwrap();
@@ -1462,12 +1476,10 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
 }
 
 #[test]
-fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_private_sync_and_corpus_safety()
- {
+fn retrieval_scoring_validates_segment_precision_and_source_prefix_alignment() {
     use everyindex::eval::{
-        AnswerKeySource, QueryEvalResult, compute_corpus_fingerprint,
-        match_hits_expected_item_with_sources, segment_meets_localization_threshold,
-        segment_temporal_precision,
+        AnswerKeySource, match_hits_expected_item_with_sources,
+        segment_meets_localization_threshold, segment_temporal_precision,
     };
 
     // 1. Segment temporal precision (>= 0.6) math on 45s & 36s clips (O16/F15/G6).
@@ -1578,8 +1590,14 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
         ),
         "O17 repro: source 'screenshots' containing subfolder 'screenshots/shot.png' MUST match 'screenshots/shot.png'"
     );
+}
 
-    // 3. corpus_fingerprint mismatch fails closed (S1) and streams >16 MiB files (A19).
+#[test]
+fn corpus_fingerprint_fails_closed_on_mismatch_streams_large_files_and_gates_new_misses() {
+    use everyindex::eval::{AnswerKeySource, QueryEvalResult, compute_corpus_fingerprint};
+    let tmp = TempDir::new().unwrap();
+
+    // corpus_fingerprint mismatch fails closed (S1) and streams >16 MiB files (A19).
     let mut fp_base = sample_scorecard(1.0, 1.0, 1.0, 0.0);
     fp_base.config.corpus_fingerprint = Some("aaaaaaaaaaaa".to_string());
     let mut fp_cand = sample_scorecard(1.0, 1.0, 1.0, 0.0);
@@ -1667,8 +1685,12 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
         "expected q-speech miss in regressions: {:?}",
         g8_diff.regressions
     );
+}
 
-    // 5. `--no-baseline` flag skips baseline diffing and exits 0 cleanly (F14/S12/A18).
+#[test]
+fn eidx_eval_no_baseline_and_private_unrelated_sync_errors_behave_cleanly() {
+    let tmp = TempDir::new().unwrap();
+    // `--no-baseline` flag skips baseline diffing and exits 0 cleanly (F14/S12/A18).
     let no_base_out_dir = tmp.path().join("no_base_out");
     let no_base_run = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
@@ -1794,8 +1816,13 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
         fake_home.join("priv-base.json").is_file(),
         "resolved ~/priv-base.json must be written under HOME"
     );
+}
 
-    // 7. build_corpus.py pre-flight collision check refuses to overwrite unmanaged files (A13).
+#[test]
+#[ignore = "requires uv --with pillow"]
+fn build_corpus_preflight_collision_check_refuses_to_overwrite_unmanaged_files() {
+    let tmp = TempDir::new().unwrap();
+    // build_corpus.py pre-flight collision check refuses to overwrite unmanaged files (A13).
     let collide_dir = tmp.path().join("collide_corpus");
     std::fs::create_dir_all(collide_dir.join("docs")).unwrap();
     std::fs::write(
@@ -1803,8 +1830,12 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
         "MY REAL GROCERIES",
     )
     .unwrap();
-    let bc_out = std::process::Command::new("python3")
+    let bc_out = std::process::Command::new("uv")
         .args([
+            "run",
+            "--with",
+            "pillow",
+            "python",
             repo_root().join("evals/build_corpus.py").to_str().unwrap(),
             "--out",
             collide_dir.to_str().unwrap(),
@@ -1815,6 +1846,12 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
         !bc_out.status.success(),
         "build_corpus.py must refuse to overwrite existing unmanaged file"
     );
+    let bc_err = String::from_utf8_lossy(&bc_out.stderr);
+    assert!(
+        bc_err.contains("Refusing to overwrite existing unmanaged file(s)")
+            && bc_err.contains("docs/grocery_list.txt"),
+        "expected unmanaged-file collision error in stderr, got:\n{bc_err}"
+    );
     assert_eq!(
         std::fs::read_to_string(collide_dir.join("docs/grocery_list.txt")).unwrap(),
         "MY REAL GROCERIES",
@@ -1823,10 +1860,9 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
 }
 
 #[test]
-fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corpus() {
+fn corpus_fingerprints_skip_hidden_dirs_and_scope_private_mode_to_referenced_files() {
     use everyindex::eval::{
-        AnswerKeySource, QueryEvalResult, RetrievalCategory, compute_corpus_fingerprint,
-        compute_private_corpus_fingerprint,
+        AnswerKeySource, compute_corpus_fingerprint, compute_private_corpus_fingerprint,
     };
 
     let tmp = TempDir::new().unwrap();
@@ -1891,9 +1927,13 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
         priv_fp_1, priv_fp_3,
         "modifying an Answer-key-referenced file MUST change private corpus_fingerprint"
     );
+}
 
-    // 3. F18/O20: Private-mode --force-baseline overrides unrelated sync_errors increase (0 -> 1),
-    //    while STILL refusing referenced_sync_errors > 0!
+#[test]
+fn private_force_baseline_allows_unrelated_sync_errors_but_blocks_referenced_errors() {
+    let tmp = TempDir::new().unwrap();
+    // F18/O20: Private-mode --force-baseline overrides unrelated sync_errors increase (0 -> 1),
+    // while STILL refusing referenced_sync_errors > 0!
     let priv_root = tmp.path().join("priv_sync_src");
     std::fs::create_dir_all(&priv_root).unwrap();
     std::fs::write(priv_root.join("alpha.txt"), "alpha unique token 9981\n").unwrap();
@@ -2037,8 +2077,12 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
         Some(1),
         "referenced_sync_errors > 0 must NEVER be bypassed by --force-baseline"
     );
+}
 
-    // 4. O23: Newly-evaluated image_similarity query uses non_self_hit_at_1 (not raw hit_at_1).
+#[test]
+fn newly_evaluated_image_similarity_query_gates_on_non_self_hit_at_1() {
+    use everyindex::eval::{QueryEvalResult, RetrievalCategory};
+    // O23: Newly-evaluated image_similarity query uses non_self_hit_at_1 (not raw hit_at_1).
     let make_qr =
         |id: &str, cat: RetrievalCategory, hit1: bool, non_self: Option<bool>| QueryEvalResult {
             id: id.to_string(),
@@ -2085,7 +2129,12 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
         DiffStatus::Regressed,
         "newly evaluated image_similarity query with non_self_hit_at_1=false MUST regress"
     );
+}
 
+#[test]
+#[ignore = "requires uv --with pillow"]
+fn build_corpus_manifest_validation_preflight_atomic_staging_and_bundled_clip_check() {
+    let tmp = TempDir::new().unwrap();
     // 5. A13, A20, A23: build_corpus.py manifest validation, dir preflight, atomic staging, and bundled clip validation.
     let bc_script = repo_root().join("evals/build_corpus.py");
 
@@ -2229,7 +2278,7 @@ assert len(manifest["files"]) == 25
 }
 
 #[test]
-fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_hardening() {
+fn private_eval_isolates_literal_hash_filenames_from_unrelated_sync_errors() {
     let tmp = TempDir::new().unwrap();
 
     // 1. A22: Literal filename `voice.mp4#1-2` referenced in private Answer key must NOT collide with failing `voice.mp4`.
@@ -2287,9 +2336,13 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
         assert_eq!(val["scorecard"]["sync"]["sync_errors"], 1);
         assert_eq!(val["scorecard"]["sync"]["referenced_sync_errors"], 0);
     }
+}
 
-    // 2. S16: Nested private sources deduplicate cleanly across retrieval, agent, and combined runs.
-    #[cfg(unix)]
+#[cfg(unix)]
+#[test]
+fn private_eval_deduplicates_nested_source_sync_errors_across_modes() {
+    let tmp = TempDir::new().unwrap();
+    // S16: Nested private sources deduplicate cleanly across retrieval, agent, and combined runs.
     {
         use std::os::unix::fs::PermissionsExt;
 
@@ -2380,8 +2433,11 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
             "combined nested sync errors must dedup to 2 (S16)"
         );
     }
+}
 
-    // 3. A30/F20: `--force-baseline` CLI help accurately states private-mode behavior.
+#[test]
+fn eidx_eval_help_documents_private_mode_force_baseline_behavior() {
+    // A30/F20: `--force-baseline` CLI help accurately states private-mode behavior.
     {
         let help = std::process::Command::new(eidx_eval_bin())
             .args(["run", "--help"])
@@ -2395,7 +2451,11 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
             "help text missing accurate --force-baseline doc (A30/F20):\n{normalized}"
         );
     }
+}
 
+#[test]
+#[ignore = "requires uv --with pillow"]
+fn build_corpus_preflight_symlink_guard_enospc_rollback_and_bundled_clip_sha256() {
     // 4. S17, A20, A27, A32: build_corpus.py preflight dir-at-tracked-target, symlink parent/target guard,
     //    publication ENOSPC rollback, and pinned SHA-256 digest verification for bundled speech clip.
     {
@@ -2508,7 +2568,8 @@ with tempfile.TemporaryDirectory() as td:
 }
 
 #[test]
-fn round5_build_corpus_non_regular_preflight_and_full_transactional_rollback() {
+#[ignore = "requires uv --with pillow"]
+fn build_corpus_non_regular_preflight_and_full_transactional_rollback() {
     let bc_script = repo_root().join("evals/build_corpus.py");
     let corpus_dir = repo_root().join("evals/corpus");
     let py_test = format!(
@@ -2619,7 +2680,8 @@ with tempfile.TemporaryDirectory() as td:
 }
 
 #[test]
-fn round6_build_corpus_manifest_interrupt_rollback_and_backup_preservation() {
+#[ignore = "requires uv --with pillow"]
+fn build_corpus_manifest_interrupt_rollback_and_backup_preservation() {
     let bc_script = repo_root().join("evals/build_corpus.py");
     let py_test = format!(
         r#"

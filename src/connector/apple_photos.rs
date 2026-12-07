@@ -8,8 +8,8 @@
 //! refuses any in-library mutation.
 
 use crate::connector::{
-    Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, ItemSnapshot,
-    LocalFolderConnector, MaterializedItem, ScannedItem, SourceKind,
+    Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
+    MaterializedItem, ScannedItem, SourceKind,
 };
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
@@ -31,10 +31,10 @@ struct CachedPhotosSchema {
 #[derive(Default)]
 struct PhotosRuntimeCache {
     /// Cached `Photos.sqlite` SELECT queries derived from `ZASSET` / `ZADDITIONALASSETATTRIBUTES`
-    /// schema introspection so repeated `materialize()` / `inspect()` calls skip `PRAGMA table_info`.
+    /// schema introspection so repeated `materialize()` calls skip `PRAGMA table_info`.
     schema_queries: Option<CachedPhotosSchema>,
     /// Fingerprint-validated `resources/derivatives/<bucket>` and `resources/renders/<bucket>`
-    /// directory listings cached across `scan()`, `materialize()`, and `inspect()`.
+    /// directory listings cached across `scan()` and `materialize()`.
     preview_dirs: HashMap<PathBuf, CachedPreviewDir>,
 }
 
@@ -456,30 +456,6 @@ impl Connector for ApplePhotosConnector {
             return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
         };
         Ok(MaterializedItem::borrowed(local_path))
-    }
-
-    fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError> {
-        let uuid = self.resolve_locator_uuid(locator)?;
-        let assets = self.load_items(Some(uuid))?;
-        let asset = assets
-            .into_iter()
-            .next()
-            .ok_or_else(|| ConnectorError::SourceMissing(locator.to_string()))?;
-
-        let Some(local_path) = self.resolve_local_media_path(&asset) else {
-            return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
-        };
-        let mut snap = LocalFolderConnector::inspect_item(&local_path)?;
-        if asset.date_created_ns > 0 {
-            snap.modified_ns = asset.date_created_ns;
-        }
-        Ok(snap)
-    }
-
-    fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
-        let uuid = self.resolve_locator_uuid(locator)?;
-        let assets = self.load_items(Some(uuid))?;
-        Ok(!assets.is_empty())
     }
 }
 
@@ -1003,7 +979,7 @@ mod tests {
         let scanned = photos_conn.scan().unwrap();
         assert_eq!(scanned.len(), 3);
 
-        // Item 1: scan(), materialize(), and inspect() all agree on _1_102_o.JPEG and size=15.
+        // Item 1: scan() and materialize() agree on _1_102_o.JPEG and size=15.
         let loc1 = format!("photos://SharedBucket/{img1_uuid}");
         let scan1 = scanned.iter().find(|i| i.locator == loc1).unwrap();
         assert!(!scan1.cloud_only);
@@ -1012,9 +988,6 @@ mod tests {
             std::fs::canonicalize(photos_conn.materialize(&loc1).unwrap().path()).unwrap(),
             std::fs::canonicalize(&img1_best).unwrap()
         );
-        let inspect1 = photos_conn.inspect(&loc1).unwrap();
-        assert_eq!(inspect1.size_bytes, scan1.size_bytes);
-        assert_eq!(inspect1.modified_ns, scan1.modified_ns);
 
         // Item 2: symlink in derivatives/ skipped; render fallback resolved consistently.
         let loc2 = format!("photos://SharedBucket/{img2_uuid}");
@@ -1025,9 +998,6 @@ mod tests {
             std::fs::canonicalize(photos_conn.materialize(&loc2).unwrap().path()).unwrap(),
             std::fs::canonicalize(&img2_render).unwrap()
         );
-        let inspect2 = photos_conn.inspect(&loc2).unwrap();
-        assert_eq!(inspect2.size_bytes, scan2.size_bytes);
-        assert_eq!(inspect2.modified_ns, scan2.modified_ns);
 
         // Item 3: paired .mov and .plist ignored for Image -> cloud_only.
         let loc3 = format!("photos://SharedBucket/{img3_uuid}");
@@ -1035,10 +1005,6 @@ mod tests {
         assert!(scan3.cloud_only);
         assert!(matches!(
             photos_conn.materialize(&loc3),
-            Err(ConnectorError::CloudOnlyItem(_))
-        ));
-        assert!(matches!(
-            photos_conn.inspect(&loc3),
             Err(ConnectorError::CloudOnlyItem(_))
         ));
     }

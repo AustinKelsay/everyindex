@@ -1,5 +1,8 @@
+mod common;
+
+use common::{MockHttpResponse, MockHttpServer, repo_root, spawn_mock_http_server};
 use everyindex::eval::{
-    AnswerKey, ClefEvalOptions, ClefScorecard, DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD,
+    AnswerKey, ClefEvalOptions, ClefScorecard, DEFAULT_CLEF_CONFIDENCE_THRESHOLD,
     DEFAULT_MAX_KEEPER_FP_RATE, DiffStatus, EvalConfig, Scorecard, SyncMetrics, diff_scorecards,
     evaluate_hard_gates, format_scorecard_terminal, read_scorecard, run_clef_eval,
     write_scorecard_atomic,
@@ -10,16 +13,9 @@ use everyindex::interpreter::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
-use std::thread;
 use tempfile::TempDir;
-
-fn repo_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 #[test]
 fn committed_clef_answer_key_covers_clutter_keepers_and_real_corpus_files() {
@@ -29,9 +25,9 @@ fn committed_clef_answer_key_covers_clutter_keepers_and_real_corpus_files() {
     let key = AnswerKey::load(&answer_key_path).expect("load committed evals/answer_key.json");
 
     assert_eq!(
-        key.clef.auto_approve_threshold,
-        Some(DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD),
-        "expected default auto_approve_threshold of 0.85"
+        key.clef.confidence_threshold,
+        Some(DEFAULT_CLEF_CONFIDENCE_THRESHOLD),
+        "expected default confidence_threshold of 0.85"
     );
     assert_eq!(
         key.clef.max_keeper_fp_rate,
@@ -239,7 +235,7 @@ fn build_mini_clef_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf
         "schema_version": "1",
         "name": "mini-clef-eval",
         "clef": {
-            "auto_approve_threshold": 0.85,
+            "confidence_threshold": 0.85,
             "max_keeper_fp_rate": 0.0,
             "clutter_question": {
                 "key": "clutter",
@@ -297,7 +293,7 @@ fn run_clef_eval_scores_perfect_mixed_and_threshold_boundary_decisions() {
         private_mode: false,
         suite_label: "clef".to_string(),
         segment_window_secs: Some(6),
-        auto_approve_threshold: None,
+        confidence_threshold: None,
         max_keeper_fp_rate: None,
         max_regression: 0.05,
     };
@@ -344,7 +340,7 @@ fn run_clef_eval_scores_perfect_mixed_and_threshold_boundary_decisions() {
     assert_eq!(clef.category_total, 3);
     assert_eq!(clef.category_correct, 3);
     assert!((clef.category_accuracy - 1.0).abs() < 1e-9);
-    assert!((clef.auto_approve_threshold - 0.85).abs() < 1e-9);
+    assert!((clef.confidence_threshold - 0.85).abs() < 1e-9);
     assert!((clef.max_keeper_fp_rate - 0.0).abs() < 1e-9);
     assert_eq!(clef.case_results.len(), 4);
     assert!(clef.p50_latency_ms >= 0.0);
@@ -354,7 +350,7 @@ fn run_clef_eval_scores_perfect_mixed_and_threshold_boundary_decisions() {
 
     // 2. Mixed stub:
     //    - clutter_stacktrace: yes @ 0.92 (caught >= 0.85), category "debug" (correct)
-    //    - clutter_speedtest: yes @ 0.70 (below 0.85 -> NOT caught at auto-approve threshold)
+    //    - clutter_speedtest: yes @ 0.70 (below 0.85 -> NOT caught at confidence threshold)
     //    - keeper_invoice: yes @ 0.60 (below 0.85 -> MUST NOT trip keeper FP gate!), category "receipt" (correct)
     //    - keeper_notes: no (yes=0.10), category "personal" (wrong; expected "reference")
     let mixed_stub = StubClefInterpreter::new("clef-flash-mixed", |input, q| {
@@ -393,7 +389,7 @@ fn run_clef_eval_scores_perfect_mixed_and_threshold_boundary_decisions() {
     assert!((clef_m.clutter_recall_at_threshold - 0.5).abs() < 1e-9);
     assert_eq!(
         clef_m.keeper_false_positives_at_threshold, 0,
-        "keeper flagged yes at 0.60 (< 0.85) must NOT count as auto-approve false positive"
+        "keeper flagged yes at 0.60 (< 0.85) must NOT count as a high-confidence false positive"
     );
     assert!((clef_m.keeper_fp_rate_at_threshold - 0.0).abs() < 1e-9);
     assert_eq!(clef_m.category_correct, 2);
@@ -495,7 +491,7 @@ fn sample_clef_scorecard(
         retrieval: None,
         clef: Some(ClefScorecard {
             model_id: "clef-flash".to_string(),
-            auto_approve_threshold: 0.85,
+            confidence_threshold: 0.85,
             max_keeper_fp_rate,
             evaluated_count: 6 + keeper_total,
             clutter_total: 6,
@@ -613,58 +609,26 @@ fn eidx_eval_bin() -> &'static str {
     env!("CARGO_BIN_EXE_eidx-eval")
 }
 
-/// Spawns a tiny local mock Ollama `/v1/systemone` HTTP server handling `expected_requests` calls.
+/// Spawns a timeout-safe local mock Ollama `/v1/systemone` HTTP server handling `expected_requests` calls.
 fn spawn_mock_clef_server(
     expected_requests: usize,
     responder: impl Fn(&Value) -> Value + Send + Sync + 'static,
-) -> (String, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock systemone listener");
-    let addr = listener.local_addr().unwrap();
+) -> (String, MockHttpServer) {
     let responder = Arc::new(responder);
+    let server = spawn_mock_http_server(move |req| {
+        assert!(
+            req.request_line.starts_with("POST /v1/systemone "),
+            "unexpected request line: {}",
+            req.request_line
+        );
+        let req_json: Value = serde_json::from_str(&req.body).expect("parse request JSON");
+        let resp_json = responder(&req_json);
+        MockHttpResponse::ok_json(&resp_json)
+    })
+    .expect_requests(expected_requests);
 
-    let handle = thread::spawn(move || {
-        for _ in 0..expected_requests {
-            let (mut stream, _) = listener.accept().expect("accept mock connection");
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-
-            let mut request_line = String::new();
-            reader.read_line(&mut request_line).unwrap();
-            assert!(
-                request_line.starts_with("POST /v1/systemone "),
-                "unexpected request line: {request_line}"
-            );
-
-            let mut content_length: usize = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" || line == "\n" || line.is_empty() {
-                    break;
-                }
-                if let Some((name, val)) = line.split_once(':')
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    content_length = val.trim().parse().unwrap_or(0);
-                }
-            }
-
-            let mut body_buf = vec![0u8; content_length];
-            reader.read_exact(&mut body_buf).unwrap();
-            let req_json: Value = serde_json::from_slice(&body_buf).expect("parse request JSON");
-            let resp_json = responder(&req_json);
-            let body_str = resp_json.to_string();
-
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body_str.len(),
-                body_str
-            );
-            stream.write_all(response.as_bytes()).unwrap();
-            stream.flush().unwrap();
-        }
-    });
-
-    (format!("http://{addr}"), handle)
+    let url = server.url().to_string();
+    (url, server)
 }
 
 fn mock_systemone_answer(model: &str, clutter_yes: f64, category: &str) -> Value {
@@ -912,7 +876,7 @@ fn eidx_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
             ]
         },
         "clef": {
-            "auto_approve_threshold": 0.85,
+            "confidence_threshold": 0.85,
             "max_keeper_fp_rate": 0.0,
             "clutter_question": {
                 "key": "clutter",
@@ -1061,7 +1025,7 @@ fn committed_answer_key_clef_cases_all_resolve_and_evaluate_in_synced_catalog() 
         private_mode: false,
         suite_label: "clef".to_string(),
         segment_window_secs: Some(6),
-        auto_approve_threshold: None,
+        confidence_threshold: None,
         max_keeper_fp_rate: None,
         max_regression: 0.05,
     };
@@ -1242,7 +1206,7 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
             "schema_version": "1",
             "name": "clef-decision-filter-verify",
             "clef": {
-                "auto_approve_threshold": 0.85,
+                "confidence_threshold": 0.85,
                 "max_keeper_fp_rate": 0.0,
                 "clutter_question": {
                     "key": "clutter",
@@ -1277,7 +1241,7 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
         private_mode: false,
         suite_label: "clef".to_string(),
         segment_window_secs: Some(30),
-        auto_approve_threshold: Some(0.85),
+        confidence_threshold: Some(0.85),
         max_keeper_fp_rate: Some(0.0),
         max_regression: 0.05,
     };
@@ -1302,7 +1266,7 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
 }
 
 #[test]
-fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
+fn clef_cohort_id_intersection_fails_closed_on_dropped_case() {
     use everyindex::eval::ClefCaseResult;
 
     let make_case =
@@ -1361,7 +1325,7 @@ fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
 }
 
 #[test]
-fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
+fn clef_diff_flags_newly_evaluated_case_misses_and_missing_case_results() {
     use everyindex::eval::ClefCaseResult;
 
     let make_case =
@@ -1474,7 +1438,7 @@ fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
 }
 
 #[test]
-fn round5_newly_added_clef_section_missing_or_partial_case_results_fails_closed() {
+fn newly_added_clef_section_missing_or_partial_case_results_fails_closed() {
     use everyindex::eval::ClefCaseResult;
 
     let mut base = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
@@ -1618,7 +1582,7 @@ fn round5_newly_added_clef_section_missing_or_partial_case_results_fails_closed(
 }
 
 #[test]
-fn round6_clef_duplicate_case_results_ids_fail_closed() {
+fn clef_duplicate_case_results_ids_fail_closed() {
     use everyindex::eval::ClefCaseResult;
 
     let make_keeper = |id: &str| ClefCaseResult {
