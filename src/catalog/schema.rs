@@ -7,9 +7,21 @@
 
 use rusqlite::Connection;
 
+/// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
+/// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
+/// skips redundant DDL on up-to-date Catalogs.
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+
+/// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
+pub const CONNECTION_PRAGMAS_SQL: &str = r#"
+PRAGMA foreign_keys = ON;
+PRAGMA synchronous = NORMAL;
+"#;
+
 pub const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
 
 CREATE TABLE IF NOT EXISTS sources (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,6 +71,7 @@ CREATE TABLE IF NOT EXISTS interpretations (
 );
 
 CREATE INDEX IF NOT EXISTS idx_interpretations_item ON interpretations(item_id);
+CREATE INDEX IF NOT EXISTS idx_interpretations_item_kind_seg ON interpretations(item_id, kind, segment_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS interpretations_fts USING fts5(
     content,
@@ -109,7 +122,8 @@ CREATE INDEX IF NOT EXISTS idx_decisions_item_question ON decisions(item_id, que
 "#;
 
 /// Applies idempotent, additive column/table migrations for Catalogs created by
-/// older builds. Runs after [`SCHEMA_SQL`] on every `Catalog::open`.
+/// older builds. Invoked by [`initialize_schema_if_needed`] when `PRAGMA user_version`
+/// is behind [`CURRENT_SCHEMA_VERSION`] (or when core tables are absent).
 pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare("PRAGMA table_info(segments)")?;
     let seg_columns: Vec<String> = stmt
@@ -168,10 +182,30 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_segments_item
              ON segments(item_id, segment_index);
+         CREATE INDEX IF NOT EXISTS idx_interpretations_item_kind_seg
+             ON interpretations(item_id, kind, segment_id);
          CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
              ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
          CREATE INDEX IF NOT EXISTS idx_decisions_filter
              ON decisions(question_key, answer, confidence);",
     )?;
+    conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     Ok(())
+}
+
+/// Initializes or migrates the Catalog schema only when `PRAGMA user_version` is behind
+/// [`CURRENT_SCHEMA_VERSION`] (or when core tables do not yet exist).
+pub(super) fn initialize_schema_if_needed(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(CONNECTION_PRAGMAS_SQL)?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let has_items_table: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items')",
+        [],
+        |row| row.get(0),
+    )?;
+    if version >= CURRENT_SCHEMA_VERSION && has_items_table {
+        return Ok(());
+    }
+    conn.execute_batch(SCHEMA_SQL)?;
+    ensure_schema_migrations(conn)
 }

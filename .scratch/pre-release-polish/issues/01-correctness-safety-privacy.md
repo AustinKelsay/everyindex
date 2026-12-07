@@ -1,6 +1,6 @@
 # 01 — Correctness, Safety & Privacy-Boundary Hardening
 
-**Status:** in-progress
+**Status:** done (merged 3da1999)
 
 ## Requirements
 

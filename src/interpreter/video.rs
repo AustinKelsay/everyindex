@@ -2,6 +2,7 @@
 
 use crate::interpreter::InterpreterError;
 use crate::subprocess::{MEDIA_EXTRACT_TIMEOUT, MEDIA_PROBE_TIMEOUT, run_command_with_timeout};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -59,6 +60,287 @@ pub fn plan_segments(duration_ms: i64, window_ms: i64) -> Vec<VideoSegmentSpec> 
     }
 
     segments
+}
+
+/// Combined media container metadata returned by a single `ffprobe` JSON invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaProbe {
+    pub duration_ms: i64,
+    /// Active video-stream time range `[start_ms, end_ms]` relative to container start when
+    /// reported by `ffprobe` (via `stream.duration` or container tags such as Matroska `DURATION`).
+    /// Accounts for non-zero stream start offsets and audio streams outlasting the video track.
+    pub video_window_ms: Option<(i64, i64)>,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeJsonOutput {
+    #[serde(default)]
+    format: Option<FfprobeFormat>,
+    #[serde(default)]
+    streams: Vec<FfprobeStream>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeFormat {
+    #[serde(default)]
+    start_time: Option<String>,
+    #[serde(default)]
+    duration: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeStream {
+    #[serde(default)]
+    codec_type: Option<String>,
+    #[serde(default)]
+    start_time: Option<String>,
+    #[serde(default)]
+    duration: Option<String>,
+    #[serde(default)]
+    tags: Option<std::collections::HashMap<String, String>>,
+}
+
+fn parse_valid_duration_secs(raw: &str) -> Option<f64> {
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+fn parse_finite_secs(raw: &str) -> Option<f64> {
+    raw.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Parses either a numeric duration in seconds or an `HH:MM:SS[.frac]` timestamp tag
+/// (as emitted by Matroska/WebM `tags.DURATION`).
+fn parse_duration_or_hms_secs(raw: &str) -> Option<f64> {
+    if let Some(secs) = parse_valid_duration_secs(raw) {
+        return Some(secs);
+    }
+    let parts: Vec<&str> = raw.trim().split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let hours: f64 = parts[0].trim().parse().ok()?;
+    let mins: f64 = parts[1].trim().parse().ok()?;
+    let secs: f64 = parts[2].trim().parse().ok()?;
+    if !hours.is_finite()
+        || !mins.is_finite()
+        || !secs.is_finite()
+        || hours < 0.0
+        || !(0.0..60.0).contains(&mins)
+        || !(0.0..60.0).contains(&secs)
+    {
+        return None;
+    }
+    let total = hours * 3600.0 + mins * 60.0 + secs;
+    (total.is_finite() && total >= 0.0).then_some(total)
+}
+
+enum StreamDurationKind {
+    /// Explicit `stream.duration` length in seconds (`end = rel_start + length`).
+    LengthSecs(f64),
+    /// Container metadata `tags.DURATION` (FFmpeg's Matroska muxer records the stream's end
+    /// timestamp rather than `end - start`).
+    TagEndSecs(f64),
+}
+
+fn tags_indicate_mkvtoolnix(tags: &std::collections::HashMap<String, String>) -> bool {
+    tags.iter().any(|(k, v)| {
+        let is_writer_key = k.eq_ignore_ascii_case("_statistics_writing_app")
+            || k.get(..24)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("_statistics_writing_app-"));
+        if !is_writer_key {
+            return false;
+        }
+        let lower = v.to_ascii_lowercase();
+        lower.contains("mkvmerge") || lower.contains("mkvtoolnix")
+    })
+}
+
+fn stream_duration_kind(stream: &FfprobeStream) -> Option<StreamDurationKind> {
+    if let Some(dur) = stream
+        .duration
+        .as_deref()
+        .and_then(parse_valid_duration_secs)
+    {
+        return Some(StreamDurationKind::LengthSecs(dur));
+    }
+    let tags = stream.tags.as_ref()?;
+    let wrap = |secs: f64| {
+        if tags_indicate_mkvtoolnix(tags) {
+            StreamDurationKind::LengthSecs(secs)
+        } else {
+            StreamDurationKind::TagEndSecs(secs)
+        }
+    };
+    // Prefer exact case-insensitive `DURATION` tag, then language-qualified `DURATION-*` tags.
+    // Use boundary-safe `.get(..9)` so non-ASCII metadata keys can never panic on UTF-8 slicing.
+    for (k, v) in tags {
+        if k.eq_ignore_ascii_case("duration")
+            && let Some(secs) = parse_duration_or_hms_secs(v)
+        {
+            return Some(wrap(secs));
+        }
+    }
+    for (k, v) in tags {
+        if k.get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("duration-"))
+            && k.len() > 9
+            && let Some(secs) = parse_duration_or_hms_secs(v)
+        {
+            return Some(wrap(secs));
+        }
+    }
+    None
+}
+
+fn stream_relative_window_secs(
+    stream: &FfprobeStream,
+    format_start_secs: f64,
+) -> Option<(f64, f64)> {
+    let kind = stream_duration_kind(stream)?;
+    let start = stream
+        .start_time
+        .as_deref()
+        .and_then(parse_finite_secs)
+        .unwrap_or(format_start_secs);
+    let rel_start = (start - format_start_secs).max(0.0);
+    let rel_end = match kind {
+        StreamDurationKind::LengthSecs(dur) => rel_start + dur,
+        StreamDurationKind::TagEndSecs(tag_secs) => {
+            let shifted = tag_secs - format_start_secs;
+            if shifted > rel_start {
+                shifted
+            } else {
+                rel_start + tag_secs
+            }
+        }
+    };
+    (rel_end.is_finite() && rel_end >= rel_start).then_some((rel_start, rel_end))
+}
+
+fn parse_ffprobe_media_json(bytes: &[u8], path: &Path) -> Result<MediaProbe, InterpreterError> {
+    let parsed: FfprobeJsonOutput =
+        serde_json::from_slice(bytes).map_err(|err| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to parse ffprobe JSON output: {err}"),
+        })?;
+
+    let has_video = parsed
+        .streams
+        .iter()
+        .any(|s| s.codec_type.as_deref() == Some("video"));
+    let has_audio = parsed
+        .streams
+        .iter()
+        .any(|s| s.codec_type.as_deref() == Some("audio"));
+
+    let format_start_secs = parsed
+        .format
+        .as_ref()
+        .and_then(|f| f.start_time.as_deref())
+        .and_then(parse_finite_secs)
+        .unwrap_or(0.0);
+
+    // Compute the union [min_start, max_end] across all video streams only if every video
+    // stream reports a valid duration (so an unmeasured secondary video stream is never clipped).
+    let mut video_window_secs: Option<(f64, f64)> = None;
+    let mut all_video_streams_measured = has_video;
+    for stream in parsed
+        .streams
+        .iter()
+        .filter(|s| s.codec_type.as_deref() == Some("video"))
+    {
+        if let Some((s_start, s_end)) = stream_relative_window_secs(stream, format_start_secs) {
+            video_window_secs = Some(match video_window_secs {
+                Some((acc_start, acc_end)) => (acc_start.min(s_start), acc_end.max(s_end)),
+                None => (s_start, s_end),
+            });
+        } else {
+            all_video_streams_measured = false;
+            break;
+        }
+    }
+    let video_window_ms = if all_video_streams_measured {
+        video_window_secs.map(|(s, e)| ((s * 1000.0).round() as i64, (e * 1000.0).round() as i64))
+    } else {
+        None
+    };
+
+    let seconds = parsed
+        .format
+        .as_ref()
+        .and_then(|f| f.duration.as_deref())
+        .and_then(parse_valid_duration_secs)
+        .or_else(|| {
+            let applicable_max = parsed
+                .streams
+                .iter()
+                .filter(|s| matches!(s.codec_type.as_deref(), Some("video" | "audio")))
+                .filter_map(|s| stream_relative_window_secs(s, format_start_secs).map(|(_, e)| e))
+                .fold(None, |acc: Option<f64>, d| {
+                    Some(acc.map_or(d, |a| a.max(d)))
+                });
+            applicable_max.or_else(|| {
+                parsed
+                    .streams
+                    .iter()
+                    .filter_map(|s| {
+                        stream_relative_window_secs(s, format_start_secs).map(|(_, e)| e)
+                    })
+                    .fold(None, |acc: Option<f64>, d| {
+                        Some(acc.map_or(d, |a| a.max(d)))
+                    })
+            })
+        })
+        .ok_or_else(|| InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: "ffprobe JSON output missing valid format/stream duration".to_string(),
+        })?;
+
+    Ok(MediaProbe {
+        duration_ms: (seconds * 1000.0).round() as i64,
+        video_window_ms,
+        has_video,
+        has_audio,
+    })
+}
+
+/// Probes duration and video/audio stream presence in a single `ffprobe` JSON call.
+pub fn probe_media(path: &Path) -> Result<MediaProbe, InterpreterError> {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-show_format",
+        "-show_streams",
+        "-of",
+        "json",
+    ])
+    .arg(path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke ffprobe: {err}"),
+        }
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: if stderr.is_empty() {
+                format!("ffprobe exited with status {}", output.status)
+            } else {
+                stderr
+            },
+        });
+    }
+
+    parse_ffprobe_media_json(&output.stdout, path)
 }
 
 /// Probes the total media duration in milliseconds using `ffprobe`.
@@ -158,24 +440,40 @@ pub fn slice_video_segments(
 
 /// Samples up to `max_frames` (capped at 16) evenly spaced JPEG frames from `[start_ms, end_ms]`
 /// into an auto-cleaned temporary directory so zero raw media copies persist (ADR 0002).
+/// Frames are bounded to [`MAX_KEYFRAME_MAX_DIM`] on both axes so visual embeddings and reused
+/// midpoint OCR frames share identical geometry across initial sync and backfill.
 pub fn sample_segment_frames(
     path: &Path,
     start_ms: i64,
     end_ms: i64,
     max_frames: usize,
 ) -> Result<SampledFrames, InterpreterError> {
+    sample_segment_frames_with_max_dim(path, start_ms, end_ms, max_frames, MAX_KEYFRAME_MAX_DIM)
+}
+
+fn sample_segment_frames_with_max_dim(
+    path: &Path,
+    start_ms: i64,
+    end_ms: i64,
+    max_frames: usize,
+    max_dim: u32,
+) -> Result<SampledFrames, InterpreterError> {
     let temp_dir = tempfile::Builder::new()
         .prefix("eidx-segment-frames-")
         .tempdir()?;
 
     let target_frames = max_frames.clamp(1, MAX_SEGMENT_SAMPLE_FRAMES);
+    let clamped_dim = max_dim.clamp(64, MAX_KEYFRAME_MAX_DIM);
     let duration_ms = (end_ms - start_ms).max(1);
     let start_sec = (start_ms.max(0) as f64) / 1000.0;
     let dur_sec = (duration_ms as f64) / 1000.0;
     let fps = (target_frames as f64 / dur_sec).max(0.05);
 
     let out_pattern = temp_dir.path().join("frame_%02d.jpg");
-    let vf = format!("fps={fps:.6},scale='min(512,iw)':-2");
+    let scale = format!(
+        "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
+    );
+    let vf = format!("fps={fps:.6},{scale}");
 
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
@@ -227,14 +525,7 @@ pub fn sample_segment_frames(
         fb_cmd
             .args(["-y", "-v", "error", "-ss", &format!("{mid_sec:.3}"), "-i"])
             .arg(path)
-            .args([
-                "-vf",
-                "scale='min(512,iw)':-2",
-                "-frames:v",
-                "1",
-                "-q:v",
-                "4",
-            ])
+            .args(["-vf", &scale, "-frames:v", "1", "-q:v", "4"])
             .arg(&fallback_frame);
         let fb_out =
             run_command_with_timeout(&mut fb_cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
@@ -764,5 +1055,92 @@ mod tests {
         assert_eq!(preserved.mime_type, "image/jpeg");
         assert_eq!(preserved.width, 200);
         assert_eq!(preserved.height, 150);
+    }
+
+    #[test]
+    fn parse_ffprobe_media_json_falls_back_past_na_format_duration_and_picks_longest_stream() {
+        let json = br#"{
+            "format": { "duration": "N/A" },
+            "streams": [
+                { "codec_type": "subtitle", "duration": "99.0" },
+                { "codec_type": "video", "duration": "10.000" },
+                { "codec_type": "audio", "duration": "18.500" }
+            ]
+        }"#;
+        let probe = parse_ffprobe_media_json(json, Path::new("clip.mkv"))
+            .expect("fall back past N/A durations to longest applicable stream duration");
+        assert_eq!(probe.duration_ms, 18_500);
+        assert_eq!(probe.video_window_ms, Some((0, 10_000)));
+        assert!(probe.has_video);
+        assert!(probe.has_audio);
+
+        // MKV container with `tags.DURATION` (end timestamp, not length) + delayed stream start_time
+        // + non-ASCII metadata key that must not panic on UTF-8 prefix checking.
+        let mkv_and_offset = r#"{
+            "format": { "start_time": "0.000000", "duration": "8.000000" },
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "start_time": "2.000000",
+                    "tags": {
+                        "日本語テストKEY": "ignored",
+                        "DURATION": "00:00:04.000000000"
+                    }
+                },
+                {
+                    "codec_type": "audio",
+                    "start_time": "0.000000",
+                    "tags": { "DURATION": "00:00:08.000000000" }
+                }
+            ]
+        }"#
+        .as_bytes();
+        let probe_mkv = parse_ffprobe_media_json(mkv_and_offset, Path::new("clip.mkv")).unwrap();
+        assert_eq!(probe_mkv.duration_ms, 8_000);
+        assert_eq!(probe_mkv.video_window_ms, Some((2_000, 4_000)));
+
+        // MKVToolNix statistics tags report track length (`max_end - min_start`), not end time;
+        // also exercise the `DURATION-*` fallback loop with a non-ASCII key whose 9th byte falls
+        // inside a 3-byte UTF-8 character (`"abcdefgh日"` -> byte 8..11).
+        let mkvtoolnix_and_utf8_prefix = r#"{
+            "format": { "start_time": "0.000000", "duration": "8.000000" },
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "start_time": "2.000000",
+                    "tags": {
+                        "abcdefgh日": "ignored",
+                        "_STATISTICS_WRITING_APP": "mkvmerge v103.0",
+                        "DURATION-eng": "00:00:04.000000000"
+                    }
+                },
+                {
+                    "codec_type": "audio",
+                    "start_time": "0.000000",
+                    "tags": {
+                        "_STATISTICS_WRITING_APP": "mkvmerge v103.0",
+                        "DURATION": "00:00:08.000000000"
+                    }
+                }
+            ]
+        }"#
+        .as_bytes();
+        let probe_mtx =
+            parse_ffprobe_media_json(mkvtoolnix_and_utf8_prefix, Path::new("mtx.mkv")).unwrap();
+        assert_eq!(probe_mtx.duration_ms, 8_000);
+        assert_eq!(probe_mtx.video_window_ms, Some((2_000, 6_000)));
+
+        let na_video_then_audio = br#"{
+            "format": { "duration": "N/A" },
+            "streams": [
+                { "codec_type": "video", "duration": "N/A" },
+                { "codec_type": "audio", "duration": "12.345" }
+            ]
+        }"#;
+        let probe2 = parse_ffprobe_media_json(na_video_then_audio, Path::new("clip.mkv")).unwrap();
+        assert_eq!(probe2.duration_ms, 12_345);
+
+        let invalid = br#"{"format": {"duration": "N/A"}, "streams": [{"codec_type": "video"}]}"#;
+        assert!(parse_ffprobe_media_json(invalid, Path::new("clip.mkv")).is_err());
     }
 }

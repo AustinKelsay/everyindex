@@ -1,7 +1,7 @@
 //! PDF text **Interpreter** backed by Poppler's local `pdftotext` CLI.
 
 use crate::interpreter::{InterpreterError, PdfInterpreter};
-use crate::subprocess::{PDF_EXTRACT_TIMEOUT, run_command_with_timeout};
+use crate::subprocess::{PDF_EXTRACT_TIMEOUT, run_command_with_timeout_and_stdout_cap};
 use std::path::Path;
 use std::process::Command;
 
@@ -25,17 +25,23 @@ impl PdfInterpreter for PdftotextInterpreter {
     }
 
     fn version(&self) -> &str {
-        "poppler-cli"
+        "poppler-cli-v2"
     }
 
     fn extract_text(&self, path: &Path) -> Result<String, InterpreterError> {
+        let max_bytes = crate::interpreter::text::max_extracted_text_bytes();
         let mut cmd = Command::new("pdftotext");
         cmd.arg("-nopgbrk").arg(path).arg("-");
-        let output = run_command_with_timeout(&mut cmd, PDF_EXTRACT_TIMEOUT).map_err(|err| {
-            InterpreterError::PdfExtraction {
-                path: path.display().to_string(),
-                message: format!("failed to invoke pdftotext: {err}"),
-            }
+        // Retain at most `max_bytes + 1` bytes in memory while draining any remaining stdout so
+        // oversized PDFs stay bounded in RAM and `decode_utf8_prefix_lossy` detects truncation.
+        let output = run_command_with_timeout_and_stdout_cap(
+            &mut cmd,
+            PDF_EXTRACT_TIMEOUT,
+            max_bytes.saturating_add(1),
+        )
+        .map_err(|err| InterpreterError::PdfExtraction {
+            path: path.display().to_string(),
+            message: format!("failed to invoke pdftotext: {err}"),
         })?;
 
         if !output.status.success() {
@@ -50,6 +56,9 @@ impl PdfInterpreter for PdftotextInterpreter {
             });
         }
 
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(crate::interpreter::text::decode_utf8_prefix_lossy(
+            &output.stdout,
+            max_bytes,
+        ))
     }
 }

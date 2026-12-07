@@ -35,7 +35,7 @@ mod triage;
 
 pub use triage::triage_texts;
 
-use schema::ensure_schema_migrations;
+use schema::initialize_schema_if_needed;
 
 use crate::connector::{
     ApplePhotosConnector, ConnectorError, ItemMediaKind, ItemStatus, RcloneConnector, Source,
@@ -680,8 +680,7 @@ impl Catalog {
         }
         let conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(15))?;
-        conn.execute_batch(schema::SCHEMA_SQL)?;
-        ensure_schema_migrations(&conn)?;
+        initialize_schema_if_needed(&conn)?;
         let lock_path = mutation_lock_path_for(path);
         Ok(Self {
             conn,

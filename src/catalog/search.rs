@@ -12,16 +12,14 @@ use super::items::{format_segment_locator, parse_item_id_locator};
 use super::snippet::{
     format_compact_snippet, format_timestamp_ms, normalize_unicode_spaces, truncate_chars,
 };
-use super::triage::row_to_stored_decision;
-use super::{
-    Catalog, CatalogError, DecisionFilter, Match, PeekRequest, Result, SearchQuery, StoredDecision,
-};
+use super::{Catalog, CatalogError, DecisionFilter, Match, PeekRequest, Result, SearchQuery};
 
 use crate::connector::ItemMediaKind;
 use crate::interpreter::{
     VisualEmbeddingInterpreter, embedding_to_le_bytes, l2_normalize_embedding,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::types::Value;
+use rusqlite::{OptionalExtension, params, params_from_iter};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -99,9 +97,13 @@ impl Catalog {
             return Ok(Vec::new());
         };
 
-        // 3. Check whether we can run hybrid lexical + visual RRF search.
-        let has_embeddings = visual.is_some() && self.embedding_count()? > 0;
-        if !has_embeddings {
+        // 3. Check whether we can run hybrid lexical + visual RRF search for the requested Source.
+        let active_in_scope = if visual.is_some() {
+            self.active_embedding_count_for_source(query.source.as_deref())?
+        } else {
+            0
+        };
+        if active_in_scope == 0 {
             let hits = self.search_lexical_fts(
                 raw_text,
                 query.source.as_deref(),
@@ -150,12 +152,21 @@ impl Catalog {
         if filters.is_empty() {
             return Ok(matches.into_iter().take(limit).collect());
         }
+        if matches.is_empty() || filters.iter().any(filter_has_nan_threshold) {
+            return Ok(Vec::new());
+        }
+
+        let mut unique_scopes: Vec<(i64, Option<i64>)> =
+            matches.iter().map(|m| (m.item_id, m.segment_id)).collect();
+        unique_scopes.sort_unstable();
+        unique_scopes.dedup();
+
+        // Push latest-Decision resolution and all filter predicates into set-based SQL.
+        let passing_scopes = self.evaluate_decision_filters_sql(&unique_scopes, filters)?;
+
         let mut filtered = Vec::new();
         for m in matches {
-            if self
-                .match_satisfies_decision_filters(m.item_id, m.segment_id, filters)?
-                .is_some()
-            {
+            if passing_scopes.contains_key(&(m.item_id, m.segment_id)) {
                 filtered.push(m);
                 if filtered.len() >= limit {
                     break;
@@ -165,61 +176,95 @@ impl Catalog {
         Ok(filtered)
     }
 
-    fn match_satisfies_decision_filters(
+    /// Evaluates `filters` against `candidate_scopes` `(item_id, segment_id)` entirely in SQL
+    /// using segment-first resolution with item-level fallback, returning only surviving scopes
+    /// mapped to each filter's matched `(answer, confidence)`.
+    fn evaluate_decision_filters_sql(
         &self,
-        item_id: i64,
-        segment_id: Option<i64>,
+        candidate_scopes: &[(i64, Option<i64>)],
         filters: &[DecisionFilter],
-    ) -> Result<Option<Vec<StoredDecision>>> {
-        let mut matched = Vec::with_capacity(filters.len());
-        for filter in filters {
-            let Some(decision) = self.latest_decision_for_filter(item_id, segment_id, filter)?
-            else {
-                return Ok(None);
-            };
-            if !filter.matches(&decision) {
-                return Ok(None);
-            }
-            matched.push(decision);
+    ) -> Result<MatchedDecisionMap> {
+        if candidate_scopes.is_empty() || filters.is_empty() {
+            return Ok(HashMap::new());
         }
-        Ok(Some(matched))
-    }
 
-    fn latest_decision_for_filter(
-        &self,
-        item_id: i64,
-        segment_id: Option<i64>,
-        filter: &DecisionFilter,
-    ) -> Result<Option<StoredDecision>> {
-        // Prefer segment-specific decision when segment_id is Some, falling back to item-level.
-        self.conn
-            .query_row(
-                "SELECT
-                     id, item_id, segment_id, model_name, question_key, schema_version,
-                     decision_type, answer, score, confidence, probabilities_json, created_at_ms
-                 FROM decisions
-                 WHERE item_id = ?1
-                   AND question_key = ?2
-                   AND (?3 IS NULL OR segment_id = ?3 OR segment_id IS NULL)
-                   AND (?3 IS NOT NULL OR segment_id IS NULL)
-                   AND (?4 IS NULL OR schema_version = ?4)
-                   AND (?5 IS NULL OR model_name = ?5)
-                 ORDER BY
-                   CASE WHEN segment_id IS NOT NULL THEN 0 ELSE 1 END ASC,
-                   created_at_ms DESC,
-                   id DESC
-                 LIMIT 1",
-                params![
-                    item_id,
-                    filter.question_key,
-                    segment_id,
-                    filter.schema_version,
-                    filter.model_id
-                ],
-                row_to_stored_decision,
-            )
-            .optional()
-            .map_err(CatalogError::from)
+        // 15 filters = 30 LEFT JOINs per query, safely below SQLite's 64-table limit.
+        const MAX_FILTERS_PER_SQL: usize = 15;
+        // 200 candidate scopes = 400 bind params, leaving ample headroom for filter params.
+        const MAX_SCOPES_PER_SQL: usize = 200;
+
+        let mut surviving: MatchedDecisionMap = candidate_scopes
+            .iter()
+            .copied()
+            .map(|k| (k, Vec::with_capacity(filters.len())))
+            .collect();
+
+        for filter_chunk in filters.chunks(MAX_FILTERS_PER_SQL) {
+            if surviving.is_empty() {
+                break;
+            }
+            let current_scopes: Vec<(i64, Option<i64>)> = surviving.keys().copied().collect();
+            let mut next_surviving: MatchedDecisionMap = HashMap::new();
+
+            for scope_chunk in current_scopes.chunks(MAX_SCOPES_PER_SQL) {
+                let mut bound: Vec<Value> = Vec::new();
+                let mut value_rows = Vec::with_capacity(scope_chunk.len());
+                for &(item_id, seg_id) in scope_chunk {
+                    let p_item = push_sql_val(&mut bound, Value::Integer(item_id));
+                    let p_seg = push_sql_val(
+                        &mut bound,
+                        seg_id.map(Value::Integer).unwrap_or(Value::Null),
+                    );
+                    value_rows.push(format!("({p_item}, {p_seg})"));
+                }
+
+                let mut ctes = vec![format!(
+                    "cand(item_id, segment_id) AS (VALUES {})",
+                    value_rows.join(", ")
+                )];
+                let parts =
+                    build_decision_filter_sql_clauses(filter_chunk, "cand", "cand", &mut bound);
+                ctes.extend(parts.ctes);
+
+                let sql = format!(
+                    "WITH {ctes}
+                     SELECT
+                         cand.item_id,
+                         cand.segment_id,
+                         {filter_cols}
+                     FROM cand
+                     {joins}
+                     WHERE {wheres}",
+                    ctes = ctes.join(",\n"),
+                    filter_cols = parts.select_cols.join(", "),
+                    joins = parts.joins.join("\n"),
+                    wheres = parts.where_clauses.join("\n                       AND "),
+                );
+
+                let mut stmt = self.conn.prepare(&sql)?;
+                let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
+                    let item_id: i64 = row.get(0)?;
+                    let segment_id: Option<i64> = row.get(1)?;
+                    let mut matched = Vec::with_capacity(filter_chunk.len());
+                    for i in 0..filter_chunk.len() {
+                        let answer: String = row.get(2 + i * 2)?;
+                        let conf: f64 = row.get(2 + i * 2 + 1)?;
+                        matched.push((answer, conf));
+                    }
+                    Ok(((item_id, segment_id), matched))
+                })?;
+                for row in rows {
+                    let (key, mut chunk_matched) = row?;
+                    if let Some(mut acc) = surviving.remove(&key) {
+                        acc.append(&mut chunk_matched);
+                        next_surviving.insert(key, acc);
+                    }
+                }
+            }
+            surviving = next_surviving;
+        }
+
+        Ok(surviving)
     }
 
     fn search_by_decisions(
@@ -229,34 +274,94 @@ impl Catalog {
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<Match>> {
-        if filters.is_empty() {
+        if filters.is_empty() || filters.iter().any(filter_has_nan_threshold) {
             return Ok(Vec::new());
         }
-        let anchor_key = &filters[0].question_key;
-        let sql = r#"
-            SELECT DISTINCT
-                decisions.item_id,
-                decisions.segment_id,
-                segments.segment_index,
-                segments.start_ms,
-                segments.end_ms,
-                items.locator,
-                items.relative_path,
-                sources.name,
-                items.media_kind
-            FROM decisions
-            JOIN items ON items.id = decisions.item_id
-            JOIN sources ON sources.id = items.source_id
-            LEFT JOIN segments ON segments.id = decisions.segment_id
-            WHERE decisions.question_key = ?1
-              AND items.status = 'active'
-              AND (?2 IS NULL OR sources.name = ?2)
-            ORDER BY decisions.item_id ASC, COALESCE(decisions.segment_id, -1) ASC
-        "#;
 
-        let mut stmt = self.conn.prepare(sql)?;
-        let candidate_rows: Vec<DecisionCandidateRow> = stmt
-            .query_map(params![anchor_key, source], |row| {
+        // Push up to 15 Decision filters (30 LEFT JOINs) into one SQL query with ORDER BY + LIMIT;
+        // any overflow filters beyond 15 are evaluated via set-based SQL in `evaluate_decision_filters_sql`.
+        const MAX_SQL_CTE_FILTERS: usize = 15;
+        let sql_filters = &filters[..filters.len().min(MAX_SQL_CTE_FILTERS)];
+        let overflow_filters = &filters[sql_filters.len()..];
+
+        let mut bound: Vec<Value> = Vec::new();
+        let p_anchor_q = push_sql_val(&mut bound, Value::Text(sql_filters[0].question_key.clone()));
+        let p_source = push_sql_opt_text(&mut bound, source);
+
+        // Construct the anchor candidate domain independently of model_id / schema_version so
+        // Segment scopes inherit matching item-level Decisions identically for filter 0 and 1..N.
+        let mut ctes = vec![format!(
+            "anchor_candidates AS (
+                SELECT DISTINCT d.item_id, d.segment_id
+                FROM decisions d
+                JOIN items ON items.id = d.item_id
+                JOIN sources ON sources.id = items.source_id
+                WHERE d.question_key = {p_anchor_q}
+                  AND items.status = 'active'
+                  AND ({p_source} IS NULL OR sources.name = {p_source})
+            )"
+        )];
+        let parts =
+            build_decision_filter_sql_clauses(sql_filters, "ac", "anchor_candidates", &mut bound);
+        ctes.extend(parts.ctes);
+
+        let avg_conf_expr = format!(
+            "(({}) / {:.1})",
+            parts.conf_terms.join(" + "),
+            sql_filters.len() as f64
+        );
+        let limit_clause = if overflow_filters.is_empty() {
+            let p_limit = push_sql_val(&mut bound, Value::Integer(limit as i64));
+            format!("LIMIT {p_limit}")
+        } else {
+            String::new()
+        };
+
+        let sql = format!(
+            "WITH {ctes}
+             SELECT
+                 ac.item_id,
+                 ac.segment_id,
+                 segments.segment_index,
+                 segments.start_ms,
+                 segments.end_ms,
+                 items.locator,
+                 items.relative_path,
+                 sources.name,
+                 items.media_kind,
+                 {avg_conf_expr} AS avg_conf,
+                 {filter_cols}
+             FROM anchor_candidates ac
+             JOIN items ON items.id = ac.item_id
+             JOIN sources ON sources.id = items.source_id
+             LEFT JOIN segments ON segments.id = ac.segment_id
+             {joins}
+             WHERE {wheres}
+             ORDER BY avg_conf DESC, ac.item_id ASC, COALESCE(ac.segment_id, -1) ASC
+             {limit_clause}",
+            ctes = ctes.join(",\n"),
+            filter_cols = parts.select_cols.join(", "),
+            joins = parts.joins.join("\n"),
+            wheres = parts.where_clauses.join("\n               AND "),
+        );
+
+        struct SqlDecisionRow {
+            item_id: i64,
+            segment_id: Option<i64>,
+            segment_index: Option<usize>,
+            start_ms: Option<i64>,
+            end_ms: Option<i64>,
+            item_locator: String,
+            relative_path: String,
+            source_name: String,
+            media_kind: ItemMediaKind,
+            avg_conf: f64,
+            matched_outcomes: Vec<(String, f64)>,
+        }
+
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows: Vec<SqlDecisionRow> = stmt
+            .query_map(params_from_iter(bound.iter()), |row| {
                 let media_str: String = row.get(8)?;
                 let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
                     rusqlite::Error::FromSqlConversionFailure(
@@ -265,7 +370,13 @@ impl Catalog {
                         Box::new(CatalogError::UnknownMediaKind(media_str)),
                     )
                 })?;
-                Ok(DecisionCandidateRow {
+                let mut matched_outcomes = Vec::with_capacity(sql_filters.len());
+                for i in 0..sql_filters.len() {
+                    let answer: String = row.get(10 + i * 2)?;
+                    let conf: f64 = row.get(10 + i * 2 + 1)?;
+                    matched_outcomes.push((answer, conf));
+                }
+                Ok(SqlDecisionRow {
                     item_id: row.get(0)?,
                     segment_id: row.get(1)?,
                     segment_index: row.get::<_, Option<i64>>(2)?.map(|v| v as usize),
@@ -275,76 +386,97 @@ impl Catalog {
                     relative_path: row.get(6)?,
                     source_name: row.get(7)?,
                     media_kind,
+                    avg_conf: row.get(9)?,
+                    matched_outcomes,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
 
-        let mut matches = Vec::new();
-        for row in candidate_rows {
-            let DecisionCandidateRow {
-                item_id,
-                segment_id,
-                segment_index,
-                start_ms,
-                end_ms,
-                item_locator,
-                relative_path,
-                source_name,
-                media_kind,
-            } = row;
-            let Some(matched_decisions) =
-                self.match_satisfies_decision_filters(item_id, segment_id, filters)?
-            else {
-                continue;
+        let overflow_map = if !overflow_filters.is_empty() && !rows.is_empty() {
+            let scopes: Vec<(i64, Option<i64>)> =
+                rows.iter().map(|r| (r.item_id, r.segment_id)).collect();
+            Some(self.evaluate_decision_filters_sql(&scopes, overflow_filters)?)
+        } else {
+            None
+        };
+
+        let mut matches = Vec::with_capacity(rows.len().min(limit));
+        for row in rows {
+            let mut summary_parts: Vec<String> = Vec::with_capacity(filters.len());
+            for (filter, (answer, conf)) in sql_filters.iter().zip(row.matched_outcomes.iter()) {
+                summary_parts.push(format!("{}={} ({:.2})", filter.question_key, answer, conf));
+            }
+
+            let mut total_conf = row.avg_conf * (sql_filters.len() as f64);
+            if let Some(ref map) = overflow_map {
+                let Some(extra_matched) = map.get(&(row.item_id, row.segment_id)) else {
+                    continue;
+                };
+                for (filter, (answer, conf)) in overflow_filters.iter().zip(extra_matched.iter()) {
+                    total_conf += conf;
+                    summary_parts.push(format!("{}={} ({:.2})", filter.question_key, answer, conf));
+                }
+            }
+
+            let avg_conf = if overflow_filters.is_empty() {
+                row.avg_conf
+            } else {
+                total_conf / (filters.len() as f64)
             };
-
-            let avg_conf = matched_decisions.iter().map(|d| d.confidence).sum::<f64>()
-                / (matched_decisions.len() as f64);
-
-            let summary = matched_decisions
-                .iter()
-                .map(|d| format!("{}={} ({:.2})", d.question_key, d.outcome, d.confidence))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let raw_snippet = format!("{summary} — {relative_path}");
+            let raw_snippet = format!("{} — {}", summary_parts.join(", "), row.relative_path);
             let snippet = truncate_chars(&raw_snippet, max_snippet_chars);
-
-            let locator = match (start_ms, end_ms) {
-                (Some(s), Some(e)) => format_segment_locator(&item_locator, s, e),
-                _ => item_locator,
+            let locator = match (row.start_ms, row.end_ms) {
+                (Some(s), Some(e)) => format_segment_locator(&row.item_locator, s, e),
+                _ => row.item_locator,
             };
 
             matches.push(Match {
-                item_id,
-                segment_id,
-                segment_index,
-                start_ms,
-                end_ms,
+                item_id: row.item_id,
+                segment_id: row.segment_id,
+                segment_index: row.segment_index,
+                start_ms: row.start_ms,
+                end_ms: row.end_ms,
                 locator,
-                relative_path,
-                source_name,
-                media_kind,
+                relative_path: row.relative_path,
+                source_name: row.source_name,
+                media_kind: row.media_kind,
                 interpretation_kind: "decision".to_string(),
                 score: avg_conf,
                 snippet,
             });
         }
 
-        matches.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.item_id.cmp(&b.item_id))
-                .then_with(|| a.segment_id.cmp(&b.segment_id))
-        });
-        matches.truncate(limit);
+        if !overflow_filters.is_empty() {
+            matches.sort_by(|a, b| {
+                b.score
+                    .total_cmp(&a.score)
+                    .then_with(|| a.item_id.cmp(&b.item_id))
+                    .then_with(|| a.segment_id.cmp(&b.segment_id))
+            });
+            matches.truncate(limit);
+        }
         Ok(matches)
     }
 
     fn embedding_count(&self) -> Result<usize> {
-        let count: i64 = self
+        let mut stmt = self
             .conn
-            .query_row("SELECT COUNT(*) FROM embeddings", [], |row| row.get(0))?;
+            .prepare_cached("SELECT COUNT(*) FROM embeddings")?;
+        let count: i64 = stmt.query_row([], |row| row.get(0))?;
+        Ok(count.max(0) as usize)
+    }
+
+    fn active_embedding_count_for_source(&self, source: Option<&str>) -> Result<usize> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT COUNT(*)
+             FROM embeddings
+             JOIN items ON items.id = embeddings.item_id
+             JOIN sources ON sources.id = items.source_id
+             WHERE items.status = 'active'
+               AND (?1 IS NULL OR sources.name = ?1)",
+        )?;
+        let count: i64 = stmt.query_row(params![source], |row| row.get(0))?;
         Ok(count.max(0) as usize)
     }
 
@@ -491,14 +623,27 @@ impl Catalog {
         max_snippet_chars: usize,
         min_visual_similarity: f32,
     ) -> Result<Vec<Match>> {
+        // Hard limit enforced by sqlite-vec 0.1.9 on `vec0` `k = ?` queries.
+        const SQLITE_VEC_MAX_K: usize = 4096;
+
+        // Pin one consistent WAL read snapshot across count checks, kNN / exact distance scan,
+        // and deferred winner snippet enrichment so concurrent Sync never mixes old scores with
+        // newly replaced Interpretations.
+        let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;
+
+        let active = self.active_embedding_count_for_source(source)?;
+        if active == 0 {
+            return Ok(Vec::new());
+        }
         let total = self.embedding_count()?;
         if total == 0 {
             return Ok(Vec::new());
         }
-        let k = (limit * 10).max(64).min(total) as i64;
+        let effective_target = limit.min(active);
         let query_blob = embedding_to_le_bytes(normalized_query);
+        let floor = f64::from(min_visual_similarity);
 
-        let sql = r#"
+        let knn_sql = r#"
             WITH knn AS (
                 SELECT rowid, distance
                 FROM vec_embeddings
@@ -515,13 +660,7 @@ impl Catalog {
                 items.locator,
                 items.relative_path,
                 sources.name,
-                items.media_kind,
-                (
-                    SELECT content FROM interpretations
-                    WHERE item_id = items.id
-                    ORDER BY id ASC
-                    LIMIT 1
-                ) AS first_interp
+                items.media_kind
             FROM knn
             JOIN embeddings ON embeddings.id = knn.rowid
             JOIN items ON items.id = embeddings.item_id
@@ -532,83 +671,105 @@ impl Catalog {
             ORDER BY knn.distance ASC, embeddings.item_id ASC, COALESCE(embeddings.segment_id, -1) ASC
         "#;
 
-        let mut stmt = self.conn.prepare(sql)?;
-        let rows = stmt.query_map(params![query_blob, k, source], |row| {
-            let l2_dist: f64 = row.get(0)?;
-            let cosine_sim = (1.0 - (l2_dist * l2_dist) / 2.0).clamp(-1.0, 1.0);
-            let item_id: i64 = row.get(1)?;
-            let segment_id: Option<i64> = row.get(2)?;
-            let segment_index = row.get::<_, Option<i64>>(3)?.map(|v| v as usize);
-            let start_ms: Option<i64> = row.get(4)?;
-            let end_ms: Option<i64> = row.get(5)?;
-            let item_locator: String = row.get(6)?;
-            let relative_path: String = row.get(7)?;
-            let source_name: String = row.get(8)?;
-            let media_str: String = row.get(9)?;
-            let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    9,
-                    rusqlite::types::Type::Text,
-                    Box::new(CatalogError::UnknownMediaKind(media_str)),
-                )
-            })?;
-            let first_interp: Option<String> = row.get(10)?;
-
-            let (locator, fallback_snippet) = match (segment_index, start_ms, end_ms) {
-                (Some(idx), Some(s), Some(e)) => (
-                    format_segment_locator(&item_locator, s, e),
-                    format!(
-                        "segment {} ({}-{}) in {}",
-                        idx,
-                        format_timestamp_ms(s),
-                        format_timestamp_ms(e),
-                        relative_path
-                    ),
-                ),
-                _ => (item_locator, format!("[visual] {relative_path}")),
-            };
-
-            let snippet = match first_interp.as_deref() {
-                Some(text) if !text.trim().is_empty() && segment_id.is_none() => {
-                    format_compact_snippet(text, &fallback_snippet, max_snippet_chars)
-                }
-                _ => truncate_chars(&fallback_snippet, max_snippet_chars),
-            };
-
-            Ok((
-                cosine_sim,
-                Match {
-                    item_id,
-                    segment_id,
-                    segment_index,
-                    start_ms,
-                    end_ms,
-                    locator,
-                    relative_path,
-                    source_name,
-                    media_kind,
-                    interpretation_kind: "visual".to_string(),
-                    score: cosine_sim,
-                    snippet,
-                },
-            ))
-        })?;
-
+        let max_knn_k = total.min(SQLITE_VEC_MAX_K);
+        let mut k = (limit * 10).max(64).min(max_knn_k);
         let mut matches = Vec::new();
-        let mut seen = HashSet::new();
-        let floor = f64::from(min_visual_similarity);
-        for row in rows {
-            let (cosine_sim, m) = row?;
-            if cosine_sim < floor {
-                continue;
-            }
-            if seen.insert((m.item_id, m.segment_id)) {
-                matches.push(m);
-                if matches.len() >= limit {
+        let mut hit_floor;
+        loop {
+            matches.clear();
+            let mut seen = HashSet::new();
+            hit_floor = false;
+
+            let mut stmt = self.conn.prepare_cached(knn_sql)?;
+            let rows = stmt.query_map(params![&query_blob, k as i64, source], |row| {
+                map_visual_match_row(row, max_snippet_chars)
+            })?;
+
+            for row in rows {
+                let (cosine_sim, m) = row?;
+                if cosine_sim < floor {
+                    hit_floor = true;
                     break;
+                }
+                if seen.insert((m.item_id, m.segment_id)) {
+                    matches.push(m);
+                    if matches.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            drop(stmt);
+
+            // Stop once we have enough matches for `limit` (or all active embeddings in scope),
+            // hit the similarity floor, or hit `max_knn_k`; otherwise widen `k` up to `max_knn_k`.
+            if matches.len() >= effective_target || hit_floor || k >= max_knn_k {
+                break;
+            }
+            k = k.saturating_mul(4).min(max_knn_k);
+        }
+
+        // If `total > SQLITE_VEC_MAX_K` and top-4096 global kNN was saturated by other Sources
+        // (or stale Items) without reaching `effective_target` or `floor`, run an exact
+        // source-scoped `vec_distance_L2` fallback so recall never breaks past 4,096 embeddings.
+        if matches.len() < effective_target && !hit_floor && total > SQLITE_VEC_MAX_K {
+            let exact_sql = r#"
+                SELECT
+                    vec_distance_L2(vec_embeddings.embedding, ?1) AS distance,
+                    embeddings.item_id,
+                    embeddings.segment_id,
+                    segments.segment_index,
+                    segments.start_ms,
+                    segments.end_ms,
+                    items.locator,
+                    items.relative_path,
+                    sources.name,
+                    items.media_kind
+                FROM embeddings
+                JOIN vec_embeddings ON vec_embeddings.rowid = embeddings.id
+                JOIN items ON items.id = embeddings.item_id
+                JOIN sources ON sources.id = items.source_id
+                LEFT JOIN segments ON segments.id = embeddings.segment_id
+                WHERE items.status = 'active'
+                  AND (?2 IS NULL OR sources.name = ?2)
+                ORDER BY distance ASC, embeddings.item_id ASC, COALESCE(embeddings.segment_id, -1) ASC
+            "#;
+            matches.clear();
+            let mut seen = HashSet::new();
+            let mut stmt = self.conn.prepare_cached(exact_sql)?;
+            let rows = stmt.query_map(params![&query_blob, source], |row| {
+                map_visual_match_row(row, max_snippet_chars)
+            })?;
+            for row in rows {
+                let (cosine_sim, m) = row?;
+                if cosine_sim < floor {
+                    break;
+                }
+                if seen.insert((m.item_id, m.segment_id)) {
+                    matches.push(m);
+                    if matches.len() >= limit {
+                        break;
+                    }
                 }
             }
         }
+
+        // Enrich ONLY the final <= `limit` item-level winners with their first text excerpt
+        // inside the same read snapshot, avoiding correlated subqueries over discarded candidates.
+        let mut interp_stmt = self.conn.prepare_cached(
+            "SELECT content FROM interpretations WHERE item_id = ?1 ORDER BY id ASC LIMIT 1",
+        )?;
+        for m in &mut matches {
+            if m.segment_id.is_none()
+                && let Some(text) = interp_stmt
+                    .query_row(params![m.item_id], |row| row.get::<_, String>(0))
+                    .optional()?
+                && !text.trim().is_empty()
+            {
+                let fallback = format!("[visual] {}", m.relative_path);
+                m.snippet = format_compact_snippet(&text, &fallback, max_snippet_chars);
+            }
+        }
+
         Ok(matches)
     }
 
@@ -1020,16 +1181,207 @@ fn open_file_confined_to_root(
     }
 }
 
-struct DecisionCandidateRow {
-    item_id: i64,
-    segment_id: Option<i64>,
-    segment_index: Option<usize>,
-    start_ms: Option<i64>,
-    end_ms: Option<i64>,
-    item_locator: String,
-    relative_path: String,
-    source_name: String,
-    media_kind: ItemMediaKind,
+struct ReadSnapshotGuard<'a> {
+    conn: &'a rusqlite::Connection,
+    started_tx: bool,
+}
+
+impl<'a> ReadSnapshotGuard<'a> {
+    fn begin(conn: &'a rusqlite::Connection) -> rusqlite::Result<Self> {
+        if conn.is_autocommit() {
+            conn.execute_batch("BEGIN DEFERRED")?;
+            Ok(Self {
+                conn,
+                started_tx: true,
+            })
+        } else {
+            Ok(Self {
+                conn,
+                started_tx: false,
+            })
+        }
+    }
+}
+
+impl Drop for ReadSnapshotGuard<'_> {
+    fn drop(&mut self) {
+        if self.started_tx {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+fn map_visual_match_row(
+    row: &rusqlite::Row<'_>,
+    max_snippet_chars: usize,
+) -> rusqlite::Result<(f64, Match)> {
+    let l2_dist: f64 = row.get(0)?;
+    let cosine_sim = (1.0 - (l2_dist * l2_dist) / 2.0).clamp(-1.0, 1.0);
+    let item_id: i64 = row.get(1)?;
+    let segment_id: Option<i64> = row.get(2)?;
+    let segment_index = row.get::<_, Option<i64>>(3)?.map(|v| v as usize);
+    let start_ms: Option<i64> = row.get(4)?;
+    let end_ms: Option<i64> = row.get(5)?;
+    let item_locator: String = row.get(6)?;
+    let relative_path: String = row.get(7)?;
+    let source_name: String = row.get(8)?;
+    let media_str: String = row.get(9)?;
+    let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            9,
+            rusqlite::types::Type::Text,
+            Box::new(CatalogError::UnknownMediaKind(media_str)),
+        )
+    })?;
+
+    let (locator, fallback_snippet) = match (segment_index, start_ms, end_ms) {
+        (Some(idx), Some(s), Some(e)) => (
+            format_segment_locator(&item_locator, s, e),
+            format!(
+                "segment {} ({}-{}) in {}",
+                idx,
+                format_timestamp_ms(s),
+                format_timestamp_ms(e),
+                relative_path
+            ),
+        ),
+        _ => (item_locator, format!("[visual] {relative_path}")),
+    };
+
+    Ok((
+        cosine_sim,
+        Match {
+            item_id,
+            segment_id,
+            segment_index,
+            start_ms,
+            end_ms,
+            locator,
+            relative_path,
+            source_name,
+            media_kind,
+            interpretation_kind: "visual".to_string(),
+            score: cosine_sim,
+            snippet: truncate_chars(&fallback_snippet, max_snippet_chars),
+        },
+    ))
+}
+
+type DecisionScopeKey = (i64, Option<i64>);
+type MatchedDecisionMap = HashMap<DecisionScopeKey, Vec<(String, f64)>>;
+
+struct DecisionFilterSqlClauses {
+    ctes: Vec<String>,
+    joins: Vec<String>,
+    where_clauses: Vec<String>,
+    select_cols: Vec<String>,
+    conf_terms: Vec<String>,
+}
+
+fn push_sql_val(bound: &mut Vec<Value>, val: Value) -> String {
+    bound.push(val);
+    format!("?{}", bound.len())
+}
+
+fn push_sql_opt_text(bound: &mut Vec<Value>, val: Option<&str>) -> String {
+    push_sql_val(
+        bound,
+        val.map(|s| Value::Text(s.to_string()))
+            .unwrap_or(Value::Null),
+    )
+}
+
+fn push_sql_opt_real(bound: &mut Vec<Value>, val: Option<f64>) -> String {
+    push_sql_val(bound, val.map(Value::Real).unwrap_or(Value::Null))
+}
+
+fn build_decision_filter_sql_clauses(
+    filters: &[DecisionFilter],
+    scope_alias: &str,
+    scope_cte: &str,
+    bound: &mut Vec<Value>,
+) -> DecisionFilterSqlClauses {
+    let mut ctes = Vec::with_capacity(filters.len());
+    let mut joins = Vec::with_capacity(filters.len() * 2);
+    let mut where_clauses = Vec::with_capacity(filters.len() * 4);
+    let mut select_cols = Vec::with_capacity(filters.len() * 2);
+    let mut conf_terms = Vec::with_capacity(filters.len());
+
+    for (i, filter) in filters.iter().enumerate() {
+        let p_q = push_sql_val(bound, Value::Text(filter.question_key.clone()));
+        let p_sv = push_sql_opt_text(bound, filter.schema_version.as_deref());
+        let p_m = push_sql_opt_text(bound, filter.model_id.as_deref());
+        ctes.push(format!(
+            "f{i}_ranked AS (
+                SELECT
+                    d.id,
+                    d.item_id,
+                    d.segment_id,
+                    d.answer,
+                    d.score,
+                    d.confidence,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY d.item_id, COALESCE(d.segment_id, -1)
+                        ORDER BY d.created_at_ms DESC, d.id DESC
+                    ) AS rn
+                FROM decisions d
+                WHERE d.item_id IN (SELECT DISTINCT item_id FROM {scope_cte})
+                  AND d.question_key = {p_q}
+                  AND ({p_sv} IS NULL OR d.schema_version = {p_sv})
+                  AND ({p_m} IS NULL OR d.model_name = {p_m})
+            )"
+        ));
+
+        joins.push(format!(
+            "LEFT JOIN f{i}_ranked f{i}_seg
+                ON f{i}_seg.rn = 1
+               AND {scope_alias}.segment_id IS NOT NULL
+               AND f{i}_seg.item_id = {scope_alias}.item_id
+               AND f{i}_seg.segment_id = {scope_alias}.segment_id"
+        ));
+        joins.push(format!(
+            "LEFT JOIN f{i}_ranked f{i}_item
+                ON f{i}_item.rn = 1
+               AND f{i}_item.item_id = {scope_alias}.item_id
+               AND f{i}_item.segment_id IS NULL"
+        ));
+
+        let ans_expr = format!(
+            "CASE WHEN f{i}_seg.id IS NOT NULL THEN f{i}_seg.answer ELSE f{i}_item.answer END"
+        );
+        let conf_expr = format!(
+            "CASE WHEN f{i}_seg.id IS NOT NULL THEN f{i}_seg.confidence ELSE f{i}_item.confidence END"
+        );
+        let score_expr = format!(
+            "CASE WHEN f{i}_seg.id IS NOT NULL THEN f{i}_seg.score ELSE f{i}_item.score END"
+        );
+
+        conf_terms.push(conf_expr.clone());
+        select_cols.push(ans_expr.clone());
+        select_cols.push(conf_expr.clone());
+
+        let p_exp = push_sql_opt_text(bound, filter.expected_outcome.as_deref());
+        let p_conf = push_sql_opt_real(bound, filter.min_confidence);
+        let p_score = push_sql_opt_real(bound, filter.min_score);
+        where_clauses.push(format!("COALESCE(f{i}_seg.id, f{i}_item.id) IS NOT NULL"));
+        where_clauses.push(format!("({p_exp} IS NULL OR ({ans_expr}) = {p_exp})"));
+        where_clauses.push(format!("({p_conf} IS NULL OR ({conf_expr}) >= {p_conf})"));
+        where_clauses.push(format!(
+            "({p_score} IS NULL OR (({score_expr}) IS NOT NULL AND ({score_expr}) >= {p_score}))"
+        ));
+    }
+
+    DecisionFilterSqlClauses {
+        ctes,
+        joins,
+        where_clauses,
+        select_cols,
+        conf_terms,
+    }
+}
+
+fn filter_has_nan_threshold(filter: &DecisionFilter) -> bool {
+    filter.min_confidence.is_some_and(f64::is_nan) || filter.min_score.is_some_and(f64::is_nan)
 }
 
 struct FusedCandidate {

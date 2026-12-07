@@ -14,15 +14,33 @@ use crate::connector::{
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::Mutex;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// Seconds between Unix epoch (1970-01-01T00:00:00Z) and Apple Core Data epoch (2001-01-01T00:00:00Z).
 const CORE_DATA_EPOCH_OFFSET_SECS: f64 = 978_307_200.0;
 
 pub const PHOTOS_SCHEME: &str = "photos://";
 
+#[derive(Clone)]
+struct CachedPhotosSchema {
+    all_items_sql: String,
+    by_uuid_sql: String,
+}
+
+#[derive(Default)]
+struct PhotosRuntimeCache {
+    /// Cached `Photos.sqlite` SELECT queries derived from `ZASSET` / `ZADDITIONALASSETATTRIBUTES`
+    /// schema introspection so repeated `materialize()` / `inspect()` calls skip `PRAGMA table_info`.
+    schema_queries: Option<CachedPhotosSchema>,
+    /// Fingerprint-validated `resources/derivatives/<bucket>` and `resources/renders/<bucket>`
+    /// directory listings cached across `scan()`, `materialize()`, and `inspect()`.
+    preview_dirs: HashMap<PathBuf, CachedPreviewDir>,
+}
+
 pub struct ApplePhotosConnector {
     root: PathBuf,
+    cache: Mutex<PhotosRuntimeCache>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,7 +56,10 @@ struct PhotosItemRow {
 
 impl ApplePhotosConnector {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            cache: Mutex::new(PhotosRuntimeCache::default()),
+        }
     }
 
     /// Default macOS Photos library bundle (`~/Pictures/Photos Library.photoslibrary`).
@@ -98,28 +119,40 @@ impl ApplePhotosConnector {
                 db_path.display()
             )));
         }
-        Connection::open_with_flags(
+        let conn = Connection::open_with_flags(
             &db_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .map_err(|err| ConnectorError::Database(err.to_string()))
+        .map_err(|err| ConnectorError::Database(err.to_string()))?;
+        conn.busy_timeout(Duration::from_secs(5))
+            .map_err(|err| ConnectorError::Database(err.to_string()))?;
+        Ok(conn)
     }
 
-    fn load_items(&self, uuid_filter: Option<&str>) -> Result<Vec<PhotosItemRow>, ConnectorError> {
-        let conn = self.open_readonly_db()?;
-        let asset_cols = table_columns(&conn, "ZASSET")?;
+    fn resolve_schema_queries(
+        &self,
+        conn: &Connection,
+        force_refresh: bool,
+    ) -> Result<CachedPhotosSchema, ConnectorError> {
+        if !force_refresh
+            && let Some(cached) = self
+                .cache
+                .lock()
+                .ok()
+                .and_then(|c| c.schema_queries.clone())
+        {
+            return Ok(cached);
+        }
+
+        let asset_cols = table_columns(conn, "ZASSET")?;
         if !asset_cols.contains("ZUUID") {
             return Err(ConnectorError::Database(
                 "ZASSET table is missing required column ZUUID".to_string(),
             ));
         }
 
-        let has_addl_table = !table_columns(&conn, "ZADDITIONALASSETATTRIBUTES")?.is_empty();
-        let addl_cols = if has_addl_table {
-            table_columns(&conn, "ZADDITIONALASSETATTRIBUTES")?
-        } else {
-            HashSet::new()
-        };
+        let addl_cols = table_columns(conn, "ZADDITIONALASSETATTRIBUTES")?;
+        let has_addl_table = !addl_cols.is_empty();
 
         let dir_expr = if asset_cols.contains("ZDIRECTORY") {
             "a.ZDIRECTORY"
@@ -165,36 +198,66 @@ impl ApplePhotosConnector {
             "NULL"
         };
 
-        let mut where_parts = vec![
+        let mut base_where = vec![
             "a.ZUUID IS NOT NULL".to_string(),
             "a.ZUUID != ''".to_string(),
         ];
         if asset_cols.contains("ZTRASHEDSTATE") {
-            where_parts.push("COALESCE(a.ZTRASHEDSTATE, 0) = 0".to_string());
+            base_where.push("COALESCE(a.ZTRASHEDSTATE, 0) = 0".to_string());
         }
-        if uuid_filter.is_some() {
-            where_parts.push("a.ZUUID = ?1".to_string());
+        let all_where = base_where.join(" AND ");
+        base_where.push("a.ZUUID = ?1".to_string());
+        let uuid_where = base_where.join(" AND ");
+
+        let build_sql = |where_sql: &str| {
+            format!(
+                "SELECT
+                     a.ZUUID,
+                     {dir_expr},
+                     {filename_expr},
+                     {kind_expr},
+                     {date_expr},
+                     {orig_name_expr},
+                     {orig_size_expr}
+                 FROM ZASSET a
+                 {join_clause}
+                 WHERE {where_sql}
+                 ORDER BY a.ZUUID ASC"
+            )
+        };
+
+        let schema = CachedPhotosSchema {
+            all_items_sql: build_sql(&all_where),
+            by_uuid_sql: build_sql(&uuid_where),
+        };
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.schema_queries = Some(schema.clone());
         }
+        Ok(schema)
+    }
 
-        let sql = format!(
-            "SELECT
-                 a.ZUUID,
-                 {dir_expr},
-                 {filename_expr},
-                 {kind_expr},
-                 {date_expr},
-                 {orig_name_expr},
-                 {orig_size_expr}
-             FROM ZASSET a
-             {join_clause}
-             WHERE {}
-             ORDER BY a.ZUUID ASC",
-            where_parts.join(" AND ")
-        );
-
-        let mut stmt = conn
-            .prepare(&sql)
-            .map_err(|err| ConnectorError::Database(err.to_string()))?;
+    fn load_items(&self, uuid_filter: Option<&str>) -> Result<Vec<PhotosItemRow>, ConnectorError> {
+        let conn = self.open_readonly_db()?;
+        let schema = self.resolve_schema_queries(&conn, false)?;
+        let sql = if uuid_filter.is_some() {
+            &schema.by_uuid_sql
+        } else {
+            &schema.all_items_sql
+        };
+        // If `Photos.sqlite` schema changed underneath a long-lived connector, refresh once.
+        let mut stmt = match conn.prepare(sql) {
+            Ok(stmt) => stmt,
+            Err(_) => {
+                let refreshed = self.resolve_schema_queries(&conn, true)?;
+                let refreshed_sql = if uuid_filter.is_some() {
+                    &refreshed.by_uuid_sql
+                } else {
+                    &refreshed.all_items_sql
+                };
+                conn.prepare(refreshed_sql)
+                    .map_err(|err| ConnectorError::Database(err.to_string()))?
+            }
+        };
 
         let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<PhotosItemRow> {
             let uuid: String = row.get(0)?;
@@ -255,6 +318,23 @@ impl ApplePhotosConnector {
     fn resolve_local_media_path(&self, item: &PhotosItemRow) -> Option<PathBuf> {
         let canonical_root =
             std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        if let Ok(mut cache) = self.cache.lock() {
+            let mut resolved =
+                resolve_local_media_in_root(&canonical_root, item, Some(&mut cache.preview_dirs))
+                    .map(|(path, _)| path);
+            // Fallback clear-and-retry for coarse filesystem mtime granularity when a derivative
+            // lands in an already-cached bucket within the same timestamp tick.
+            if resolved.is_none() && !cache.preview_dirs.is_empty() {
+                cache.preview_dirs.clear();
+                resolved = resolve_local_media_in_root(
+                    &canonical_root,
+                    item,
+                    Some(&mut cache.preview_dirs),
+                )
+                .map(|(path, _)| path);
+            }
+            return resolved;
+        }
         resolve_local_media_in_root(&canonical_root, item, None).map(|(path, _)| path)
     }
 
@@ -352,12 +432,20 @@ impl Connector for ApplePhotosConnector {
             }
         }
 
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.preview_dirs = preview_cache;
+        }
+
         items.sort_by(|a, b| a.locator.cmp(&b.locator));
         Ok(items)
     }
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         let uuid = self.resolve_locator_uuid(locator)?;
+        // Always revalidate against current `Photos.sqlite` metadata (using cached schema SQL)
+        // and priority-ordered resolution (`originals/` before fingerprint-validated cached
+        // derivative buckets) so newly downloaded originals, renames, or trashed assets take
+        // effect immediately.
         let assets = self.load_items(Some(uuid))?;
         let asset = assets
             .into_iter()
@@ -415,7 +503,40 @@ fn core_data_secs_to_unix_ns(secs: f64) -> i64 {
     (unix_secs * 1_000_000_000.0) as i64
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirFingerprint {
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    dev: u64,
+}
+
+fn dir_fingerprint(dir: &Path) -> Option<DirFingerprint> {
+    let meta = std::fs::metadata(dir).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(DirFingerprint {
+            modified: meta.modified().ok(),
+            ino: meta.ino(),
+            dev: meta.dev(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(DirFingerprint {
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
 struct CachedPreviewDir {
+    /// Directory stat fingerprint when this listing was loaded; a mismatch triggers reload.
+    fingerprint: Option<DirFingerprint>,
     /// Sorted preview entries indexed by ASCII-lowercased prefix before the first `.` or `_`.
     /// Materialization is validated at selection time so deletions or evictions mid-scan
     /// never return stale paths.
@@ -507,9 +628,14 @@ fn resolve_local_media_in_root(
 
     for dir in preview_dirs {
         if let Some(cache) = preview_cache.as_deref_mut() {
-            let listing = cache
-                .entry(dir.clone())
-                .or_insert_with(|| load_preview_dir_listing(&dir));
+            let current_fp = dir_fingerprint(&dir);
+            let needs_reload = cache
+                .get(&dir)
+                .is_none_or(|cached| cached.fingerprint != current_fp);
+            if needs_reload {
+                cache.insert(dir.clone(), load_preview_dir_listing(&dir, current_fp));
+            }
+            let listing = cache.get(&dir).expect("inserted above");
             if let Some(ref stem) = uuid_stem_lower {
                 if let Some(candidates) = listing.by_stem.get(stem) {
                     for (kind, path) in candidates {
@@ -623,9 +749,10 @@ fn classify_preview_media_kind(path: &Path) -> Option<ItemMediaKind> {
     }
 }
 
-fn load_preview_dir_listing(dir: &Path) -> CachedPreviewDir {
+fn load_preview_dir_listing(dir: &Path, fingerprint: Option<DirFingerprint>) -> CachedPreviewDir {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return CachedPreviewDir {
+            fingerprint,
             by_stem: HashMap::new(),
             all_entries: Vec::new(),
         };
@@ -650,6 +777,7 @@ fn load_preview_dir_listing(dir: &Path) -> CachedPreviewDir {
     }
 
     CachedPreviewDir {
+        fingerprint,
         by_stem,
         all_entries,
     }
@@ -912,6 +1040,109 @@ mod tests {
         assert!(matches!(
             photos_conn.inspect(&loc3),
             Err(ConnectorError::CloudOnlyItem(_))
+        ));
+    }
+
+    #[test]
+    fn caches_schema_and_buckets_and_revalidates_on_promotion_eviction_or_trash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("CacheLib.photoslibrary");
+        let db_path = lib.join("database").join("Photos.sqlite");
+        let uuid = "A1B2C3D4-1111-2222-3333-444455556666";
+        let orig_dir = lib.join("originals").join("A");
+        let deriv_dir = lib.join("resources").join("derivatives").join("A");
+        std::fs::create_dir_all(&orig_dir).unwrap();
+        std::fs::create_dir_all(&deriv_dir).unwrap();
+        let deriv_file = deriv_dir.join(format!("{uuid}_1_105_c.jpeg"));
+        std::fs::write(&deriv_file, b"initial-derivative").unwrap();
+
+        let db_dir = db_path.parent().unwrap();
+        std::fs::create_dir_all(db_dir).unwrap();
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE ZASSET (
+                 Z_PK INTEGER PRIMARY KEY,
+                 ZUUID TEXT,
+                 ZDIRECTORY TEXT,
+                 ZFILENAME TEXT,
+                 ZKIND INTEGER,
+                 ZDATECREATED REAL,
+                 ZTRASHEDSTATE INTEGER,
+                 ZADDITIONALATTRIBUTES INTEGER
+             );
+             CREATE TABLE ZADDITIONALASSETATTRIBUTES (
+                 Z_PK INTEGER PRIMARY KEY,
+                 ZORIGINALFILENAME TEXT,
+                 ZORIGINALFILESIZE INTEGER
+             );",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO ZADDITIONALASSETATTRIBUTES VALUES (1, 'photo.jpg', 14)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO ZASSET VALUES (1, ?1, 'A', ?2, 0, 700000000.0, 0, 1)",
+            rusqlite::params![uuid, format!("{uuid}.jpg")],
+        )
+        .unwrap();
+        drop(conn);
+
+        let connector = ApplePhotosConnector::new(&lib);
+        let scanned = connector.scan().unwrap();
+        assert_eq!(scanned.len(), 1);
+        assert!(!scanned[0].cloud_only);
+
+        {
+            let cache = connector.cache.lock().unwrap();
+            assert!(cache.schema_queries.is_some());
+            assert!(!cache.preview_dirs.is_empty());
+        }
+
+        // Initially resolves the derivative.
+        let locator = format!("photos://CacheLib/{uuid}");
+        assert_eq!(
+            std::fs::canonicalize(connector.materialize(&locator).unwrap().path()).unwrap(),
+            std::fs::canonicalize(&deriv_file).unwrap()
+        );
+
+        // When a higher-priority original becomes locally available, materialize() MUST promote to it.
+        let orig_file = orig_dir.join(format!("{uuid}.jpg"));
+        std::fs::write(&orig_file, b"full-original-bytes").unwrap();
+        assert_eq!(
+            std::fs::canonicalize(connector.materialize(&locator).unwrap().path()).unwrap(),
+            std::fs::canonicalize(&orig_file).unwrap()
+        );
+
+        // Evict original and derivative -> cloud_only.
+        std::fs::remove_file(&orig_file).unwrap();
+        std::fs::remove_file(&deriv_file).unwrap();
+        assert!(matches!(
+            connector.materialize(&locator),
+            Err(ConnectorError::CloudOnlyItem(_))
+        ));
+
+        // New derivative in the cached bucket is discovered cleanly via fingerprint/fallback refresh.
+        let deriv_file2 = deriv_dir.join(format!("{uuid}_1_102_o.jpeg"));
+        std::fs::write(&deriv_file2, b"fresh-derivative").unwrap();
+        assert_eq!(
+            std::fs::canonicalize(connector.materialize(&locator).unwrap().path()).unwrap(),
+            std::fs::canonicalize(&deriv_file2).unwrap()
+        );
+
+        // Trashing the asset in Photos.sqlite invalidates resolution immediately.
+        let conn2 = Connection::open(&db_path).unwrap();
+        conn2
+            .execute(
+                "UPDATE ZASSET SET ZTRASHEDSTATE = 1 WHERE ZUUID = ?1",
+                [uuid],
+            )
+            .unwrap();
+        drop(conn2);
+        assert!(matches!(
+            connector.materialize(&locator),
+            Err(ConnectorError::SourceMissing(_))
         ));
     }
 }

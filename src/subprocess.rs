@@ -155,7 +155,18 @@ pub(crate) fn run_command_with_timeout(
     cmd: &mut Command,
     timeout: Duration,
 ) -> Result<Output, SubprocessError> {
-    run_command_with_timeout_and_dir_cap(cmd, timeout, None)
+    run_command_impl(cmd, timeout, None, None)
+}
+
+/// Runs `cmd` with a hard wall-clock timeout while retaining at most `max_stdout_bytes` of
+/// stdout in memory (draining any excess stdout until EOF so the child never stalls on a
+/// full pipe or dies with SIGPIPE before exiting).
+pub(crate) fn run_command_with_timeout_and_stdout_cap(
+    cmd: &mut Command,
+    timeout: Duration,
+    max_stdout_bytes: usize,
+) -> Result<Output, SubprocessError> {
+    run_command_impl(cmd, timeout, None, Some(max_stdout_bytes))
 }
 
 /// Runs `cmd` with a hard wall-clock timeout and an optional live directory byte-size cap
@@ -165,6 +176,39 @@ pub(crate) fn run_command_with_timeout_and_dir_cap(
     cmd: &mut Command,
     timeout: Duration,
     dir_cap: Option<(&Path, u64)>,
+) -> Result<Output, SubprocessError> {
+    run_command_impl(cmd, timeout, dir_cap, None)
+}
+
+fn read_pipe_bounded(mut pipe: impl Read, max_bytes: Option<usize>) -> Vec<u8> {
+    let Some(limit) = max_bytes else {
+        let mut buf = Vec::new();
+        let _ = pipe.read_to_end(&mut buf);
+        return buf;
+    };
+    let mut buf = Vec::with_capacity(limit.min(64 * 1024));
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        match pipe.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                if buf.len() < limit {
+                    let take = n.min(limit - buf.len());
+                    buf.extend_from_slice(&chunk[..take]);
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    buf
+}
+
+fn run_command_impl(
+    cmd: &mut Command,
+    timeout: Duration,
+    dir_cap: Option<(&Path, u64)>,
+    max_stdout_bytes: Option<usize>,
 ) -> Result<Output, SubprocessError> {
     configure_process_group(cmd);
     let mut child = cmd
@@ -180,17 +224,17 @@ pub(crate) fn run_command_with_timeout_and_dir_cap(
     let (stderr_tx, stderr_rx) = mpsc::channel();
 
     let stdout_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
+        let buf = match stdout_pipe {
+            Some(pipe) => read_pipe_bounded(pipe, max_stdout_bytes),
+            None => Vec::new(),
+        };
         let _ = stdout_tx.send(buf);
     });
     let stderr_thread = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let _ = pipe.read_to_end(&mut buf);
-        }
+        let buf = match stderr_pipe {
+            Some(pipe) => read_pipe_bounded(pipe, None),
+            None => Vec::new(),
+        };
         let _ = stderr_tx.send(buf);
     });
 
@@ -495,5 +539,20 @@ mod tests {
         let out = run_command_with_timeout(&mut cmd, Duration::from_secs(5)).unwrap();
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout), "hello\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_with_timeout_and_stdout_cap_bounds_memory_while_draining_child() {
+        let mut cmd = Command::new("python3");
+        cmd.args(["-c", "import sys; sys.stdout.write('A' * 200000)"]);
+        let out = run_command_with_timeout_and_stdout_cap(&mut cmd, Duration::from_secs(5), 1025)
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "child must exit cleanly without SIGPIPE while excess stdout is drained"
+        );
+        assert_eq!(out.stdout.len(), 1025);
+        assert!(out.stdout.iter().all(|&b| b == b'A'));
     }
 }

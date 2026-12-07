@@ -795,9 +795,9 @@ fn triage_errors_when_textless_image_cannot_be_materialized_and_legacy_duplicate
     );
     drop(catalog);
 
-    // Simulate a legacy DB without idx_decisions_unique containing duplicate decision rows.
+    // Simulate a legacy DB (user_version = 0, no idx_decisions_unique) containing duplicate decision rows.
     let raw = Connection::open(&db_path).unwrap();
-    raw.execute_batch("DROP INDEX idx_decisions_unique;")
+    raw.execute_batch("DROP INDEX idx_decisions_unique; PRAGMA user_version = 0;")
         .unwrap();
     let item_id: i64 = raw
         .query_row("SELECT id FROM items LIMIT 1", [], |r| r.get(0))

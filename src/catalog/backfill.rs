@@ -1,270 +1,373 @@
 //! Backfill passes that upgrade Interpretations on unchanged Items.
 //!
-//! When a sync finds an Item whose content has not changed, these passes fill in
-//! Interpretations that were missing or produced by an older Interpreter version:
-//! upgraded PDF text, upgraded OCR (including per-Segment video OCR), missing
-//! Segment transcripts, and missing Clipstral visual embeddings. Each pass consults
-//! the `interpreter_runs` ledger from [`super::sync`] so idle syncs do no work.
+//! When a sync finds an Item whose content has not changed, this module determines
+//! which stages (`pdf`, `ocr`, `visual`, `speech`) actually need work using the
+//! preloaded [`InterpreterRunCache`], backfills missing `interpreter_runs` markers
+//! on legacy Catalogs, materializes the Item at most ONCE, probes/slices video
+//! Segments at most ONCE, shares sampled video frames when both visual and video
+//! OCR run, and commits all stage updates in a single transaction.
 
 use super::interpretations::{
-    compute_transcripts_for_item, compute_video_segment_ocr, compute_visual_embeddings_for_item,
-    replace_item_embeddings, replace_item_interpretation, replace_item_segment_ocr,
-    replace_item_segments, replace_item_transcripts,
+    ComputedEmbedding, SegmentOcrText, compute_transcripts_for_item, compute_video_segment_ocr,
+    compute_video_visual_and_ocr, compute_visual_embeddings_for_item, replace_item_embeddings,
+    replace_item_interpretation, replace_item_segment_ocr, replace_item_segments,
+    replace_item_transcripts,
 };
 use super::sync::{
-    InterpreterStage, has_any_interpreter_run, has_current_interpreter_run, record_interpreter_run,
+    InterpreterRunCache, InterpreterStage, effective_stage_version, record_interpreter_run,
 };
 use super::{Catalog, Result, SyncItemError};
 
-use crate::connector::{Connector, ItemMediaKind, ScannedItem};
+use crate::connector::{Connector, ItemMediaKind, MaterializedItem, ScannedItem};
 use crate::interpreter::{
-    Interpretation, InterpretationKind, InterpreterSuite, VideoSegmentSpec, probe_has_audio_stream,
+    AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite, MediaProbe,
+    VideoSegmentSpec, plan_segments, probe_media,
 };
 use rusqlite::params;
 
+type LoadedSegments = (Vec<(i64, VideoSegmentSpec)>, Vec<VideoSegmentSpec>);
+
+pub(super) struct BackfillOutcome {
+    pub updated: bool,
+    pub had_error: bool,
+}
+
 impl Catalog {
     /// Runs selective interpreter backfills (PDF, OCR, visual embeddings, and speech transcripts)
-    /// for an already-indexed, unchanged active Item without re-running unrelated Interpreters.
+    /// for an already-indexed, unchanged active Item with at most one Connector materialization.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn backfill_unchanged_active_item(
         &mut self,
         item_id: i64,
         scanned: &ScannedItem,
+        already_materialized: Option<MaterializedItem>,
         connector: &dyn Connector,
         interpreters: &InterpreterSuite,
+        runs_cache: &mut InterpreterRunCache,
         now_ms: i64,
         errors: &mut Vec<SyncItemError>,
-    ) -> Result<Option<bool>> {
+    ) -> Result<BackfillOutcome> {
         if scanned.cloud_only {
-            return Ok(Some(false));
-        }
-        let pdf_res = self.backfill_upgraded_pdf_interpretation(
-            item_id,
-            scanned,
-            connector,
-            interpreters,
-            now_ms,
-            errors,
-        )?;
-        let ocr_res = self.backfill_upgraded_ocr_interpretation(
-            item_id,
-            scanned,
-            connector,
-            interpreters,
-            now_ms,
-            errors,
-        )?;
-        let visual_res = self.backfill_missing_visual_embeddings(
-            item_id,
-            scanned,
-            connector,
-            interpreters,
-            now_ms,
-            errors,
-        )?;
-        let speech_res = self.backfill_missing_transcripts(
-            item_id,
-            scanned,
-            connector,
-            interpreters,
-            now_ms,
-            errors,
-        )?;
-        match (pdf_res, ocr_res, visual_res, speech_res) {
-            (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => Ok(None),
-            (Some(p), Some(o), Some(v), Some(s)) => Ok(Some(p || o || v || s)),
-        }
-    }
-
-    /// Selectively re-runs only the PDF Interpreter when its `(name, version)` differs from what's stored.
-    fn backfill_upgraded_pdf_interpretation(
-        &mut self,
-        item_id: i64,
-        scanned: &ScannedItem,
-        connector: &dyn Connector,
-        interpreters: &InterpreterSuite,
-        now_ms: i64,
-        errors: &mut Vec<SyncItemError>,
-    ) -> Result<Option<bool>> {
-        if scanned.media_kind != ItemMediaKind::Pdf {
-            return Ok(Some(false));
-        }
-        let pdf = interpreters.pdf();
-        if has_current_interpreter_run(
-            &self.conn,
-            item_id,
-            InterpreterStage::Pdf,
-            pdf.name(),
-            pdf.version(),
-        )? {
-            return Ok(Some(false));
-        }
-        let existing_match: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM interpretations
-             WHERE item_id = ?1
-               AND segment_id IS NULL
-               AND kind = 'pdf_text'
-               AND interpreter_name = ?2
-               AND interpreter_version = ?3",
-            params![item_id, pdf.name(), pdf.version()],
-            |row| row.get(0),
-        )?;
-        if existing_match > 0 {
-            return Ok(Some(false));
+            drop(already_materialized);
+            return Ok(BackfillOutcome {
+                updated: false,
+                had_error: false,
+            });
         }
 
-        let existing_any_pdf: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM interpretations
-             WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'pdf_text'",
-            params![item_id],
-            |row| row.get(0),
-        )?;
+        // Phase 1: Determine which stages need work (consulting in-memory `runs_cache` first,
+        // and queueing missing `interpreter_runs` markers when legacy Catalog rows already match).
+        let need_pdf = self.stage_needs_pdf_backfill(item_id, scanned, interpreters, runs_cache)?;
+        let need_ocr = self.stage_needs_ocr_backfill(item_id, scanned, interpreters, runs_cache)?;
+        let need_visual =
+            self.stage_needs_visual_backfill(item_id, scanned, interpreters, runs_cache)?;
+        let need_speech =
+            self.stage_needs_speech_backfill(item_id, scanned, interpreters, runs_cache)?;
 
-        let materialized = match connector.materialize(&scanned.locator) {
-            Ok(m) => m,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
-            }
+        if !need_pdf && !need_ocr && !need_visual && !need_speech {
+            drop(already_materialized);
+            return Ok(BackfillOutcome {
+                updated: false,
+                had_error: false,
+            });
+        }
+
+        // Phase 2: Reuse an already-materialized copy or materialize AT MOST ONCE across stages.
+        let materialized = match already_materialized {
+            Some(m) => m,
+            None => match connector.materialize(&scanned.locator) {
+                Ok(m) => m,
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
+                    });
+                    return Ok(BackfillOutcome {
+                        updated: false,
+                        had_error: true,
+                    });
+                }
+            },
         };
-        let content = match pdf.extract_text(materialized.path()) {
-            Ok(text) => text,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
+        let local_path = materialized.path();
+
+        let mut had_error = false;
+
+        // Phase 3: For Video/Audio, probe media container ONCE and load/slice segments ONCE.
+        let needs_media_probe = matches!(
+            scanned.media_kind,
+            ItemMediaKind::Video | ItemMediaKind::Audio
+        ) && (need_ocr || need_visual || need_speech);
+
+        let mut media_probe: Option<MediaProbe> = None;
+        let mut loaded_segments: Option<LoadedSegments> = None;
+        let mut sliced_new_segments: Option<Vec<VideoSegmentSpec>> = None;
+
+        if needs_media_probe {
+            match probe_media(local_path) {
+                Ok(probe) => {
+                    media_probe = Some(probe);
+                    let existing_segs = self.load_item_segments(item_id)?;
+                    if existing_segs.is_empty() {
+                        // Only slice segments if we have a stream that uses them.
+                        let should_slice = (scanned.media_kind == ItemMediaKind::Video
+                            && (need_ocr || need_visual)
+                            && probe.has_video)
+                            || (need_speech && probe.has_audio);
+                        if should_slice {
+                            let specs = plan_segments(
+                                probe.duration_ms,
+                                interpreters.video_segment_window_ms(),
+                            );
+                            sliced_new_segments = Some(specs);
+                        }
+                    } else {
+                        let specs = existing_segs.iter().map(|(_, s)| *s).collect();
+                        loaded_segments = Some((existing_segs, specs));
+                    }
+                }
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
+                    });
+                    had_error = true;
+                }
             }
+        }
+
+        let effective_specs: &[VideoSegmentSpec] = if let Some(ref specs) = sliced_new_segments {
+            specs.as_slice()
+        } else if let Some((_, ref specs)) = loaded_segments {
+            specs.as_slice()
+        } else {
+            &[]
         };
+
+        // Phase 4: Compute outputs for each needed stage while `materialized` is alive.
+        let mut pdf_output: Option<String> = None;
+        if need_pdf {
+            match interpreters.pdf().extract_text(local_path) {
+                Ok(text) => pdf_output = Some(text),
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
+                    });
+                    had_error = true;
+                }
+            }
+        }
+
+        let mut image_ocr_output: Option<String> = None;
+        let mut video_ocr_output: Option<Vec<SegmentOcrText>> = None;
+        let mut visual_output: Option<Vec<ComputedEmbedding>> = None;
+        let mut speech_output: Option<Vec<AlignedSegmentTranscript>> = None;
+
+        if need_ocr && scanned.media_kind == ItemMediaKind::Image {
+            match interpreters.ocr().extract_text(local_path) {
+                Ok(text) => image_ocr_output = Some(text),
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
+                    });
+                    had_error = true;
+                }
+            }
+        }
+
+        if scanned.media_kind == ItemMediaKind::Video
+            && need_visual
+            && need_ocr
+            && let (Some(visual), Some(probe)) = (interpreters.visual(), media_probe.as_ref())
+        {
+            match compute_video_visual_and_ocr(
+                local_path,
+                effective_specs,
+                visual,
+                interpreters.ocr(),
+                Some(probe),
+            ) {
+                Ok(outcome) => {
+                    match outcome.embeddings {
+                        Ok(embs) => visual_output = Some(embs),
+                        Err(err) => {
+                            errors.push(SyncItemError {
+                                locator: scanned.locator.clone(),
+                                message: err.to_string(),
+                            });
+                            had_error = true;
+                        }
+                    }
+                    match outcome.ocr_entries {
+                        Ok(ocr_entries) => video_ocr_output = Some(ocr_entries),
+                        Err(err) => {
+                            errors.push(SyncItemError {
+                                locator: scanned.locator.clone(),
+                                message: err.to_string(),
+                            });
+                            had_error = true;
+                        }
+                    }
+                }
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
+                    });
+                    had_error = true;
+                }
+            }
+        } else {
+            if need_ocr
+                && scanned.media_kind == ItemMediaKind::Video
+                && let Some(ref probe) = media_probe
+            {
+                match compute_video_segment_ocr(
+                    local_path,
+                    scanned.media_kind,
+                    effective_specs,
+                    interpreters.ocr(),
+                    Some(probe),
+                ) {
+                    Ok(entries) => video_ocr_output = Some(entries),
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        had_error = true;
+                    }
+                }
+            }
+
+            if need_visual
+                && let Some(visual) = interpreters.visual()
+                && (scanned.media_kind == ItemMediaKind::Image || media_probe.is_some())
+            {
+                match compute_visual_embeddings_for_item(
+                    local_path,
+                    scanned.media_kind,
+                    effective_specs,
+                    Some(visual),
+                    media_probe.as_ref(),
+                ) {
+                    Ok(embs) => visual_output = Some(embs),
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        had_error = true;
+                    }
+                }
+            }
+        }
+
+        if need_speech
+            && let (Some(speech), Some(probe)) = (interpreters.speech(), media_probe.as_ref())
+        {
+            if !probe.has_audio {
+                speech_output = Some(Vec::new());
+            } else {
+                match compute_transcripts_for_item(
+                    local_path,
+                    scanned.media_kind,
+                    effective_specs,
+                    Some(speech),
+                    Some(probe),
+                ) {
+                    Ok(transcripts) => speech_output = Some(transcripts),
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        had_error = true;
+                    }
+                }
+            }
+        }
+
+        // Release any temporary cloud copy before opening the SQLite write transaction (ADR 0002).
         drop(materialized);
 
-        let is_empty = content.trim().is_empty();
-        let interp = Interpretation {
-            interpreter_name: pdf.name().to_string(),
-            interpreter_version: pdf.version().to_string(),
-            kind: InterpretationKind::PdfText,
-            content,
-        };
-        let tx = self.conn.transaction()?;
-        record_interpreter_run(
-            &tx,
-            item_id,
-            InterpreterStage::Pdf,
-            pdf.name(),
-            pdf.version(),
-            now_ms,
-        )?;
-        if is_empty && existing_any_pdf == 0 {
-            tx.commit()?;
-            return Ok(Some(false));
+        let any_stage_computed = pdf_output.is_some()
+            || image_ocr_output.is_some()
+            || video_ocr_output.is_some()
+            || visual_output.is_some()
+            || speech_output.is_some();
+        if !any_stage_computed {
+            return Ok(BackfillOutcome {
+                updated: false,
+                had_error,
+            });
         }
-        replace_item_interpretation(&tx, item_id, &scanned.relative_path, Some(&interp), now_ms)?;
-        tx.execute(
-            "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
-            params![now_ms, item_id],
-        )?;
-        tx.commit()?;
-        Ok(Some(true))
-    }
 
-    /// Selectively re-runs only the OCR Interpreter (on Images and Video Segment keyframes)
-    /// when its `(name, version)` differs from what's stored.
-    fn backfill_upgraded_ocr_interpretation(
-        &mut self,
-        item_id: i64,
-        scanned: &ScannedItem,
-        connector: &dyn Connector,
-        interpreters: &InterpreterSuite,
-        now_ms: i64,
-        errors: &mut Vec<SyncItemError>,
-    ) -> Result<Option<bool>> {
-        let ocr = interpreters.ocr();
-        match scanned.media_kind {
-            ItemMediaKind::Image => {
-                if has_current_interpreter_run(
-                    &self.conn,
-                    item_id,
-                    InterpreterStage::Ocr,
-                    ocr.name(),
-                    ocr.version(),
-                )? {
-                    return Ok(Some(false));
-                }
-                let existing_match: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM interpretations
-                     WHERE item_id = ?1
-                       AND segment_id IS NULL
-                       AND kind = 'ocr'
-                       AND interpreter_name = ?2
-                       AND interpreter_version = ?3",
-                    params![item_id, ocr.name(), ocr.version()],
-                    |row| row.get(0),
-                )?;
-                if existing_match > 0 {
-                    return Ok(Some(false));
-                }
+        // Phase 5: Commit all succeeded stages in ONE transaction.
+        let existing_any_pdf = if pdf_output.is_some() {
+            self.count_item_interpretations(item_id, "pdf_text", false)?
+        } else {
+            0
+        };
+        let existing_any_img_ocr = if image_ocr_output.is_some() {
+            self.count_item_interpretations(item_id, "ocr", false)?
+        } else {
+            0
+        };
+        let existing_any_vid_ocr = if video_ocr_output.is_some() {
+            self.count_item_interpretations(item_id, "ocr", true)?
+        } else {
+            0
+        };
+        let existing_any_visual: i64 = if visual_output.is_some() {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT COUNT(*) FROM embeddings WHERE item_id = ?1")?;
+            stmt.query_row(params![item_id], |row| row.get(0))?
+        } else {
+            0
+        };
+        let existing_any_speech: i64 = if speech_output.is_some() {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT COUNT(*) FROM interpretations WHERE item_id = ?1 AND kind = 'transcript'",
+            )?;
+            stmt.query_row(params![item_id], |row| row.get(0))?
+        } else {
+            0
+        };
 
-                let any_ocr: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM interpretations
-                     WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'ocr'",
-                    params![item_id],
-                    |row| row.get(0),
-                )?;
-                let has_any_ocr_run =
-                    has_any_interpreter_run(&self.conn, item_id, InterpreterStage::Ocr)?;
-                // For legacy Catalogs (no `interpreter_runs` marker yet), if an Apple Photos image
-                // had empty OCR and fell back to a connector summary, avoid re-running OCR unless
-                // an older OCR interpretation existed. When an older `interpreter_runs` marker
-                // exists, always re-run the upgraded OCR interpreter.
-                if scanned.metadata_note.is_some() && any_ocr == 0 && !has_any_ocr_run {
-                    return Ok(Some(false));
-                }
+        let tx = self.conn.transaction()?;
+        let mut any_updated = false;
 
-                let materialized = match connector.materialize(&scanned.locator) {
-                    Ok(m) => m,
-                    Err(err) => {
-                        errors.push(SyncItemError {
-                            locator: scanned.locator.clone(),
-                            message: err.to_string(),
-                        });
-                        return Ok(None);
-                    }
-                };
-                let content = match ocr.extract_text(materialized.path()) {
-                    Ok(text) => text,
-                    Err(err) => {
-                        errors.push(SyncItemError {
-                            locator: scanned.locator.clone(),
-                            message: err.to_string(),
-                        });
-                        return Ok(None);
-                    }
-                };
-                drop(materialized);
+        let inserted_segments: Vec<(i64, VideoSegmentSpec)> =
+            if let Some(ref specs) = sliced_new_segments {
+                replace_item_segments(&tx, item_id, specs)?
+            } else if let Some((segs, _)) = loaded_segments {
+                segs
+            } else {
+                Vec::new()
+            };
 
-                let is_empty = content.trim().is_empty();
+        if let Some(content) = pdf_output {
+            let pdf = interpreters.pdf();
+            record_interpreter_run(
+                &tx,
+                item_id,
+                InterpreterStage::Pdf,
+                pdf.name(),
+                pdf.version(),
+                now_ms,
+            )?;
+            runs_cache.set_recorded(item_id, InterpreterStage::Pdf, pdf.name(), pdf.version());
+            if !content.trim().is_empty() || existing_any_pdf > 0 {
                 let interp = Interpretation {
-                    interpreter_name: ocr.name().to_string(),
-                    interpreter_version: ocr.version().to_string(),
-                    kind: InterpretationKind::Ocr,
+                    interpreter_name: pdf.name().to_string(),
+                    interpreter_version: pdf.version().to_string(),
+                    kind: InterpretationKind::PdfText,
                     content,
                 };
-                let tx = self.conn.transaction()?;
-                record_interpreter_run(
-                    &tx,
-                    item_id,
-                    InterpreterStage::Ocr,
-                    ocr.name(),
-                    ocr.version(),
-                    now_ms,
-                )?;
-                if is_empty && any_ocr == 0 {
-                    tx.commit()?;
-                    return Ok(Some(false));
-                }
                 replace_item_interpretation(
                     &tx,
                     item_id,
@@ -272,524 +375,406 @@ impl Catalog {
                     Some(&interp),
                     now_ms,
                 )?;
-                tx.execute(
-                    "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
-                    params![now_ms, item_id],
-                )?;
-                tx.commit()?;
-                Ok(Some(true))
+                any_updated = true;
             }
-            ItemMediaKind::Video => {
-                if has_current_interpreter_run(
-                    &self.conn,
+        }
+
+        if let Some(content) = image_ocr_output {
+            let ocr = interpreters.ocr();
+            record_interpreter_run(
+                &tx,
+                item_id,
+                InterpreterStage::Ocr,
+                ocr.name(),
+                ocr.version(),
+                now_ms,
+            )?;
+            runs_cache.set_recorded(item_id, InterpreterStage::Ocr, ocr.name(), ocr.version());
+            if !content.trim().is_empty() || existing_any_img_ocr > 0 {
+                let interp = Interpretation {
+                    interpreter_name: ocr.name().to_string(),
+                    interpreter_version: ocr.version().to_string(),
+                    kind: InterpretationKind::Ocr,
+                    content,
+                };
+                replace_item_interpretation(
+                    &tx,
                     item_id,
-                    InterpreterStage::Ocr,
-                    ocr.name(),
-                    ocr.version(),
-                )? {
-                    return Ok(Some(false));
-                }
-                let existing_match: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM interpretations
-                     WHERE item_id = ?1
-                       AND segment_id IS NOT NULL
-                       AND kind = 'ocr'
-                       AND interpreter_name = ?2
-                       AND interpreter_version = ?3",
-                    params![item_id, ocr.name(), ocr.version()],
-                    |row| row.get(0),
+                    &scanned.relative_path,
+                    Some(&interp),
+                    now_ms,
                 )?;
-                if existing_match > 0 {
-                    return Ok(Some(false));
-                }
+                any_updated = true;
+            }
+        }
 
-                let existing_any_ocr: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM interpretations
-                     WHERE item_id = ?1
-                       AND segment_id IS NOT NULL
-                       AND kind = 'ocr'",
-                    params![item_id],
-                    |row| row.get(0),
-                )?;
-
-                let materialized = match connector.materialize(&scanned.locator) {
-                    Ok(m) => m,
-                    Err(err) => {
-                        errors.push(SyncItemError {
-                            locator: scanned.locator.clone(),
-                            message: err.to_string(),
-                        });
-                        return Ok(None);
-                    }
-                };
-                let local_path = materialized.path();
-
-                let (inserted_segments, segment_specs) = {
-                    let mut stmt = self.conn.prepare(
-                        "SELECT id, segment_index, start_ms, end_ms
-                         FROM segments
-                         WHERE item_id = ?1
-                         ORDER BY segment_index ASC, start_ms ASC",
-                    )?;
-                    let rows: Vec<(i64, VideoSegmentSpec)> = stmt
-                        .query_map(params![item_id], |row| {
-                            Ok((
-                                row.get::<_, i64>(0)?,
-                                VideoSegmentSpec {
-                                    segment_index: row.get::<_, i64>(1)? as usize,
-                                    start_ms: row.get(2)?,
-                                    end_ms: row.get(3)?,
-                                },
-                            ))
-                        })?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    drop(stmt);
-
-                    if rows.is_empty() {
-                        let specs = match interpreters.slice_video(local_path) {
-                            Ok(s) => s,
-                            Err(err) => {
-                                errors.push(SyncItemError {
-                                    locator: scanned.locator.clone(),
-                                    message: err.to_string(),
-                                });
-                                return Ok(None);
-                            }
-                        };
-                        let tx = self.conn.transaction()?;
-                        let inserted = replace_item_segments(&tx, item_id, &specs)?;
-                        tx.commit()?;
-                        (inserted, specs)
-                    } else {
-                        let specs = rows.iter().map(|(_, spec)| *spec).collect();
-                        (rows, specs)
-                    }
-                };
-
-                let computed_ocr = match compute_video_segment_ocr(
-                    local_path,
-                    scanned.media_kind,
-                    &segment_specs,
-                    ocr,
-                ) {
-                    Ok(entries) => entries,
-                    Err(err) => {
-                        errors.push(SyncItemError {
-                            locator: scanned.locator.clone(),
-                            message: err.to_string(),
-                        });
-                        return Ok(None);
-                    }
-                };
-                drop(materialized);
-
-                if computed_ocr.is_empty() && existing_any_ocr == 0 {
-                    let tx = self.conn.transaction()?;
-                    record_interpreter_run(
-                        &tx,
-                        item_id,
-                        InterpreterStage::Ocr,
-                        ocr.name(),
-                        ocr.version(),
-                        now_ms,
-                    )?;
-                    tx.commit()?;
-                    return Ok(Some(false));
-                }
-
-                let tx = self.conn.transaction()?;
+        if let Some(computed_ocr) = video_ocr_output {
+            let ocr = interpreters.ocr();
+            let ocr_version =
+                effective_stage_version(scanned.media_kind, InterpreterStage::Ocr, ocr.version());
+            record_interpreter_run(
+                &tx,
+                item_id,
+                InterpreterStage::Ocr,
+                ocr.name(),
+                &ocr_version,
+                now_ms,
+            )?;
+            runs_cache.set_recorded(item_id, InterpreterStage::Ocr, ocr.name(), &ocr_version);
+            if !computed_ocr.is_empty() || existing_any_vid_ocr > 0 {
                 replace_item_segment_ocr(
                     &tx,
                     item_id,
                     &scanned.relative_path,
                     ocr.name(),
-                    ocr.version(),
+                    &ocr_version,
                     &inserted_segments,
                     &computed_ocr,
                     now_ms,
                 )?;
-                record_interpreter_run(
-                    &tx,
-                    item_id,
-                    InterpreterStage::Ocr,
-                    ocr.name(),
-                    ocr.version(),
-                    now_ms,
-                )?;
-                tx.execute(
-                    "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
-                    params![now_ms, item_id],
-                )?;
-                tx.commit()?;
-                Ok(Some(true))
+                any_updated = true;
             }
-            ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => Ok(Some(false)),
-        }
-    }
-
-    /// Backfills speech transcripts for an already-indexed active Audio or Video item
-    /// if a SpeechInterpreter is active and transcripts for its `(name, version)` are absent.
-    /// Returns `Ok(None)` if an error occurred and was recorded in `errors`.
-    fn backfill_missing_transcripts(
-        &mut self,
-        item_id: i64,
-        scanned: &ScannedItem,
-        connector: &dyn Connector,
-        interpreters: &InterpreterSuite,
-        now_ms: i64,
-        errors: &mut Vec<SyncItemError>,
-    ) -> Result<Option<bool>> {
-        let Some(speech) = interpreters.speech() else {
-            return Ok(Some(false));
-        };
-        if !matches!(
-            scanned.media_kind,
-            ItemMediaKind::Video | ItemMediaKind::Audio
-        ) {
-            return Ok(Some(false));
         }
 
-        if has_current_interpreter_run(
-            &self.conn,
-            item_id,
-            InterpreterStage::Speech,
-            speech.name(),
-            speech.version(),
-        )? {
-            return Ok(Some(false));
-        }
-        let existing_count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM interpretations
-             WHERE item_id = ?1
-               AND kind = 'transcript'
-               AND interpreter_name = ?2
-               AND interpreter_version = ?3",
-            params![item_id, speech.name(), speech.version()],
-            |row| row.get(0),
-        )?;
-        if existing_count > 0 {
-            return Ok(Some(false));
-        }
-
-        let existing_any_transcripts: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM interpretations
-             WHERE item_id = ?1 AND kind = 'transcript'",
-            params![item_id],
-            |row| row.get(0),
-        )?;
-
-        let materialized = match connector.materialize(&scanned.locator) {
-            Ok(m) => m,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
-            }
-        };
-        let local_path = materialized.path();
-
-        let has_audio = match probe_has_audio_stream(local_path) {
-            Ok(flag) => flag,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
-            }
-        };
-        if !has_audio {
-            drop(materialized);
-            let tx = self.conn.transaction()?;
-            record_interpreter_run(
-                &tx,
-                item_id,
-                InterpreterStage::Speech,
-                speech.name(),
-                speech.version(),
-                now_ms,
-            )?;
-            if existing_any_transcripts == 0 {
-                tx.commit()?;
-                return Ok(Some(false));
-            }
-            replace_item_transcripts(
-                &tx,
-                item_id,
-                &scanned.relative_path,
-                speech.name(),
-                speech.version(),
-                &[],
-                &[],
-                now_ms,
-            )?;
-            tx.execute(
-                "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
-                params![now_ms, item_id],
-            )?;
-            tx.commit()?;
-            return Ok(Some(true));
-        }
-
-        let (inserted_segments, segment_specs) = {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, segment_index, start_ms, end_ms
-                 FROM segments
-                 WHERE item_id = ?1
-                 ORDER BY segment_index ASC, start_ms ASC",
-            )?;
-            let rows: Vec<(i64, VideoSegmentSpec)> = stmt
-                .query_map(params![item_id], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        VideoSegmentSpec {
-                            segment_index: row.get::<_, i64>(1)? as usize,
-                            start_ms: row.get(2)?,
-                            end_ms: row.get(3)?,
-                        },
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(stmt);
-
-            if rows.is_empty() {
-                let specs = match interpreters.slice_video(local_path) {
-                    Ok(s) => s,
-                    Err(err) => {
-                        errors.push(SyncItemError {
-                            locator: scanned.locator.clone(),
-                            message: err.to_string(),
-                        });
-                        return Ok(None);
-                    }
-                };
-                let tx = self.conn.transaction()?;
-                let inserted = replace_item_segments(&tx, item_id, &specs)?;
-                tx.commit()?;
-                (inserted, specs)
-            } else {
-                let specs = rows.iter().map(|(_, spec)| *spec).collect();
-                (rows, specs)
-            }
-        };
-
-        let computed_transcripts = match compute_transcripts_for_item(
-            local_path,
-            scanned.media_kind,
-            &segment_specs,
-            Some(speech),
-        ) {
-            Ok(transcripts) => transcripts,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
-            }
-        };
-        drop(materialized);
-
-        if computed_transcripts.is_empty() && existing_any_transcripts == 0 {
-            let tx = self.conn.transaction()?;
-            record_interpreter_run(
-                &tx,
-                item_id,
-                InterpreterStage::Speech,
-                speech.name(),
-                speech.version(),
-                now_ms,
-            )?;
-            tx.commit()?;
-            return Ok(Some(false));
-        }
-
-        let tx = self.conn.transaction()?;
-        replace_item_transcripts(
-            &tx,
-            item_id,
-            &scanned.relative_path,
-            speech.name(),
-            speech.version(),
-            &inserted_segments,
-            &computed_transcripts,
-            now_ms,
-        )?;
-        record_interpreter_run(
-            &tx,
-            item_id,
-            InterpreterStage::Speech,
-            speech.name(),
-            speech.version(),
-            now_ms,
-        )?;
-        tx.execute(
-            "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
-            params![now_ms, item_id],
-        )?;
-        tx.commit()?;
-        Ok(Some(true))
-    }
-
-    /// Backfills visual embeddings for an already-indexed active Image or Video item
-    /// if a VisualEmbeddingInterpreter is active and embeddings for its `(name, version)` are absent.
-    /// Returns `Ok(None)` if an error occurred and was recorded in `errors`.
-    fn backfill_missing_visual_embeddings(
-        &mut self,
-        item_id: i64,
-        scanned: &ScannedItem,
-        connector: &dyn Connector,
-        interpreters: &InterpreterSuite,
-        now_ms: i64,
-        errors: &mut Vec<SyncItemError>,
-    ) -> Result<Option<bool>> {
-        let Some(visual) = interpreters.visual() else {
-            return Ok(Some(false));
-        };
-        if !matches!(
-            scanned.media_kind,
-            ItemMediaKind::Image | ItemMediaKind::Video
-        ) {
-            return Ok(Some(false));
-        }
-
-        if has_current_interpreter_run(
-            &self.conn,
-            item_id,
-            InterpreterStage::Visual,
-            visual.name(),
-            visual.version(),
-        )? {
-            return Ok(Some(false));
-        }
-        let existing_count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM embeddings
-             WHERE item_id = ?1 AND interpreter_name = ?2 AND interpreter_version = ?3",
-            params![item_id, visual.name(), visual.version()],
-            |row| row.get(0),
-        )?;
-        if existing_count > 0 {
-            return Ok(Some(false));
-        }
-
-        let existing_any_embeddings: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM embeddings WHERE item_id = ?1",
-            params![item_id],
-            |row| row.get(0),
-        )?;
-
-        let materialized = match connector.materialize(&scanned.locator) {
-            Ok(m) => m,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
-            }
-        };
-        let local_path = materialized.path();
-
-        let (inserted_segments, video_specs) = if scanned.media_kind == ItemMediaKind::Video {
-            let mut stmt = self.conn.prepare(
-                "SELECT id, segment_index, start_ms, end_ms
-                 FROM segments
-                 WHERE item_id = ?1
-                 ORDER BY segment_index ASC, start_ms ASC",
-            )?;
-            let rows: Vec<(i64, VideoSegmentSpec)> = stmt
-                .query_map(params![item_id], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        VideoSegmentSpec {
-                            segment_index: row.get::<_, i64>(1)? as usize,
-                            start_ms: row.get(2)?,
-                            end_ms: row.get(3)?,
-                        },
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(stmt);
-
-            if rows.is_empty() {
-                let specs = match interpreters.slice_video(local_path) {
-                    Ok(s) => s,
-                    Err(err) => {
-                        errors.push(SyncItemError {
-                            locator: scanned.locator.clone(),
-                            message: err.to_string(),
-                        });
-                        return Ok(None);
-                    }
-                };
-                let tx = self.conn.transaction()?;
-                let inserted = replace_item_segments(&tx, item_id, &specs)?;
-                tx.commit()?;
-                (inserted, specs)
-            } else {
-                let specs = rows.iter().map(|(_, spec)| *spec).collect();
-                (rows, specs)
-            }
-        } else {
-            (Vec::new(), Vec::new())
-        };
-
-        let computed = match compute_visual_embeddings_for_item(
-            local_path,
-            scanned.media_kind,
-            &video_specs,
-            Some(visual),
-        ) {
-            Ok(embs) => embs,
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return Ok(None);
-            }
-        };
-        drop(materialized);
-
-        if computed.is_empty() && existing_any_embeddings == 0 {
-            let tx = self.conn.transaction()?;
+        if let Some(computed_embeddings) = visual_output
+            && let Some(visual) = interpreters.visual()
+        {
+            let visual_version = effective_stage_version(
+                scanned.media_kind,
+                InterpreterStage::Visual,
+                visual.version(),
+            );
             record_interpreter_run(
                 &tx,
                 item_id,
                 InterpreterStage::Visual,
                 visual.name(),
-                visual.version(),
+                &visual_version,
                 now_ms,
             )?;
-            tx.commit()?;
-            return Ok(Some(false));
+            runs_cache.set_recorded(
+                item_id,
+                InterpreterStage::Visual,
+                visual.name(),
+                &visual_version,
+            );
+            if !computed_embeddings.is_empty() || existing_any_visual > 0 {
+                replace_item_embeddings(
+                    &tx,
+                    item_id,
+                    visual.name(),
+                    &visual_version,
+                    &inserted_segments,
+                    &computed_embeddings,
+                    now_ms,
+                )?;
+                any_updated = true;
+            }
         }
 
-        let tx = self.conn.transaction()?;
-        replace_item_embeddings(
-            &tx,
-            item_id,
-            visual.name(),
+        if let Some(computed_transcripts) = speech_output
+            && let Some(speech) = interpreters.speech()
+        {
+            record_interpreter_run(
+                &tx,
+                item_id,
+                InterpreterStage::Speech,
+                speech.name(),
+                speech.version(),
+                now_ms,
+            )?;
+            runs_cache.set_recorded(
+                item_id,
+                InterpreterStage::Speech,
+                speech.name(),
+                speech.version(),
+            );
+            if !computed_transcripts.is_empty() || existing_any_speech > 0 {
+                replace_item_transcripts(
+                    &tx,
+                    item_id,
+                    &scanned.relative_path,
+                    speech.name(),
+                    speech.version(),
+                    &inserted_segments,
+                    &computed_transcripts,
+                    now_ms,
+                )?;
+                any_updated = true;
+            }
+        }
+
+        if any_updated {
+            tx.execute(
+                "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
+                params![now_ms, item_id],
+            )?;
+        }
+        tx.commit()?;
+
+        Ok(BackfillOutcome {
+            updated: any_updated,
+            had_error,
+        })
+    }
+
+    fn stage_needs_pdf_backfill(
+        &self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        interpreters: &InterpreterSuite,
+        runs_cache: &mut InterpreterRunCache,
+    ) -> Result<bool> {
+        if scanned.media_kind != ItemMediaKind::Pdf {
+            return Ok(false);
+        }
+        let pdf = interpreters.pdf();
+        if runs_cache.has_current(item_id, InterpreterStage::Pdf, pdf.name(), pdf.version()) {
+            return Ok(false);
+        }
+        let existing_match: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM interpretations
+             WHERE item_id = ?1
+               AND segment_id IS NULL
+               AND kind = 'pdf_text'
+               AND interpreter_name = ?2
+               AND interpreter_version = ?3",
+            )?
+            .query_row(params![item_id, pdf.name(), pdf.version()], |row| {
+                row.get(0)
+            })?;
+        if existing_match > 0 {
+            runs_cache.queue_marker(item_id, InterpreterStage::Pdf, pdf.name(), pdf.version());
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn stage_needs_ocr_backfill(
+        &self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        interpreters: &InterpreterSuite,
+        runs_cache: &mut InterpreterRunCache,
+    ) -> Result<bool> {
+        let ocr = interpreters.ocr();
+        match scanned.media_kind {
+            ItemMediaKind::Image => {
+                if runs_cache.has_current(item_id, InterpreterStage::Ocr, ocr.name(), ocr.version())
+                {
+                    return Ok(false);
+                }
+                let existing_match: i64 = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT COUNT(*) FROM interpretations
+                         WHERE item_id = ?1
+                           AND segment_id IS NULL
+                           AND kind = 'ocr'
+                           AND interpreter_name = ?2
+                           AND interpreter_version = ?3",
+                    )?
+                    .query_row(params![item_id, ocr.name(), ocr.version()], |row| {
+                        row.get(0)
+                    })?;
+                if existing_match > 0 {
+                    runs_cache.queue_marker(
+                        item_id,
+                        InterpreterStage::Ocr,
+                        ocr.name(),
+                        ocr.version(),
+                    );
+                    return Ok(false);
+                }
+                let any_ocr = self.count_item_interpretations(item_id, "ocr", false)?;
+                let has_any_ocr_run = runs_cache.has_any(item_id, InterpreterStage::Ocr);
+                // Legacy Catalog safeguard: if an Apple Photos image had empty OCR and fell back
+                // to a connector summary before `interpreter_runs` existed, record its marker
+                // without re-running OCR unless an older OCR run/interpretation existed.
+                if scanned.metadata_note.is_some() && any_ocr == 0 && !has_any_ocr_run {
+                    runs_cache.queue_marker(
+                        item_id,
+                        InterpreterStage::Ocr,
+                        ocr.name(),
+                        ocr.version(),
+                    );
+                    return Ok(false);
+                }
+                Ok(true)
+            }
+            ItemMediaKind::Video => {
+                let ocr_version = effective_stage_version(
+                    scanned.media_kind,
+                    InterpreterStage::Ocr,
+                    ocr.version(),
+                );
+                if runs_cache.has_current(item_id, InterpreterStage::Ocr, ocr.name(), &ocr_version)
+                {
+                    return Ok(false);
+                }
+                let existing_match: i64 = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT COUNT(*) FROM interpretations
+                         WHERE item_id = ?1
+                           AND segment_id IS NOT NULL
+                           AND kind = 'ocr'
+                           AND interpreter_name = ?2
+                           AND interpreter_version = ?3",
+                    )?
+                    .query_row(params![item_id, ocr.name(), &ocr_version], |row| row.get(0))?;
+                if existing_match > 0 {
+                    runs_cache.queue_marker(
+                        item_id,
+                        InterpreterStage::Ocr,
+                        ocr.name(),
+                        &ocr_version,
+                    );
+                    return Ok(false);
+                }
+                Ok(true)
+            }
+            ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => Ok(false),
+        }
+    }
+
+    fn stage_needs_visual_backfill(
+        &self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        interpreters: &InterpreterSuite,
+        runs_cache: &mut InterpreterRunCache,
+    ) -> Result<bool> {
+        let Some(visual) = interpreters.visual() else {
+            return Ok(false);
+        };
+        if !matches!(
+            scanned.media_kind,
+            ItemMediaKind::Image | ItemMediaKind::Video
+        ) {
+            return Ok(false);
+        }
+        let visual_version = effective_stage_version(
+            scanned.media_kind,
+            InterpreterStage::Visual,
             visual.version(),
-            &inserted_segments,
-            &computed,
-            now_ms,
-        )?;
-        record_interpreter_run(
-            &tx,
+        );
+        if runs_cache.has_current(
             item_id,
             InterpreterStage::Visual,
             visual.name(),
-            visual.version(),
-            now_ms,
+            &visual_version,
+        ) {
+            return Ok(false);
+        }
+        let existing_count: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM embeddings
+                 WHERE item_id = ?1 AND interpreter_name = ?2 AND interpreter_version = ?3",
+            )?
+            .query_row(params![item_id, visual.name(), &visual_version], |row| {
+                row.get(0)
+            })?;
+        if existing_count > 0 {
+            runs_cache.queue_marker(
+                item_id,
+                InterpreterStage::Visual,
+                visual.name(),
+                &visual_version,
+            );
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn stage_needs_speech_backfill(
+        &self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        interpreters: &InterpreterSuite,
+        runs_cache: &mut InterpreterRunCache,
+    ) -> Result<bool> {
+        let Some(speech) = interpreters.speech() else {
+            return Ok(false);
+        };
+        if !matches!(
+            scanned.media_kind,
+            ItemMediaKind::Video | ItemMediaKind::Audio
+        ) {
+            return Ok(false);
+        }
+        if runs_cache.has_current(
+            item_id,
+            InterpreterStage::Speech,
+            speech.name(),
+            speech.version(),
+        ) {
+            return Ok(false);
+        }
+        let existing_count: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM interpretations
+                 WHERE item_id = ?1
+                   AND kind = 'transcript'
+                   AND interpreter_name = ?2
+                   AND interpreter_version = ?3",
+            )?
+            .query_row(params![item_id, speech.name(), speech.version()], |row| {
+                row.get(0)
+            })?;
+        if existing_count > 0 {
+            runs_cache.queue_marker(
+                item_id,
+                InterpreterStage::Speech,
+                speech.name(),
+                speech.version(),
+            );
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn count_item_interpretations(
+        &self,
+        item_id: i64,
+        kind: &str,
+        segment_scoped: bool,
+    ) -> Result<i64> {
+        let sql = if segment_scoped {
+            "SELECT COUNT(*) FROM interpretations WHERE item_id = ?1 AND segment_id IS NOT NULL AND kind = ?2"
+        } else {
+            "SELECT COUNT(*) FROM interpretations WHERE item_id = ?1 AND segment_id IS NULL AND kind = ?2"
+        };
+        let count: i64 = self
+            .conn
+            .prepare_cached(sql)?
+            .query_row(params![item_id, kind], |row| row.get(0))?;
+        Ok(count)
+    }
+
+    fn load_item_segments(&self, item_id: i64) -> Result<Vec<(i64, VideoSegmentSpec)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, segment_index, start_ms, end_ms
+             FROM segments
+             WHERE item_id = ?1
+             ORDER BY segment_index ASC, start_ms ASC",
         )?;
-        tx.execute(
-            "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
-            params![now_ms, item_id],
-        )?;
-        tx.commit()?;
-        Ok(Some(true))
+        let rows: Vec<(i64, VideoSegmentSpec)> = stmt
+            .query_map(params![item_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    VideoSegmentSpec {
+                        segment_index: row.get::<_, i64>(1)? as usize,
+                        start_ms: row.get(2)?,
+                        end_ms: row.get(3)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 }
