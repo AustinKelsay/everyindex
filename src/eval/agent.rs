@@ -1446,12 +1446,8 @@ fn call_requested_peek_view(call: &PiToolCall, expected_view: &str) -> bool {
     {
         return true;
     }
-    if expected_view.eq_ignore_ascii_case("keyframe")
+    expected_view.eq_ignore_ascii_case("keyframe")
         && args.get("keyframe").and_then(Value::as_bool) == Some(true)
-    {
-        return true;
-    }
-    false
 }
 
 fn normalize_exact_locator(raw: &str) -> String {
