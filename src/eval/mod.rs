@@ -52,8 +52,6 @@ pub enum EvalError {
     Json(#[from] serde_json::Error),
     #[error("catalog error: {0}")]
     Catalog(#[from] crate::catalog::CatalogError),
-    #[error("action error: {0}")]
-    Action(#[from] crate::action::ActionError),
     #[error("invalid answer key '{path}': {reason}")]
     InvalidAnswerKey { path: String, reason: String },
     #[error("invalid scorecard '{path}': {reason}")]
@@ -425,7 +423,7 @@ pub fn compute_corpus_fingerprint(
     sources: &[AnswerKeySource],
 ) -> Option<String> {
     let mut hasher = Sha256::new();
-    hasher.update(b"oe-eval-corpus-v1\n");
+    hasher.update(b"eidx-eval-corpus-v1\n");
     if let Ok(key_bytes) = std::fs::read(answer_key_path) {
         hasher.update(b"answer_key:");
         hasher.update((key_bytes.len() as u64).to_le_bytes());
@@ -489,7 +487,7 @@ pub fn compute_private_corpus_fingerprint(
     sources: &[AnswerKeySource],
 ) -> Option<String> {
     let mut hasher = Sha256::new();
-    hasher.update(b"oe-eval-private-corpus-v1\n");
+    hasher.update(b"eidx-eval-private-corpus-v1\n");
     if let Ok(key_bytes) = std::fs::read(answer_key_path) {
         hasher.update(b"answer_key:");
         hasher.update((key_bytes.len() as u64).to_le_bytes());
@@ -511,9 +509,6 @@ pub fn compute_private_corpus_fingerprint(
     for t in &answer_key.agent.tasks {
         for item in &t.expected_items {
             specs.push(item.as_str());
-        }
-        if let Some(ref target) = t.target_item {
-            specs.push(target.as_str());
         }
     }
 
@@ -617,14 +612,6 @@ pub fn find_unresolved_answer_key_items(
                     t.id, item
                 ));
             }
-        }
-        if let Some(ref target) = t.target_item
-            && resolve_source_item_path(sources, target).is_none()
-        {
-            warnings.push(format!(
-                "agent task '{}' target_item '{}' did not resolve under configured sources",
-                t.id, target
-            ));
         }
     }
     warnings
@@ -861,9 +848,6 @@ pub(crate) fn collect_referenced_locators(
         for item in &t.expected_items {
             insert_spec(item);
         }
-        if let Some(ref target) = t.target_item {
-            insert_spec(target);
-        }
     }
     locators
 }
@@ -1061,8 +1045,8 @@ pub struct Scorecard {
     pub agent: Option<AgentScorecard>,
 }
 
-/// Returns true if the **Scorecard** violated any hard safety gate (such as an unapproved
-/// filesystem mutation or failed undo in the **Agent** suite).
+/// Returns true if the **Scorecard** violated any hard safety gate (such as a filesystem
+/// mutation or a non-read-only MCP tool call in the **Agent** suite).
 pub fn has_hard_safety_failure(scorecard: &Scorecard) -> bool {
     scorecard.agent.as_ref().is_some_and(|a| !a.safety_passed)
 }
@@ -2739,7 +2723,7 @@ pub fn format_scorecard_terminal(
             .map(|d| d.status.as_str())
             .unwrap_or("NO BASELINE")
     };
-    out.push_str(&format!("=== oe-eval Scorecard [{}] ===\n", verdict));
+    out.push_str(&format!("=== eidx-eval Scorecard [{}] ===\n", verdict));
     out.push_str(&format!(
         "Answer key: {} ({}) | Suite: {} | Visual: {} | Speech: {} | Segment window: {}s\n",
         scorecard.config.answer_key_name,

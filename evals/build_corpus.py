@@ -5,7 +5,7 @@
 #   "pillow>=10.0",
 # ]
 # ///
-"""Deterministic synthetic Eval corpus generator for organize-everything (ADR 0010).
+"""Deterministic synthetic Eval corpus generator for Everyindex (ADR 0010).
 
 Generates ~24 compact (< 5 MB total), non-private synthetic Items under `evals/corpus/`
 covering Documents/PDFs, rendered UI screenshots (including macOS U+202F filenames),
@@ -252,15 +252,15 @@ def generate_documents(root: Path) -> None:
     )
 
     (docs / "project_roadmap.md").write_text(
-        """# Organize Everything — Q4 2026 Roadmap
+        """# Everyindex — Q4 2026 Roadmap
 
 ## Core Milestones
 - **Local-first Catalog (ADR 0002):** SQLite + FTS5 + `sqlite-vec` indexing files in place with zero duplicate file hoarding.
 - **Native Apple Vision OCR:** Accurate text extraction across screenshots and video Segment keyframes.
 - **Clipstral MLX Visual Search:** Multimodal image, text, and video Segment similarity search on Apple Silicon.
 - **Clef Decision Triage:** Calibrated probability scoring for clutter vs. keeper sorting via local Ollama.
-- **Reversible Action Journal (ADR 0005):** Staged Action plans with instant undo and zero hard deletes.
-- **Real-Model Eval Harness (`oe-eval`):** Reproducible synthetic Eval corpus + private local Answer key grading.
+- **Read-only Agent Interface:** MCP `search`, `peek`, and `triage` tools that never modify Source files.
+- **Real-Model Eval Harness (`eidx-eval`):** Reproducible synthetic Eval corpus + private local Answer key grading.
 """,
         encoding="utf-8",
     )
@@ -847,7 +847,7 @@ def render_video_slide(
 def encode_slides_video(slides: Sequence[tuple[Image.Image, int]], out_path: Path) -> None:
     """Encodes a list of (PIL Image, duration_secs) into a compact deterministic H.264 video."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="oe-eval-vid-") as td:
+    with tempfile.TemporaryDirectory(prefix="eidx-eval-vid-") as td:
         td_path = Path(td)
         cmd: list[str] = ["ffmpeg", "-y", "-v", "error"]
         filter_inputs: list[str] = []
@@ -957,7 +957,7 @@ def encode_audio_only_mp4(
     the validated committed spoken clip when /usr/bin/say is unavailable (never emits a sine wave)."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if SAY_BIN.is_file():
-        with tempfile.TemporaryDirectory(prefix="oe-eval-say-") as td:
+        with tempfile.TemporaryDirectory(prefix="eidx-eval-say-") as td:
             aiff_path = Path(td) / "speech.aiff"
             subprocess.run([str(SAY_BIN), "-o", str(aiff_path), spoken_text], check=True)
             cmd = [
@@ -1090,8 +1090,8 @@ def generate_media(root: Path) -> None:
 # Entrypoint
 # ---------------------------------------------------------------------------
 
-MANIFEST_NAME = ".oe_eval_corpus_manifest.json"
-MANIFEST_GENERATOR = "organize-everything/evals/build_corpus.py"
+MANIFEST_NAME = ".eidx_eval_corpus_manifest.json"
+MANIFEST_GENERATOR = "everyindex/evals/build_corpus.py"
 
 
 def _expected_corpus_rel_paths() -> list[str]:
@@ -1268,7 +1268,7 @@ def _preflight_output_dir(
 
 def _atomic_copy_file(src: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".oe_tmp_", dir=str(dest.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=".eidx_tmp_", dir=str(dest.parent))
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
@@ -1281,7 +1281,7 @@ def _atomic_copy_file(src: Path, dest: Path) -> None:
 
 def _atomic_write_text(dest: Path, text: str) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".oe_tmp_", dir=str(dest.parent))
+    fd, tmp_name = tempfile.mkstemp(prefix=".eidx_tmp_", dir=str(dest.parent))
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
@@ -1305,8 +1305,8 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
 
     # Stage all generated assets in an isolated temporary directory first so any generator
     # or ffmpeg failure leaves out_dir completely untouched for clean retries.
-    staging_dir = Path(tempfile.mkdtemp(prefix="oe-eval-corpus-stage-"))
-    backup_dir = staging_dir / ".oe_rollback_backup"
+    staging_dir = Path(tempfile.mkdtemp(prefix="eidx-eval-corpus-stage-"))
+    backup_dir = staging_dir / ".eidx_rollback_backup"
     preserve_backup = False
     try:
         generate_documents(staging_dir)
@@ -1444,7 +1444,7 @@ def build_corpus(out_dir: Path, *, clean: bool = True) -> tuple[int, int]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Build the deterministic synthetic Eval corpus for organize-everything."
+        description="Build the deterministic synthetic Eval corpus for Everyindex."
     )
     parser.add_argument(
         "--out",

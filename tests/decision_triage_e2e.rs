@@ -1,8 +1,8 @@
-use organize_everything::catalog::{
+use everyindex::catalog::{
     Catalog, DecisionFilter, PeekRequest, PeekView, SearchQuery, TriageOptions, TriageTextInput,
     triage_texts,
 };
-use organize_everything::interpreter::{
+use everyindex::interpreter::{
     DEFAULT_CLEF_MODEL, DecisionImage, DecisionInput, DecisionInterpreter, DecisionQuestion,
     DecisionQuestionKind, DecisionResult, InterpreterError, InterpreterSuite, OcrInterpreter,
     OllamaClefInterpreter, PdfInterpreter, encode_base64, validate_decision_results,
@@ -915,10 +915,10 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     )
     .unwrap();
 
-    let oe = || std::process::Command::new(env!("CARGO_BIN_EXE_oe"));
+    let eidx = || std::process::Command::new(env!("CARGO_BIN_EXE_eidx"));
 
     // 1. Register source and sync
-    let add = oe()
+    let add = eidx()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -936,7 +936,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         String::from_utf8_lossy(&add.stderr)
     );
 
-    let sync = oe()
+    let sync = eidx()
         .args(["--catalog", catalog_path.to_str().unwrap(), "sync"])
         .output()
         .unwrap();
@@ -949,8 +949,8 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     // 3 catalog items + 3 JSONL messages = 6 mock /v1/systemone requests
     let (mock_url, handle) = spawn_dynamic_mock_systemone_server(6);
 
-    // 2. oe triage over catalog matches (persisting Decisions into SQLite)
-    let triage_out = oe()
+    // 2. eidx triage over catalog matches (persisting Decisions into SQLite)
+    let triage_out = eidx()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -977,7 +977,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         .unwrap();
     assert!(
         triage_out.status.success(),
-        "oe triage failed: {}",
+        "eidx triage failed: {}",
         String::from_utf8_lossy(&triage_out.stderr)
     );
     let triage_json: Value = serde_json::from_slice(&triage_out.stdout).unwrap();
@@ -990,8 +990,8 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         .unwrap()
         .to_string();
 
-    // 3. oe search --decision clutter=yes --min-confidence 0.85 --json (no text query!)
-    let search_out = oe()
+    // 3. eidx search --decision clutter=yes --min-confidence 0.85 --json (no text query!)
+    let search_out = eidx()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -1006,7 +1006,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         .unwrap();
     assert!(
         search_out.status.success(),
-        "oe search --decision failed: {}",
+        "eidx search --decision failed: {}",
         String::from_utf8_lossy(&search_out.stderr)
     );
     let search_json: Value = serde_json::from_slice(&search_out.stdout).unwrap();
@@ -1015,8 +1015,8 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     assert_eq!(arr[0]["relative_path"], "trash.md");
     assert_eq!(arr[0]["interpretation_kind"], "decision");
 
-    // 4. oe peek <locator> --decisions --json
-    let peek_out = oe()
+    // 4. eidx peek <locator> --decisions --json
+    let peek_out = eidx()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -1029,7 +1029,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         .unwrap();
     assert!(
         peek_out.status.success(),
-        "oe peek --decisions failed: {}",
+        "eidx peek --decisions failed: {}",
         String::from_utf8_lossy(&peek_out.stderr)
     );
     let peek_json: Value = serde_json::from_slice(&peek_out.stdout).unwrap();
@@ -1040,7 +1040,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     assert_eq!(decisions[0]["model_id"], "clef-flash");
     assert_eq!(decisions[0]["schema_version"], "1");
 
-    // 5. oe triage --messages <jsonl_file> (message-list triage filtering)
+    // 5. eidx triage --messages <jsonl_file> (message-list triage filtering)
     let jsonl_path = tmp.path().join("messages.jsonl");
     std::fs::write(
         &jsonl_path,
@@ -1052,7 +1052,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     )
     .unwrap();
 
-    let msg_triage = oe()
+    let msg_triage = eidx()
         .args([
             "--ollama-url",
             &mock_url,
@@ -1081,7 +1081,7 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
         .unwrap();
     assert!(
         msg_triage.status.success(),
-        "oe triage --messages failed: {}",
+        "eidx triage --messages failed: {}",
         String::from_utf8_lossy(&msg_triage.stderr)
     );
     let msg_json: Value = serde_json::from_slice(&msg_triage.stdout).unwrap();

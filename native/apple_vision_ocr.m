@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static char *oe_strdup_nsstring(NSString *str) {
+static char *eidx_strdup_nsstring(NSString *str) {
     if (str == nil) {
         return strdup("");
     }
@@ -15,7 +15,7 @@ static char *oe_strdup_nsstring(NSString *str) {
     return strdup(utf8);
 }
 
-int oe_vision_ocr_file(const char *path, char **out_text, char **out_error) {
+int eidx_vision_ocr_file(const char *path, char **out_text, char **out_error) {
     if (out_text != NULL) {
         *out_text = NULL;
     }
@@ -24,7 +24,7 @@ int oe_vision_ocr_file(const char *path, char **out_text, char **out_error) {
     }
     if (path == NULL || out_text == NULL) {
         if (out_error != NULL) {
-            *out_error = strdup("invalid null argument to oe_vision_ocr_file");
+            *out_error = strdup("invalid null argument to eidx_vision_ocr_file");
         }
         return 1;
     }
@@ -40,7 +40,7 @@ int oe_vision_ocr_file(const char *path, char **out_text, char **out_error) {
 
         if (![[NSFileManager defaultManager] fileExistsAtPath:nsPath]) {
             if (out_error != NULL) {
-                *out_error = oe_strdup_nsstring(
+                *out_error = eidx_strdup_nsstring(
                     [NSString stringWithFormat:@"image file does not exist: %@", nsPath]
                 );
             }
@@ -80,7 +80,7 @@ int oe_vision_ocr_file(const char *path, char **out_text, char **out_error) {
                 NSString *msg = error != nil
                     ? [error localizedDescription]
                     : @"Vision text recognition failed";
-                *out_error = oe_strdup_nsstring(msg);
+                *out_error = eidx_strdup_nsstring(msg);
             }
             return 4;
         }
@@ -94,11 +94,11 @@ int oe_vision_ocr_file(const char *path, char **out_text, char **out_error) {
         }
 
         NSString *joined = [lines componentsJoinedByString:@"\n"];
-        *out_text = oe_strdup_nsstring(joined);
+        *out_text = eidx_strdup_nsstring(joined);
         return 0;
     }
 }
 
-void oe_vision_free(char *ptr) {
+void eidx_vision_free(char *ptr) {
     free(ptr);
 }

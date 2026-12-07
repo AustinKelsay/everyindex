@@ -1,4 +1,6 @@
-//! Connectors provide the read/write boundary for Sources (local folders, Apple iCloud/Photos, rclone clouds).
+//! Connectors provide the strictly read-only boundary for Sources (local folders, Apple
+//! iCloud/Photos, rclone clouds): they list, inspect, and temporarily materialize Items but
+//! never move, rename, copy, or delete them.
 
 pub mod apple_photos;
 pub mod icloud;
@@ -199,12 +201,8 @@ pub enum ConnectorError {
     InvalidRoot(String),
     #[error("source item does not exist: {0}")]
     SourceMissing(String),
-    #[error("destination path already exists: {0}")]
-    DestinationExists(String),
     #[error("item is cloud-only and not downloaded locally (refusing automatic download): {0}")]
     CloudOnlyItem(String),
-    #[error("mutation not supported for this source: {0}")]
-    UnsupportedMutation(String),
     #[error("invalid locator: {0}")]
     InvalidLocator(String),
     #[error("external connector command '{command}' failed: {message}")]
@@ -213,15 +211,11 @@ pub enum ConnectorError {
     Database(String),
 }
 
+/// Read-only Source access: scan, materialize, inspect, and existence checks only.
 pub trait Connector {
     fn kind(&self) -> SourceKind;
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError>;
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
     fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError>;
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError>;
-    fn move_within(
-        &self,
-        from_locator: &str,
-        to_locator: &str,
-    ) -> Result<ItemSnapshot, ConnectorError>;
 }

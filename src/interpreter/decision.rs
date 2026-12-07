@@ -557,11 +557,11 @@ impl OllamaClefInterpreter {
     }
 
     pub fn from_env() -> Self {
-        let base_url = std::env::var("OE_OLLAMA_URL")
+        let base_url = std::env::var("EIDX_OLLAMA_URL")
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_OLLAMA_URL.to_string());
-        let model_id = std::env::var("OE_CLEF_MODEL")
+        let model_id = std::env::var("EIDX_CLEF_MODEL")
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_CLEF_MODEL.to_string());

@@ -14,7 +14,7 @@
 //! | Module | Responsibility |
 //! | --- | --- |
 //! | `schema` | SQLite/FTS5/sqlite-vec DDL and additive migrations |
-//! | `items` | Item/locator resolution, tags, Action-boundary locator rewrites |
+//! | `items` | Item/locator resolution and Source/Connector lookup |
 //! | `sync` | Source sync, change detection, `interpreter_runs` ledger |
 //! | `backfill` | Interpretation upgrades for unchanged Items |
 //! | `interpretations` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
@@ -614,8 +614,6 @@ pub struct PeekResult {
     pub transcript: Option<PeekTranscript>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<StoredDecision>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -631,17 +629,6 @@ pub(crate) struct CatalogItemRecord {
     pub modified_ns: i64,
     pub content_hash: String,
     pub status: ItemStatus,
-}
-
-pub(crate) struct ItemLocatorUpdate<'a> {
-    pub item_id: i64,
-    pub source_id: i64,
-    pub new_locator: &'a str,
-    pub new_relative_path: &'a str,
-    pub size_bytes: u64,
-    pub modified_ns: i64,
-    pub content_hash: &'a str,
-    pub now_ms: i64,
 }
 
 pub(crate) struct CatalogMutationGuard {
@@ -688,8 +675,8 @@ impl Catalog {
         })
     }
 
-    /// Acquires a cross-process advisory exclusive lock coordinating filesystem + Catalog
-    /// mutations (`sync`, `execute_plan`, `undo`) while leaving read queries concurrent.
+    /// Acquires a cross-process advisory exclusive lock serializing Catalog `sync`
+    /// writes across processes while leaving read queries concurrent.
     pub(crate) fn acquire_mutation_lock(&self) -> Result<CatalogMutationGuard> {
         let Some(ref lock_path) = self.lock_path else {
             return Ok(CatalogMutationGuard { _file: None });
@@ -722,7 +709,7 @@ impl Catalog {
         if let Some(ref bin) = self.rclone_bin {
             return bin.clone();
         }
-        std::env::var_os("OE_RCLONE_BIN")
+        std::env::var_os("EIDX_RCLONE_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("rclone"))
@@ -735,14 +722,6 @@ impl Catalog {
 
     pub fn set_visual_interpreter(&mut self, visual: Option<Box<dyn VisualEmbeddingInterpreter>>) {
         self.visual_interpreter = visual;
-    }
-
-    pub(crate) fn conn(&self) -> &Connection {
-        &self.conn
-    }
-
-    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
-        &mut self.conn
     }
 
     pub fn sqlite_vec_version(&self) -> Result<String> {
@@ -1003,9 +982,93 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
         let timeout_ms: i64 = catalog
-            .conn()
+            .conn
             .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
             .unwrap();
         assert_eq!(timeout_ms, 15_000);
+    }
+
+    fn table_names(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn fresh_catalog_has_no_action_plan_tag_or_journal_tables() {
+        let tmp = TempDir::new().unwrap();
+        let catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+        let tables = table_names(&catalog.conn);
+        for legacy in [
+            "action_plans",
+            "action_plan_items",
+            "action_journal",
+            "item_tags",
+        ] {
+            assert!(
+                !tables.iter().any(|t| t == legacy),
+                "read-only Catalog must not create legacy table '{legacy}': {tables:?}"
+            );
+        }
+        assert!(tables.iter().any(|t| t == "items"));
+        assert!(tables.iter().any(|t| t == "decisions"));
+    }
+
+    #[test]
+    fn legacy_catalog_with_action_tables_still_opens_and_syncs_cleanly() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("legacy.sqlite");
+        let source_dir = tmp.path().join("Docs");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::write(source_dir.join("note.txt"), "legacy catalog upgrade note").unwrap();
+
+        // Simulate a Catalog created by an older build that still carried the Action layer.
+        {
+            let catalog = Catalog::open(&path).unwrap();
+            catalog
+                .register_local_source(&source_dir, Some("docs"))
+                .unwrap();
+            catalog
+                .conn
+                .execute_batch(
+                    "CREATE TABLE action_plans (id TEXT PRIMARY KEY, status TEXT NOT NULL,
+                         created_at_ms INTEGER NOT NULL, executed_at_ms INTEGER, note TEXT,
+                         policy_json TEXT, all_auto_approved INTEGER NOT NULL DEFAULT 0,
+                         approved_by_owner INTEGER NOT NULL DEFAULT 0);
+                     CREATE TABLE action_journal (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         plan_id TEXT REFERENCES action_plans(id), action_kind TEXT NOT NULL,
+                         item_id INTEGER REFERENCES items(id), before_locator TEXT NOT NULL,
+                         after_locator TEXT NOT NULL, status TEXT NOT NULL,
+                         executed_at_ms INTEGER NOT NULL);
+                     CREATE TABLE item_tags (item_id INTEGER NOT NULL REFERENCES items(id)
+                         ON DELETE CASCADE, tag TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
+                         PRIMARY KEY (item_id, tag));
+                     INSERT INTO action_plans (id, status, created_at_ms) VALUES ('p1', 'executed', 1);
+                     INSERT INTO action_journal (plan_id, action_kind, before_locator, after_locator,
+                         status, executed_at_ms) VALUES ('p1', 'move', '/a', '/b', 'executed', 1);",
+                )
+                .unwrap();
+        }
+
+        let mut reopened = Catalog::open(&path).unwrap();
+        let reports = reopened
+            .sync_all_sources(&crate::interpreter::InterpreterSuite::native())
+            .unwrap();
+        assert!(reports[0].errors.is_empty(), "{:?}", reports[0].errors);
+        let hits = reopened
+            .search(&SearchQuery::new("legacy catalog"))
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+
+        // Legacy rows are left untouched (never read, never dropped).
+        let journal_rows: i64 = reopened
+            .conn
+            .query_row("SELECT COUNT(*) FROM action_journal", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_rows, 1);
     }
 }

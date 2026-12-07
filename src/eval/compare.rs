@@ -928,7 +928,7 @@ pub fn format_comparison_terminal(cmp: &ScorecardComparison) -> String {
         cmp.status.as_str()
     };
 
-    out.push_str(&format!("=== oe-eval Compare [{header_verdict}] ===\n"));
+    out.push_str(&format!("=== eidx-eval Compare [{header_verdict}] ===\n"));
     out.push_str(&format!("  A (reference): {}\n", cmp.reference_label));
     out.push_str(&format!(
         "                 {}\n",

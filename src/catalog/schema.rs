@@ -1,7 +1,9 @@
 //! SQLite + FTS5 + sqlite-vec schema for the local Catalog (ADR 0008).
 //!
-//! Stores only Item locators, Segment timestamps, Interpretations, Decisions,
-//! and the Action journal—never copies of source files (ADR 0002).
+//! Stores only Item locators, Segment timestamps, Interpretations, and Decisions—never
+//! copies of source files (ADR 0002). Everyindex is read-only toward Sources, so the
+//! schema has no Action, plan, tag, or journal tables. Catalogs created by older builds
+//! may still contain such legacy tables; they are left untouched and simply ignored.
 
 use rusqlite::Connection;
 
@@ -104,64 +106,6 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_decisions_item_question ON decisions(item_id, question_key);
-
-CREATE TABLE IF NOT EXISTS item_tags (
-    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-    tag TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (item_id, tag)
-);
-
-CREATE INDEX IF NOT EXISTS idx_item_tags_tag ON item_tags(tag);
-
-CREATE TABLE IF NOT EXISTS action_plans (
-    id TEXT PRIMARY KEY,
-    status TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL,
-    executed_at_ms INTEGER,
-    note TEXT,
-    policy_json TEXT,
-    all_auto_approved INTEGER NOT NULL DEFAULT 0,
-    approved_by_owner INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS action_plan_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    plan_id TEXT NOT NULL REFERENCES action_plans(id) ON DELETE CASCADE,
-    action_index INTEGER NOT NULL,
-    action_kind TEXT NOT NULL,
-    item_id INTEGER REFERENCES items(id),
-    source_id INTEGER REFERENCES sources(id),
-    source_name TEXT NOT NULL,
-    before_locator TEXT NOT NULL,
-    after_locator TEXT NOT NULL,
-    expected_size_bytes INTEGER NOT NULL,
-    expected_modified_ns INTEGER NOT NULL,
-    expected_content_hash TEXT NOT NULL,
-    approval_status TEXT NOT NULL,
-    matched_rule TEXT,
-    reason TEXT,
-    UNIQUE(plan_id, action_index)
-);
-
-CREATE TABLE IF NOT EXISTS action_journal (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    plan_id TEXT REFERENCES action_plans(id),
-    action_kind TEXT NOT NULL,
-    item_id INTEGER REFERENCES items(id),
-    source_id INTEGER REFERENCES sources(id),
-    before_locator TEXT NOT NULL,
-    after_locator TEXT NOT NULL,
-    size_bytes INTEGER,
-    content_hash TEXT,
-    status TEXT NOT NULL,
-    reversed INTEGER NOT NULL DEFAULT 0,
-    reverses_journal_id INTEGER REFERENCES action_journal(id),
-    executed_at_ms INTEGER NOT NULL,
-    undone_at_ms INTEGER
-);
-
-CREATE INDEX IF NOT EXISTS idx_action_journal_plan ON action_journal(plan_id, id);
 "#;
 
 /// Applies idempotent, additive column/table migrations for Catalogs created by
@@ -200,85 +144,13 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
         )?;
     }
 
-    let mut plan_stmt = conn.prepare("PRAGMA table_info(action_plans)")?;
-    let plan_columns: Vec<String> = plan_stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(plan_stmt);
-    if !plan_columns.iter().any(|c| c == "note") {
-        conn.execute("ALTER TABLE action_plans ADD COLUMN note TEXT", [])?;
-    }
-    if !plan_columns.iter().any(|c| c == "policy_json") {
-        conn.execute("ALTER TABLE action_plans ADD COLUMN policy_json TEXT", [])?;
-    }
-    if !plan_columns.iter().any(|c| c == "all_auto_approved") {
-        conn.execute(
-            "ALTER TABLE action_plans ADD COLUMN all_auto_approved INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
-    if !plan_columns.iter().any(|c| c == "approved_by_owner") {
-        conn.execute(
-            "ALTER TABLE action_plans ADD COLUMN approved_by_owner INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
-
-    let mut journal_stmt = conn.prepare("PRAGMA table_info(action_journal)")?;
-    let journal_columns: Vec<String> = journal_stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(journal_stmt);
-    if !journal_columns.iter().any(|c| c == "item_id") {
-        conn.execute(
-            "ALTER TABLE action_journal ADD COLUMN item_id INTEGER REFERENCES items(id)",
-            [],
-        )?;
-    }
-    if !journal_columns.iter().any(|c| c == "size_bytes") {
-        conn.execute(
-            "ALTER TABLE action_journal ADD COLUMN size_bytes INTEGER",
-            [],
-        )?;
-    }
-    if !journal_columns.iter().any(|c| c == "content_hash") {
-        conn.execute(
-            "ALTER TABLE action_journal ADD COLUMN content_hash TEXT",
-            [],
-        )?;
-    }
-    if !journal_columns.iter().any(|c| c == "reversed") {
-        conn.execute(
-            "ALTER TABLE action_journal ADD COLUMN reversed INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-    }
-    if !journal_columns.iter().any(|c| c == "reverses_journal_id") {
-        conn.execute(
-            "ALTER TABLE action_journal ADD COLUMN reverses_journal_id INTEGER REFERENCES action_journal(id)",
-            [],
-        )?;
-    }
-
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS item_tags (
-             item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-             tag TEXT NOT NULL,
-             created_at_ms INTEGER NOT NULL,
-             PRIMARY KEY (item_id, tag)
-         );
-         CREATE INDEX IF NOT EXISTS idx_item_tags_tag
-             ON item_tags(tag);
-         CREATE INDEX IF NOT EXISTS idx_segments_item
+        "CREATE INDEX IF NOT EXISTS idx_segments_item
              ON segments(item_id, segment_index);
          CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
              ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
          CREATE INDEX IF NOT EXISTS idx_decisions_filter
-             ON decisions(question_key, answer, confidence);
-         CREATE INDEX IF NOT EXISTS idx_action_journal_plan
-             ON action_journal(plan_id, id);
-         CREATE INDEX IF NOT EXISTS idx_action_journal_reverses
-             ON action_journal(reverses_journal_id);",
+             ON decisions(question_key, answer, confidence);",
     )?;
     Ok(())
 }

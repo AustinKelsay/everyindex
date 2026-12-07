@@ -216,18 +216,6 @@ impl Connector for IcloudDriveConnector {
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
         Ok(LocalFolderConnector::path_exists(Path::new(locator)))
     }
-
-    fn move_within(
-        &self,
-        from_locator: &str,
-        to_locator: &str,
-    ) -> Result<ItemSnapshot, ConnectorError> {
-        let from_path = Path::new(from_locator);
-        if Self::is_cloud_only_path(from_path) {
-            return Err(ConnectorError::CloudOnlyItem(from_locator.to_string()));
-        }
-        LocalFolderConnector::move_item(from_path, Path::new(to_locator))
-    }
 }
 
 fn should_visit_entry(entry: &DirEntry) -> bool {

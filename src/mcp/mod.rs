@@ -1,11 +1,10 @@
 //! Standard Model Context Protocol (MCP) JSON-RPC 2.0 stdio server and explicit
-//! Privacy boundary surface (ADRs 0001, 0004, 0005, 0006, 0007).
+//! Privacy boundary surface (ADRs 0001, 0004, 0006, 0007).
+//!
+//! Everyindex is strictly read-only toward the Owner's files: the server exposes exactly
+//! three index/understanding tools — `search`, `peek`, and `triage` — and no tool can move,
+//! rename, copy, tag, or delete a source Item.
 
-use crate::action::{
-    ActionPlanInput, ApprovalPolicy, execute_plan_with_policy, get_action_plan,
-    list_action_journal, list_action_plans, propose_action_plan, undo_action, undo_last_plan,
-    undo_plan,
-};
 use crate::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
     DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, PeekView, SearchQuery, TriageOptions,
@@ -31,40 +30,24 @@ pub const MAX_MCP_PEEK_CHARS: usize = 4_000;
 pub const MIN_MCP_KEYFRAME_DIM: u32 = 64;
 pub const MAX_MCP_KEYFRAME_DIM: u32 = 1_024;
 pub const MAX_MCP_TRIAGE_LIMIT: usize = 100;
-pub const MAX_MCP_STATUS_LIMIT: usize = 100;
 
 /// Canonical Privacy boundary notice (ADR 0006) surfaced during MCP setup, server startup
 /// (`stderr`), and MCP `initialize` `instructions`.
 pub const PRIVACY_BOUNDARY_NOTICE: &str = "\
-Privacy boundary: Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, \
-and Clef Decision models) stay 100% local on this Mac — source Items are indexed in place and never \
-uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the \
-data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and \
-Action plans) off-host to that provider. Prefer local models or a trusted privacy-preserving \
-provider when connecting an Agent.";
+Privacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, \
+speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac — source \
+Items are indexed in place, never modified, and never uploaded during indexing. However, connecting \
+a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches and \
+peek excerpts/keyframes/transcripts/Decisions) off-host to that provider. Prefer local models or a \
+trusted privacy-preserving provider when connecting an Agent.";
 
 /// Returns the canonical Privacy boundary warning string (ADR 0006).
 pub fn privacy_boundary_notice() -> &'static str {
     PRIVACY_BOUNDARY_NOTICE
 }
 
-/// Builds a standard copy-paste MCP client JSON configuration object for `oe mcp serve`.
-pub fn build_mcp_client_config(
-    command: &str,
-    catalog_path: Option<&std::path::Path>,
-    policy_path: Option<&std::path::Path>,
-) -> Value {
-    build_mcp_client_config_with_options(command, catalog_path, policy_path, false)
-}
-
-/// Builds a copy-paste MCP Agent JSON configuration object for `oe mcp serve`,
-/// optionally enabling `--policy-only-execution`.
-pub fn build_mcp_client_config_with_options(
-    command: &str,
-    catalog_path: Option<&std::path::Path>,
-    policy_path: Option<&std::path::Path>,
-    policy_only_execution: bool,
-) -> Value {
+/// Builds a standard copy-paste MCP client JSON configuration object for `eidx mcp serve`.
+pub fn build_mcp_client_config(command: &str, catalog_path: Option<&std::path::Path>) -> Value {
     let mut args: Vec<String> = Vec::new();
     if let Some(catalog) = catalog_path {
         args.push("--catalog".to_string());
@@ -72,17 +55,10 @@ pub fn build_mcp_client_config_with_options(
     }
     args.push("mcp".to_string());
     args.push("serve".to_string());
-    if let Some(policy) = policy_path {
-        args.push("--policy".to_string());
-        args.push(policy.to_string_lossy().into_owned());
-    }
-    if policy_only_execution {
-        args.push("--policy-only-execution".to_string());
-    }
 
     json!({
         "mcpServers": {
-            "organize-everything": {
+            "everyindex": {
                 "command": command,
                 "args": args
             }
@@ -90,40 +66,26 @@ pub fn build_mcp_client_config_with_options(
     })
 }
 
+/// Read-only MCP stdio server over a [`Catalog`], exposing only `search`, `peek`, and `triage`.
 pub struct McpServer {
     catalog: Catalog,
-    policy: ApprovalPolicy,
     decision_interpreter: Box<dyn DecisionInterpreter>,
-    policy_only_execution: bool,
 }
 
 impl McpServer {
-    pub fn new(catalog: Catalog, policy: ApprovalPolicy) -> Self {
+    pub fn new(catalog: Catalog) -> Self {
         Self {
             catalog,
-            policy,
             decision_interpreter: Box::new(OllamaClefInterpreter::new(
                 DEFAULT_OLLAMA_URL,
                 DEFAULT_CLEF_MODEL,
             )),
-            policy_only_execution: false,
         }
     }
 
     pub fn with_decision_interpreter(mut self, interpreter: Box<dyn DecisionInterpreter>) -> Self {
         self.decision_interpreter = interpreter;
         self
-    }
-
-    /// When enabled, rejects MCP `execute_action_plan` requests with `approved_by_owner: true`
-    /// so only Actions matched by the server-side Approval policy can execute over MCP.
-    pub fn with_policy_only_execution(mut self, enabled: bool) -> Self {
-        self.policy_only_execution = enabled;
-        self
-    }
-
-    pub fn policy_only_execution(&self) -> bool {
-        self.policy_only_execution
     }
 
     /// Runs the newline-delimited JSON-RPC 2.0 MCP stdio loop until EOF.
@@ -194,10 +156,7 @@ impl McpServer {
         match method {
             "initialize" => Some(self.handle_initialize(req_id, &params)),
             "ping" => Some(jsonrpc_ok(req_id, json!({}))),
-            "tools/list" => Some(jsonrpc_ok(
-                req_id,
-                json!({ "tools": tool_definitions_for_config(self.policy_only_execution) }),
-            )),
+            "tools/list" => Some(jsonrpc_ok(req_id, json!({ "tools": tool_definitions() }))),
             "tools/call" => Some(self.handle_tool_call(req_id, &params)),
             other => Some(jsonrpc_error(
                 req_id,
@@ -218,7 +177,7 @@ impl McpServer {
                     }
                 },
                 "serverInfo": {
-                    "name": "organize-everything",
+                    "name": "everyindex",
                     "version": env!("CARGO_PKG_VERSION")
                 },
                 "instructions": privacy_boundary_notice()
@@ -239,14 +198,6 @@ impl McpServer {
             "search" => self.tool_search(&args).map(ToolCallOutcome::json),
             "peek" => self.tool_peek(&args),
             "triage" => self.tool_triage(&args).map(ToolCallOutcome::json),
-            "propose_action_plan" => self
-                .tool_propose_action_plan(&args)
-                .map(ToolCallOutcome::json),
-            "execute_action_plan" => self
-                .tool_execute_action_plan(&args)
-                .map(ToolCallOutcome::json),
-            "action_status" => self.tool_action_status(&args).map(ToolCallOutcome::json),
-            "undo_action" => self.tool_undo_action(&args).map(ToolCallOutcome::json),
             unknown => {
                 return jsonrpc_error(id, -32602, format!("Unknown tool: '{unknown}'"));
             }
@@ -539,140 +490,6 @@ impl McpServer {
             .map_err(|e| e.to_string())?;
         serde_json::to_value(&report).map_err(|e| e.to_string())
     }
-
-    fn tool_propose_action_plan(&self, args: &Value) -> Result<Value, String> {
-        let obj = args
-            .as_object()
-            .ok_or_else(|| "propose_action_plan arguments must be a JSON object".to_string())?;
-        if !obj.contains_key("actions") {
-            return Err("propose_action_plan requires an 'actions' array".to_string());
-        }
-        let raw_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
-        let input = ActionPlanInput::from_json_str(&raw_json).map_err(|e| e.to_string())?;
-        let plan = propose_action_plan(
-            &self.catalog,
-            &input.actions,
-            &self.policy,
-            input.note.as_deref(),
-        )
-        .map_err(|e| e.to_string())?;
-        serde_json::to_value(&plan).map_err(|e| e.to_string())
-    }
-
-    fn tool_execute_action_plan(&mut self, args: &Value) -> Result<Value, String> {
-        let input: ExecuteActionPlanArgs = serde_json::from_value(args.clone())
-            .map_err(|e| format!("invalid execute_action_plan args: {e}"))?;
-        if input.plan_id.trim().is_empty() {
-            return Err("execute_action_plan requires non-empty 'plan_id'".to_string());
-        }
-        let approved_by_owner = input.approved_by_owner.unwrap_or(false);
-        if self.policy_only_execution && approved_by_owner {
-            return Err(
-                "execute_action_plan rejected: server is running with --policy-only-execution; \
-                 MCP Agents cannot set approved_by_owner=true (Actions must satisfy the Owner's \
-                 Approval policy or be executed out of band via 'oe plan execute --yes')"
-                    .to_string(),
-            );
-        }
-        let policy_override = self.policy_only_execution.then_some(&self.policy);
-        let report = execute_plan_with_policy(
-            &mut self.catalog,
-            &input.plan_id,
-            approved_by_owner,
-            policy_override,
-        )
-        .map_err(|e| e.to_string())?;
-        serde_json::to_value(&report).map_err(|e| e.to_string())
-    }
-
-    fn tool_action_status(&self, args: &Value) -> Result<Value, String> {
-        let input: ActionStatusArgs = serde_json::from_value(args.clone())
-            .map_err(|e| format!("invalid action_status args: {e}"))?;
-        let limit = input.limit.unwrap_or(25).clamp(1, MAX_MCP_STATUS_LIMIT);
-        let include_journal = input.include_journal.unwrap_or(true);
-
-        if let Some(plan_id) = input.plan_id.filter(|s| !s.trim().is_empty()) {
-            let plan = get_action_plan(&self.catalog, &plan_id).map_err(|e| e.to_string())?;
-            let journal_entries = if include_journal {
-                list_action_journal(&self.catalog, Some(&plan_id))
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .take(limit)
-                    .collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            return Ok(json!({
-                "plan": plan,
-                "journal_entries": journal_entries,
-            }));
-        }
-
-        let plans: Vec<_> = list_action_plans(&self.catalog)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .take(limit)
-            .collect();
-        let journal_entries = if include_journal {
-            list_action_journal(&self.catalog, None)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .take(limit)
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        Ok(json!({
-            "plans": plans,
-            "journal_entries": journal_entries,
-            "applied_limit": limit,
-        }))
-    }
-
-    fn tool_undo_action(&mut self, args: &Value) -> Result<Value, String> {
-        let input: UndoActionArgs = serde_json::from_value(args.clone())
-            .map_err(|e| format!("invalid undo_action args: {e}"))?;
-        let plan_id = input.plan_id.filter(|s| !s.trim().is_empty());
-        if plan_id.is_some() && input.action_id.is_some() {
-            return Err("undo_action accepts at most one of 'plan_id' or 'action_id'".to_string());
-        }
-
-        let report = if let Some(pid) = plan_id {
-            undo_plan(&mut self.catalog, &pid)
-        } else if let Some(aid) = input.action_id {
-            undo_action(&mut self.catalog, aid)
-        } else {
-            undo_last_plan(&mut self.catalog)
-        }
-        .map_err(|e| e.to_string())?;
-
-        serde_json::to_value(&report).map_err(|e| e.to_string())
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct ExecuteActionPlanArgs {
-    plan_id: String,
-    #[serde(default)]
-    approved_by_owner: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ActionStatusArgs {
-    #[serde(default)]
-    plan_id: Option<String>,
-    #[serde(default)]
-    include_journal: Option<bool>,
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct UndoActionArgs {
-    #[serde(default)]
-    plan_id: Option<String>,
-    #[serde(default)]
-    action_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -873,27 +690,9 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
     })
 }
 
-/// Returns the 7 standard MCP tool definitions with explicit ADR 0004 & ADR 0005 annotations.
+/// Returns the 3 read-only MCP tool definitions (`search`, `peek`, `triage`) with explicit
+/// ADR 0004 tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
 pub fn tool_definitions() -> Vec<Value> {
-    tool_definitions_for_config(false)
-}
-
-fn tool_definitions_for_config(policy_only_execution: bool) -> Vec<Value> {
-    let execute_description = if policy_only_execution {
-        "Execute a staged, reversible Action plan after pre-flight verification and append every \
-         change to the Action journal for undo. Server is in --policy-only-execution mode: \
-         `approved_by_owner: true` is rejected over MCP; only plans whose Actions all satisfy the \
-         Owner's server-side Approval policy auto-approve rules may execute here."
-    } else {
-        "Execute a staged, reversible Action plan after pre-flight verification and append every \
-         change to the Action journal for undo. Unapproved plans remain staged unless \
-         `approved_by_owner: true` or all Actions satisfy the Owner's Approval policy auto-approve rules."
-    };
-    let approved_by_owner_description = if policy_only_execution {
-        "Disabled in --policy-only-execution mode (passing true is rejected by the server)."
-    } else {
-        "Set to true only after explicit Owner approval for plans requiring confirmation."
-    };
     vec![
         json!({
             "name": "search",
@@ -1142,148 +941,6 @@ fn tool_definitions_for_config(policy_only_execution: bool) -> Vec<Value> {
                 "readOnlyHint": false,
                 "destructiveHint": false,
                 "idempotentHint": true,
-                "openWorldHint": false
-            }
-        }),
-        json!({
-            "name": "propose_action_plan",
-            "description": "Stage a previewable, reversible Action plan (`move`, `rename`, `archive`, `export`, or `tag` — permanent deletion is forbidden) in SQLite without mutating disk, evaluated against the Owner's Approval policy.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "actions": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "kind": {
-                                    "type": "string",
-                                    "enum": ["move", "rename", "archive", "export", "tag"],
-                                    "description": "Reversible Action kind: `move`, `rename`, `archive`, `export`, or `tag`. Permanent deletion verbs are rejected."
-                                },
-                                "before_locator": {
-                                    "type": "string",
-                                    "description": "Current locator of the indexed Item."
-                                },
-                                "after_locator": {
-                                    "type": "string",
-                                    "description": "Target locator (for `move`/`export`, or explicit path for `rename`/`archive`)."
-                                },
-                                "new_name": {
-                                    "type": "string",
-                                    "description": "New filename in the same folder (for `rename`)."
-                                },
-                                "archive_dir": {
-                                    "type": "string",
-                                    "description": "Destination archive directory (for `archive`)."
-                                },
-                                "tag": {
-                                    "type": "string",
-                                    "description": "Tag name to attach reversibly to the Item (for `tag`)."
-                                },
-                                "reason": {
-                                    "type": "string",
-                                    "description": "Optional human-readable justification."
-                                }
-                            },
-                            "required": ["kind", "before_locator"]
-                        }
-                    },
-                    "note": {
-                        "type": "string",
-                        "description": "Optional summary note stored with the Action plan."
-                    }
-                },
-                "required": ["actions"]
-            },
-            "annotations": {
-                "title": "Propose Reversible Action Plan",
-                "readOnlyHint": true,
-                "destructiveHint": false,
-                "idempotentHint": false,
-                "openWorldHint": false
-            }
-        }),
-        json!({
-            "name": "execute_action_plan",
-            "description": execute_description,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "plan_id": {
-                        "type": "string",
-                        "description": "ID of the staged Action plan returned by `propose_action_plan`."
-                    },
-                    "approved_by_owner": {
-                        "type": "boolean",
-                        "default": false,
-                        "description": approved_by_owner_description
-                    }
-                },
-                "required": ["plan_id"]
-            },
-            "annotations": {
-                "title": "Execute Reversible Action Plan",
-                "readOnlyHint": false,
-                "destructiveHint": false,
-                "idempotentHint": false,
-                "openWorldHint": false
-            }
-        }),
-        json!({
-            "name": "action_status",
-            "description": "Inspect a specific Action plan, list Action plans, or inspect the append-only Action journal.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "plan_id": {
-                        "type": "string",
-                        "description": "Optional Action plan ID to inspect along with its Action journal entries."
-                    },
-                    "include_journal": {
-                        "type": "boolean",
-                        "default": true,
-                        "description": "Include Action journal entries in the response."
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": MAX_MCP_STATUS_LIMIT,
-                        "default": 25,
-                        "description": "Maximum number of plans/journal entries to return (hard-clamped at server)."
-                    }
-                }
-            },
-            "annotations": {
-                "title": "Inspect Action Plans and Journal",
-                "readOnlyHint": true,
-                "destructiveHint": false,
-                "idempotentHint": true,
-                "openWorldHint": false
-            }
-        }),
-        json!({
-            "name": "undo_action",
-            "description": "Reverse the most recently executed Action plan, a specific `plan_id`, or a specific `action_id` from the Action journal, restoring original locators safely without clobbering newer files.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "plan_id": {
-                        "type": "string",
-                        "description": "Specific Action plan ID to undo."
-                    },
-                    "action_id": {
-                        "type": "integer",
-                        "description": "Specific Action journal entry ID to undo."
-                    }
-                }
-            },
-            "annotations": {
-                "title": "Undo Action or Action Plan",
-                "readOnlyHint": false,
-                "destructiveHint": false,
-                "idempotentHint": false,
                 "openWorldHint": false
             }
         }),

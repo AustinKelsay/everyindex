@@ -82,7 +82,7 @@ pub fn probe_has_audio_stream(path: &Path) -> Result<bool, InterpreterError> {
 /// The temporary directory is deleted automatically when `ExtractedAudio` is dropped (ADR 0002).
 pub fn extract_audio_wav(path: &Path) -> Result<ExtractedAudio, InterpreterError> {
     let temp_dir = tempfile::Builder::new()
-        .prefix("oe-audio-extract-")
+        .prefix("eidx-audio-extract-")
         .tempdir()?;
 
     let stem = path
@@ -246,7 +246,7 @@ fn sanitize_stem(raw: &str) -> String {
 /// Default local `whisper.cpp` CLI executable name.
 pub const DEFAULT_WHISPER_BIN: &str = "whisper-cli";
 
-/// Local SpeechInterpreter invoking a configurable on-host command line (`--speech-cmd` / `OE_SPEECH_CMD`).
+/// Local SpeechInterpreter invoking a configurable on-host command line (`--speech-cmd` / `EIDX_SPEECH_CMD`).
 ///
 /// If an argument contains `{input}`, it is replaced with the extracted WAV path;
 /// otherwise the WAV path is appended as the final argument.
@@ -415,7 +415,7 @@ impl SpeechInterpreter for WhisperCliSpeechInterpreter {
         }
 
         let temp_dir = tempfile::Builder::new()
-            .prefix("oe-whisper-out-")
+            .prefix("eidx-whisper-out-")
             .tempdir()?;
         let out_prefix = temp_dir.path().join("transcript");
         let out_json = temp_dir.path().join("transcript.json");

@@ -1,40 +1,33 @@
-//! `oe` — the Owner/Agent command-line interface over the local Catalog.
+//! `eidx` — the Owner/Agent command-line interface over the local Catalog.
 //!
 //! Thin clap front end that wires the library modules together: register and sync
 //! **Sources**, run background sync (`watch`, `launchd`), `search` for **Matches**,
-//! `peek` at one, run **Decision** `triage`, propose/execute/undo **Action plans**
-//! under the **Approval policy**, and serve or configure the MCP Agent interface.
-//! All behavior lives in the `organize_everything` library; this file only parses
+//! `peek` at one, run **Decision** `triage`, and serve or configure the read-only
+//! MCP Agent interface. Everyindex never moves, renames, copies, or deletes files.
+//! All behavior lives in the `everyindex` library; this file only parses
 //! arguments, builds Interpreters from flags/env, and renders text or JSON output.
 
-use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
-use organize_everything::action::{
-    ActionPlan, ActionPlanInput, ApprovalPolicy, ProposedAction, execute_plan, get_action_plan,
-    list_action_journal, list_action_plans, propose_action_plan, undo_action, undo_last_plan,
-    undo_plan,
-};
-use organize_everything::catalog::{
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use everyindex::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
     DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, SearchQuery, TriageOptions, TriageTextInput,
     triage_texts,
 };
-use organize_everything::connector::{ApplePhotosConnector, IcloudDriveConnector, SourceKind};
-use organize_everything::interpreter::{
+use everyindex::connector::{ApplePhotosConnector, IcloudDriveConnector, SourceKind};
+use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
     DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, DecisionQuestion, InterpreterSuite,
     OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
     WhisperCliSpeechInterpreter,
 };
-use organize_everything::launchd::{
+use everyindex::launchd::{
     DEFAULT_LAUNCHD_INTERVAL_SECS, DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS,
     LaunchdConfig, default_launchd_path_env, default_log_paths_for_catalog, default_plist_path,
     launchd_load, launchd_status, launchd_unload, remove_launchd_plist, render_launchd_plist,
     write_launchd_plist,
 };
-use organize_everything::mcp::{
-    McpServer, build_mcp_client_config_with_options, privacy_boundary_notice,
-};
+use everyindex::mcp::{McpServer, build_mcp_client_config, privacy_boundary_notice};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -42,12 +35,12 @@ use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "oe",
-    about = "Local, private, agent-first Catalog and Action interface"
+    name = "eidx",
+    about = "Everyindex: local, private, read-only, agent-first multimodal index"
 )]
 struct Cli {
     /// Path to the local SQLite Catalog file
-    #[arg(long, global = true, env = "OE_CATALOG")]
+    #[arg(long, global = true, env = "EIDX_CATALOG")]
     catalog: Option<PathBuf>,
 
     /// Emit machine-readable JSON output
@@ -55,43 +48,43 @@ struct Cli {
     json: bool,
 
     /// Enable the local Clipstral MLX visual embedding helper for images and video Segments
-    #[arg(long, global = true, env = "OE_VISUAL")]
+    #[arg(long, global = true, env = "EIDX_VISUAL")]
     visual: bool,
 
     /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
-    #[arg(long, global = true, env = "OE_CLIPSTRAL_CMD")]
+    #[arg(long, global = true, env = "EIDX_CLIPSTRAL_CMD")]
     clipstral_cmd: Option<String>,
 
     /// Path to the disposable Python Clipstral helper script (default: helpers/clipstral/clipstral_embed.py)
-    #[arg(long, global = true, env = "OE_CLIPSTRAL_HELPER")]
+    #[arg(long, global = true, env = "EIDX_CLIPSTRAL_HELPER")]
     clipstral_helper: Option<PathBuf>,
 
     /// Clipstral MLX model ID or local path
     #[arg(
         long,
         global = true,
-        env = "OE_CLIPSTRAL_MODEL",
+        env = "EIDX_CLIPSTRAL_MODEL",
         default_value = DEFAULT_CLIPSTRAL_MODEL
     )]
     clipstral_model: String,
 
     /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
-    #[arg(long, global = true, env = "OE_CLIPSTRAL_PRESET")]
+    #[arg(long, global = true, env = "EIDX_CLIPSTRAL_PRESET")]
     clipstral_preset: Option<String>,
 
     /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
-    #[arg(long, global = true, env = "OE_SPEECH_CMD")]
+    #[arg(long, global = true, env = "EIDX_SPEECH_CMD")]
     speech_cmd: Option<String>,
 
     /// Path to a local whisper.cpp GGML model file for on-host speech transcription via whisper-cli
-    #[arg(long, global = true, env = "OE_WHISPER_MODEL")]
+    #[arg(long, global = true, env = "EIDX_WHISPER_MODEL")]
     whisper_model: Option<PathBuf>,
 
     /// Path or executable name for local whisper-cli
     #[arg(
         long,
         global = true,
-        env = "OE_WHISPER_BIN",
+        env = "EIDX_WHISPER_BIN",
         default_value = DEFAULT_WHISPER_BIN
     )]
     whisper_bin: PathBuf,
@@ -100,7 +93,7 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        env = "OE_OLLAMA_URL",
+        env = "EIDX_OLLAMA_URL",
         default_value = DEFAULT_OLLAMA_URL
     )]
     ollama_url: String,
@@ -109,13 +102,13 @@ struct Cli {
     #[arg(
         long,
         global = true,
-        env = "OE_CLEF_MODEL",
+        env = "EIDX_CLEF_MODEL",
         default_value = DEFAULT_CLEF_MODEL
     )]
     clef_model: String,
 
     /// Path or executable name for local `rclone` binary used by `--kind rclone` Sources
-    #[arg(long, global = true, env = "OE_RCLONE_BIN")]
+    #[arg(long, global = true, env = "EIDX_RCLONE_BIN")]
     rclone_bin: Option<PathBuf>,
 
     #[command(subcommand)]
@@ -304,20 +297,6 @@ enum Commands {
         #[arg(long)]
         no_persist: bool,
     },
-    /// Stage, inspect, and execute reversible Action plans (move, rename, archive, export, tag — never delete)
-    Plan {
-        #[command(subcommand)]
-        command: PlanCommands,
-    },
-    /// Reverse the most recently executed Action plan (or a specific plan / Action journal entry)
-    Undo {
-        /// Specific Action plan ID to undo
-        #[arg(long, conflicts_with = "action")]
-        plan: Option<String>,
-        /// Specific Action journal entry ID to undo
-        #[arg(long, conflicts_with = "plan")]
-        action: Option<i64>,
-    },
     /// Run the standard MCP stdio server or print MCP client setup with the Privacy boundary notice
     Mcp {
         #[command(subcommand)]
@@ -336,7 +315,7 @@ struct LaunchdSyncArgs {
     /// Video Segment window duration in seconds
     #[arg(long)]
     segment_window_secs: Option<u64>,
-    /// LaunchAgent label (default: com.organize-everything.sync)
+    /// LaunchAgent label (default: com.everyindex.sync)
     #[arg(long)]
     label: Option<String>,
     /// Omit WatchPaths and rely solely on StartInterval
@@ -364,7 +343,7 @@ enum LaunchdCommands {
     },
     /// Check whether the LaunchAgent plist is installed and loaded in launchctl
     Status {
-        /// LaunchAgent label (default: com.organize-everything.sync)
+        /// LaunchAgent label (default: com.everyindex.sync)
         #[arg(long)]
         label: Option<String>,
         /// Override plist path (default: ~/Library/LaunchAgents/<label>.plist)
@@ -373,7 +352,7 @@ enum LaunchdCommands {
     },
     /// Unload the LaunchAgent from launchctl (unless --no-load) and remove its plist file
     Uninstall {
-        /// LaunchAgent label (default: com.organize-everything.sync)
+        /// LaunchAgent label (default: com.everyindex.sync)
         #[arg(long)]
         label: Option<String>,
         /// Override plist path (default: ~/Library/LaunchAgents/<label>.plist)
@@ -387,99 +366,10 @@ enum LaunchdCommands {
 
 #[derive(Debug, Subcommand)]
 enum McpCommands {
-    /// Serve the Catalog and Action interface over standard MCP JSON-RPC 2.0 stdio transport
-    Serve {
-        /// Optional path to an ApprovalPolicy JSON or TOML file (defaults to confirm-all)
-        #[arg(long)]
-        policy: Option<PathBuf>,
-        /// Reject `approved_by_owner: true` from MCP Agents so only Actions matched by the Approval policy execute
-        #[arg(long, env = "OE_MCP_POLICY_ONLY_EXECUTION", default_value_t = false)]
-        policy_only_execution: bool,
-    },
+    /// Serve the read-only Catalog tools (search, peek, triage) over standard MCP JSON-RPC 2.0 stdio transport
+    Serve,
     /// Print the explicit Privacy boundary warning and copy-paste MCP Agent JSON configuration
-    Setup {
-        /// Optional path to an ApprovalPolicy JSON or TOML file to include in the generated args
-        #[arg(long)]
-        policy: Option<PathBuf>,
-        /// Include `--policy-only-execution` in the generated MCP Agent configuration
-        #[arg(long, env = "OE_MCP_POLICY_ONLY_EXECUTION", default_value_t = false)]
-        policy_only_execution: bool,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum PlanCommands {
-    /// Stage a previewable Action plan in SQLite without touching disk
-    Propose {
-        /// Load proposed Actions from a JSON file
-        #[arg(long)]
-        plan_file: Option<PathBuf>,
-        /// Propose moving an Item (`--move <SRC> <DST>`); repeatable
-        #[arg(
-            long = "move",
-            num_args = 2,
-            value_names = ["SRC", "DST"],
-            action = ArgAction::Append
-        )]
-        moves: Vec<String>,
-        /// Propose renaming an Item in place (`--rename <SRC> <NEW_NAME>`); repeatable
-        #[arg(
-            long = "rename",
-            num_args = 2,
-            value_names = ["SRC", "NEW_NAME"],
-            action = ArgAction::Append
-        )]
-        renames: Vec<String>,
-        /// Propose archiving an Item into `--dest <DIR>`; repeatable
-        #[arg(long = "archive", value_name = "SRC")]
-        archives: Vec<String>,
-        /// Propose safely exporting/copying an Item (e.g. from Apple Photos) to a local file (`--export <SRC> <DST>`); repeatable
-        #[arg(
-            long = "export",
-            num_args = 2,
-            value_names = ["SRC", "DST"],
-            action = ArgAction::Append
-        )]
-        exports: Vec<String>,
-        /// Propose attaching a reversible tag to an Item in the Catalog (`--tag <LOCATOR> <TAG>`); repeatable
-        #[arg(
-            long = "tag",
-            num_args = 2,
-            value_names = ["LOCATOR", "TAG"],
-            action = ArgAction::Append
-        )]
-        tags: Vec<String>,
-        /// Destination directory for `--archive` Actions
-        #[arg(long = "dest", value_name = "DIR")]
-        dest: Option<String>,
-        /// Path to an ApprovalPolicy JSON or TOML file (defaults to confirm-all)
-        #[arg(long)]
-        policy: Option<PathBuf>,
-        /// Optional human-readable note stored with the Action plan
-        #[arg(long)]
-        note: Option<String>,
-    },
-    /// List staged, executed, and undone Action plans
-    List,
-    /// Show the full preview and approval status of a staged or executed Action plan
-    Show {
-        /// Action plan ID
-        plan_id: String,
-    },
-    /// Execute a staged Action plan (requires `--yes` unless auto-approved by Approval policy)
-    Execute {
-        /// Action plan ID
-        plan_id: String,
-        /// Explicit Owner confirmation to execute actions not covered by auto-approve rules
-        #[arg(long)]
-        yes: bool,
-    },
-    /// Inspect the append-only Action journal
-    Journal {
-        /// Restrict journal output to a specific Action plan ID
-        #[arg(long)]
-        plan: Option<String>,
-    },
+    Setup,
 }
 
 #[derive(Debug, Subcommand)]
@@ -506,7 +396,7 @@ fn default_catalog_path() -> PathBuf {
         return PathBuf::from(home)
             .join(".local")
             .join("share")
-            .join("organize-everything")
+            .join("everyindex")
             .join("catalog.sqlite");
     }
     PathBuf::from("catalog.sqlite")
@@ -618,7 +508,7 @@ fn resolve_plist_path(plist_path: Option<&Path>, label: &str) -> PathBuf {
 fn ensure_registered_source(
     catalog: &Catalog,
     source: Option<&str>,
-) -> Result<Vec<organize_everything::connector::Source>, Box<dyn std::error::Error>> {
+) -> Result<Vec<everyindex::connector::Source>, Box<dyn std::error::Error>> {
     let sources = catalog.list_sources()?;
     if let Some(target_source) = source
         && !sources.iter().any(|s| s.name == target_source)
@@ -666,7 +556,7 @@ fn build_launchd_config_from_cli(
     let resolved_catalog = absolutize_path(catalog_path);
     let exe_path = std::env::current_exe()
         .map(|p| absolutize_path(&p).to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "oe".to_string());
+        .unwrap_or_else(|_| "eidx".to_string());
 
     let mut program_arguments = vec![
         exe_path,
@@ -847,25 +737,16 @@ fn load_triage_messages(source: &str) -> Result<Vec<TriageTextInput>, Box<dyn st
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    // Handle `oe mcp setup` without requiring or creating a Catalog SQLite file.
+    // Handle `eidx mcp setup` without requiring or creating a Catalog SQLite file.
     if let Commands::Mcp {
-        command:
-            McpCommands::Setup {
-                ref policy,
-                policy_only_execution,
-            },
+        command: McpCommands::Setup,
     } = cli.command
     {
         let command = std::env::current_exe()
             .ok()
             .and_then(|p| p.to_str().map(str::to_string))
-            .unwrap_or_else(|| "oe".to_string());
-        let snippet = build_mcp_client_config_with_options(
-            &command,
-            cli.catalog.as_deref(),
-            policy.as_deref(),
-            policy_only_execution,
-        );
+            .unwrap_or_else(|| "eidx".to_string());
+        let snippet = build_mcp_client_config(&command, cli.catalog.as_deref());
         if cli.json {
             let payload = serde_json::json!({
                 "privacy_boundary_notice": privacy_boundary_notice(),
@@ -882,7 +763,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // Handle `oe launchd status` and `oe launchd uninstall` without requiring a Catalog file.
+    // Handle `eidx launchd status` and `eidx launchd uninstall` without requiring a Catalog file.
     if let Commands::Launchd {
         command:
             LaunchdCommands::Status {
@@ -1334,9 +1215,6 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     result.status,
                     result.size_bytes
                 );
-                if !result.tags.is_empty() {
-                    println!("tags: {}", result.tags.join(", "));
-                }
                 if let Some(seg) = &result.segment {
                     println!(
                         "segment: id={} index={} range={}ms..{}ms locator={}",
@@ -1490,203 +1368,20 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Commands::Plan { command } => match command {
-            PlanCommands::Propose {
-                plan_file,
-                moves,
-                renames,
-                archives,
-                exports,
-                tags,
-                dest,
-                policy,
-                note,
-            } => {
-                let mut proposed: Vec<ProposedAction> = Vec::new();
-                let mut effective_note = note.clone();
-
-                if let Some(file_path) = plan_file {
-                    let input = ActionPlanInput::load_from_path(file_path)?;
-                    if effective_note.is_none() {
-                        effective_note = input.note;
-                    }
-                    proposed.extend(input.actions);
-                }
-
-                for [src, dst] in moves.as_chunks::<2>().0 {
-                    proposed.push(ProposedAction::move_item(src, dst));
-                }
-                for [src, new_name] in renames.as_chunks::<2>().0 {
-                    proposed.push(ProposedAction::rename(src, new_name)?);
-                }
-                for [src, dst] in exports.as_chunks::<2>().0 {
-                    proposed.push(ProposedAction::export(src, dst));
-                }
-                for [locator, tag] in tags.as_chunks::<2>().0 {
-                    proposed.push(ProposedAction::tag(locator, tag)?);
-                }
-                if !archives.is_empty() {
-                    let archive_dir = dest.as_ref().ok_or(
-                        "--archive requires --dest <DIR> specifying the archive directory",
-                    )?;
-                    for src in archives {
-                        proposed.push(ProposedAction::archive(src, archive_dir)?);
-                    }
-                }
-
-                let approval_policy = match policy {
-                    Some(policy_path) => ApprovalPolicy::load_from_path(policy_path)?,
-                    None => ApprovalPolicy::confirm_all(),
-                };
-
-                let plan = propose_action_plan(
-                    &catalog,
-                    &proposed,
-                    &approval_policy,
-                    effective_note.as_deref(),
-                )?;
-                if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&plan)?);
-                } else {
-                    print_action_plan(&plan);
-                }
-            }
-            PlanCommands::List => {
-                let plans = list_action_plans(&catalog)?;
-                if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&plans)?);
-                } else if plans.is_empty() {
-                    println!("No action plans.");
-                } else {
-                    for p in &plans {
-                        let approval = if p.all_auto_approved {
-                            "auto_approved"
-                        } else if p.approved_by_owner {
-                            "approved_by_owner"
-                        } else {
-                            "requires_confirmation"
-                        };
-                        let note_suffix = p
-                            .note
-                            .as_deref()
-                            .map(|n| format!(" — {n}"))
-                            .unwrap_or_default();
-                        println!(
-                            "{} [status={}, actions={}, approval={}]{}",
-                            p.id,
-                            p.status,
-                            p.actions.len(),
-                            approval,
-                            note_suffix
-                        );
-                    }
-                }
-            }
-            PlanCommands::Show { plan_id } => {
-                let plan = get_action_plan(&catalog, plan_id)?;
-                if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&plan)?);
-                } else {
-                    print_action_plan(&plan);
-                }
-            }
-            PlanCommands::Execute { plan_id, yes } => {
-                let report = execute_plan(&mut catalog, plan_id, *yes)?;
-                if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
-                } else {
-                    println!(
-                        "Executed plan {} ({} action(s), approved_by_owner={}, auto_approved={}):",
-                        report.plan_id,
-                        report.executed_count,
-                        report.approved_by_owner,
-                        report.auto_approved
-                    );
-                    for entry in &report.journal_entries {
-                        println!(
-                            "  #{} [{}] {} -> {}",
-                            entry.id, entry.action_kind, entry.before_locator, entry.after_locator
-                        );
-                    }
-                }
-            }
-            PlanCommands::Journal { plan } => {
-                let entries = list_action_journal(&catalog, plan.as_deref())?;
-                if cli.json {
-                    println!("{}", serde_json::to_string_pretty(&entries)?);
-                } else if entries.is_empty() {
-                    println!("Action journal is empty.");
-                } else {
-                    for entry in &entries {
-                        println!(
-                            "#{} [{} status={} reversed={}] plan={} {} -> {}",
-                            entry.id,
-                            entry.action_kind,
-                            entry.status,
-                            entry.reversed,
-                            entry.plan_id.as_deref().unwrap_or("-"),
-                            entry.before_locator,
-                            entry.after_locator
-                        );
-                    }
-                }
-            }
-        },
-        Commands::Undo { plan, action } => {
-            let report = if let Some(plan_id) = plan {
-                undo_plan(&mut catalog, plan_id)?
-            } else if let Some(journal_id) = action {
-                undo_action(&mut catalog, *journal_id)?
-            } else {
-                undo_last_plan(&mut catalog)?
-            };
-            if cli.json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                println!(
-                    "Restored {} action(s){}:",
-                    report.restored_count,
-                    report
-                        .plan_id
-                        .as_deref()
-                        .map(|pid| format!(" from plan {pid}"))
-                        .unwrap_or_default()
-                );
-                for entry in &report.restored {
-                    println!(
-                        "  #{} [{}] {} -> {}",
-                        entry.id, entry.action_kind, entry.before_locator, entry.after_locator
-                    );
-                }
-            }
-        }
         Commands::Mcp { command } => match command {
-            McpCommands::Setup { .. } => unreachable!("handled prior to opening Catalog"),
-            McpCommands::Serve {
-                policy,
-                policy_only_execution,
-            } => {
+            McpCommands::Setup => unreachable!("handled prior to opening Catalog"),
+            McpCommands::Serve => {
                 if let Some(visual) = build_visual_interpreter(&cli)? {
                     catalog.set_visual_interpreter(Some(visual));
                 }
-                let approval_policy = match policy {
-                    Some(policy_path) => ApprovalPolicy::load_from_path(policy_path)?,
-                    None => ApprovalPolicy::confirm_all(),
-                };
                 let decision_interpreter =
                     OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
 
-                eprintln!("organize-everything MCP server ready on stdio.");
-                if *policy_only_execution {
-                    eprintln!(
-                        "Policy-only execution enabled: MCP Agents cannot set approved_by_owner=true."
-                    );
-                }
+                eprintln!("Everyindex read-only MCP server ready on stdio.");
                 eprintln!("{}", privacy_boundary_notice());
 
-                let mut server = McpServer::new(catalog, approval_policy)
-                    .with_decision_interpreter(Box::new(decision_interpreter))
-                    .with_policy_only_execution(*policy_only_execution);
+                let mut server = McpServer::new(catalog)
+                    .with_decision_interpreter(Box::new(decision_interpreter));
                 let stdin = std::io::stdin();
                 let stdout = std::io::stdout();
                 server.serve_stdio(stdin.lock(), stdout.lock())?;
@@ -1695,42 +1390,6 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
-}
-
-fn print_action_plan(plan: &ActionPlan) {
-    let approval = if plan.all_auto_approved {
-        "auto_approved"
-    } else if plan.approved_by_owner {
-        "approved_by_owner"
-    } else {
-        "requires_confirmation"
-    };
-    println!(
-        "Plan {} [status={}, approval={}, actions={}]",
-        plan.id,
-        plan.status,
-        approval,
-        plan.actions.len()
-    );
-    if let Some(ref note) = plan.note {
-        println!("Note: {note}");
-    }
-    for action in &plan.actions {
-        let rule_suffix = action
-            .matched_rule
-            .as_deref()
-            .map(|r| format!(" rule={r}"))
-            .unwrap_or_default();
-        println!(
-            "  [{}] {} ({}{}): {} -> {}",
-            action.action_index,
-            action.kind,
-            action.approval_status,
-            rule_suffix,
-            action.before_locator,
-            action.after_locator
-        );
-    }
 }
 
 fn build_cli_decision_question(

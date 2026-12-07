@@ -11,7 +11,7 @@
 #   "tokenizers>=0.21",
 # ]
 # ///
-"""Disposable local Clipstral (MLX) embedding helper for organize-everything (ADR 0007).
+"""Disposable local Clipstral (MLX) embedding helper for Everyindex (ADR 0007).
 
 Speaks a narrow JSON-lines (NDJSON) protocol over stdin/stdout so the Rust core stays
 completely decoupled and this directory can be deleted once native Rust/Ollama Clipstral
@@ -294,7 +294,7 @@ class ClipstralMlxEngine:
         # HEIC/HEIF images are not natively decoded by Pillow without extra C extensions;
         # transcode directly on macOS via sips (or ffmpeg) with zero extra Python deps.
         if img_path.suffix.lower() in {".heic", ".heif"}:
-            with tempfile.TemporaryDirectory(prefix="oe-clipstral-img-") as tmp_dir:
+            with tempfile.TemporaryDirectory(prefix="eidx-clipstral-img-") as tmp_dir:
                 decoded = self._transcode_image_for_pil(img_path, Path(tmp_dir))
                 return self._embed_image_path(decoded)
 
@@ -303,7 +303,7 @@ class ClipstralMlxEngine:
         try:
             return self._embed_image_path(img_path)
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
-            with tempfile.TemporaryDirectory(prefix="oe-clipstral-img-") as tmp_dir:
+            with tempfile.TemporaryDirectory(prefix="eidx-clipstral-img-") as tmp_dir:
                 decoded = self._transcode_image_for_pil(img_path, Path(tmp_dir))
                 return self._embed_image_path(decoded)
 
@@ -415,7 +415,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clipstral_embed.py",
         description=(
-            "Disposable local Clipstral MLX embedding helper for organize-everything.\n"
+            "Disposable local Clipstral MLX embedding helper for Everyindex.\n"
             f"Default model: {DEFAULT_MODEL_ID}\n"
             "NDJSON stdin/stdout ops: ping, embed_text, embed_image, embed_video_frames."
         ),
@@ -423,12 +423,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
-        default=os.environ.get("OE_CLIPSTRAL_MODEL", DEFAULT_MODEL_ID),
+        default=os.environ.get("EIDX_CLIPSTRAL_MODEL", DEFAULT_MODEL_ID),
         help=f"MLX Clipstral model repo or local path (default: {DEFAULT_MODEL_ID})",
     )
     parser.add_argument(
         "--preset",
-        default=os.environ.get("OE_CLIPSTRAL_PRESET", DEFAULT_PRESET),
+        default=os.environ.get("EIDX_CLIPSTRAL_PRESET", DEFAULT_PRESET),
         help=f"Weight preset for native Clipstral MLX repos (4bit, 6bit, 8bit, fp16; default: {DEFAULT_PRESET})",
     )
     parser.add_argument(

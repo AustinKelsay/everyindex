@@ -1,25 +1,45 @@
-use organize_everything::action::{
-    ActionError, ActionKind, ApprovalPolicy, PlanStatus, ProposedAction, execute_plan,
-    list_action_journal, propose_action_plan, undo_last_plan,
-};
-use organize_everything::catalog::{Catalog, PeekRequest, SearchQuery};
-use organize_everything::connector::{
+use everyindex::catalog::{Catalog, PeekRequest, SearchQuery};
+use everyindex::connector::{
     ApplePhotosConnector, Connector, ConnectorError, IcloudDriveConnector, RcloneConnector,
     SourceKind,
 };
-use organize_everything::interpreter::InterpreterSuite;
+use everyindex::interpreter::InterpreterSuite;
 use rusqlite::Connection;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
-fn oe_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_oe"))
+fn eidx_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_eidx"))
+}
+
+/// Byte-level snapshot of every regular file (and symlink target) under `root`, keyed by
+/// relative path, used to assert the read-only invariant: Everyindex never mutates a Source.
+fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in walkdir::WalkDir::new(root).follow_links(false) {
+        let entry = entry.unwrap();
+        let rel = entry
+            .path()
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        if entry.file_type().is_file() {
+            out.insert(rel, std::fs::read(entry.path()).unwrap());
+        } else if entry.file_type().is_symlink() {
+            let target = std::fs::read_link(entry.path()).unwrap();
+            out.insert(rel, target.to_string_lossy().as_bytes().to_vec());
+        } else if entry.file_type().is_dir() {
+            out.insert(format!("{rel}/"), Vec::new());
+        }
+    }
+    out
 }
 
 #[test]
-fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without_download_and_supports_reversible_move_undo()
+fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without_download_and_never_mutates_source()
  {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
@@ -49,6 +69,7 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
 
     // 3. Regular hidden file that must still be ignored.
     std::fs::write(icloud_root.join(".DS_Store"), b"finder-metadata").unwrap();
+    let before = snapshot_tree(&icloud_root);
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
     let source = catalog
@@ -118,53 +139,28 @@ fn icloud_drive_indexes_materialized_files_catalogs_evicted_placeholders_without
         "expected CloudOnlyItem error, got: {mat_err:?}"
     );
 
-    // Attempting to mutate an evicted placeholder via Action plan is also rejected cleanly.
-    let evicted_move_target = icloud_root.join("archive").join("quarterly_report.pdf");
-    let evicted_plan_res = propose_action_plan(
-        &catalog,
-        &[ProposedAction::move_item(
-            &evicted_hits[0].locator,
-            &evicted_move_target,
-        )],
-        &ApprovalPolicy::confirm_all(),
-        Some("attempt move evicted"),
+    // Inspecting the evicted placeholder is refused too (never triggers a download).
+    let inspect_err = icloud_conn
+        .inspect(&evicted_hits[0].locator)
+        .expect_err("inspecting an evicted iCloud placeholder must fail safely");
+    assert!(
+        matches!(inspect_err, ConnectorError::CloudOnlyItem(_)),
+        "expected CloudOnlyItem error, got: {inspect_err:?}"
     );
-    match evicted_plan_res {
-        Err(ActionError::Connector(ConnectorError::CloudOnlyItem(_))) => {}
-        Ok(plan) => {
-            let exec_err = execute_plan(&mut catalog, &plan.id, true)
-                .expect_err("executing move on evicted placeholder must fail");
-            assert!(
-                matches!(
-                    exec_err,
-                    ActionError::PreflightFailed { .. }
-                        | ActionError::Connector(ConnectorError::CloudOnlyItem(_))
-                ),
-                "unexpected error executing evicted placeholder move: {exec_err:?}"
-            );
-        }
-        Err(other) => panic!("unexpected error proposing evicted move: {other:?}"),
-    }
 
-    // Materialized iCloud file supports reversible in-place move + undo!
-    let moved_budget = icloud_root.join("archive").join("budget_q4.md");
-    let plan = propose_action_plan(
-        &catalog,
-        &[ProposedAction::move_item(&budget_path, &moved_budget)],
-        &ApprovalPolicy::confirm_all(),
-        Some("Archive iCloud budget"),
-    )
-    .unwrap();
-    let exec = execute_plan(&mut catalog, &plan.id, true).unwrap();
-    assert_eq!(exec.status, PlanStatus::Executed);
-    assert!(!budget_path.exists());
-    assert!(moved_budget.exists());
+    // Materialized iCloud files are borrowed in place, never copied.
+    let budget_mat = icloud_conn
+        .materialize(budget_path.to_str().unwrap())
+        .unwrap();
+    assert!(!budget_mat.is_temporary());
+    drop(budget_mat);
 
-    // Undo restores the materialized iCloud file cleanly.
-    let undone = undo_last_plan(&mut catalog).unwrap();
-    assert_eq!(undone.restored_count, 1);
-    assert!(budget_path.exists());
-    assert!(!moved_budget.exists());
+    // Read-only invariant: sync + search + peek + materialize left the iCloud tree byte-identical.
+    assert_eq!(
+        snapshot_tree(&icloud_root),
+        before,
+        "Everyindex must never modify an iCloud Drive Source"
+    );
 }
 
 fn create_fixture_photos_library(library_dir: &Path) {
@@ -228,11 +224,12 @@ fn create_fixture_photos_library(library_dir: &Path) {
 }
 
 #[test]
-fn apple_photos_reads_photos_sqlite_indexes_with_ocr_and_refuses_in_library_mutation() {
+fn apple_photos_reads_photos_sqlite_indexes_with_ocr_and_never_mutates_library() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let library_dir = tmp.path().join("TestPhotos.photoslibrary");
     create_fixture_photos_library(&library_dir);
+    let before = snapshot_tree(&library_dir);
 
     let mut catalog = Catalog::open(&catalog_path).unwrap();
     let source = catalog
@@ -319,75 +316,14 @@ fn apple_photos_reads_photos_sqlite_indexes_with_ocr_and_refuses_in_library_muta
         "local original should be borrowed, not copied"
     );
 
-    // In-library mutation (rename or move) MUST be refused explicitly!
-    let rename_err = propose_action_plan(
-        &catalog,
-        &[ProposedAction::rename(expected_locator, "renamed_receipt.png").unwrap()],
-        &ApprovalPolicy::confirm_all(),
-        Some("illegal photos rename"),
-    )
-    .expect_err("renaming inside .photoslibrary must be rejected");
-    assert!(
-        matches!(
-            rename_err,
-            ActionError::Connector(ConnectorError::UnsupportedMutation(_))
-        ),
-        "expected UnsupportedMutation for Photos rename, got: {rename_err:?}"
-    );
+    drop(mat);
 
-    let move_err = propose_action_plan(
-        &catalog,
-        &[ProposedAction::move_item(
-            expected_locator,
-            tmp.path().join("moved_out.png"),
-        )],
-        &ApprovalPolicy::confirm_all(),
-        Some("illegal photos move"),
-    )
-    .expect_err("moving out of .photoslibrary must be rejected");
-    assert!(
-        matches!(
-            move_err,
-            ActionError::Connector(ConnectorError::UnsupportedMutation(_))
-        ),
-        "expected UnsupportedMutation for Photos move, got: {move_err:?}"
-    );
-
-    // Original file inside .photoslibrary remains completely untouched.
-    assert!(
-        library_dir
-            .join("originals/A/A1B2C3D4-E5F6-4789-ABCD-0123456789AB.png")
-            .is_file()
-    );
-
-    // Safe reversible copy-out/export Action to a local folder succeeds and can be undone!
-    let export_target = tmp.path().join("exports").join("cafe_receipt.png");
-    let export_plan = propose_action_plan(
-        &catalog,
-        &[ProposedAction::export(expected_locator, &export_target)],
-        &ApprovalPolicy::confirm_all(),
-        Some("Export receipt from Apple Photos"),
-    )
-    .unwrap();
-    assert_eq!(export_plan.actions[0].kind, ActionKind::Export);
-    let exec = execute_plan(&mut catalog, &export_plan.id, true).unwrap();
-    assert_eq!(exec.status, PlanStatus::Executed);
-    assert!(export_target.is_file());
-    assert!(
-        library_dir
-            .join("originals/A/A1B2C3D4-E5F6-4789-ABCD-0123456789AB.png")
-            .is_file(),
-        "original inside .photoslibrary must remain intact after export"
-    );
-
-    // Undo cleanly removes the exported copy while leaving .photoslibrary untouched.
-    let undone = undo_last_plan(&mut catalog).unwrap();
-    assert_eq!(undone.restored_count, 1);
-    assert!(!export_target.exists());
-    assert!(
-        library_dir
-            .join("originals/A/A1B2C3D4-E5F6-4789-ABCD-0123456789AB.png")
-            .is_file()
+    // Read-only invariant: the .photoslibrary bundle (Photos.sqlite, originals, derivatives)
+    // is byte-identical after sync, search, peek, and materialization.
+    assert_eq!(
+        snapshot_tree(&library_dir),
+        before,
+        "Everyindex must never modify an Apple Photos library"
     );
 }
 
@@ -747,23 +683,6 @@ def cmd_copyto(args):
         os.makedirs(parent, exist_ok=True)
     shutil.copy2(src, dst)
 
-def cmd_moveto(args):
-    positional = [a for a in args if not a.startswith("-")]
-    src_spec, dst_spec = positional[0], positional[1]
-    src = resolve_spec(src_spec)
-    dst = resolve_spec(dst_spec)
-    log_trace({{"cmd": "moveto", "src": src_spec, "dst": dst_spec}})
-    if not os.path.isfile(src):
-        sys.stderr.write(f"source not found: {{src_spec}}\n")
-        sys.exit(3)
-    if os.path.exists(src + ".fail_moveto"):
-        sys.stderr.write(f"simulated transient moveto failure for {{src_spec}}\n")
-        sys.exit(1)
-    parent = os.path.dirname(dst)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    shutil.move(src, dst)
-
 def main():
     if len(sys.argv) < 2:
         sys.exit(2)
@@ -773,8 +692,6 @@ def main():
         cmd_lsjson(rest)
     elif sub == "copyto":
         cmd_copyto(rest)
-    elif sub == "moveto":
-        cmd_moveto(rest)
     else:
         sys.stderr.write(f"unsupported command: {{sub}}\n")
         sys.exit(2)
@@ -804,7 +721,7 @@ fn read_trace_entries(trace_log: &Path) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek_and_reversible_cross_source_move()
+fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek_and_never_mutates_remote()
  {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
@@ -838,6 +755,8 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
     std::fs::copy(&png_fixture, gdrive_docs.join("scans").join("receipt.png")).unwrap();
 
     write_fake_rclone_script(&fake_rclone, &remotes_root, &trace_log);
+    let remote_before = snapshot_tree(&remotes_root);
+    let local_before = snapshot_tree(&local_dir);
 
     // Verify connector contract directly: MaterializedItem drops its temp file cleanly.
     let rclone_conn = RcloneConnector::new("gdrive:Documents").with_binary(&fake_rclone);
@@ -980,89 +899,24 @@ fn rclone_connector_indexes_without_retained_copies_supports_unified_search_peek
         );
     }
 
-    // 4. Within-remote reversible move + undo (`rclone moveto`).
-    let remote_reorg = "rclone://gdrive/Documents/organized/cloud_brief_v2.md";
-    let reorg_plan = propose_action_plan(
-        &catalog,
-        &[ProposedAction::move_item(&cloud_hit.locator, remote_reorg)],
-        &ApprovalPolicy::confirm_all(),
-        Some("Reorganize inside Google Drive"),
-    )
-    .unwrap();
-    let reorg_exec = execute_plan(&mut catalog, &reorg_plan.id, true).unwrap();
-    assert_eq!(reorg_exec.status, PlanStatus::Executed);
-    assert!(!remote_brief.exists());
-    assert!(gdrive_docs.join("organized/cloud_brief_v2.md").is_file());
-
-    let reorg_undo = undo_last_plan(&mut catalog).unwrap();
-    assert_eq!(reorg_undo.restored_count, 1);
+    // 4. Read-only invariant: the Connector only ever ran `lsjson` (listing) and `copyto`
+    //    (streaming one Item into a local TempDir) — never a remote-mutating rclone command —
+    //    and both the remote tree and the local Mac Source are byte-identical.
+    let mutating: Vec<_> = read_trace_entries(&trace_log)
+        .into_iter()
+        .filter(|e| e["cmd"] != "lsjson" && e["cmd"] != "copyto")
+        .collect();
+    assert!(
+        mutating.is_empty(),
+        "rclone Connector must never run mutating commands: {mutating:?}"
+    );
+    assert_eq!(snapshot_tree(&remotes_root), remote_before);
+    assert_eq!(snapshot_tree(&local_dir), local_before);
     assert!(remote_brief.is_file());
-    assert!(!gdrive_docs.join("organized/cloud_brief_v2.md").exists());
-
-    // 5. Cross-Source reversible move (Google Drive remote -> local Mac) + `undo` (local Mac -> Google Drive)!
-    let local_dest = local_dir.join("pulled").join("cloud_brief.md");
-    let pull_plan = propose_action_plan(
-        &catalog,
-        &[ProposedAction::move_item(&cloud_hit.locator, &local_dest)],
-        &ApprovalPolicy::confirm_all(),
-        Some("Pull cloud brief onto local Mac"),
-    )
-    .unwrap();
-    let pull_exec = execute_plan(&mut catalog, &pull_plan.id, true).unwrap();
-    assert_eq!(pull_exec.status, PlanStatus::Executed);
-    assert!(!remote_brief.exists(), "source should be moved off remote");
-    assert!(
-        local_dest.is_file(),
-        "destination should exist on local Mac"
-    );
-
-    // Catalog immediately reflects the new local Mac locator & Source!
-    let after_pull_hits = catalog
-        .search(&SearchQuery::new("Google Drive Documents"))
-        .unwrap();
-    assert_eq!(after_pull_hits.len(), 1);
-    assert_eq!(after_pull_hits[0].source_name, "local-mac");
-    assert!(
-        after_pull_hits[0]
-            .locator
-            .ends_with("pulled/cloud_brief.md")
-    );
-
-    // Undo restores the Item BACK to the Google Drive remote and removes the local file!
-    let pull_undo = undo_last_plan(&mut catalog).unwrap();
-    assert_eq!(pull_undo.restored_count, 1);
-    assert!(
-        remote_brief.is_file(),
-        "undo must restore file back to Google Drive remote"
-    );
-    assert!(
-        !local_dest.exists(),
-        "undo must move file off local Mac back to remote"
-    );
-
-    // Catalog is restored back to `gdrive` + `rclone://...` locator!
-    let after_undo_hits = catalog
-        .search(&SearchQuery::new("Google Drive Documents"))
-        .unwrap();
-    assert_eq!(after_undo_hits.len(), 1);
-    assert_eq!(after_undo_hits[0].source_name, "gdrive");
-    assert_eq!(
-        after_undo_hits[0].locator,
-        "rclone://gdrive/Documents/cloud_brief.md"
-    );
-
-    let journal = list_action_journal(&catalog, Some(&pull_plan.id)).unwrap();
-    assert_eq!(
-        journal.len(),
-        2,
-        "expected executed + reversal entries in action_journal"
-    );
-    assert!(journal[0].reversed);
-    assert_eq!(journal[1].status, "reversal");
 }
 
 #[test]
-fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
+fn eidx_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let local_dir = tmp.path().join("LocalMac");
@@ -1100,6 +954,10 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     std::fs::copy(&png_fixture, gdrive_docs.join("gdrive_receipt.png")).unwrap();
 
     write_fake_rclone_script(&fake_rclone, &remotes_root, &trace_log);
+    let remote_before = snapshot_tree(&remotes_root);
+    let local_before = snapshot_tree(&local_dir);
+    let icloud_before = snapshot_tree(&icloud_dir);
+    let photos_before = snapshot_tree(&photos_dir);
 
     // 1. Register local, icloud-drive, apple-photos, and rclone Sources via CLI.
     for (root, name, kind, expected_kind) in [
@@ -1118,8 +976,8 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
         ),
         ("gdrive:Documents", "gdrive", "rclone", "rclone"),
     ] {
-        let out = oe_bin()
-            .env("OE_RCLONE_BIN", &fake_rclone)
+        let out = eidx_bin()
+            .env("EIDX_RCLONE_BIN", &fake_rclone)
             .args([
                 "--catalog",
                 catalog_path.to_str().unwrap(),
@@ -1136,7 +994,7 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
             .unwrap();
         assert!(
             out.status.success(),
-            "oe source add --kind {kind} failed: {}",
+            "eidx source add --kind {kind} failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -1145,8 +1003,8 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     }
 
     // 2. Sync all Sources via CLI.
-    let sync_out = oe_bin()
-        .env("OE_RCLONE_BIN", &fake_rclone)
+    let sync_out = eidx_bin()
+        .env("EIDX_RCLONE_BIN", &fake_rclone)
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -1157,7 +1015,7 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
         .unwrap();
     assert!(
         sync_out.status.success(),
-        "oe sync failed: {}",
+        "eidx sync failed: {}",
         String::from_utf8_lossy(&sync_out.stderr)
     );
     let sync_reports: serde_json::Value = serde_json::from_slice(&sync_out.stdout).unwrap();
@@ -1171,7 +1029,7 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     }
 
     // 3. Unified search across Mac, iCloud, and Google Drive via CLI.
-    let search_out = oe_bin()
+    let search_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -1183,7 +1041,7 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
         .unwrap();
     assert!(
         search_out.status.success(),
-        "oe search failed: {}",
+        "eidx search failed: {}",
         String::from_utf8_lossy(&search_out.stderr)
     );
     let hits: serde_json::Value = serde_json::from_slice(&search_out.stdout).unwrap();
@@ -1204,7 +1062,7 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     );
 
     // Unified OCR search across Apple Photos + Google Drive!
-    let ocr_search_out = oe_bin()
+    let ocr_search_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -1236,8 +1094,8 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
     let gdrive_loc = "rclone://gdrive/Documents/gdrive_note.md";
 
     for loc in [photos_loc, gdrive_loc] {
-        let peek_out = oe_bin()
-            .env("OE_RCLONE_BIN", &fake_rclone)
+        let peek_out = eidx_bin()
+            .env("EIDX_RCLONE_BIN", &fake_rclone)
             .args([
                 "--catalog",
                 catalog_path.to_str().unwrap(),
@@ -1249,7 +1107,7 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
             .unwrap();
         assert!(
             peek_out.status.success(),
-            "oe peek {loc} failed: {}",
+            "eidx peek {loc} failed: {}",
             String::from_utf8_lossy(&peek_out.stderr)
         );
         let peeked: serde_json::Value = serde_json::from_slice(&peek_out.stdout).unwrap();
@@ -1257,226 +1115,34 @@ fn oe_cli_supports_icloud_apple_photos_and_rclone_sources_end_to_end() {
         assert!(!peeked["excerpts"].as_array().unwrap().is_empty());
     }
 
-    // 5. CLI refuses mutating inside Apple Photos.
-    let bad_photos_plan = oe_bin()
-        .args([
-            "--catalog",
-            catalog_path.to_str().unwrap(),
-            "plan",
-            "propose",
-            "--rename",
-            photos_loc,
-            "illegal.png",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        !bad_photos_plan.status.success(),
-        "expected CLI to refuse renaming Apple Photos item"
-    );
-
-    // 6. CLI cross-Source plan propose -> execute -> undo (Google Drive -> local Mac -> Google Drive)!
-    let local_dest = local_dir.join("from_gdrive").join("gdrive_note.md");
-    let propose_out = oe_bin()
-        .env("OE_RCLONE_BIN", &fake_rclone)
-        .args([
-            "--catalog",
-            catalog_path.to_str().unwrap(),
-            "--json",
-            "plan",
-            "propose",
-            "--move",
-            gdrive_loc,
-            local_dest.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        propose_out.status.success(),
-        "oe plan propose failed: {}",
-        String::from_utf8_lossy(&propose_out.stderr)
-    );
-    let plan: serde_json::Value = serde_json::from_slice(&propose_out.stdout).unwrap();
-    let plan_id = plan["id"].as_str().unwrap();
-
-    let exec_out = oe_bin()
-        .env("OE_RCLONE_BIN", &fake_rclone)
-        .args([
-            "--catalog",
-            catalog_path.to_str().unwrap(),
-            "--json",
-            "plan",
-            "execute",
-            plan_id,
-            "--yes",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        exec_out.status.success(),
-        "oe plan execute failed: {}",
-        String::from_utf8_lossy(&exec_out.stderr)
-    );
-    assert!(local_dest.is_file());
-    assert!(!remote_note.exists());
-
-    let undo_out = oe_bin()
-        .env("OE_RCLONE_BIN", &fake_rclone)
-        .args([
-            "--catalog",
-            catalog_path.to_str().unwrap(),
-            "--json",
-            "undo",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        undo_out.status.success(),
-        "oe undo failed: {}",
-        String::from_utf8_lossy(&undo_out.stderr)
-    );
-    assert!(!local_dest.exists());
+    // 5. Read-only invariant: every Source (local, iCloud, Photos, rclone remote) is
+    //    byte-identical after CLI add + sync + search + peek, and the fake rclone saw only
+    //    `lsjson`/`copyto` calls.
+    assert_eq!(snapshot_tree(&local_dir), local_before);
+    assert_eq!(snapshot_tree(&icloud_dir), icloud_before);
+    assert_eq!(snapshot_tree(&photos_dir), photos_before);
+    assert_eq!(snapshot_tree(&remotes_root), remote_before);
     assert!(remote_note.is_file());
-}
-
-#[test]
-fn mid_plan_rclone_failure_commits_already_moved_item_to_catalog_and_journal_for_undo() {
-    let tmp = TempDir::new().unwrap();
-    let catalog_path = tmp.path().join("catalog.sqlite");
-    let remotes_root = tmp.path().join("fake_remotes");
-    let gdrive_docs = remotes_root.join("gdrive").join("Documents");
-    let fake_rclone = tmp.path().join("fake_rclone");
-    let trace_log = tmp.path().join("mid_plan_trace.jsonl");
-    std::fs::create_dir_all(&gdrive_docs).unwrap();
-
-    let first_file = gdrive_docs.join("first_ok.md");
-    let second_file = gdrive_docs.join("second_boom.md");
-    std::fs::write(&first_file, "First document succeeds during mid-plan test").unwrap();
-    std::fs::write(&second_file, "Second document fails during mid-plan moveto").unwrap();
-    // Sidecar marker (ignored by scanner) telling fake rclone to fail moveto on second_boom.md.
-    std::fs::write(gdrive_docs.join("second_boom.md.fail_moveto"), b"fail").unwrap();
-
-    write_fake_rclone_script(&fake_rclone, &remotes_root, &trace_log);
-
-    let mut catalog = Catalog::open(&catalog_path)
-        .unwrap()
-        .with_rclone_bin(&fake_rclone);
-    catalog
-        .register_source(SourceKind::Rclone, "gdrive:Documents", Some("gdrive"))
-        .unwrap();
-    catalog
-        .sync_all_sources(&InterpreterSuite::native())
-        .unwrap();
-
-    let plan = propose_action_plan(
-        &catalog,
-        &[
-            ProposedAction::move_item(
-                "rclone://gdrive/Documents/first_ok.md",
-                "rclone://gdrive/Documents/sorted/first_ok.md",
-            ),
-            ProposedAction::move_item(
-                "rclone://gdrive/Documents/second_boom.md",
-                "rclone://gdrive/Documents/sorted/second_boom.md",
-            ),
-        ],
-        &ApprovalPolicy::confirm_all(),
-        Some("Two-item plan with mid-plan failure"),
-    )
-    .unwrap();
-
-    let err = execute_plan(&mut catalog, &plan.id, true)
-        .expect_err("second action moveto failure must return error");
+    let mutating: Vec<_> = read_trace_entries(&trace_log)
+        .into_iter()
+        .filter(|e| e["cmd"] != "lsjson" && e["cmd"] != "copyto")
+        .collect();
     assert!(
-        matches!(
-            err,
-            ActionError::Connector(ConnectorError::CommandFailed { .. })
-        ),
-        "expected CommandFailed, got: {err:?}"
+        mutating.is_empty(),
+        "rclone Connector must never run mutating commands: {mutating:?}"
     );
 
-    // First item ALREADY moved on remote — it MUST be recorded in action_journal AND updated in Catalog!
-    assert!(!first_file.exists());
-    assert!(gdrive_docs.join("sorted/first_ok.md").is_file());
-    assert!(second_file.is_file());
-
-    let journal = list_action_journal(&catalog, Some(&plan.id)).unwrap();
-    assert_eq!(
-        journal.len(),
-        1,
-        "already-moved first action must be durably journaled immediately: {journal:?}"
-    );
-    assert_eq!(
-        journal[0].after_locator,
-        "rclone://gdrive/Documents/sorted/first_ok.md"
-    );
-
-    let search_hits = catalog
-        .search(&SearchQuery::new("First document succeeds"))
-        .unwrap();
-    assert_eq!(search_hits.len(), 1);
-    assert_eq!(
-        search_hits[0].locator,
-        "rclone://gdrive/Documents/sorted/first_ok.md"
-    );
-
-    // Owner can cleanly undo the already-executed first action via undo_last_plan!
-    let undone = undo_last_plan(&mut catalog).unwrap();
-    assert_eq!(undone.restored_count, 1);
-    assert!(first_file.is_file());
-    assert!(!gdrive_docs.join("sorted/first_ok.md").exists());
-}
-
-#[test]
-fn undo_refuses_evicted_icloud_placeholder_without_touching_it() {
-    let tmp = TempDir::new().unwrap();
-    let catalog_path = tmp.path().join("catalog.sqlite");
-    let icloud_root = tmp.path().join("CloudDocs");
-    std::fs::create_dir_all(&icloud_root).unwrap();
-
-    let doc_path = icloud_root.join("report.md");
-    std::fs::write(&doc_path, "Quarterly iCloud report").unwrap();
-
-    let mut catalog = Catalog::open(&catalog_path).unwrap();
-    catalog
-        .register_source(
-            SourceKind::IcloudDrive,
-            icloud_root.to_str().unwrap(),
-            Some("icloud-docs"),
-        )
-        .unwrap();
-    catalog
-        .sync_all_sources(&InterpreterSuite::native())
-        .unwrap();
-
-    // Move to a path that later looks like an evicted `.name.icloud` placeholder.
-    let placeholder_dest = icloud_root.join(".report.md.icloud");
-    let plan = propose_action_plan(
-        &catalog,
-        &[ProposedAction::move_item(&doc_path, &placeholder_dest)],
-        &ApprovalPolicy::confirm_all(),
-        Some("Simulate evicted destination before undo"),
-    )
-    .unwrap();
-    execute_plan(&mut catalog, &plan.id, true).unwrap();
-    assert!(placeholder_dest.is_file());
-
-    // Attempting to undo an evicted `.icloud` placeholder MUST refuse cleanly and leave it untouched!
-    let undo_err = undo_last_plan(&mut catalog)
-        .expect_err("undo must refuse to move an evicted iCloud placeholder");
-    assert!(
-        matches!(
-            undo_err,
-            ActionError::UndoConflict { .. }
-                | ActionError::Connector(ConnectorError::CloudOnlyItem(_))
-        ),
-        "expected UndoConflict or CloudOnlyItem, got: {undo_err:?}"
-    );
-    assert!(
-        placeholder_dest.is_file(),
-        "evicted placeholder must remain untouched"
-    );
-    assert!(!doc_path.exists());
+    // 6. The removed mutating subcommands are rejected by the CLI parser.
+    for removed in ["plan", "undo"] {
+        let out = eidx_bin()
+            .args(["--catalog", catalog_path.to_str().unwrap(), removed])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "`eidx {removed}` must not exist in read-only Everyindex"
+        );
+    }
 }
 
 #[test]

@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
 
-fn oe_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_oe"))
+fn eidx_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_eidx"))
 }
 
 fn make_minimal_pdf(text: &str) -> Vec<u8> {
@@ -52,7 +52,7 @@ fn make_minimal_pdf(text: &str) -> Vec<u8> {
 }
 
 #[test]
-fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
+fn eidx_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let folder = tmp.path().join("Screens");
@@ -73,8 +73,8 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
     std::fs::copy(&png_fixture, folder.join("receipt_sample.png")).unwrap();
 
-    // 1. oe source add --json
-    let add_out = oe_bin()
+    // 1. eidx source add --json
+    let add_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -96,8 +96,8 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     assert_eq!(added["name"], "screens");
     assert_eq!(added["kind"], "local_folder");
 
-    // 2. oe source list --json
-    let list_out = oe_bin()
+    // 2. eidx source list --json
+    let list_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -111,8 +111,8 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     let listed: Value = serde_json::from_slice(&list_out.stdout).unwrap();
     assert_eq!(listed.as_array().unwrap().len(), 1);
 
-    // 3. oe sync --json
-    let sync_out = oe_bin()
+    // 3. eidx sync --json
+    let sync_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -131,8 +131,8 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     assert_eq!(reports[0]["indexed"], 3);
     assert_eq!(reports[0]["errors"].as_array().unwrap().len(), 0);
 
-    // 4. oe search (JSON) against real Apple Vision OCR output
-    let search_out = oe_bin()
+    // 4. eidx search (JSON) against real Apple Vision OCR output
+    let search_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -154,8 +154,8 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     assert_eq!(arr[0]["interpretation_kind"], "ocr");
     let locator = arr[0]["locator"].as_str().unwrap().to_string();
 
-    // 5. oe peek (JSON) with bounded max-chars
-    let peek_out = oe_bin()
+    // 5. eidx peek (JSON) with bounded max-chars
+    let peek_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -186,7 +186,7 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     assert_eq!(peeked["excerpts"][0]["truncated"], true);
 
     // 6. Re-sync skips all 3 unchanged items
-    let resync_out = oe_bin()
+    let resync_out = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -203,7 +203,7 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     assert_eq!(resync[0]["indexed"], 0);
 
     // 7. Human-readable output for search and peek works cleanly
-    let human_search = oe_bin()
+    let human_search = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -217,7 +217,7 @@ fn oe_cli_end_to_end_source_sync_search_and_peek_with_json_and_human_output() {
     assert!(human_text.contains("roadmap.md"));
 
     // 8. Peeking an unknown locator fails cleanly with non-zero exit code
-    let bad_peek = oe_bin()
+    let bad_peek = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),

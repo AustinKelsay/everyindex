@@ -1,10 +1,10 @@
-use organize_everything::eval::{
+use everyindex::eval::{
     AnswerKey, ClefEvalOptions, ClefScorecard, DEFAULT_CLEF_AUTO_APPROVE_THRESHOLD,
     DEFAULT_MAX_KEEPER_FP_RATE, DiffStatus, EvalConfig, Scorecard, SyncMetrics, diff_scorecards,
     evaluate_hard_gates, format_scorecard_terminal, read_scorecard, run_clef_eval,
     write_scorecard_atomic,
 };
-use organize_everything::interpreter::{
+use everyindex::interpreter::{
     DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, DecisionResult,
     InterpreterError, InterpreterSuite, OcrInterpreter, PdfInterpreter,
 };
@@ -609,8 +609,8 @@ fn clef_baseline_diff_enforces_hard_keeper_fp_gate_and_renders_human_report() {
     assert!(rendered_hard_fail.contains("keeper_fp_rate_at_threshold"));
 }
 
-fn oe_eval_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_oe-eval")
+fn eidx_eval_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_eidx-eval")
 }
 
 /// Spawns a tiny local mock Ollama `/v1/systemone` HTTP server handling `expected_requests` calls.
@@ -691,7 +691,7 @@ fn mock_systemone_answer(model: &str, clutter_yes: f64, category: &str) -> Value
 }
 
 #[test]
-fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
+fn eidx_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
     let (tmp, corpus, key_path, _key) = build_mini_clef_fixture();
     let out_dir = tmp.path().join("results");
     let baseline_path = tmp.path().join("clef-baseline.json");
@@ -713,7 +713,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
         }
     });
 
-    let safe_out = std::process::Command::new(oe_eval_bin())
+    let safe_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -738,7 +738,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
             "--json",
         ])
         .output()
-        .expect("invoke oe-eval --suite clef");
+        .expect("invoke eidx-eval --suite clef");
 
     assert!(
         safe_out.status.success(),
@@ -774,7 +774,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
         }
     });
 
-    let unsafe_out = std::process::Command::new(oe_eval_bin())
+    let unsafe_out = std::process::Command::new(eidx_eval_bin())
         .current_dir(tmp.path())
         .args([
             "run",
@@ -797,7 +797,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
             "--json",
         ])
         .output()
-        .expect("invoke oe-eval --suite clef (unsafe)");
+        .expect("invoke eidx-eval --suite clef (unsafe)");
 
     assert!(
         !unsafe_out.status.success(),
@@ -849,7 +849,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
         }
     });
 
-    let imp_out = std::process::Command::new(oe_eval_bin())
+    let imp_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -869,7 +869,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
             "--json",
         ])
         .output()
-        .expect("invoke oe-eval --suite clef (improved)");
+        .expect("invoke eidx-eval --suite clef (improved)");
 
     assert!(
         imp_out.status.success(),
@@ -882,7 +882,7 @@ fn oe_eval_cli_clef_suite_runs_against_mock_systemone_and_gates_keeper_fp() {
 }
 
 #[test]
-fn oe_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
+fn eidx_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("corpus");
     std::fs::create_dir_all(&corpus).unwrap();
@@ -959,7 +959,7 @@ fn oe_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
     });
 
     let out_dir = tmp.path().join("results");
-    let output = std::process::Command::new(oe_eval_bin())
+    let output = std::process::Command::new(eidx_eval_bin())
         .current_dir(tmp.path())
         .args([
             "run",
@@ -978,11 +978,11 @@ fn oe_eval_cli_suite_all_runs_both_retrieval_and_clef_in_one_catalog() {
             "--json",
         ])
         .output()
-        .expect("invoke oe-eval --suite all");
+        .expect("invoke eidx-eval --suite all");
 
     assert!(
         output.status.success(),
-        "oe-eval --suite all failed: stderr={}\nstdout={}",
+        "eidx-eval --suite all failed: stderr={}\nstdout={}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
@@ -1105,7 +1105,7 @@ fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and
             mock_systemone_answer(model, 0.05, "reference")
         }
     });
-    let seed_out = std::process::Command::new(oe_eval_bin())
+    let seed_out = std::process::Command::new(eidx_eval_bin())
         .current_dir(tmp.path())
         .args([
             "run",
@@ -1140,7 +1140,7 @@ fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and
             mock_systemone_answer(model, 0.05, "reference")
         }
     });
-    let reg_out = std::process::Command::new(oe_eval_bin())
+    let reg_out = std::process::Command::new(eidx_eval_bin())
         .current_dir(tmp.path())
         .args([
             "run",
@@ -1192,7 +1192,7 @@ fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and
             mock_systemone_answer(model, 0.05, "reference")
         }
     });
-    let json_out = std::process::Command::new(oe_eval_bin())
+    let json_out = std::process::Command::new(eidx_eval_bin())
         .current_dir(tmp.path())
         .args([
             "run",
@@ -1223,7 +1223,7 @@ fn clef_hard_gates_fail_closed_on_nan_and_refuse_update_baseline_with_exit_1_and
 
 #[test]
 fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
-    use organize_everything::eval::evaluate_hard_gates;
+    use everyindex::eval::evaluate_hard_gates;
 
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("corpus");
@@ -1270,8 +1270,7 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
             mock_systemone_answer(model, 0.05, "reference")
         }
     });
-    let decision_interp =
-        organize_everything::interpreter::OllamaClefInterpreter::new(&url, "clef-flash");
+    let decision_interp = everyindex::interpreter::OllamaClefInterpreter::new(&url, "clef-flash");
     let opts = ClefEvalOptions {
         corpus_dir: corpus,
         answer_key_path: key_path,
@@ -1304,7 +1303,7 @@ fn clef_eval_verifies_persisted_decision_filter_and_peek_end_to_end() {
 
 #[test]
 fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
-    use organize_everything::eval::ClefCaseResult;
+    use everyindex::eval::ClefCaseResult;
 
     let make_case =
         |id: &str, expected_clutter: bool, flagged: bool, latency_ms: f64| ClefCaseResult {
@@ -1363,7 +1362,7 @@ fn round2_clef_cohort_id_intersection_fails_closed_on_dropped_case() {
 
 #[test]
 fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
-    use organize_everything::eval::ClefCaseResult;
+    use everyindex::eval::ClefCaseResult;
 
     let make_case =
         |id: &str, expected_clutter: bool, flagged: bool, cat_ok: Option<bool>| ClefCaseResult {
@@ -1476,7 +1475,7 @@ fn round3_clef_newly_evaluated_case_misses_and_missing_case_results() {
 
 #[test]
 fn round5_newly_added_clef_section_missing_or_partial_case_results_fails_closed() {
-    use organize_everything::eval::ClefCaseResult;
+    use everyindex::eval::ClefCaseResult;
 
     let mut base = sample_clef_scorecard(1.0, 0, 1, 1.0, 0.0);
     base.clef = None;
@@ -1620,7 +1619,7 @@ fn round5_newly_added_clef_section_missing_or_partial_case_results_fails_closed(
 
 #[test]
 fn round6_clef_duplicate_case_results_ids_fail_closed() {
-    use organize_everything::eval::ClefCaseResult;
+    use everyindex::eval::ClefCaseResult;
 
     let make_keeper = |id: &str| ClefCaseResult {
         id: id.to_string(),

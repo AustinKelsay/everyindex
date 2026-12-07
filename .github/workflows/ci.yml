@@ -39,4 +39,4 @@ jobs:
         run: cargo test --quiet
 
       - name: Build release binaries
-        run: cargo build --release --bin oe --bin oe-eval
+        run: cargo build --release --bin eidx --bin eidx-eval

@@ -1,6 +1,6 @@
-use organize_everything::catalog::{Catalog, CatalogError, PeekRequest, SearchQuery};
-use organize_everything::connector::{ItemMediaKind, ItemStatus, SourceKind};
-use organize_everything::interpreter::{
+use everyindex::catalog::{Catalog, CatalogError, PeekRequest, SearchQuery};
+use everyindex::connector::{ItemMediaKind, ItemStatus, SourceKind};
+use everyindex::interpreter::{
     InterpreterError, InterpreterSuite, OcrInterpreter, PdftotextInterpreter,
 };
 use std::collections::HashMap;
@@ -478,7 +478,7 @@ struct VersionedPdf {
     calls: Arc<AtomicUsize>,
 }
 
-impl organize_everything::interpreter::PdfInterpreter for VersionedPdf {
+impl everyindex::interpreter::PdfInterpreter for VersionedPdf {
     fn name(&self) -> &str {
         "versioned_pdf"
     }

@@ -1,13 +1,13 @@
-use organize_everything::catalog::Match;
-use organize_everything::connector::ItemMediaKind;
-use organize_everything::eval::{
+use everyindex::catalog::Match;
+use everyindex::connector::ItemMediaKind;
+use everyindex::eval::{
     AnswerKey, AnswerKeySource, DiffStatus, EvalConfig, RetrievalCategory, RetrievalEvalOptions,
     RetrievalQuery, RetrievalScorecard, Scorecard, SyncMetrics, corpus_size_bytes, diff_scorecards,
     format_scorecard_terminal, percentile, read_scorecard, resolve_source_item_path,
     run_retrieval_eval, score_retrieval_query, segments_overlap, utc_timestamp_filename,
     write_scorecard_atomic,
 };
-use organize_everything::interpreter::{
+use everyindex::interpreter::{
     CLIPSTRAL_EMBEDDING_DIM, InterpreterError, InterpreterSuite, OcrInterpreter, PdfInterpreter,
     VisualEmbeddingInterpreter,
 };
@@ -289,7 +289,7 @@ fn run_retrieval_eval_indexes_isolated_temp_catalog_and_scores_all_categories() 
         description: None,
         default_segment_window_secs: Some(6),
         sources: vec![],
-        retrieval: organize_everything::eval::RetrievalSection {
+        retrieval: everyindex::eval::RetrievalSection {
             queries: vec![
                 RetrievalQuery {
                     id: "txt-1".to_string(),
@@ -489,14 +489,14 @@ fn baseline_diff_classifies_pass_improved_and_regressed_and_persists_atomically(
     assert!(rendered.contains("Recall@5"));
 }
 
-fn oe_eval_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_oe-eval")
+fn eidx_eval_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_eidx-eval")
 }
 
 #[test]
-fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_scorecard() {
+fn eidx_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_scorecard() {
     let out_tmp = TempDir::new().unwrap();
-    let output = std::process::Command::new(oe_eval_bin())
+    let output = std::process::Command::new(eidx_eval_bin())
         .current_dir(out_tmp.path())
         .args([
             "run",
@@ -514,17 +514,17 @@ fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_sco
             "--json",
         ])
         .output()
-        .expect("invoke oe-eval binary");
+        .expect("invoke eidx-eval binary");
 
     assert!(
         output.status.success(),
-        "oe-eval failed: stdout={}\nstderr={}",
+        "eidx-eval failed: stdout={}\nstderr={}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 
     let payload: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("parse oe-eval --json output");
+        serde_json::from_slice(&output.stdout).expect("parse eidx-eval --json output");
     let scorecard_path = PathBuf::from(
         payload["scorecard_path"]
             .as_str()
@@ -585,7 +585,7 @@ fn oe_eval_cli_runs_real_retrieval_smoke_against_committed_corpus_and_writes_sco
 }
 
 #[test]
-fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
+fn eidx_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("mini_corpus");
     std::fs::create_dir_all(&corpus).unwrap();
@@ -629,7 +629,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     let out_dir = tmp.path().join("results");
 
     // 1. Capture initial baseline via --update-baseline (Hit@1 = 0.50).
-    let init_out = std::process::Command::new(oe_eval_bin())
+    let init_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -655,7 +655,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     assert!(baseline_path.is_file(), "baseline.json should be written");
 
     // 2. Re-run against identical baseline -> PASS (exit 0).
-    let pass_out = std::process::Command::new(oe_eval_bin())
+    let pass_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -691,7 +691,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     }
     write_scorecard_atomic(&baseline_path, &strict_base).unwrap();
 
-    let reg_out = std::process::Command::new(oe_eval_bin())
+    let reg_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -734,7 +734,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
     }
     write_scorecard_atomic(&baseline_path, &low_base).unwrap();
 
-    let imp_out = std::process::Command::new(oe_eval_bin())
+    let imp_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -757,7 +757,7 @@ fn oe_eval_cli_baseline_diff_gates_regressions_and_supports_update_baseline() {
 }
 
 #[test]
-fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
+fn eidx_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
     let tmp = TempDir::new().unwrap();
     let private_docs = tmp.path().join("owner_screens");
     std::fs::create_dir_all(&private_docs).unwrap();
@@ -795,7 +795,7 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
     .unwrap();
 
     let out_dir = tmp.path().join("private_results");
-    let out = std::process::Command::new(oe_eval_bin())
+    let out = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -825,7 +825,7 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
     );
 
     // Refuses --update-baseline in private mode unless an explicit --baseline path is supplied.
-    let guard_out = std::process::Command::new(oe_eval_bin())
+    let guard_out = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -854,7 +854,7 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
             .to_string(),
         "./evals/../evals/baseline.json".to_string(),
     ] {
-        let leak_out = std::process::Command::new(oe_eval_bin())
+        let leak_out = std::process::Command::new(eidx_eval_bin())
             .current_dir(repo_root())
             .args([
                 "run",
@@ -882,10 +882,10 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
         );
     }
 
-    // Omitting --out-dir in private mode defaults to $HOME/.local/share/organize-everything/eval-results.
+    // Omitting --out-dir in private mode defaults to $HOME/.local/share/everyindex/eval-results.
     let fake_home = tmp.path().join("fake_home");
     std::fs::create_dir_all(&fake_home).unwrap();
-    let default_out_run = std::process::Command::new(oe_eval_bin())
+    let default_out_run = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .env("HOME", &fake_home)
         .args([
@@ -907,8 +907,7 @@ fn oe_eval_cli_private_answer_key_runs_isolated_against_external_folder() {
         serde_json::from_slice(&default_out_run.stdout).unwrap();
     let saved_path = PathBuf::from(default_payload["scorecard_path"].as_str().unwrap());
     let expected_private_dir =
-        std::fs::canonicalize(fake_home.join(".local/share/organize-everything/eval-results"))
-            .unwrap();
+        std::fs::canonicalize(fake_home.join(".local/share/everyindex/eval-results")).unwrap();
     assert!(
         saved_path.starts_with(&expected_private_dir),
         "private default scorecard should save under {}, got {}",
@@ -945,10 +944,7 @@ fn answer_key_validates_source_path_traversal_and_non_finite_similarity_and_reso
         std::fs::write(&p, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
         let err = AnswerKey::load(&p).expect_err(&format!("case {idx} should fail validation"));
         assert!(
-            matches!(
-                err,
-                organize_everything::eval::EvalError::InvalidAnswerKey { .. }
-            ),
+            matches!(err, everyindex::eval::EvalError::InvalidAnswerKey { .. }),
             "expected InvalidAnswerKey for case {idx}, got {err:?}"
         );
     }
@@ -996,7 +992,7 @@ fn answer_key_validates_source_path_traversal_and_non_finite_similarity_and_reso
 }
 
 #[test]
-fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_closed_on_nan() {
+fn eidx_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_closed_on_nan() {
     let tmp = TempDir::new().unwrap();
     let corpus = tmp.path().join("corpus");
     std::fs::create_dir_all(&corpus).unwrap();
@@ -1020,7 +1016,7 @@ fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_
 
     // 1. Invalid --max-regression (negative, NaN, inf) rejected immediately.
     for bad in ["-0.05", "NaN", "inf", "-inf"] {
-        let out = std::process::Command::new(oe_eval_bin())
+        let out = std::process::Command::new(eidx_eval_bin())
             .args([
                 "run",
                 "--suite",
@@ -1035,7 +1031,7 @@ fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_
                 bad,
             ])
             .output()
-            .expect("invoke oe-eval with bad max-regression");
+            .expect("invoke eidx-eval with bad max-regression");
         assert!(
             !out.status.success(),
             "--max-regression {bad} must fail; stdout={}",
@@ -1045,7 +1041,7 @@ fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_
 
     // 2. Explicitly passing a missing --baseline without --update-baseline MUST fail non-zero!
     let missing_baseline = tmp.path().join("does-not-exist-baseline.json");
-    let missing_out = std::process::Command::new(oe_eval_bin())
+    let missing_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -1060,7 +1056,7 @@ fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_
             &missing_baseline.display().to_string(),
         ])
         .output()
-        .expect("invoke oe-eval with missing explicit baseline");
+        .expect("invoke eidx-eval with missing explicit baseline");
     assert!(
         !missing_out.status.success(),
         "explicit missing --baseline without --update-baseline must fail"
@@ -1087,16 +1083,16 @@ fn oe_eval_run_validates_max_regression_and_explicit_missing_baseline_and_fails_
 
 #[test]
 fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_containment() {
-    use organize_everything::eval::{
+    use everyindex::eval::{
         QueryEvalResult, match_hits_expected_item_in_sources, segment_temporal_iou,
     };
 
-    // 1. Cargo.toml declares default-run = "oe" (A14).
+    // 1. Cargo.toml declares default-run = "eidx" (A14).
     let cargo_toml =
         std::fs::read_to_string(repo_root().join("Cargo.toml")).expect("read Cargo.toml");
     assert!(
-        cargo_toml.contains("default-run = \"oe\""),
-        "Cargo.toml must declare default-run = \"oe\""
+        cargo_toml.contains("default-run = \"eidx\""),
+        "Cargo.toml must declare default-run = \"eidx\""
     );
 
     // 2. Segment temporal IoU precision (F3/O4/A9/S7/G6).
@@ -1242,7 +1238,7 @@ fn round1_fixes_segment_iou_multi_source_prefix_cohort_diff_speech_and_repo_cont
         description: None,
         default_segment_window_secs: Some(30),
         sources: vec![],
-        retrieval: organize_everything::eval::RetrievalSection {
+        retrieval: everyindex::eval::RetrievalSection {
             queries: vec![RetrievalQuery {
                 id: "neg-no-floor".to_string(),
                 category: RetrievalCategory::Negative,
@@ -1290,7 +1286,7 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
     .unwrap();
     let speech_cmd = format!("python3 {}", speech_stub.display());
     let speech_out_dir = tmp.path().join("speech_results");
-    let speech_run = std::process::Command::new(oe_eval_bin())
+    let speech_run = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -1313,7 +1309,7 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
             "--json",
         ])
         .output()
-        .expect("run oe-eval with --speech-cmd");
+        .expect("run eidx-eval with --speech-cmd");
     assert!(
         speech_run.status.success(),
         "speech eval failed: stdout={}\nstderr={}",
@@ -1352,7 +1348,7 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
     write_scorecard_atomic(&base_file, &higher_base).unwrap();
 
     // Run WITHOUT --speech-cmd (dropped coverage!) + --update-baseline -> MUST refuse (exit 1)!
-    let refused_update = std::process::Command::new(oe_eval_bin())
+    let refused_update = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -1386,7 +1382,7 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
     );
 
     // Same run WITH --force-baseline --update-baseline -> succeeds (exit 0)!
-    let forced_update = std::process::Command::new(oe_eval_bin())
+    let forced_update = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -1441,7 +1437,7 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
     let repo_leak_dir = repo_root()
         .join("target")
         .join("should_not_be_allowed_private_out");
-    let leak_out = std::process::Command::new(oe_eval_bin())
+    let leak_out = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -1468,7 +1464,7 @@ print(json.dumps([{"start_ms": 0, "end_ms": 4400, "text": "Quarterly reimburseme
 #[test]
 fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_private_sync_and_corpus_safety()
  {
-    use organize_everything::eval::{
+    use everyindex::eval::{
         AnswerKeySource, QueryEvalResult, compute_corpus_fingerprint,
         match_hits_expected_item_with_sources, segment_meets_localization_threshold,
         segment_temporal_precision,
@@ -1674,7 +1670,7 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
 
     // 5. `--no-baseline` flag skips baseline diffing and exits 0 cleanly (F14/S12/A18).
     let no_base_out_dir = tmp.path().join("no_base_out");
-    let no_base_run = std::process::Command::new(oe_eval_bin())
+    let no_base_run = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .args([
             "run",
@@ -1683,10 +1679,10 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
             &no_base_out_dir.display().to_string(),
         ])
         .output()
-        .expect("run oe-eval --no-baseline");
+        .expect("run eidx-eval --no-baseline");
     assert!(
         no_base_run.status.success(),
-        "oe-eval run --no-baseline must exit 0 cleanly; stderr:\n{}",
+        "eidx-eval run --no-baseline must exit 0 cleanly; stderr:\n{}",
         String::from_utf8_lossy(&no_base_run.stderr)
     );
     let no_base_stdout = String::from_utf8_lossy(&no_base_run.stdout);
@@ -1730,7 +1726,7 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
     let fail_speech = "python3 -c 'import sys; sys.exit(1)'";
 
     // Run with literal `~/eval-out` and `~/priv-base.json` using fake HOME outside repo (tests S11/A12 + F13/O14 together!)
-    let priv_warn_run = std::process::Command::new(oe_eval_bin())
+    let priv_warn_run = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .env("HOME", &fake_home)
         .args([
@@ -1769,7 +1765,7 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
     );
 
     // Promote private baseline with --force-baseline --update-baseline using ~/priv-base.json -> succeeds!
-    let priv_force_run = std::process::Command::new(oe_eval_bin())
+    let priv_force_run = std::process::Command::new(eidx_eval_bin())
         .current_dir(repo_root())
         .env("HOME", &fake_home)
         .args([
@@ -1828,7 +1824,7 @@ fn round2_fixes_segment_precision_source_alignment_fingerprint_no_baseline_priva
 
 #[test]
 fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corpus() {
-    use organize_everything::eval::{
+    use everyindex::eval::{
         AnswerKeySource, QueryEvalResult, RetrievalCategory, compute_corpus_fingerprint,
         compute_private_corpus_fingerprint,
     };
@@ -1924,7 +1920,7 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
     let priv_base = tmp.path().join("priv_baseline.json");
 
     // Initial clean private baseline (sync_errors = 0)
-    let init_out = std::process::Command::new(oe_eval_bin())
+    let init_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -1954,7 +1950,7 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
     let fail_speech = "python3 -c \"import sys; sys.exit(1)\"";
 
     // Without --force-baseline, --update-baseline MUST refuse!
-    let refuse_out = std::process::Command::new(oe_eval_bin())
+    let refuse_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -1974,7 +1970,7 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
     assert_eq!(refuse_out.status.code(), Some(1));
 
     // WITH --force-baseline, --update-baseline MUST succeed (unrelated sync_errors increase only)!
-    let allow_out = std::process::Command::new(oe_eval_bin())
+    let allow_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -2018,7 +2014,7 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
         .unwrap(),
     )
     .unwrap();
-    let ref_err_out = std::process::Command::new(oe_eval_bin())
+    let ref_err_out = std::process::Command::new(eidx_eval_bin())
         .args([
             "run",
             "--suite",
@@ -2097,7 +2093,7 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
     let corrupt_dir = tmp.path().join("bc_corrupt_manifest");
     std::fs::create_dir_all(&corrupt_dir).unwrap();
     std::fs::write(
-        corrupt_dir.join(".oe_eval_corpus_manifest.json"),
+        corrupt_dir.join(".eidx_eval_corpus_manifest.json"),
         "{not valid json",
     )
     .unwrap();
@@ -2125,7 +2121,7 @@ fn round3_private_fingerprint_hidden_dir_force_baseline_image_sim_and_build_corp
     let unrec_dir = tmp.path().join("bc_unrec_manifest");
     std::fs::create_dir_all(&unrec_dir).unwrap();
     std::fs::write(
-        unrec_dir.join(".oe_eval_corpus_manifest.json"),
+        unrec_dir.join(".eidx_eval_corpus_manifest.json"),
         r#"{"schema_version":"1","generator":"other/tool","files":[]}"#,
     )
     .unwrap();
@@ -2267,7 +2263,7 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
         )
         .unwrap();
 
-        let out = std::process::Command::new(oe_eval_bin())
+        let out = std::process::Command::new(eidx_eval_bin())
             .args([
                 "run",
                 "--private-answer-key",
@@ -2337,16 +2333,16 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
         let fake_pi = tmp.path().join("pi_r4_s16.sh");
         std::fs::write(
             &fake_pi,
-            "#!/bin/sh\necho '{\"type\":\"tool_execution_end\",\"toolCallId\":\"1\",\"toolName\":\"mcp__organize_everything__search\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"notes.txt\"}]},\"isError\":false}'\necho '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Found notes.txt\"}]}}'\n",
+            "#!/bin/sh\necho '{\"type\":\"tool_execution_end\",\"toolCallId\":\"1\",\"toolName\":\"mcp__everyindex__search\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"notes.txt\"}]},\"isError\":false}'\necho '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Found notes.txt\"}]}}'\n",
         )
         .unwrap();
         let mut perms = std::fs::metadata(&fake_pi).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&fake_pi, perms).unwrap();
 
-        let oe_bin = PathBuf::from(env!("CARGO_BIN_EXE_oe"));
+        let eidx_bin = PathBuf::from(env!("CARGO_BIN_EXE_eidx"));
         let run_mode = |extra: &[&str]| {
-            let mut cmd = std::process::Command::new(oe_eval_bin());
+            let mut cmd = std::process::Command::new(eidx_eval_bin());
             cmd.args([
                 "run",
                 "--no-baseline",
@@ -2356,8 +2352,8 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
                 &tmp.path().join("r4_s16_out").display().to_string(),
                 "--pi-bin",
                 &fake_pi.display().to_string(),
-                "--oe-bin",
-                &oe_bin.display().to_string(),
+                "--eidx-bin",
+                &eidx_bin.display().to_string(),
                 "--speech-cmd",
                 "false",
                 "--json",
@@ -2387,10 +2383,10 @@ fn round4_nested_source_dedup_literal_hash_filename_force_doc_and_build_corpus_h
 
     // 3. A30/F20: `--force-baseline` CLI help accurately states private-mode behavior.
     {
-        let help = std::process::Command::new(oe_eval_bin())
+        let help = std::process::Command::new(eidx_eval_bin())
             .args(["run", "--help"])
             .output()
-            .expect("oe-eval run --help");
+            .expect("eidx-eval run --help");
         assert!(help.status.success());
         let text = String::from_utf8_lossy(&help.stdout);
         let normalized: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2707,7 +2703,7 @@ with tempfile.TemporaryDirectory() as td:
     assert list(fresh.iterdir()) == [], f"S19 fresh: expected clean dir, got {{list(fresh.iterdir())}}"
 
     # 3. A34: When rollback cannot restore a retired file (e.g. output dir became read-only),
-    #    preserve .oe_rollback_backup and report path + errors to stderr.
+    #    preserve .eidx_rollback_backup and report path + errors to stderr.
     ro_out = root / "a34_readonly"
     ro_out.mkdir()
     (ro_out / "keep.txt").write_text("original keep")
@@ -2747,11 +2743,11 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         ro_out.chmod(0o755)
 
-    preserved = list(root.rglob(".oe_rollback_backup/retired.txt"))
+    preserved = list(root.rglob(".eidx_rollback_backup/retired.txt"))
     assert preserved, "A34: rollback backup must be preserved when restore fails"
     assert preserved[0].read_text() == "original retired"
     err_out = stderr_buf.getvalue()
-    assert ".oe_rollback_backup" in err_out and "retired.txt" in err_out, f"A34 stderr missing details: {{err_out!r}}"
+    assert ".eidx_rollback_backup" in err_out and "retired.txt" in err_out, f"A34 stderr missing details: {{err_out!r}}"
 "#,
         script = bc_script.display().to_string(),
     );

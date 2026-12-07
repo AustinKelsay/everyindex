@@ -1,7 +1,7 @@
 [project]
-name = "oe-clipstral-helper"
+name = "eidx-clipstral-helper"
 version = "0.1.0"
-description = "Disposable local Clipstral MLX embedding helper for organize-everything (ADR 0007)"
+description = "Disposable local Clipstral MLX embedding helper for Everyindex (ADR 0007)"
 requires-python = ">=3.11"
 dependencies = [
     "huggingface-hub>=0.25",

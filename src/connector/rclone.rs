@@ -1,10 +1,10 @@
 //! Local `rclone` Connector for Google Drive and external cloud Sources (ADR 0009).
 //!
-//! Wraps a local `rclone` binary (`OE_RCLONE_BIN`, default `rclone`) so all cloud
+//! Wraps a local `rclone` binary (`EIDX_RCLONE_BIN`, default `rclone`) so all cloud
 //! credentials and transfers stay 100% on-host. Uses `rclone lsjson --recursive --files-only --hash`
 //! for enumeration, streams single items into an auto-cleaned `TempDir` (`MaterializedItem`)
-//! only while running local Interpreters or `peek` (ADR 0002), and executes reversible
-//! within-remote and cross-Source moves via `rclone moveto`.
+//! only while running local Interpreters or `peek` (ADR 0002). Strictly read-only: it never
+//! modifies the remote (`rclone copyto` only streams one Item into a local `TempDir`).
 
 use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, ItemSnapshot, LocalFolderConnector, MaterializedItem,
@@ -56,7 +56,7 @@ impl RcloneConnector {
     }
 
     pub fn default_binary() -> PathBuf {
-        std::env::var_os("OE_RCLONE_BIN")
+        std::env::var_os("EIDX_RCLONE_BIN")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("rclone"))
@@ -201,75 +201,6 @@ impl RcloneConnector {
                 }
             })?;
         Ok(entries.into_iter().find(|e| !e.is_dir))
-    }
-
-    /// Move a remote `rclone://...` Item onto the local Mac via `rclone moveto`.
-    pub fn move_to_local(
-        &self,
-        from_locator: &str,
-        local_dest: &Path,
-    ) -> Result<ItemSnapshot, ConnectorError> {
-        if LocalFolderConnector::path_exists(local_dest) {
-            return Err(ConnectorError::DestinationExists(
-                local_dest.display().to_string(),
-            ));
-        }
-        let from_spec = Self::locator_to_remote_spec(from_locator)?;
-        if self.lsjson_single(&from_spec)?.is_none() {
-            return Err(ConnectorError::SourceMissing(from_locator.to_string()));
-        }
-        if let Some(parent) = local_dest.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-        let dest_str = local_dest.to_string_lossy();
-        let output = self.run_rclone(&["moveto", &from_spec, &dest_str])?;
-        if !output.status.success() {
-            return Err(ConnectorError::CommandFailed {
-                command: format!("{} moveto {from_spec} {dest_str}", self.binary.display()),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-        LocalFolderConnector::inspect_item(local_dest)
-    }
-
-    /// Move a local Mac file onto an `rclone://...` remote destination via `rclone moveto`.
-    pub fn move_from_local(
-        &self,
-        local_src: &Path,
-        to_locator: &str,
-    ) -> Result<ItemSnapshot, ConnectorError> {
-        if !LocalFolderConnector::path_exists(local_src) {
-            return Err(ConnectorError::SourceMissing(
-                local_src.display().to_string(),
-            ));
-        }
-        let to_spec = Self::locator_to_remote_spec(to_locator)?;
-        if self.lsjson_single(&to_spec)?.is_some() {
-            return Err(ConnectorError::DestinationExists(to_locator.to_string()));
-        }
-
-        let local_snap = LocalFolderConnector::inspect_item(local_src)?;
-        let src_str = local_src.to_string_lossy();
-        let output = self.run_rclone(&["moveto", &src_str, &to_spec])?;
-        if !output.status.success() {
-            return Err(ConnectorError::CommandFailed {
-                command: format!("{} moveto {src_str} {to_spec}", self.binary.display()),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-
-        let entry = self
-            .lsjson_single(&to_spec)?
-            .ok_or_else(|| ConnectorError::SourceMissing(to_locator.to_string()))?;
-        let size_bytes = u64::try_from(entry.size).unwrap_or(local_snap.size_bytes);
-        let modified_ns = parse_rfc3339_ns(&entry.mod_time).unwrap_or(local_snap.modified_ns);
-        Ok(ItemSnapshot {
-            size_bytes,
-            modified_ns,
-            content_hash: local_snap.content_hash,
-        })
     }
 }
 
@@ -423,31 +354,6 @@ impl Connector for RcloneConnector {
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
         let remote_spec = Self::locator_to_remote_spec(locator)?;
         Ok(self.lsjson_single(&remote_spec)?.is_some())
-    }
-
-    fn move_within(
-        &self,
-        from_locator: &str,
-        to_locator: &str,
-    ) -> Result<ItemSnapshot, ConnectorError> {
-        let from_spec = Self::locator_to_remote_spec(from_locator)?;
-        let to_spec = Self::locator_to_remote_spec(to_locator)?;
-        if self.lsjson_single(&from_spec)?.is_none() {
-            return Err(ConnectorError::SourceMissing(from_locator.to_string()));
-        }
-        if self.lsjson_single(&to_spec)?.is_some() {
-            return Err(ConnectorError::DestinationExists(to_locator.to_string()));
-        }
-
-        let output = self.run_rclone(&["moveto", &from_spec, &to_spec])?;
-        if !output.status.success() {
-            return Err(ConnectorError::CommandFailed {
-                command: format!("{} moveto {from_spec} {to_spec}", self.binary.display()),
-                message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            });
-        }
-
-        self.inspect(to_locator)
     }
 }
 

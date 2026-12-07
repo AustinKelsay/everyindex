@@ -28,12 +28,12 @@ mod imp {
     use std::path::Path;
 
     unsafe extern "C" {
-        fn oe_vision_ocr_file(
+        fn eidx_vision_ocr_file(
             path: *const c_char,
             out_text: *mut *mut c_char,
             out_error: *mut *mut c_char,
         ) -> c_int;
-        fn oe_vision_free(ptr: *mut c_char);
+        fn eidx_vision_free(ptr: *mut c_char);
     }
 
     struct OwnedCString(*mut c_char);
@@ -44,7 +44,7 @@ mod imp {
                 None
             } else {
                 // SAFETY: Pointer was allocated by strdup in native/apple_vision_ocr.m
-                // and remains valid until Drop calls oe_vision_free.
+                // and remains valid until Drop calls eidx_vision_free.
                 let s = unsafe { CStr::from_ptr(self.0) }
                     .to_string_lossy()
                     .into_owned();
@@ -56,8 +56,8 @@ mod imp {
     impl Drop for OwnedCString {
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // SAFETY: Pointer was returned by oe_vision_ocr_file and has not been freed yet.
-                unsafe { oe_vision_free(self.0) };
+                // SAFETY: Pointer was returned by eidx_vision_ocr_file and has not been freed yet.
+                unsafe { eidx_vision_free(self.0) };
                 self.0 = std::ptr::null_mut();
             }
         }
@@ -75,7 +75,7 @@ mod imp {
         let mut err_ptr: *mut c_char = std::ptr::null_mut();
 
         // SAFETY: c_path is a valid NUL-terminated C string; output pointers are valid stack locals.
-        let status = unsafe { oe_vision_ocr_file(c_path.as_ptr(), &mut text_ptr, &mut err_ptr) };
+        let status = unsafe { eidx_vision_ocr_file(c_path.as_ptr(), &mut text_ptr, &mut err_ptr) };
         let text = OwnedCString(text_ptr);
         let err = OwnedCString(err_ptr);
 

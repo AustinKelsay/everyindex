@@ -2,7 +2,7 @@
 //!
 //! `Catalog::peek` resolves a Match locator (Item, `item:<id>`, or Segment) and
 //! returns a bounded view of it: metadata, paged OCR/text excerpts, a size-capped
-//! keyframe JPEG, a Segment transcript window, stored Decisions, and Owner tags.
+//! keyframe JPEG, a Segment transcript window, and stored Decisions.
 //! Every view is capped (`max_chars`, keyframe max dimension) so an Agent gets
 //! detail without flooding its context.
 
@@ -298,8 +298,6 @@ impl Catalog {
             result.decisions = self.load_stored_decisions(result.item_id, seg_filter)?;
         }
 
-        result.tags = self.load_item_tags(result.item_id)?;
-
         Ok(result)
     }
 
@@ -425,7 +423,6 @@ impl Catalog {
                         keyframe: None,
                         transcript: None,
                         decisions: Vec::new(),
-                        tags: Vec::new(),
                     })
                 },
             )
@@ -481,7 +478,6 @@ impl Catalog {
                         keyframe: None,
                         transcript: None,
                         decisions: Vec::new(),
-                        tags: Vec::new(),
                     })
                 },
             )

@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 mod macos_vision {
-    use organize_everything::interpreter::{AppleVisionOcrInterpreter, OcrInterpreter};
+    use everyindex::interpreter::{AppleVisionOcrInterpreter, OcrInterpreter};
     use std::path::Path;
 
     #[test]

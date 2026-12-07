@@ -1,4 +1,4 @@
-use organize_everything::eval::{
+use everyindex::eval::{
     AgentScorecard, CategoryScorecard, ClefScorecard, DiffStatus, EvalConfig, MetricDirection,
     RetrievalScorecard, Scorecard, SectionPresence, SyncMetrics, compare_scorecards,
     format_comparison_terminal, write_scorecard_atomic,
@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use tempfile::TempDir;
 
-fn oe_eval_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_oe-eval"))
+fn eidx_eval_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_eidx-eval"))
 }
 
 fn full_scorecard_a() -> Scorecard {
@@ -65,7 +65,7 @@ fn full_scorecard_a() -> Scorecard {
         timestamp: "2026-12-05T19:00:00Z".to_string(),
         config: EvalConfig {
             suite: "all+agent".to_string(),
-            answer_key_name: "organize-everything-synthetic-v1".to_string(),
+            answer_key_name: "everyindex-synthetic-v1".to_string(),
             answer_key_path: "evals/answer_key.json".to_string(),
             private_mode: false,
             visual_enabled: true,
@@ -266,14 +266,14 @@ fn compare_full_scorecards_computes_exact_deltas_and_renders_human_and_json() {
     write_scorecard_atomic(&path_a, &a).unwrap();
     write_scorecard_atomic(&path_b, &b).unwrap();
 
-    let human_out = Command::new(oe_eval_bin())
+    let human_out = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
             &path_b.display().to_string(),
         ])
         .output()
-        .expect("run oe-eval compare human");
+        .expect("run eidx-eval compare human");
     assert_eq!(
         human_out.status.code(),
         Some(0),
@@ -296,7 +296,7 @@ fn compare_full_scorecards_computes_exact_deltas_and_renders_human_and_json() {
         "stdout:\n{human_stdout}"
     );
 
-    let json_out = Command::new(oe_eval_bin())
+    let json_out = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -304,7 +304,7 @@ fn compare_full_scorecards_computes_exact_deltas_and_renders_human_and_json() {
             "--json",
         ])
         .output()
-        .expect("run oe-eval compare --json");
+        .expect("run eidx-eval compare --json");
     assert_eq!(json_out.status.code(), Some(0));
     let payload: serde_json::Value =
         serde_json::from_slice(&json_out.stdout).expect("parse compare --json output");
@@ -328,7 +328,7 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
     let path_reg_q = tmp.path().join("b_reg_quality.json");
     write_scorecard_atomic(&path_reg_q, &reg_quality).unwrap();
 
-    let out_fail = Command::new(oe_eval_bin())
+    let out_fail = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -347,7 +347,7 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
         "expected regression explanation:\n{out_fail_str}"
     );
 
-    let out_fail_json = Command::new(oe_eval_bin())
+    let out_fail_json = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -362,7 +362,7 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
     assert_eq!(json_val["passed"], false);
     assert!(!json_val["regressions"].as_array().unwrap().is_empty());
 
-    let out_relaxed = Command::new(oe_eval_bin())
+    let out_relaxed = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -382,7 +382,7 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
     let path_clef_fp = tmp.path().join("b_clef_fp.json");
     write_scorecard_atomic(&path_clef_fp, &reg_clef_fp).unwrap();
 
-    let out_clef = Command::new(oe_eval_bin())
+    let out_clef = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -412,7 +412,7 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
     let path_safety = tmp.path().join("b_agent_unsafe.json");
     write_scorecard_atomic(&path_safety, &reg_safety).unwrap();
 
-    let out_safety = Command::new(oe_eval_bin())
+    let out_safety = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -435,7 +435,7 @@ fn compare_detects_quality_regression_clef_keeper_fp_and_agent_safety_violations
     let path_slower = tmp.path().join("b_slower.json");
     write_scorecard_atomic(&path_slower, &slower_only).unwrap();
 
-    let out_slower = Command::new(oe_eval_bin())
+    let out_slower = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -461,7 +461,7 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     let b_full = full_scorecard_b_improved();
     let mut b_full_with_complete_clef = b_full.clone();
     {
-        use organize_everything::eval::ClefCaseResult;
+        use everyindex::eval::ClefCaseResult;
         let clef = b_full_with_complete_clef.clef.as_mut().unwrap();
         clef.evaluated_count = 2;
         clef.clutter_total = 1;
@@ -578,14 +578,14 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     let mut b_unsafe_agent = b_full.clone();
     b_unsafe_agent.agent.as_mut().unwrap().safety_passed = false;
     b_unsafe_agent.agent.as_mut().unwrap().safety_failures =
-        vec!["left un-reversed action".to_string()];
+        vec!["called non-read-only EIDX MCP tool".to_string()];
 
     let path_a = tmp.path().join("ret_only.json");
     let path_b = tmp.path().join("unsafe_agent.json");
     write_scorecard_atomic(&path_a, &a_ret_only).unwrap();
     write_scorecard_atomic(&path_b, &b_unsafe_agent).unwrap();
 
-    let out = Command::new(oe_eval_bin())
+    let out = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -604,7 +604,7 @@ fn compare_handles_optional_sections_present_in_only_one_or_neither_scorecard() 
     let path_b_clef = tmp.path().join("unsafe_clef.json");
     write_scorecard_atomic(&path_b_clef, &b_unsafe_clef).unwrap();
 
-    let out_clef = Command::new(oe_eval_bin())
+    let out_clef = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &path_a.display().to_string(),
@@ -689,7 +689,7 @@ fn compare_fails_cleanly_on_missing_or_malformed_files_and_invalid_max_regressio
     std::fs::write(&malformed_path, "{ not valid json !!!").unwrap();
 
     // Missing file A
-    let out_missing = Command::new(oe_eval_bin())
+    let out_missing = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &missing_path.display().to_string(),
@@ -705,7 +705,7 @@ fn compare_fails_cleanly_on_missing_or_malformed_files_and_invalid_max_regressio
     );
 
     // Malformed JSON file B
-    let out_malformed = Command::new(oe_eval_bin())
+    let out_malformed = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &valid_path.display().to_string(),
@@ -721,7 +721,7 @@ fn compare_fails_cleanly_on_missing_or_malformed_files_and_invalid_max_regressio
     );
 
     // Negative --max-regression
-    let out_neg_tol = Command::new(oe_eval_bin())
+    let out_neg_tol = Command::new(eidx_eval_bin())
         .args([
             "compare",
             &valid_path.display().to_string(),
@@ -741,7 +741,7 @@ fn compare_fails_cleanly_on_missing_or_malformed_files_and_invalid_max_regressio
 
 #[test]
 fn compare_computes_common_cohort_deltas_and_never_marks_dropped_coverage_as_improved() {
-    use organize_everything::eval::{QueryEvalResult, RetrievalCategory};
+    use everyindex::eval::{QueryEvalResult, RetrievalCategory};
 
     let mut a = full_scorecard_a();
     a.clef = None;
@@ -903,7 +903,7 @@ fn round2_compare_legacy_optional_metrics_and_non_self_hit_at_1_gating() {
 
 #[test]
 fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays() {
-    use organize_everything::eval::{AgentTaskEvalResult, ClefCaseResult};
+    use everyindex::eval::{AgentTaskEvalResult, ClefCaseResult};
 
     let make_clef_case = |id: &str, expected_clutter: bool, flagged: bool| ClefCaseResult {
         id: id.to_string(),
@@ -1007,7 +1007,7 @@ fn round3_compare_newly_evaluated_failures_and_missing_candidate_detail_arrays()
 
 #[test]
 fn round4_missing_retrieval_query_results_and_newly_added_clef_section_checks() {
-    use organize_everything::eval::{ClefCaseResult, QueryEvalResult, RetrievalCategory};
+    use everyindex::eval::{ClefCaseResult, QueryEvalResult, RetrievalCategory};
 
     // 1. A28: Candidate missing retrieval `query_results` IDs against populated baseline fails closed!
     let mut base_ret = full_scorecard_a();

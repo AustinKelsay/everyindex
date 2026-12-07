@@ -1,15 +1,15 @@
 //! Local folder **Connector**: walks a directory **Source**, classifies **Items** by
-//! extension, hashes content for change detection, and performs in-place moves.
+//! extension, hashes content for change detection. Strictly read-only.
 
 use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, ItemSnapshot, MaterializedItem, ScannedItem,
     SourceKind,
 };
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
 
 pub struct LocalFolderConnector {
@@ -89,103 +89,6 @@ impl LocalFolderConnector {
             content_hash,
         })
     }
-
-    /// Safely move a file in place, creating missing parent directories and falling back
-    /// to copy-sync-rename-unlink if `rename` returns EXDEV across filesystems.
-    pub fn move_item(from: &Path, to: &Path) -> Result<ItemSnapshot, ConnectorError> {
-        if !Self::path_exists(from) {
-            return Err(ConnectorError::SourceMissing(from.display().to_string()));
-        }
-        if Self::path_exists(to) {
-            return Err(ConnectorError::DestinationExists(to.display().to_string()));
-        }
-        if let Some(parent) = to.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        match std::fs::rename(from, to) {
-            Ok(()) => Self::inspect_item(to),
-            Err(err) if is_cross_device_error(&err) => {
-                copy_across_devices(from, to)?;
-                Self::inspect_item(to)
-            }
-            Err(err) => Err(ConnectorError::Io(err)),
-        }
-    }
-}
-
-fn is_cross_device_error(err: &std::io::Error) -> bool {
-    if err.kind() == std::io::ErrorKind::CrossesDevices {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        // EXDEV is 18 on macOS and Linux.
-        err.raw_os_error() == Some(18)
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
-fn copy_across_devices(from: &Path, to: &Path) -> Result<(), ConnectorError> {
-    let parent = to.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = to
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "item".to_string());
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp_path = parent.join(format!(
-        ".oe-move-{}-{}-{}.tmp",
-        std::process::id(),
-        nonce,
-        file_name
-    ));
-
-    let source_hash = LocalFolderConnector::hash_file(from)?;
-    let copy_result = (|| -> std::io::Result<()> {
-        let mut src = File::open(from)?;
-        let mut dst = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
-        std::io::copy(&mut src, &mut dst)?;
-        dst.sync_all()?;
-        Ok(())
-    })();
-
-    if let Err(err) = copy_result {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(ConnectorError::Io(err));
-    }
-
-    let copied_hash = match LocalFolderConnector::hash_file(&temp_path) {
-        Ok(h) => h,
-        Err(err) => {
-            let _ = std::fs::remove_file(&temp_path);
-            return Err(ConnectorError::Io(err));
-        }
-    };
-    if copied_hash != source_hash {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(ConnectorError::Io(std::io::Error::other(
-            "cross-device copy checksum mismatch; aborted without removing source",
-        )));
-    }
-
-    if let Err(err) = std::fs::rename(&temp_path, to) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(ConnectorError::Io(err));
-    }
-
-    std::fs::remove_file(from)?;
-    Ok(())
 }
 
 impl Connector for LocalFolderConnector {
@@ -265,14 +168,6 @@ impl Connector for LocalFolderConnector {
 
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError> {
         Ok(Self::path_exists(Path::new(locator)))
-    }
-
-    fn move_within(
-        &self,
-        from_locator: &str,
-        to_locator: &str,
-    ) -> Result<ItemSnapshot, ConnectorError> {
-        Self::move_item(Path::new(from_locator), Path::new(to_locator))
     }
 }
 

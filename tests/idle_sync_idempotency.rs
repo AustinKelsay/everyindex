@@ -1,5 +1,5 @@
-use organize_everything::catalog::Catalog;
-use organize_everything::interpreter::{
+use everyindex::catalog::Catalog;
+use everyindex::interpreter::{
     CLIPSTRAL_EMBEDDING_DIM, InterpreterError, InterpreterSuite, OcrInterpreter,
     PdftotextInterpreter, SpeechInterpreter, TranscriptSpan, VisualEmbeddingInterpreter,
 };
@@ -340,8 +340,8 @@ fn audio_only_mp4_backfill_on_legacy_catalog_reports_zero_updates_and_content_ed
 
 #[test]
 fn photos_empty_ocr_upgrades_and_content_edit_clears_stale_ocr_fts() {
-    use organize_everything::catalog::SearchQuery;
-    use organize_everything::connector::SourceKind;
+    use everyindex::catalog::SearchQuery;
+    use everyindex::connector::SourceKind;
 
     struct ConfigurableOcr {
         version: String,
@@ -480,9 +480,9 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     std::fs::set_permissions(&helper, perms).unwrap();
     let cmd_str = format!("python3 {}", helper.display());
 
-    let oe = env!("CARGO_BIN_EXE_oe");
+    let eidx = env!("CARGO_BIN_EXE_eidx");
     assert!(
-        Command::new(oe)
+        Command::new(eidx)
             .args([
                 "--catalog",
                 catalog_path.to_str().unwrap(),
@@ -498,7 +498,7 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     );
 
     // Pass 1: real ffprobe on PATH indexes voice_only.mp4 and records visual interpreter_runs marker.
-    let p1 = Command::new(oe)
+    let p1 = Command::new(eidx)
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -529,7 +529,7 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     std::fs::set_permissions(&poison_ffprobe, p_perms).unwrap();
 
     let orig_path = std::env::var("PATH").unwrap_or_default();
-    let p2 = Command::new(oe)
+    let p2 = Command::new(eidx)
         .env("PATH", format!("{}:{orig_path}", poison_dir.display()))
         .args([
             "--catalog",

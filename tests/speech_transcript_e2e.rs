@@ -1,6 +1,6 @@
-use organize_everything::catalog::{Catalog, PeekRequest, PeekView, SearchQuery};
-use organize_everything::connector::{ItemMediaKind, LocalFolderConnector};
-use organize_everything::interpreter::{
+use everyindex::catalog::{Catalog, PeekRequest, PeekView, SearchQuery};
+use everyindex::connector::{ItemMediaKind, LocalFolderConnector};
+use everyindex::interpreter::{
     InterpreterError, InterpreterSuite, OcrInterpreter, PdftotextInterpreter, SpeechInterpreter,
     TranscriptSpan, VideoSegmentSpec, align_transcript_to_segments,
 };

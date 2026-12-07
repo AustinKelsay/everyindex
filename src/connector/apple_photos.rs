@@ -393,16 +393,6 @@ impl Connector for ApplePhotosConnector {
         let assets = self.load_items(Some(uuid))?;
         Ok(!assets.is_empty())
     }
-
-    fn move_within(
-        &self,
-        from_locator: &str,
-        to_locator: &str,
-    ) -> Result<ItemSnapshot, ConnectorError> {
-        Err(ConnectorError::UnsupportedMutation(format!(
-            "Apple Photos libraries are read-only; refusing in-library mutation '{from_locator}' -> '{to_locator}'. Use an export action to copy out to a local folder instead."
-        )))
-    }
 }
 
 fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>, ConnectorError> {

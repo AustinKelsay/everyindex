@@ -1,4 +1,4 @@
-use organize_everything::interpreter::{
+use everyindex::interpreter::{
     CLIPSTRAL_EMBEDDING_DIM, ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL,
     VisualEmbeddingInterpreter,
 };
@@ -7,8 +7,8 @@ use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
 
-fn oe_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_oe"))
+fn eidx_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_eidx"))
 }
 
 fn helper_script_path() -> std::path::PathBuf {
@@ -248,7 +248,7 @@ fn clipstral_subprocess_interpreter_speaks_ndjson_protocol_for_text_image_and_vi
 }
 
 #[test]
-fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_peek() {
+fn eidx_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_peek() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let folder = tmp.path().join("Studio");
@@ -267,7 +267,7 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     let clipstral_cmd = format!("python3 {}", stub.display());
 
     // 1. Register local folder source.
-    let add = oe_bin()
+    let add = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -287,7 +287,7 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     );
 
     // 2. Sync WITHOUT Clipstral first: succeeds gracefully and slices video segments without downloading weights.
-    let plain_sync = oe_bin()
+    let plain_sync = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -307,7 +307,7 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     assert_eq!(plain_reports[0]["indexed"], 2);
 
     // 3. Re-sync WITH --clipstral-cmd: backfills visual embeddings for image & 3 video segments!
-    let visual_sync = oe_bin()
+    let visual_sync = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -328,8 +328,8 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     let visual_reports: Value = serde_json::from_slice(&visual_sync.stdout).unwrap();
     assert_eq!(visual_reports[0]["updated"], 2);
 
-    // 4. oe search <QUERY> --json finds both red image and red video Segment (0-2000ms).
-    let text_search = oe_bin()
+    // 4. eidx search <QUERY> --json finds both red image and red video Segment (0-2000ms).
+    let text_search = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -349,8 +349,8 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     let text_hits: Value = serde_json::from_slice(&text_search.stdout).unwrap();
     assert_eq!(text_hits.as_array().unwrap().len(), 2, "got: {text_hits}");
 
-    // 5. oe search --image <PATH> --json finds the green video Segment (4000-6000ms).
-    let img_search = oe_bin()
+    // 5. eidx search --image <PATH> --json finds the green video Segment (4000-6000ms).
+    let img_search = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -379,8 +379,8 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
     let seg_id = arr[0]["segment_id"].as_i64().unwrap();
     assert!(seg_locator.ends_with("#4000-6000"));
 
-    // 6. oe peek <LOCATOR#start-end> --keyframe --json returns bounded keyframe & timestamp locator.
-    let peek_loc = oe_bin()
+    // 6. eidx peek <LOCATOR#start-end> --keyframe --json returns bounded keyframe & timestamp locator.
+    let peek_loc = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -412,12 +412,12 @@ fn oe_cli_supports_visual_sync_text_and_image_search_and_video_segment_keyframe_
             .starts_with("/9j/")
     );
 
-    // 7. oe peek <RAW_LOCATOR> --segment <ID> --keyframe (human output) works cleanly without raw binary.
+    // 7. eidx peek <RAW_LOCATOR> --segment <ID> --keyframe (human output) works cleanly without raw binary.
     let raw_locator = std::fs::canonicalize(&video_path)
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let peek_human = oe_bin()
+    let peek_human = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -494,7 +494,7 @@ fn custom_clipstral_cmd_does_not_inject_preset_and_preset_change_invalidates_syn
         helper_default.version(),
         format!(
             "{DEFAULT_CLIPSTRAL_MODEL}@{}",
-            organize_everything::interpreter::DEFAULT_CLIPSTRAL_PRESET
+            everyindex::interpreter::DEFAULT_CLIPSTRAL_PRESET
         )
     );
     let helper_8bit = ClipstralSubprocessInterpreter::for_uv_helper(
@@ -534,7 +534,7 @@ for raw in sys.stdin:
     )
     .unwrap();
 
-    let add = oe_bin()
+    let add = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -549,7 +549,7 @@ for raw in sys.stdin:
     assert!(add.status.success());
 
     let strict_cmd = format!("python3 {}", strict_stub.display());
-    let sync_no_preset = oe_bin()
+    let sync_no_preset = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -570,7 +570,7 @@ for raw in sys.stdin:
     let preset_stub = write_python_protocol_stub(tmp.path());
     let preset_cmd = format!("python3 {}", preset_stub.display());
 
-    let sync_4bit = oe_bin()
+    let sync_4bit = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -588,7 +588,7 @@ for raw in sys.stdin:
     assert_eq!(rep_4bit[0]["updated"], 1, "switching to 4bit must re-embed");
 
     // Re-running same preset 4bit skips cleanly.
-    let sync_4bit_again = oe_bin()
+    let sync_4bit_again = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -607,7 +607,7 @@ for raw in sys.stdin:
     assert_eq!(rep_4bit_again[0]["skipped"], 1);
 
     // Switching 4bit -> 8bit re-embeds automatically!
-    let sync_8bit = oe_bin()
+    let sync_8bit = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),

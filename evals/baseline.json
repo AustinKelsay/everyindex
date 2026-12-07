@@ -3,7 +3,7 @@
   "timestamp": "2026-12-06T01:23:20Z",
   "config": {
     "suite": "all",
-    "answer_key_name": "organize-everything-synthetic-v1",
+    "answer_key_name": "everyindex-synthetic-v1",
     "answer_key_path": "evals/answer_key.json",
     "private_mode": false,
     "visual_enabled": true,
@@ -12,7 +12,7 @@
     "clipstral_preset": "8bit",
     "segment_window_secs": 15,
     "max_regression": 0.05,
-    "corpus_fingerprint": "0eb3afab0ef49b41bc88436cdfc49ef1efe5510a2a5ea1034fb91fae984ef65c"
+    "corpus_fingerprint": "e1a2acee2915044cc02097eedb4055af89c312f3b3dfc2b38b838ba689d4cc3f"
   },
   "sync": {
     "items_indexed": 25,

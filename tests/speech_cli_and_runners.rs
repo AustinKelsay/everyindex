@@ -1,4 +1,4 @@
-use organize_everything::interpreter::{
+use everyindex::interpreter::{
     CommandSpeechInterpreter, SpeechInterpreter, WhisperCliSpeechInterpreter,
 };
 use serde_json::Value;
@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
-fn oe_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_oe"))
+fn eidx_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_eidx"))
 }
 
 /// Generates a real 6s 3-tone MP4 with video + audio (0-2s 440Hz, 2-4s 880Hz, 4-6s 1320Hz).
@@ -293,7 +293,7 @@ fn whisper_cli_speech_interpreter_invokes_binary_with_temp_output_and_parses_whi
 }
 
 #[test]
-fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_and_human() {
+fn eidx_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_and_human() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
     let media_dir = tmp.path().join("Meetings");
@@ -312,7 +312,7 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     let speech_cmd = format!("python3 {} spans", stub.display());
 
     // 1. Register local folder source.
-    let add = oe_bin()
+    let add = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -332,7 +332,7 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     );
 
     // 2. Plain sync without --speech-cmd succeeds cleanly and indexes all 3 items.
-    let plain_sync = oe_bin()
+    let plain_sync = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -353,7 +353,7 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     assert!(plain_reports[0]["errors"].as_array().unwrap().is_empty());
 
     // 3. Re-sync WITH --speech-cmd backfills transcripts on video-with-audio + audio, skips silent video.
-    let speech_sync = oe_bin()
+    let speech_sync = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -376,8 +376,8 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     assert_eq!(speech_reports[0]["skipped"], 1, "got: {speech_reports}");
     assert!(speech_reports[0]["errors"].as_array().unwrap().is_empty());
 
-    // 4. oe search "canary deployment" --json matches spoken words in both video and audio Segments.
-    let search = oe_bin()
+    // 4. eidx search "canary deployment" --json matches spoken words in both video and audio Segments.
+    let search = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -413,8 +413,8 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
         .expect("expected video match");
     let video_seg_locator = video_hit["locator"].as_str().unwrap().to_string();
 
-    // 5. oe peek <LOCATOR#2000-4000> --transcript --max-chars 25 --offset 0 --json
-    let peek1 = oe_bin()
+    // 5. eidx peek <LOCATOR#2000-4000> --transcript --max-chars 25 --offset 0 --json
+    let peek1 = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -445,7 +445,7 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
     assert_eq!(text1.chars().count(), 25);
 
     // 6. Page 2 of peek --transcript completes the bounded transcript window.
-    let peek2 = oe_bin()
+    let peek2 = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -470,12 +470,12 @@ fn oe_cli_end_to_end_speech_cmd_sync_backfill_search_and_peek_transcript_json_an
         "The canary deployment stalled on database migrations"
     );
 
-    // 7. Human-readable oe peek <AUDIO_RAW_LOCATOR> --transcript --max-chars 40 works cleanly.
+    // 7. Human-readable eidx peek <AUDIO_RAW_LOCATOR> --transcript --max-chars 40 works cleanly.
     let audio_raw_locator = std::fs::canonicalize(&audio_path)
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let peek_human = oe_bin()
+    let peek_human = eidx_bin()
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),

@@ -141,7 +141,9 @@ pub(super) fn compute_video_segment_ocr(
     if !probe_has_video_stream(path)? {
         return Ok(Vec::new());
     }
-    let temp_dir = tempfile::Builder::new().prefix("oe-video-ocr-").tempdir()?;
+    let temp_dir = tempfile::Builder::new()
+        .prefix("eidx-video-ocr-")
+        .tempdir()?;
     let mut results = Vec::new();
     for seg in segments {
         let mid_ms = seg.start_ms + (seg.end_ms - seg.start_ms) / 2;

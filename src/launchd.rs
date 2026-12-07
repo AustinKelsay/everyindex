@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const DEFAULT_LAUNCHD_LABEL: &str = "com.organize-everything.sync";
+pub const DEFAULT_LAUNCHD_LABEL: &str = "com.everyindex.sync";
 pub const DEFAULT_LAUNCHD_INTERVAL_SECS: u64 = 300;
 pub const DEFAULT_LAUNCHD_THROTTLE_SECS: u64 = 30;
 
@@ -55,7 +55,7 @@ pub fn default_log_paths_for_catalog(catalog_path: &Path, label: &str) -> (PathB
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
-        .or_else(|| home_dir().map(|h| h.join(".local").join("share").join("organize-everything")))
+        .or_else(|| home_dir().map(|h| h.join(".local").join("share").join("everyindex")))
         .unwrap_or_else(|| PathBuf::from("."));
     let dir = base_dir.join("logs");
     (
@@ -212,7 +212,7 @@ pub fn write_launchd_plist(path: &Path, config: &LaunchdConfig) -> std::io::Resu
     let content = render_launchd_plist(config);
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = tempfile::Builder::new()
-        .prefix(".oe-launchd-")
+        .prefix(".eidx-launchd-")
         .suffix(".plist.tmp")
         .tempfile_in(parent)?;
     std::fs::write(tmp.path(), content)?;
@@ -350,9 +350,9 @@ mod tests {
     #[test]
     fn render_launchd_plist_escapes_arguments_and_deduplicates_watch_paths() {
         let cfg = LaunchdConfig {
-            label: "com.test.oe".to_string(),
+            label: "com.test.eidx".to_string(),
             program_arguments: vec![
-                "/usr/local/bin/oe".to_string(),
+                "/usr/local/bin/eidx".to_string(),
                 "--catalog".to_string(),
                 "/tmp/a & b/catalog.sqlite".to_string(),
                 "sync".to_string(),
@@ -370,7 +370,7 @@ mod tests {
             env_path: Some("/opt/homebrew/bin:/usr/bin".to_string()),
         };
         let plist = render_launchd_plist(&cfg);
-        assert!(plist.contains("<string>com.test.oe</string>"));
+        assert!(plist.contains("<string>com.test.eidx</string>"));
         assert!(plist.contains("<string>/tmp/a &amp; b/catalog.sqlite</string>"));
         assert_eq!(
             plist

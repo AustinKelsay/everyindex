@@ -162,7 +162,7 @@ pub fn sample_segment_frames(
     max_frames: usize,
 ) -> Result<SampledFrames, InterpreterError> {
     let temp_dir = tempfile::Builder::new()
-        .prefix("oe-segment-frames-")
+        .prefix("eidx-segment-frames-")
         .tempdir()?;
 
     let target_frames = max_frames.clamp(1, MAX_SEGMENT_SAMPLE_FRAMES);
@@ -460,7 +460,9 @@ fn render_bounded_image_jpeg_via_sips(
     path: &Path,
     clamped_dim: u32,
 ) -> Result<ExtractedKeyframe, InterpreterError> {
-    let temp_dir = tempfile::Builder::new().prefix("oe-sips-img-").tempdir()?;
+    let temp_dir = tempfile::Builder::new()
+        .prefix("eidx-sips-img-")
+        .tempdir()?;
     let out_path = temp_dir.path().join("bounded.jpg");
 
     // Probe native dimensions first so we never upscale images smaller than clamped_dim.

@@ -1,6 +1,6 @@
-use organize_everything::catalog::{Catalog, PeekRequest, PeekView, SearchQuery};
-use organize_everything::connector::{ItemMediaKind, LocalFolderConnector};
-use organize_everything::interpreter::{
+use everyindex::catalog::{Catalog, PeekRequest, PeekView, SearchQuery};
+use everyindex::connector::{ItemMediaKind, LocalFolderConnector};
+use everyindex::interpreter::{
     CLIPSTRAL_EMBEDDING_DIM, InterpreterError, InterpreterSuite, OcrInterpreter,
     PdftotextInterpreter, VisualEmbeddingInterpreter,
 };
@@ -670,7 +670,7 @@ struct StaticSpeechStub {
     calls: Arc<AtomicUsize>,
 }
 
-impl organize_everything::interpreter::SpeechInterpreter for StaticSpeechStub {
+impl everyindex::interpreter::SpeechInterpreter for StaticSpeechStub {
     fn name(&self) -> &str {
         "stub_speech"
     }
@@ -682,9 +682,9 @@ impl organize_everything::interpreter::SpeechInterpreter for StaticSpeechStub {
     fn transcribe_audio(
         &self,
         _audio_path: &Path,
-    ) -> Result<Vec<organize_everything::interpreter::TranscriptSpan>, InterpreterError> {
+    ) -> Result<Vec<everyindex::interpreter::TranscriptSpan>, InterpreterError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![organize_everything::interpreter::TranscriptSpan {
+        Ok(vec![everyindex::interpreter::TranscriptSpan {
             start_ms: 2_200,
             end_ms: 3_600,
             text: "spoken explanation during blue screen".to_string(),
@@ -974,7 +974,7 @@ impl VisualEmbeddingInterpreter for ControlledHybridVisual {
 
 struct FixedOcrForName;
 
-impl organize_everything::interpreter::OcrInterpreter for FixedOcrForName {
+impl everyindex::interpreter::OcrInterpreter for FixedOcrForName {
     fn name(&self) -> &str {
         "fixed-ocr"
     }
@@ -1017,7 +1017,7 @@ fn hybrid_rrf_visual_floor_and_image_exclude_self_behavior() {
 
     let suite = InterpreterSuite::new(
         Box::new(FixedOcrForName),
-        Box::new(organize_everything::interpreter::PdftotextInterpreter),
+        Box::new(everyindex::interpreter::PdftotextInterpreter),
     )
     .with_visual(Box::new(ControlledHybridVisual));
 

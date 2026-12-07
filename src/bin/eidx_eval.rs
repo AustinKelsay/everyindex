@@ -1,4 +1,4 @@
-//! `oe-eval` — the two-tier synthetic and private Eval & regression harness CLI.
+//! `eidx-eval` — the two-tier synthetic and private Eval & regression harness CLI.
 //!
 //! `run` indexes an **Eval corpus** (or a private **Source**) into a scratch Catalog,
 //! grades retrieval, Clef **Decision** calibration, and live **Agent** suites against
@@ -6,7 +6,7 @@
 //! Scorecards and enforces regression gates. See `crate::eval` (ADR 0010).
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use organize_everything::eval::{
+use everyindex::eval::{
     AgentEvalOptions, AnswerKey, ClefEvalOptions, DEFAULT_AGENT_TIMEOUT_SECS,
     DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
     RetrievalEvalOptions, compare_scorecards, diff_scorecards, evaluate_all_hard_gates,
@@ -15,20 +15,20 @@ use organize_everything::eval::{
     run_agent_eval_scorecard, run_clef_eval, run_retrieval_and_clef_eval, run_retrieval_eval,
     utc_timestamp_filename, write_scorecard_atomic,
 };
-use organize_everything::interpreter::{
+use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER_BIN,
     InterpreterSuite, OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
     WhisperCliSpeechInterpreter,
 };
-use organize_everything::mcp::privacy_boundary_notice;
+use everyindex::mcp::privacy_boundary_notice;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "oe-eval",
-    about = "Two-tier synthetic and private Eval & Regression Harness for organize-everything"
+    name = "eidx-eval",
+    about = "Two-tier synthetic and private Eval & Regression Harness for Everyindex"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -80,7 +80,7 @@ struct RunArgs {
     #[arg(long, conflicts_with_all = ["baseline", "update_baseline"])]
     no_baseline: bool,
 
-    /// Output directory for timestamped Scorecard JSON files (defaults to evals/results in synthetic mode, or ~/.local/share/organize-everything/eval-results in private mode)
+    /// Output directory for timestamped Scorecard JSON files (defaults to evals/results in synthetic mode, or ~/.local/share/everyindex/eval-results in private mode)
     #[arg(long)]
     out_dir: Option<PathBuf>,
 
@@ -93,35 +93,35 @@ struct RunArgs {
     force_baseline: bool,
 
     /// Enable local Clipstral MLX visual embeddings for visual & reference-image queries
-    #[arg(long, env = "OE_VISUAL")]
+    #[arg(long, env = "EIDX_VISUAL")]
     visual: bool,
 
     /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
-    #[arg(long, env = "OE_CLIPSTRAL_CMD")]
+    #[arg(long, env = "EIDX_CLIPSTRAL_CMD")]
     clipstral_cmd: Option<String>,
 
     /// Path to the disposable Python Clipstral helper script
-    #[arg(long, env = "OE_CLIPSTRAL_HELPER")]
+    #[arg(long, env = "EIDX_CLIPSTRAL_HELPER")]
     clipstral_helper: Option<PathBuf>,
 
     /// Clipstral MLX model ID or local path
-    #[arg(long, env = "OE_CLIPSTRAL_MODEL", default_value = DEFAULT_CLIPSTRAL_MODEL)]
+    #[arg(long, env = "EIDX_CLIPSTRAL_MODEL", default_value = DEFAULT_CLIPSTRAL_MODEL)]
     clipstral_model: String,
 
     /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
-    #[arg(long, env = "OE_CLIPSTRAL_PRESET")]
+    #[arg(long, env = "EIDX_CLIPSTRAL_PRESET")]
     clipstral_preset: Option<String>,
 
     /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
-    #[arg(long, env = "OE_SPEECH_CMD")]
+    #[arg(long, env = "EIDX_SPEECH_CMD")]
     speech_cmd: Option<String>,
 
     /// Path to a local whisper.cpp GGML model file for on-host speech transcription via whisper-cli
-    #[arg(long, env = "OE_WHISPER_MODEL")]
+    #[arg(long, env = "EIDX_WHISPER_MODEL")]
     whisper_model: Option<PathBuf>,
 
     /// Path or executable name for local whisper-cli
-    #[arg(long, env = "OE_WHISPER_BIN", default_value = DEFAULT_WHISPER_BIN)]
+    #[arg(long, env = "EIDX_WHISPER_BIN", default_value = DEFAULT_WHISPER_BIN)]
     whisper_bin: PathBuf,
 
     /// Video Segment window duration in seconds (overrides answer_key.default_segment_window_secs)
@@ -129,11 +129,11 @@ struct RunArgs {
     segment_window_secs: Option<u64>,
 
     /// Local Ollama base URL for Clef /v1/systemone decision evaluation
-    #[arg(long, env = "OE_OLLAMA_URL", default_value = DEFAULT_OLLAMA_URL)]
+    #[arg(long, env = "EIDX_OLLAMA_URL", default_value = DEFAULT_OLLAMA_URL)]
     ollama_url: String,
 
     /// Ollama Clef decision model ID (default: clef-flash; e.g. clef for 27B)
-    #[arg(long, env = "OE_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
+    #[arg(long, env = "EIDX_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
     clef_model: String,
 
     /// Auto-approve confidence threshold for Clef clutter triage (overrides answer key; default: 0.85)
@@ -153,19 +153,19 @@ struct RunArgs {
     with_agent: bool,
 
     /// Path or executable name for the `pi` CLI used by the Agent eval suite
-    #[arg(long, env = "OE_PI_BIN", default_value = "pi")]
+    #[arg(long, env = "EIDX_PI_BIN", default_value = "pi")]
     pi_bin: PathBuf,
 
     /// Optional model override forwarded to `pi --model <MODEL>` for the Agent eval suite
-    #[arg(long, env = "OE_PI_MODEL")]
+    #[arg(long, env = "EIDX_PI_MODEL")]
     pi_model: Option<String>,
 
-    /// Path to the `oe` binary wired into `.pi/mcp.json` for the Agent eval suite
-    #[arg(long, env = "OE_OE_BIN")]
-    oe_bin: Option<PathBuf>,
+    /// Path to the `eidx` binary wired into `.pi/mcp.json` for the Agent eval suite
+    #[arg(long, env = "EIDX_BIN")]
+    eidx_bin: Option<PathBuf>,
 
     /// Per-task timeout in seconds for each live Pi Agent task
-    #[arg(long, env = "OE_AGENT_TIMEOUT_SECS", default_value_t = DEFAULT_AGENT_TIMEOUT_SECS)]
+    #[arg(long, env = "EIDX_AGENT_TIMEOUT_SECS", default_value_t = DEFAULT_AGENT_TIMEOUT_SECS)]
     agent_timeout_secs: u64,
 
     /// Emit machine-readable JSON output
@@ -212,16 +212,16 @@ fn resolve_default_helper_script() -> PathBuf {
     relative
 }
 
-fn resolve_default_oe_bin() -> PathBuf {
+fn resolve_default_eidx_bin() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let sibling = dir.join(if cfg!(windows) { "oe.exe" } else { "oe" });
+        let sibling = dir.join(if cfg!(windows) { "eidx.exe" } else { "eidx" });
         if sibling.is_file() {
             return sibling;
         }
     }
-    PathBuf::from("oe")
+    PathBuf::from("eidx")
 }
 
 fn resolve_default_private_out_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -231,7 +231,7 @@ fn resolve_default_private_out_dir() -> Result<PathBuf, Box<dyn std::error::Erro
         return Ok(PathBuf::from(home)
             .join(".local")
             .join("share")
-            .join("organize-everything")
+            .join("everyindex")
             .join("eval-results"));
     }
     Err("cannot determine default private --out-dir because HOME is unset; pass --out-dir <PATH> explicitly".into())
@@ -401,7 +401,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 with_agent,
                 pi_bin,
                 pi_model,
-                oe_bin,
+                eidx_bin,
                 agent_timeout_secs,
                 json,
             } = *args;
@@ -432,7 +432,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             if private_mode && is_resolved_path_inside_repo_root(&effective_out_dir) {
                 return Err(format!(
-                    "refusing private-mode --out-dir '{}' because it resolves inside the git repository (use an off-repo path such as ~/.local/share/organize-everything/eval-results)",
+                    "refusing private-mode --out-dir '{}' because it resolves inside the git repository (use an off-repo path such as ~/.local/share/everyindex/eval-results)",
                     effective_out_dir.display()
                 )
                 .into());
@@ -532,7 +532,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 eprintln!("Privacy boundary: {}", privacy_boundary_notice());
             }
 
-            let effective_oe_bin = oe_bin.unwrap_or_else(resolve_default_oe_bin);
+            let effective_eidx_bin = eidx_bin.unwrap_or_else(resolve_default_eidx_bin);
             let suite_label = if with_agent && suite != EvalSuite::Agent {
                 format!("{}+agent", suite.as_str())
             } else {
@@ -555,7 +555,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 whisper_bin: Some(whisper_bin.clone()),
                 pi_bin,
                 pi_model,
-                oe_bin: effective_oe_bin,
+                eidx_bin: effective_eidx_bin,
                 task_timeout_secs: agent_timeout_secs,
                 max_regression,
             };
@@ -612,9 +612,9 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         clef_threshold,
                         max_keeper_fp_rate,
                         &interpreters,
-                        decision_interpreter.as_ref().map(|d| {
-                            d as &dyn organize_everything::interpreter::DecisionInterpreter
-                        }),
+                        decision_interpreter
+                            .as_ref()
+                            .map(|d| d as &dyn everyindex::interpreter::DecisionInterpreter),
                     )?
                 }
                 EvalSuite::Agent => run_agent_eval_scorecard(&key, &agent_opts, &interpreters)?,
