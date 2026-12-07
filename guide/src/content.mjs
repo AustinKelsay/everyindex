@@ -223,7 +223,7 @@ export function guideSpec(session, video) {
               { label: 'Read-only', desc: '`search` and `peek` carry `readOnlyHint: true`' },
               { label: 'Destructive', desc: '`destructiveHint: false` on every tool' },
             ],
-            note: { kicker: 'Privacy boundary', text: 'A cloud model connected as your Agent receives whatever MCP tools return. Prefer a local or privacy-preserving model.' },
+            note: { kicker: 'Privacy boundary', text: 'A cloud model connected as your Agent receives whatever search, peek, and triage return (Matches, excerpts, keyframes, transcripts, and Decisions). Prefer a local or privacy-preserving model.' },
             cli: [S.mcp_setup.display, 'eidx mcp serve'].join('\n'),
           },
         ],

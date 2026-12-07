@@ -1024,51 +1024,178 @@ mod tests {
         let path = tmp.path().join("legacy.sqlite");
         let source_dir = tmp.path().join("Docs");
         std::fs::create_dir_all(&source_dir).unwrap();
-        std::fs::write(source_dir.join("note.txt"), "legacy catalog upgrade note").unwrap();
+        let note_path = source_dir.join("note.txt");
+        std::fs::write(&note_path, "legacy catalog upgrade note").unwrap();
 
-        // Simulate a Catalog created by an older build that still carried the Action layer.
+        // Simulate a Catalog created by an older build carrying all four historical Action/tag
+        // tables with populated item-linked and source-linked rows.
+        let canonical_note = std::fs::canonicalize(&note_path)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         {
-            let catalog = Catalog::open(&path).unwrap();
-            catalog
+            let mut catalog = Catalog::open(&path).unwrap();
+            let source = catalog
                 .register_local_source(&source_dir, Some("docs"))
                 .unwrap();
+            let init = catalog
+                .sync_all_sources(&crate::interpreter::InterpreterSuite::native())
+                .unwrap();
+            assert_eq!(init[0].indexed, 1);
+            let item_id: i64 = catalog
+                .conn
+                .query_row(
+                    "SELECT id FROM items WHERE locator = ?1",
+                    params![canonical_note],
+                    |row| row.get(0),
+                )
+                .unwrap();
+
             catalog
                 .conn
                 .execute_batch(
-                    "CREATE TABLE action_plans (id TEXT PRIMARY KEY, status TEXT NOT NULL,
-                         created_at_ms INTEGER NOT NULL, executed_at_ms INTEGER, note TEXT,
-                         policy_json TEXT, all_auto_approved INTEGER NOT NULL DEFAULT 0,
-                         approved_by_owner INTEGER NOT NULL DEFAULT 0);
-                     CREATE TABLE action_journal (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                         plan_id TEXT REFERENCES action_plans(id), action_kind TEXT NOT NULL,
-                         item_id INTEGER REFERENCES items(id), before_locator TEXT NOT NULL,
-                         after_locator TEXT NOT NULL, status TEXT NOT NULL,
-                         executed_at_ms INTEGER NOT NULL);
-                     CREATE TABLE item_tags (item_id INTEGER NOT NULL REFERENCES items(id)
-                         ON DELETE CASCADE, tag TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
-                         PRIMARY KEY (item_id, tag));
-                     INSERT INTO action_plans (id, status, created_at_ms) VALUES ('p1', 'executed', 1);
-                     INSERT INTO action_journal (plan_id, action_kind, before_locator, after_locator,
-                         status, executed_at_ms) VALUES ('p1', 'move', '/a', '/b', 'executed', 1);",
+                    "CREATE TABLE item_tags (
+                         item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                         tag TEXT NOT NULL,
+                         created_at_ms INTEGER NOT NULL,
+                         PRIMARY KEY (item_id, tag)
+                     );
+                     CREATE INDEX idx_item_tags_tag ON item_tags(tag);
+                     CREATE TABLE action_plans (
+                         id TEXT PRIMARY KEY,
+                         status TEXT NOT NULL,
+                         created_at_ms INTEGER NOT NULL,
+                         executed_at_ms INTEGER,
+                         note TEXT,
+                         policy_json TEXT,
+                         all_auto_approved INTEGER NOT NULL DEFAULT 0,
+                         approved_by_owner INTEGER NOT NULL DEFAULT 0
+                     );
+                     CREATE TABLE action_plan_items (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         plan_id TEXT NOT NULL REFERENCES action_plans(id) ON DELETE CASCADE,
+                         action_index INTEGER NOT NULL,
+                         action_kind TEXT NOT NULL,
+                         item_id INTEGER REFERENCES items(id),
+                         source_id INTEGER REFERENCES sources(id),
+                         source_name TEXT NOT NULL,
+                         before_locator TEXT NOT NULL,
+                         after_locator TEXT NOT NULL,
+                         expected_size_bytes INTEGER NOT NULL,
+                         expected_modified_ns INTEGER NOT NULL,
+                         expected_content_hash TEXT NOT NULL,
+                         approval_status TEXT NOT NULL,
+                         matched_rule TEXT,
+                         reason TEXT,
+                         UNIQUE(plan_id, action_index)
+                     );
+                     CREATE TABLE action_journal (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         plan_id TEXT REFERENCES action_plans(id),
+                         action_kind TEXT NOT NULL,
+                         item_id INTEGER REFERENCES items(id),
+                         source_id INTEGER REFERENCES sources(id),
+                         before_locator TEXT NOT NULL,
+                         after_locator TEXT NOT NULL,
+                         size_bytes INTEGER,
+                         content_hash TEXT,
+                         status TEXT NOT NULL,
+                         reversed INTEGER NOT NULL DEFAULT 0,
+                         reverses_journal_id INTEGER REFERENCES action_journal(id),
+                         executed_at_ms INTEGER NOT NULL,
+                         undone_at_ms INTEGER
+                     );
+                     CREATE INDEX idx_action_journal_plan ON action_journal(plan_id, id);",
+                )
+                .unwrap();
+            catalog
+                .conn
+                .execute(
+                    "INSERT INTO item_tags (item_id, tag, created_at_ms) VALUES (?1, 'legacy-tag', 1)",
+                    params![item_id],
+                )
+                .unwrap();
+            catalog
+                .conn
+                .execute(
+                    "INSERT INTO action_plans (id, status, created_at_ms, executed_at_ms, note)
+                     VALUES ('p1', 'executed', 1, 2, 'historical plan')",
+                    [],
+                )
+                .unwrap();
+            catalog
+                .conn
+                .execute(
+                    "INSERT INTO action_plan_items (
+                         plan_id, action_index, action_kind, item_id, source_id, source_name,
+                         before_locator, after_locator, expected_size_bytes, expected_modified_ns,
+                         expected_content_hash, approval_status
+                     ) VALUES ('p1', 0, 'archive', ?1, ?2, 'docs', ?3, '/archive/note.txt', 27, 1, 'h1', 'auto_approved')",
+                    params![item_id, source.id, canonical_note],
+                )
+                .unwrap();
+            catalog
+                .conn
+                .execute(
+                    "INSERT INTO action_journal (
+                         plan_id, action_kind, item_id, source_id, before_locator, after_locator,
+                         size_bytes, content_hash, status, executed_at_ms
+                     ) VALUES ('p1', 'archive', ?1, ?2, ?3, '/archive/note.txt', 27, 'h1', 'executed', 2)",
+                    params![item_id, source.id, canonical_note],
                 )
                 .unwrap();
         }
 
         let mut reopened = Catalog::open(&path).unwrap();
-        let reports = reopened
-            .sync_all_sources(&crate::interpreter::InterpreterSuite::native())
-            .unwrap();
-        assert!(reports[0].errors.is_empty(), "{:?}", reports[0].errors);
+        let suite = crate::interpreter::InterpreterSuite::native();
+
+        // 1. Idle sync succeeds cleanly with updated=0, skipped=1.
+        let idle = reopened.sync_all_sources(&suite).unwrap();
+        assert!(idle[0].errors.is_empty(), "{:?}", idle[0].errors);
+        assert_eq!(idle[0].indexed, 0);
+        assert_eq!(idle[0].updated, 0);
+        assert_eq!(idle[0].skipped, 1);
+
+        // 2. Search and Peek both succeed on the reopened legacy Catalog.
         let hits = reopened
             .search(&SearchQuery::new("legacy catalog"))
             .unwrap();
         assert_eq!(hits.len(), 1);
+        let peeked = reopened.peek(&PeekRequest::new(&canonical_note)).unwrap();
+        assert!(
+            peeked
+                .excerpts
+                .iter()
+                .any(|e| e.text.contains("legacy catalog upgrade note"))
+        );
+
+        // 3. Content-changed sync updates the item cleanly despite item-linked legacy rows.
+        std::fs::write(&note_path, "updated content after everyindex migration").unwrap();
+        let changed = reopened.sync_all_sources(&suite).unwrap();
+        assert!(changed[0].errors.is_empty(), "{:?}", changed[0].errors);
+        assert_eq!(changed[0].updated, 1);
+        let updated_hits = reopened
+            .search(&SearchQuery::new("everyindex migration"))
+            .unwrap();
+        assert_eq!(updated_hits.len(), 1);
 
         // Legacy rows are left untouched (never read, never dropped).
         let journal_rows: i64 = reopened
             .conn
             .query_row("SELECT COUNT(*) FROM action_journal", [], |row| row.get(0))
             .unwrap();
+        let plan_item_rows: i64 = reopened
+            .conn
+            .query_row("SELECT COUNT(*) FROM action_plan_items", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let tag_rows: i64 = reopened
+            .conn
+            .query_row("SELECT COUNT(*) FROM item_tags", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(journal_rows, 1);
+        assert_eq!(plan_item_rows, 1);
+        assert_eq!(tag_rows, 1);
     }
 }

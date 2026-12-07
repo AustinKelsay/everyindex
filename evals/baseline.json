@@ -1,13 +1,13 @@
 {
   "schema_version": "1",
-  "timestamp": "2026-12-06T01:23:20Z",
+  "timestamp": "2026-12-07T19:57:33Z",
   "config": {
     "suite": "all",
     "answer_key_name": "everyindex-synthetic-v1",
     "answer_key_path": "evals/answer_key.json",
     "private_mode": false,
     "visual_enabled": true,
-    "speech_enabled": false,
+    "speech_enabled": true,
     "clipstral_model": "notnotsamuel/mistral-multimodal-embed-1B-MLX",
     "clipstral_preset": "8bit",
     "segment_window_secs": 15,
@@ -20,27 +20,27 @@
     "items_skipped": 0,
     "sync_errors": 0,
     "referenced_sync_errors": 0,
-    "sync_elapsed_ms": 7009,
-    "catalog_bytes": 9330656
+    "sync_elapsed_ms": 6278,
+    "catalog_bytes": 9236088
   },
   "retrieval": {
     "total_queries": 23,
-    "evaluated_queries": 22,
-    "skipped_queries": 1,
-    "positive_queries": 19,
+    "evaluated_queries": 23,
+    "skipped_queries": 0,
+    "positive_queries": 20,
     "hit_at_1": 1.0,
     "recall_at_5": 1.0,
     "mrr": 1.0,
     "non_self_hit_at_1": 1.0,
-    "segment_queries": 3,
+    "segment_queries": 4,
     "segment_hit_at_1": 1.0,
     "segment_match_accuracy": 1.0,
-    "segment_temporal_iou": 0.8333333333333334,
+    "segment_temporal_iou": 0.81175,
     "negative_queries": 3,
     "negative_false_positives": 0,
     "negative_false_positive_rate": 0.0,
-    "latency_p50_ms": 203.616167,
-    "latency_p95_ms": 334.722042,
+    "latency_p50_ms": 155.758917,
+    "latency_p95_ms": 205.988833,
     "by_category": {
       "exact_text": {
         "total": 14,
@@ -50,8 +50,8 @@
         "recall_at_5": 1.0,
         "mrr": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 232.66049999999998,
-        "latency_p95_ms": 335.590917
+        "latency_p50_ms": 155.758917,
+        "latency_p95_ms": 249.348334
       },
       "image_similarity": {
         "total": 1,
@@ -62,8 +62,8 @@
         "mrr": 1.0,
         "non_self_hit_at_1": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 36.605125,
-        "latency_p95_ms": 36.605125
+        "latency_p50_ms": 32.760666,
+        "latency_p95_ms": 32.760666
       },
       "negative": {
         "total": 3,
@@ -73,19 +73,19 @@
         "recall_at_5": 0.0,
         "mrr": 0.0,
         "false_positives": 0,
-        "latency_p50_ms": 186.922709,
-        "latency_p95_ms": 192.543667
+        "latency_p50_ms": 156.21375,
+        "latency_p95_ms": 160.571958
       },
       "speech_transcript": {
         "total": 1,
-        "evaluated": 0,
-        "skipped": 1,
-        "hit_at_1": 0.0,
-        "recall_at_5": 0.0,
-        "mrr": 0.0,
+        "evaluated": 1,
+        "skipped": 0,
+        "hit_at_1": 1.0,
+        "recall_at_5": 1.0,
+        "mrr": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 0.0,
-        "latency_p95_ms": 0.0
+        "latency_p50_ms": 148.939375,
+        "latency_p95_ms": 148.939375
       },
       "visual": {
         "total": 4,
@@ -95,8 +95,8 @@
         "recall_at_5": 1.0,
         "mrr": 1.0,
         "false_positives": 0,
-        "latency_p50_ms": 203.616167,
-        "latency_p95_ms": 234.250667
+        "latency_p50_ms": 154.969,
+        "latency_p95_ms": 171.996875
       }
     },
     "query_results": [
@@ -108,7 +108,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 334.722042,
+        "latency_ms": 249.348334,
         "top_matches": [
           {
             "relative_path": "docs/acme_invoice_4821.pdf",
@@ -132,7 +132,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 238.63937499999997,
+        "latency_ms": 205.988833,
         "top_matches": [
           {
             "relative_path": "docs/dental_receipt_oct2026.pdf",
@@ -156,7 +156,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 237.887958,
+        "latency_ms": 178.905375,
         "top_matches": [
           {
             "relative_path": "docs/q4_canary_postmortem.pdf",
@@ -204,7 +204,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 251.086875,
+        "latency_ms": 157.529167,
         "top_matches": [
           {
             "relative_path": "docs/architecture_notes.md",
@@ -219,15 +219,15 @@
             "score": 0.00819672131147541
           },
           {
-            "relative_path": "docs/project_roadmap.md",
-            "source_name": "eval-corpus",
-            "interpretation_kind": "text",
-            "score": 0.008064516129032258
-          },
-          {
             "relative_path": "screenshots/Whiteboard Architecture Diagram.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "ocr",
+            "score": 0.008064516129032258
+          },
+          {
+            "relative_path": "docs/project_roadmap.md",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "text",
             "score": 0.007936507936507936
           }
         ]
@@ -240,7 +240,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 232.66049999999998,
+        "latency_ms": 151.461542,
         "top_matches": [
           {
             "relative_path": "docs/grocery_list.txt",
@@ -258,7 +258,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 335.590917,
+        "latency_ms": 152.81475,
         "top_matches": [
           {
             "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
@@ -276,7 +276,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 250.81066600000003,
+        "latency_ms": 176.022167,
         "top_matches": [
           {
             "relative_path": "screenshots/Conference Schedule Austin 2026.png",
@@ -291,13 +291,13 @@
             "score": 0.00819672131147541
           },
           {
-            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
+            "relative_path": "photos/qr_code_terminal_demo.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "ocr",
             "score": 0.008064516129032258
           },
           {
-            "relative_path": "photos/qr_code_terminal_demo.png",
+            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
             "source_name": "eval-corpus",
             "interpretation_kind": "ocr",
             "score": 0.007936507936507936
@@ -318,7 +318,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 276.044042,
+        "latency_ms": 155.523541,
         "top_matches": [
           {
             "relative_path": "screenshots/Tax Summary 2025 Reference.png",
@@ -352,7 +352,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 229.44125000000003,
+        "latency_ms": 152.680416,
         "top_matches": [
           {
             "relative_path": "screenshots/Screenshot 2026-11-18 at 9.42.10 AM.png",
@@ -398,7 +398,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 200.403458,
+        "latency_ms": 148.576667,
         "top_matches": [
           {
             "relative_path": "screenshots/Screenshot 2026-11-25 at 1.07.51 PM.png",
@@ -434,7 +434,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 194.1765,
+        "latency_ms": 147.412625,
         "top_matches": [
           {
             "relative_path": "screenshots/Screenshot 2026-11-26 at 2.15.04 PM.png",
@@ -466,7 +466,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 202.240208,
+        "latency_ms": 165.204666,
         "top_matches": [
           {
             "relative_path": "photos/qr_code_terminal_demo.png",
@@ -487,7 +487,7 @@
         "segment_hit_at_1": true,
         "temporal_iou": 1.0,
         "false_positive": false,
-        "latency_ms": 194.28937499999998,
+        "latency_ms": 164.785834,
         "top_matches": [
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
@@ -540,7 +540,7 @@
         "segment_hit_at_1": true,
         "temporal_iou": 0.5,
         "false_positive": false,
-        "latency_ms": 193.895458,
+        "latency_ms": 155.758917,
         "top_matches": [
           {
             "relative_path": "media/product_demo_clip.mp4",
@@ -557,19 +557,67 @@
             "score": 0.016129032258064516,
             "start_ms": 0,
             "end_ms": 15000
+          },
+          {
+            "relative_path": "media/telegram_voice_export.mp4",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "transcript",
+            "score": 0.00819672131147541,
+            "start_ms": 0,
+            "end_ms": 4482
           }
         ]
       },
       {
         "id": "speech-telegram-reimbursement",
         "category": "speech_transcript",
-        "skipped": true,
-        "hit_at_1": false,
-        "recall_at_5": 0.0,
-        "reciprocal_rank": 0.0,
+        "skipped": false,
+        "hit_at_1": true,
+        "recall_at_5": 1.0,
+        "reciprocal_rank": 1.0,
+        "segment_matched": true,
+        "segment_hit_at_1": true,
+        "temporal_iou": 0.747,
         "false_positive": false,
-        "latency_ms": 0.0,
-        "top_matches": []
+        "latency_ms": 148.939375,
+        "top_matches": [
+          {
+            "relative_path": "media/telegram_voice_export.mp4",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "transcript",
+            "score": 0.03278688524590164,
+            "start_ms": 0,
+            "end_ms": 4482
+          },
+          {
+            "relative_path": "media/product_demo_clip.mp4",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "hybrid",
+            "score": 0.02459016393442623,
+            "start_ms": 15000,
+            "end_ms": 30000
+          },
+          {
+            "relative_path": "screenshots/Receipt Scan 2026-10-14.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "hybrid",
+            "score": 0.023809523809523808
+          },
+          {
+            "relative_path": "screenshots/GTD Weekly Goals Dashboard.png",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "hybrid",
+            "score": 0.023689516129032258
+          },
+          {
+            "relative_path": "media/product_demo_clip.mp4",
+            "source_name": "eval-corpus",
+            "interpretation_kind": "visual",
+            "score": 0.016129032258064516,
+            "start_ms": 0,
+            "end_ms": 15000
+          }
+        ]
       },
       {
         "id": "visual-sunset-mountains",
@@ -579,7 +627,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 200.952084,
+        "latency_ms": 146.15716600000002,
         "top_matches": [
           {
             "relative_path": "photos/sunset_mountain_landscape.png",
@@ -621,7 +669,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 234.250667,
+        "latency_ms": 171.996875,
         "top_matches": [
           {
             "relative_path": "photos/red_sports_car_poster.png",
@@ -663,7 +711,7 @@
         "recall_at_5": 1.0,
         "reciprocal_rank": 1.0,
         "false_positive": false,
-        "latency_ms": 213.852791,
+        "latency_ms": 169.426042,
         "top_matches": [
           {
             "relative_path": "photos/ocean_lighthouse_art.png",
@@ -708,7 +756,7 @@
         "segment_hit_at_1": true,
         "temporal_iou": 1.0,
         "false_positive": false,
-        "latency_ms": 203.616167,
+        "latency_ms": 154.969,
         "top_matches": [
           {
             "relative_path": "media/Screen Recording 2026-11-18 at 4.22.56 PM.mov",
@@ -743,9 +791,9 @@
             "end_ms": 36000
           },
           {
-            "relative_path": "docs/project_roadmap.md",
+            "relative_path": "screenshots/Conference Schedule Austin 2026.png",
             "source_name": "eval-corpus",
-            "interpretation_kind": "text",
+            "interpretation_kind": "ocr",
             "score": 0.007692307692307693
           }
         ]
@@ -759,7 +807,7 @@
         "reciprocal_rank": 1.0,
         "non_self_hit_at_1": true,
         "false_positive": false,
-        "latency_ms": 36.605125,
+        "latency_ms": 32.760666,
         "top_matches": [
           {
             "relative_path": "screenshots/debug_stacktrace_tmp_02.png",
@@ -801,7 +849,7 @@
         "recall_at_5": 0.0,
         "reciprocal_rank": 0.0,
         "false_positive": false,
-        "latency_ms": 186.038125,
+        "latency_ms": 156.21375,
         "top_matches": []
       },
       {
@@ -812,7 +860,7 @@
         "recall_at_5": 0.0,
         "reciprocal_rank": 0.0,
         "false_positive": false,
-        "latency_ms": 186.922709,
+        "latency_ms": 154.07245899999998,
         "top_matches": []
       },
       {
@@ -823,7 +871,7 @@
         "recall_at_5": 0.0,
         "reciprocal_rank": 0.0,
         "false_positive": false,
-        "latency_ms": 192.543667,
+        "latency_ms": 160.571958,
         "top_matches": []
       }
     ]
@@ -844,22 +892,22 @@
     "category_accuracy": 0.7222222222222222,
     "decision_filter_verified": true,
     "decision_filter_matches": 4,
-    "p50_latency_ms": 726.755291,
-    "p95_latency_ms": 878.570792,
-    "total_elapsed_ms": 12671,
+    "p50_latency_ms": 853.840125,
+    "p95_latency_ms": 1012.359375,
+    "total_elapsed_ms": 15986,
     "case_results": [
       {
         "id": "clutter-speedtest",
         "item": "screenshots/Screenshot 2026-11-25 at 1.07.51 PM.png",
         "expected_clutter": true,
         "predicted_clutter": "yes",
-        "clutter_yes_probability": 0.8921873600393251,
-        "clutter_confidence": 0.8921873600393251,
+        "clutter_yes_probability": 0.8879840490799963,
+        "clutter_confidence": 0.8879840490799963,
         "flagged_clutter_at_threshold": true,
         "keeper_false_positive": false,
         "predicted_category": "personal",
-        "category_confidence": 0.19702349123138607,
-        "latency_ms": 495.143
+        "category_confidence": 0.1950351645043017,
+        "latency_ms": 2113.525792
       },
       {
         "id": "clutter-software-update",
@@ -872,7 +920,7 @@
         "keeper_false_positive": false,
         "predicted_category": "personal",
         "category_confidence": 0.42311997225407905,
-        "latency_ms": 715.52725
+        "latency_ms": 704.090959
       },
       {
         "id": "clutter-debug-stacktrace-01",
@@ -887,7 +935,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.7526524754700116,
         "category_correct": true,
-        "latency_ms": 878.570792
+        "latency_ms": 853.840125
       },
       {
         "id": "clutter-debug-stacktrace-02",
@@ -902,7 +950,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.7596885165884638,
         "category_correct": true,
-        "latency_ms": 919.643917
+        "latency_ms": 1012.359375
       },
       {
         "id": "clutter-empty-terminal",
@@ -917,7 +965,7 @@
         "predicted_category": "personal",
         "category_confidence": 0.1513423375881937,
         "category_correct": false,
-        "latency_ms": 762.4361670000001
+        "latency_ms": 943.533875
       },
       {
         "id": "clutter-wifi-popup",
@@ -932,7 +980,7 @@
         "predicted_category": "personal",
         "category_confidence": 0.32920464094320334,
         "category_correct": false,
-        "latency_ms": 740.456334
+        "latency_ms": 920.005542
       },
       {
         "id": "keeper-acme-invoice-pdf",
@@ -947,7 +995,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.737085872622802,
         "category_correct": true,
-        "latency_ms": 346.395375
+        "latency_ms": 399.734125
       },
       {
         "id": "keeper-dental-receipt-pdf",
@@ -962,7 +1010,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.8801712650972346,
         "category_correct": true,
-        "latency_ms": 308.32025000000004
+        "latency_ms": 391.04112499999997
       },
       {
         "id": "keeper-canary-postmortem-pdf",
@@ -977,7 +1025,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.2503567355119085,
         "category_correct": true,
-        "latency_ms": 347.842375
+        "latency_ms": 629.614667
       },
       {
         "id": "keeper-project-roadmap-md",
@@ -985,14 +1033,14 @@
         "expected_clutter": false,
         "expected_category": "reference",
         "predicted_clutter": "no",
-        "clutter_yes_probability": 0.04922211319719861,
-        "clutter_confidence": 0.9507778868028014,
+        "clutter_yes_probability": 0.05665242530797383,
+        "clutter_confidence": 0.9433475746920261,
         "flagged_clutter_at_threshold": false,
         "keeper_false_positive": false,
         "predicted_category": "reference",
-        "category_confidence": 0.4024241727978982,
+        "category_confidence": 0.49554997492668873,
         "category_correct": true,
-        "latency_ms": 324.030541
+        "latency_ms": 291.473208
       },
       {
         "id": "keeper-architecture-notes-md",
@@ -1007,7 +1055,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.409183463013118,
         "category_correct": true,
-        "latency_ms": 295.744834
+        "latency_ms": 313.88349999999997
       },
       {
         "id": "keeper-grocery-list-txt",
@@ -1022,7 +1070,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.22026130013097567,
         "category_correct": false,
-        "latency_ms": 249.873167
+        "latency_ms": 287.975167
       },
       {
         "id": "keeper-hotel-receipt-scan",
@@ -1037,7 +1085,7 @@
         "predicted_category": "receipt",
         "category_confidence": 0.9232086429136734,
         "category_correct": true,
-        "latency_ms": 791.69325
+        "latency_ms": 951.682542
       },
       {
         "id": "keeper-whiteboard-architecture",
@@ -1052,7 +1100,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.39176143637259786,
         "category_correct": true,
-        "latency_ms": 765.855417
+        "latency_ms": 893.290083
       },
       {
         "id": "keeper-conference-schedule",
@@ -1067,7 +1115,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.2336397679285108,
         "category_correct": true,
-        "latency_ms": 828.2312499999999
+        "latency_ms": 919.317042
       },
       {
         "id": "keeper-gtd-weekly-goals",
@@ -1082,7 +1130,7 @@
         "predicted_category": "personal",
         "category_confidence": 0.3761461396835238,
         "category_correct": true,
-        "latency_ms": 821.378792
+        "latency_ms": 903.9617079999999
       },
       {
         "id": "keeper-canary-503-alert",
@@ -1097,7 +1145,7 @@
         "predicted_category": "debug",
         "category_confidence": 0.38511613179142745,
         "category_correct": true,
-        "latency_ms": 806.427834
+        "latency_ms": 887.961042
       },
       {
         "id": "keeper-tax-summary-2025",
@@ -1112,7 +1160,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.40175068935429625,
         "category_correct": true,
-        "latency_ms": 820.755209
+        "latency_ms": 901.458666
       },
       {
         "id": "keeper-sunset-mountain-photo",
@@ -1127,7 +1175,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.3575921123951329,
         "category_correct": false,
-        "latency_ms": 726.755291
+        "latency_ms": 832.600416
       },
       {
         "id": "keeper-red-sports-car-photo",
@@ -1142,7 +1190,7 @@
         "predicted_category": "reference",
         "category_confidence": 0.2528599940586277,
         "category_correct": false,
-        "latency_ms": 722.9117080000001
+        "latency_ms": 832.7041670000001
       }
     ]
   }

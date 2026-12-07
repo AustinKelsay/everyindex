@@ -9,4 +9,4 @@ All **Catalog** storage and local **Interpreters** run exclusively on the **Owne
 ## Amendments / Current State
 
 - The **Privacy boundary** notice (`PRIVACY_BOUNDARY_NOTICE` in `src/mcp/mod.rs`) is shipped in four places: MCP `initialize` instructions, `eidx mcp setup` output (text and `--json`), stderr when `eidx mcp serve` starts, and `eidx-eval` before private-mode **Agent** sessions.
-- Since ADR 0011 the notice also states that Everyindex is read-only: **Items** are never modified. The data that can leave the host through a cloud **Agent** is what `search` and `peek` return (**Matches**, excerpts, keyframes, transcripts, **Decisions**).
+- Since ADR 0011 the notice also states that Everyindex is read-only: **Items** are never modified. The data that can leave the host through a cloud **Agent** is what `search`, `peek`, and `triage` return (**Matches**, excerpts, keyframes, transcripts, and **Decisions**).

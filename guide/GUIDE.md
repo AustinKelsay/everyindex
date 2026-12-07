@@ -175,7 +175,7 @@ eidx --visual launchd install --no-load
 - **Read-only:** `search` and `peek` carry `readOnlyHint: true`
 - **Destructive:** `destructiveHint: false` on every tool
 
-> **Privacy boundary:** A cloud model connected as your Agent receives whatever MCP tools return. Prefer a local or privacy-preserving model.
+> **Privacy boundary:** A cloud model connected as your Agent receives whatever search, peek, and triage return (Matches, excerpts, keyframes, transcripts, and Decisions). Prefer a local or privacy-preserving model.
 
 ```bash
 eidx mcp setup

@@ -136,11 +136,11 @@ struct RunArgs {
     #[arg(long, env = "EIDX_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
     clef_model: String,
 
-    /// Auto-approve confidence threshold for Clef clutter triage (overrides answer key; default: 0.85)
+    /// Clutter-classification confidence threshold for Clef triage (overrides answer key; default: 0.85)
     #[arg(long)]
     clef_threshold: Option<f64>,
 
-    /// Hard ceiling on Clef keeper false-positive rate at auto-approve threshold (overrides answer key; default: 0.0)
+    /// Hard ceiling on Clef keeper false-positive rate at the clutter-classification threshold (overrides answer key; default: 0.0)
     #[arg(long)]
     max_keeper_fp_rate: Option<f64>,
 

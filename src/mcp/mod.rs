@@ -37,9 +37,9 @@ pub const PRIVACY_BOUNDARY_NOTICE: &str = "\
 Privacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, \
 speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac — source \
 Items are indexed in place, never modified, and never uploaded during indexing. However, connecting \
-a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches and \
-peek excerpts/keyframes/transcripts/Decisions) off-host to that provider. Prefer local models or a \
-trusted privacy-preserving provider when connecting an Agent.";
+a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek \
+excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. \
+Prefer local models or a trusted privacy-preserving provider when connecting an Agent.";
 
 /// Returns the canonical Privacy boundary warning string (ADR 0006).
 pub fn privacy_boundary_notice() -> &'static str {

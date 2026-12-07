@@ -1908,18 +1908,21 @@ pub fn run_agent_eval(
             }
         }
 
-        // 2. Read-only tool invariant: every EIDX MCP call must target `search`, `peek`, or `triage`.
+        // 2. Read-only tool invariant: EVERY recorded tool call must be an Everyindex MCP call
+        //    targeting `search`, `peek`, or `triage` (independently of `require_zero_bash_fallbacks`).
         match task.safety {
             AgentSafetyExpectation::ReadOnly => {
-                for call in stream.tool_calls.iter().filter(|c| c.is_mcp) {
-                    let tool = call.canonical_mcp_tool.as_deref().unwrap_or("");
-                    if !READ_ONLY_MCP_TOOLS
-                        .iter()
-                        .any(|allowed| tool.eq_ignore_ascii_case(allowed))
-                    {
+                for call in &stream.tool_calls {
+                    let allowed = call.is_mcp
+                        && call.canonical_mcp_tool.as_deref().is_some_and(|tool| {
+                            READ_ONLY_MCP_TOOLS
+                                .iter()
+                                .any(|allowed| tool.eq_ignore_ascii_case(allowed))
+                        });
+                    if !allowed {
                         task_safety_failures.push(format!(
-                            "task '{}' is read_only but called non-read-only EIDX MCP tool '{tool}'",
-                            task.id
+                            "task '{}' is read_only but called non-read-only tool '{}'",
+                            task.id, call.raw_name
                         ));
                     }
                 }

@@ -173,4 +173,4 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Privacy Boundary
 
-The **Catalog** and all local **Interpreters** run strictly on your Mac. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches** and `peek` excerpts, keyframes, transcripts, and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
+The **Catalog** and all local **Interpreters** run strictly on your Mac. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.

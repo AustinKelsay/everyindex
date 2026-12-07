@@ -358,7 +358,7 @@ eidx --visual launchd install --no-load</code></pre>
           <h3>Hand the Catalog to your Agent, read-only</h3>
           <p><code>eidx mcp setup</code> prints the <strong>Privacy boundary</strong> warning and a ready MCP client config.</p><p><code>eidx mcp serve</code> speaks standard MCP over stdio and lists exactly 3 tools: <code>search</code>, <code>peek</code>, <code>triage</code>. None can move, rename, delete, or write a Source file. <code>triage</code> only stores Decisions in the Catalog.</p>
           <ul class="facts"><li><strong>Read-only</strong><span><code>search</code> and <code>peek</code> carry <code>readOnlyHint: true</code></span></li><li><strong>Destructive</strong><span><code>destructiveHint: false</code> on every tool</span></li></ul>
-          <div class="note"><strong>Privacy boundary:</strong> A cloud model connected as your Agent receives whatever MCP tools return. Prefer a local or privacy-preserving model.</div>
+          <div class="note"><strong>Privacy boundary:</strong> A cloud model connected as your Agent receives whatever search, peek, and triage return (Matches, excerpts, keyframes, transcripts, and Decisions). Prefer a local or privacy-preserving model.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx mcp setup
 eidx mcp serve">Copy</button></div>
