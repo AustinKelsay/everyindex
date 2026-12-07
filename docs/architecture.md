@@ -48,7 +48,7 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` is a thin CLI shell: it parses flags, builds an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and calls the Modules below. Behaviour belongs in a Module, never in `main.rs`. `src/lib.rs` (crate `everyindex`) declares the six Modules: `catalog`, `connector`, `interpreter`, `mcp`, `launchd`, and `eval`.
+`src/main.rs` is a thin CLI shell: it parses flags, builds an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and calls the Modules below. Behaviour belongs in a Module, never in `main.rs`. `src/lib.rs` (crate `everyindex`) declares the six public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`, and `eval`) plus the crate-private `subprocess` timeout/process-group helper.
 
 ## Module map
 
@@ -79,7 +79,7 @@ flowchart TB
 
 ### Connector (`src/connector/`)
 
-- **Interface:** the read-only `trait Connector { kind, scan, materialize, inspect, exists }`, plus `SourceKind`, `Source`, `ScannedItem`, `ItemSnapshot`, `MaterializedItem`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method.
+- **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, inspect, exists }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `ItemSnapshot`, `MaterializedItem`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method.
 - **Seam:** a real one, with four production Adapters.
 
   | Adapter | Locator | Notes |
@@ -117,8 +117,8 @@ flowchart TB
 - **Tools:** exactly three.
   - `search` and `peek` are annotated `readOnlyHint: true`.
   - `triage` is `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. It persists **Decisions** to the **Catalog** only when called with `persist: true` (default `false`), and never touches a **Source**.
-- **Bounds** (the `MAX_MCP_*` / `MIN_MCP_*` constants), hard-clamped at the server; each `search` and `peek` response reports `clamped`:
-  - `search`: `limit` `1..=50` (default `10`); `max_snippet_chars` `1..=400` (default `180`), then floored to a 16-char effective minimum in the **Catalog**.
+- **Bounds** (the `MAX_MCP_*` / `MIN_MCP_*` constants), hard-clamped at the server; `search`, `peek`, and `triage` responses report `clamped`:
+  - `search`: `limit` `1..=50` (default `10`); `max_snippet_chars` `16..=400` (`MIN_MCP_SNIPPET_CHARS`..=`MAX_MCP_SNIPPET_CHARS`, default `180`); `image_path` is restricted to indexed locators or paths inside registered Sources.
   - `peek`: `max_chars` `1..=4 000` (default `1 000`) per **Interpretation** excerpt or transcript slice; `keyframe_max_dim` `64..=1 024` px (default `512`).
   - `triage`: `limit` `1..=100` Catalog candidates (default `50`); `top_k` clamped to `1..=100`; at most the first `100` `messages`.
 - **Invariants:**
@@ -129,7 +129,7 @@ flowchart TB
 
 ### Launchd (`src/launchd.rs`) and `eidx watch`
 
-- **Interface:** `LaunchdConfig`, `render_launchd_plist`, `write_launchd_plist` / `remove_launchd_plist`, `launchd_load` / `launchd_unload` / `launchd_status` (`LaunchdStatus`), `default_plist_path`, `default_log_paths_for_catalog`, `default_launchd_path_env`. Defaults: label `com.everyindex.sync` (`DEFAULT_LAUNCHD_LABEL`), `StartInterval` 300 s, `ThrottleInterval` 30 s.
+- **Interface:** `LaunchdConfig`, `validate_launchd_label`, `render_launchd_plist`, `write_launchd_plist` / `remove_launchd_plist`, `launchd_load` / `launchd_unload` / `launchd_status` (`LaunchdStatus`), `default_plist_path`, `default_log_paths_for_catalog`, `default_launchd_path_env`. Defaults: label `com.everyindex.sync` (`DEFAULT_LAUNCHD_LABEL`), `StartInterval` 300 s, `ThrottleInterval` 30 s.
 - **Implementation:**
   - The plist uses `WatchPaths` for local/iCloud Sources and `StartInterval` as a fallback. Arguments are strictly XML-escaped and forward the Owner's Interpreter flags. Logs go to `<catalog_dir>/logs/`.
   - `eidx watch` is an interval loop (default 60 s) over the same incremental Sync. It builds the `InterpreterSuite` once, so the Clipstral helper stays warm across ticks. There is no separate pipeline.

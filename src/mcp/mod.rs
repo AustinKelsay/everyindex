@@ -25,6 +25,7 @@ pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 /// Hard upper bounds enforced at the MCP Agent boundary (ADR 0004) so an Agent cannot
 /// accidentally request an unbounded dump into its context window.
 pub const MAX_MCP_SEARCH_LIMIT: usize = 50;
+pub const MIN_MCP_SNIPPET_CHARS: usize = 16;
 pub const MAX_MCP_SNIPPET_CHARS: usize = 400;
 pub const MAX_MCP_PEEK_CHARS: usize = 4_000;
 pub const MIN_MCP_KEYFRAME_DIM: u32 = 64;
@@ -144,12 +145,8 @@ impl McpServer {
             });
         };
 
-        // Notifications (no `id` or `notifications/*`) never produce a response.
+        // Notifications (no `id`) never produce a response. Requests with an `id` always receive one.
         let req_id = id?;
-
-        if method.starts_with("notifications/") {
-            return None;
-        }
 
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
 
@@ -216,7 +213,8 @@ impl McpServer {
         let raw_limit = input.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
         let applied_limit = raw_limit.clamp(1, MAX_MCP_SEARCH_LIMIT);
         let raw_snippet = input.max_snippet_chars.unwrap_or(DEFAULT_MAX_SNIPPET_CHARS);
-        let applied_max_snippet_chars = raw_snippet.clamp(1, MAX_MCP_SNIPPET_CHARS);
+        let applied_max_snippet_chars =
+            raw_snippet.clamp(MIN_MCP_SNIPPET_CHARS, MAX_MCP_SNIPPET_CHARS);
         let clamped = applied_limit != raw_limit || applied_max_snippet_chars != raw_snippet;
 
         let mut decision_filters = Vec::with_capacity(input.decisions.len());
@@ -238,9 +236,9 @@ impl McpServer {
 
         let mut sq = match (query_text.as_deref(), image_path.as_deref()) {
             (Some(text), None) => SearchQuery::new(text),
-            (None, Some(img)) => {
-                SearchQuery::from_image(img).with_exclude_self(!input.include_self.unwrap_or(false))
-            }
+            (None, Some(img)) => SearchQuery::from_image(img)
+                .with_exclude_self(!input.include_self.unwrap_or(false))
+                .with_restrict_reference_image_to_sources(true),
             (None, None) if !decision_filters.is_empty() => {
                 SearchQuery::from_decisions(decision_filters.clone())
             }
@@ -268,8 +266,12 @@ impl McpServer {
                 sq = sq.with_decision_filter(f);
             }
         }
-        if let Some(src) = input.source.filter(|s| !s.trim().is_empty()) {
-            sq = sq.with_source(src);
+        if let Some(raw_src) = input.source {
+            let trimmed = raw_src.trim();
+            if trimmed.is_empty() {
+                return Err("'source' must not be empty when specified".to_string());
+            }
+            sq = sq.with_source(trimmed);
         }
 
         let matches = self.catalog.search(&sq).map_err(|e| e.to_string())?;
@@ -416,12 +418,20 @@ impl McpServer {
         if let Some(ms) = input.min_score {
             opts = opts.with_min_score(ms);
         }
+        let mut clamped = false;
         if let Some(k) = input.top_k.or(input.top) {
-            opts = opts.with_top_k(k.clamp(1, MAX_MCP_TRIAGE_LIMIT));
+            let applied_k = k.clamp(1, MAX_MCP_TRIAGE_LIMIT);
+            if applied_k != k {
+                clamped = true;
+            }
+            opts = opts.with_top_k(applied_k);
         }
 
         if let Some(raw_messages) = input.messages {
-            let mut texts = Vec::with_capacity(raw_messages.len());
+            if raw_messages.len() > MAX_MCP_TRIAGE_LIMIT {
+                clamped = true;
+            }
+            let mut texts = Vec::with_capacity(raw_messages.len().min(MAX_MCP_TRIAGE_LIMIT));
             for (idx, item) in raw_messages
                 .into_iter()
                 .take(MAX_MCP_TRIAGE_LIMIT)
@@ -446,11 +456,32 @@ impl McpServer {
                 &opts.with_persist(false),
             )
             .map_err(|e| e.to_string())?;
-            return serde_json::to_value(&report).map_err(|e| e.to_string());
+            let mut payload = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+            if let Some(map) = payload.as_object_mut() {
+                map.insert("clamped".to_string(), json!(clamped));
+            }
+            return Ok(payload);
         }
 
-        let limit = input.limit.unwrap_or(50).clamp(1, MAX_MCP_TRIAGE_LIMIT);
+        let raw_limit = input.limit.unwrap_or(50);
+        let limit = raw_limit.clamp(1, MAX_MCP_TRIAGE_LIMIT);
+        if limit != raw_limit {
+            clamped = true;
+        }
+        let non_empty_source = match input.source.as_deref() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err("'source' must not be empty when specified".to_string());
+                }
+                Some(trimmed)
+            }
+            None => None,
+        };
         let candidates = if let Some(locators) = input.locators.filter(|v| !v.is_empty()) {
+            if locators.len() > limit {
+                clamped = true;
+            }
             let mut out = Vec::with_capacity(locators.len().min(limit));
             for loc in locators.into_iter().take(limit) {
                 out.push(
@@ -464,13 +495,13 @@ impl McpServer {
             let mut sq = SearchQuery::new(query_text)
                 .with_limit(limit)
                 .with_max_snippet_chars(DEFAULT_MAX_SNIPPET_CHARS);
-            if let Some(src) = input.source.filter(|s| !s.trim().is_empty()) {
+            if let Some(src) = non_empty_source {
                 sq = sq.with_source(src);
             }
             self.catalog.search(&sq).map_err(|e| e.to_string())?
-        } else if input.all.unwrap_or(false) || input.source.is_some() {
+        } else if input.all.unwrap_or(false) || non_empty_source.is_some() {
             self.catalog
-                .list_active_matches(input.source.as_deref(), limit, DEFAULT_MAX_SNIPPET_CHARS)
+                .list_active_matches(non_empty_source, limit, DEFAULT_MAX_SNIPPET_CHARS)
                 .map_err(|e| e.to_string())?
         } else {
             return Err(
@@ -488,7 +519,12 @@ impl McpServer {
                 &opts,
             )
             .map_err(|e| e.to_string())?;
-        serde_json::to_value(&report).map_err(|e| e.to_string())
+        let mut payload = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        if let Some(map) = payload.as_object_mut() {
+            map.insert("applied_limit".to_string(), json!(limit));
+            map.insert("clamped".to_string(), json!(clamped));
+        }
+        Ok(payload)
     }
 }
 
@@ -746,7 +782,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "max_snippet_chars": {
                         "type": "integer",
-                        "minimum": 1,
+                        "minimum": MIN_MCP_SNIPPET_CHARS,
                         "maximum": MAX_MCP_SNIPPET_CHARS,
                         "default": DEFAULT_MAX_SNIPPET_CHARS,
                         "description": "Maximum characters per Match snippet (hard-clamped at server)."
@@ -755,7 +791,7 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "number",
                         "minimum": -1.0,
                         "maximum": 1.0,
-                        "description": "Optional minimum cosine similarity floor for visual matches (defaults to 0.18 for text queries, 0.0 for image similarity)."
+                        "description": "Optional minimum cosine similarity floor for visual matches (defaults to 0.18 for text queries, 0.0001 for image similarity)."
                     },
                     "include_self": {
                         "type": "boolean",

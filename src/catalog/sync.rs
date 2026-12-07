@@ -18,7 +18,9 @@ use super::interpretations::{
 };
 use super::{Catalog, CatalogError, Result, SyncItemError, SyncReport, now_epoch_ms};
 
-use crate::connector::{ItemMediaKind, ItemStatus, LocalFolderConnector, Source};
+use crate::connector::{
+    IcloudDriveConnector, ItemMediaKind, ItemStatus, LocalFolderConnector, Source, SourceKind,
+};
 use crate::interpreter::{Interpretation, InterpretationKind, InterpreterSuite};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
@@ -50,17 +52,38 @@ impl Catalog {
         interpreters: &InterpreterSuite,
     ) -> Result<SyncReport> {
         let _mutation_guard = self.acquire_mutation_lock()?;
+        if source.kind == SourceKind::IcloudDrive {
+            self.reconcile_legacy_icloud_placeholder_locators(source.id)?;
+        }
         let connector = self.connector_for_source(source)?;
-        let scanned_items = connector.scan()?;
+        let (scanned_items, scan_errors) = connector.scan_with_errors()?;
         let existing_items = self.load_existing_items(source.id)?;
 
+        let mut errored_prefixes: Vec<String> = Vec::with_capacity(scan_errors.len());
+        for err in &scan_errors {
+            let trimmed = err.locator.trim_end_matches('/').to_string();
+            errored_prefixes.push(trimmed.clone());
+            if source.kind == SourceKind::IcloudDrive
+                && let Some(logical) = IcloudDriveConnector::logical_path_for_placeholder(
+                    std::path::Path::new(&trimmed),
+                )
+            {
+                errored_prefixes.push(logical.to_string_lossy().into_owned());
+            }
+        }
         let mut report = SyncReport {
             source_name: source.name.clone(),
             indexed: 0,
             updated: 0,
             skipped: 0,
             marked_stale: 0,
-            errors: Vec::new(),
+            errors: scan_errors
+                .into_iter()
+                .map(|e| SyncItemError {
+                    locator: e.locator,
+                    message: e.message,
+                })
+                .collect(),
         };
 
         let now = now_epoch_ms();
@@ -95,11 +118,27 @@ impl Catalog {
                         && existing.modified_ns == scanned.modified_ns
                         && existing.content_hash == content_hash
                     {
-                        self.conn.execute(
-                            "UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2",
-                            params![now, existing.id],
+                        let has_stale_segments: bool = self.conn.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM segments WHERE item_id = ?1)",
+                            params![existing.id],
+                            |row| row.get(0),
                         )?;
-                        report.skipped += 1;
+                        if has_stale_segments {
+                            let tx = self.conn.transaction()?;
+                            replace_item_segments(&tx, existing.id, &[])?;
+                            tx.execute(
+                                "UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2",
+                                params![now, existing.id],
+                            )?;
+                            tx.commit()?;
+                            report.updated += 1;
+                        } else {
+                            self.conn.execute(
+                                "UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2",
+                                params![now, existing.id],
+                            )?;
+                            report.skipped += 1;
+                        }
                         continue;
                     }
 
@@ -126,6 +165,7 @@ impl Catalog {
                         ],
                     )?;
                     clear_item_level_interpretations(&tx, existing.id)?;
+                    replace_item_segments(&tx, existing.id, &[])?;
                     replace_item_interpretation(
                         &tx,
                         existing.id,
@@ -378,7 +418,7 @@ impl Catalog {
                 ) {
                     replace_item_segments(&tx, existing.id, &media_segments)?
                 } else {
-                    Vec::new()
+                    replace_item_segments(&tx, existing.id, &[])?
                 };
                 if scanned.media_kind == ItemMediaKind::Video {
                     replace_item_segment_ocr(
@@ -627,6 +667,15 @@ impl Catalog {
 
         for (locator, existing) in &existing_items {
             if existing.status == ItemStatus::Active && !seen_locators.contains(locator) {
+                let shielded_by_scan_error = errored_prefixes.iter().any(|prefix| {
+                    locator == prefix
+                        || locator
+                            .strip_prefix(prefix.as_str())
+                            .is_some_and(|rest| rest.starts_with('/'))
+                });
+                if shielded_by_scan_error {
+                    continue;
+                }
                 self.conn.execute(
                     "UPDATE items SET status = 'stale' WHERE id = ?1",
                     params![existing.id],
@@ -641,6 +690,125 @@ impl Catalog {
         )?;
 
         Ok(report)
+    }
+
+    /// Reconciles legacy iCloud Drive `.name.icloud` placeholder locators onto their stable
+    /// logical file locators inside one transaction, preserving `item_id` and stored Decisions.
+    fn reconcile_legacy_icloud_placeholder_locators(&mut self, source_id: i64) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, locator FROM items WHERE source_id = ?1")?;
+        let rows: Vec<(i64, String)> = stmt
+            .query_map(params![source_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        let mut legacy_pairs: Vec<(i64, String)> = Vec::new();
+        for (id, locator) in &rows {
+            if let Some(logical_path) =
+                IcloudDriveConnector::logical_path_for_placeholder(std::path::Path::new(locator))
+            {
+                let logical_locator = logical_path.to_string_lossy().into_owned();
+                if logical_locator != *locator {
+                    legacy_pairs.push((*id, logical_locator));
+                }
+            }
+        }
+        if legacy_pairs.is_empty() {
+            return Ok(());
+        }
+
+        let tx = self.conn.transaction()?;
+        for (legacy_id, logical_locator) in legacy_pairs {
+            let existing_logical: Option<(i64, i64)> =
+                rusqlite::OptionalExtension::optional(tx.query_row(
+                    "SELECT id, source_id FROM items WHERE locator = ?1",
+                    params![logical_locator],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                ))?;
+            if let Some((target_id, target_source_id)) = existing_logical {
+                if target_source_id != source_id {
+                    // Never cross Source ownership boundaries when reconciling locators.
+                    continue;
+                }
+                if target_id != legacy_id {
+                    // Deterministically merge Decisions from the legacy placeholder Item onto
+                    // the logical Item: keep non-conflicting rows, and on key conflict keep the
+                    // newest row by `(created_at_ms, id)`.
+                    let legacy_decisions: Vec<(i64, Option<i64>, String, String, String, i64)> = {
+                        let mut dstmt = tx.prepare(
+                            "SELECT id, segment_id, question_key, schema_version, model_name, created_at_ms
+                             FROM decisions
+                             WHERE item_id = ?1",
+                        )?;
+                        let mapped = dstmt.query_map(params![legacy_id], |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                                row.get(5)?,
+                            ))
+                        })?;
+                        mapped.collect::<rusqlite::Result<Vec<_>>>()?
+                    };
+                    for (dec_id, seg_id, q_key, schema_ver, model_name, created_at_ms) in
+                        legacy_decisions
+                    {
+                        let existing_target_dec: Option<(i64, i64)> =
+                            rusqlite::OptionalExtension::optional(tx.query_row(
+                                "SELECT id, created_at_ms
+                                 FROM decisions
+                                 WHERE item_id = ?1
+                                   AND COALESCE(segment_id, -1) = COALESCE(?2, -1)
+                                   AND question_key = ?3
+                                   AND schema_version = ?4
+                                   AND model_name = ?5",
+                                params![target_id, seg_id, q_key, schema_ver, model_name],
+                                |row| Ok((row.get(0)?, row.get(1)?)),
+                            ))?;
+                        match existing_target_dec {
+                            None => {
+                                tx.execute(
+                                    "UPDATE decisions SET item_id = ?1 WHERE id = ?2",
+                                    params![target_id, dec_id],
+                                )?;
+                            }
+                            Some((target_dec_id, target_created_at_ms)) => {
+                                if (created_at_ms, dec_id) > (target_created_at_ms, target_dec_id) {
+                                    tx.execute(
+                                        "DELETE FROM decisions WHERE id = ?1",
+                                        params![target_dec_id],
+                                    )?;
+                                    tx.execute(
+                                        "UPDATE decisions SET item_id = ?1 WHERE id = ?2",
+                                        params![target_id, dec_id],
+                                    )?;
+                                } else {
+                                    tx.execute(
+                                        "DELETE FROM decisions WHERE id = ?1",
+                                        params![dec_id],
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                    clear_item_level_interpretations(&tx, legacy_id)?;
+                    replace_item_segments(&tx, legacy_id, &[])?;
+                    clear_item_embeddings(&tx, legacy_id)?;
+                    clear_item_interpreter_runs(&tx, legacy_id)?;
+                    tx.execute("DELETE FROM items WHERE id = ?1", params![legacy_id])?;
+                }
+            } else {
+                tx.execute(
+                    "UPDATE items SET locator = ?1 WHERE id = ?2",
+                    params![logical_locator, legacy_id],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn load_existing_items(&self, source_id: i64) -> Result<HashMap<String, ExistingItem>> {

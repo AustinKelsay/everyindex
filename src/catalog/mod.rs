@@ -60,6 +60,9 @@ pub const DEFAULT_PEEK_KEYFRAME_MAX_DIM: u32 = DEFAULT_KEYFRAME_MAX_DIM;
 /// Calibrated for Clipstral embeddings so unrelated filler stays below the floor
 /// while semantic visual matches remain cleanly above it.
 pub const DEFAULT_TEXT_MIN_VISUAL_SIMILARITY: f32 = 0.18;
+/// Default minimum cosine similarity for reference-image similarity search, filtering out
+/// float32 orthogonal noise (`~3e-8`) while honoring explicit caller thresholds inclusively.
+pub const DEFAULT_IMAGE_MIN_VISUAL_SIMILARITY: f32 = 1e-4;
 
 static REGISTER_SQLITE_VEC: Once = Once::new();
 
@@ -101,6 +104,10 @@ pub enum CatalogError {
     SegmentNotFound(String),
     #[error("visual embedding interpreter is required for image similarity search")]
     VisualInterpreterRequired,
+    #[error(
+        "image_path '{0}' is outside registered Sources; pass an indexed locator, image_item_id, or a path inside a registered Source"
+    )]
+    UnauthorizedReferenceImage(String),
     #[error("interpreter error: {0}")]
     Interpreter(#[from] InterpreterError),
 }
@@ -223,6 +230,7 @@ pub struct SearchQuery {
     pub max_snippet_chars: usize,
     pub min_visual_similarity: f32,
     pub exclude_self: bool,
+    pub restrict_reference_image_to_sources: bool,
 }
 
 impl SearchQuery {
@@ -236,6 +244,7 @@ impl SearchQuery {
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
             min_visual_similarity: DEFAULT_TEXT_MIN_VISUAL_SIMILARITY,
             exclude_self: false,
+            restrict_reference_image_to_sources: false,
         }
     }
 
@@ -247,8 +256,9 @@ impl SearchQuery {
             decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
-            min_visual_similarity: 0.0,
+            min_visual_similarity: DEFAULT_IMAGE_MIN_VISUAL_SIMILARITY,
             exclude_self: true,
+            restrict_reference_image_to_sources: false,
         }
     }
 
@@ -266,6 +276,7 @@ impl SearchQuery {
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
             min_visual_similarity: 0.0,
             exclude_self: false,
+            restrict_reference_image_to_sources: false,
         }
     }
 
@@ -296,6 +307,11 @@ impl SearchQuery {
 
     pub fn with_exclude_self(mut self, exclude_self: bool) -> Self {
         self.exclude_self = exclude_self;
+        self
+    }
+
+    pub fn with_restrict_reference_image_to_sources(mut self, restrict: bool) -> Self {
+        self.restrict_reference_image_to_sources = restrict;
         self
     }
 }

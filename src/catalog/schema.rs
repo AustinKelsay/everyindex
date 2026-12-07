@@ -144,6 +144,27 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
         )?;
     }
 
+    let has_unique_decisions_idx: bool = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_decisions_unique'",
+            [],
+            |_| Ok(()),
+        )
+        .is_ok();
+    if !has_unique_decisions_idx {
+        // Legacy pre-index Catalogs may hold duplicate Decision rows for the same logical key;
+        // retain the latest row by id so creating `idx_decisions_unique` never fails on upgrade.
+        conn.execute(
+            "DELETE FROM decisions
+             WHERE id NOT IN (
+                 SELECT MAX(id)
+                 FROM decisions
+                 GROUP BY item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name
+             )",
+            [],
+        )?;
+    }
+
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_segments_item
              ON segments(item_id, segment_index);

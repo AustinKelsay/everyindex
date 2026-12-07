@@ -16,12 +16,16 @@ use super::{
 use crate::connector::ItemMediaKind;
 use crate::interpreter::{
     DEFAULT_DECISION_IMAGE_MAX_DIM, DecisionImage, DecisionInput, DecisionInterpreter,
-    DecisionQuestion, DecisionResult, InterpreterError, extract_keyframe_jpeg,
+    DecisionQuestion, DecisionResult, InterpretationKind, InterpreterError, extract_keyframe_jpeg,
     render_bounded_image_jpeg, validate_decision_results,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
+
+/// Maximum raw image size (10 MiB) read as a fallback when bounded JPEG transcoding fails.
+const MAX_RAW_DECISION_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
 impl Catalog {
     pub fn store_decision(
@@ -30,88 +34,7 @@ impl Catalog {
         segment_id: Option<i64>,
         result: &DecisionResult,
     ) -> Result<StoredDecision> {
-        let now = now_epoch_ms();
-        let probabilities_json =
-            serde_json::to_string(&result.probabilities).unwrap_or_else(|_| "{}".to_string());
-
-        let existing_id: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT id FROM decisions
-                 WHERE item_id = ?1
-                   AND segment_id IS ?2
-                   AND question_key = ?3
-                   AND schema_version = ?4
-                   AND model_name = ?5",
-                params![
-                    item_id,
-                    segment_id,
-                    result.question_key,
-                    result.schema_version,
-                    result.model_id
-                ],
-                |row| row.get(0),
-            )
-            .optional()?;
-
-        let id = if let Some(existing_id) = existing_id {
-            self.conn.execute(
-                "UPDATE decisions
-                 SET decision_type = ?1,
-                     answer = ?2,
-                     score = ?3,
-                     confidence = ?4,
-                     probabilities_json = ?5,
-                     created_at_ms = ?6
-                 WHERE id = ?7",
-                params![
-                    result.decision_type,
-                    result.outcome,
-                    result.score,
-                    result.confidence,
-                    probabilities_json,
-                    now,
-                    existing_id
-                ],
-            )?;
-            existing_id
-        } else {
-            self.conn.execute(
-                "INSERT INTO decisions (
-                     item_id, segment_id, model_name, question_key, schema_version,
-                     decision_type, answer, score, confidence, probabilities_json, created_at_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                params![
-                    item_id,
-                    segment_id,
-                    result.model_id,
-                    result.question_key,
-                    result.schema_version,
-                    result.decision_type,
-                    result.outcome,
-                    result.score,
-                    result.confidence,
-                    probabilities_json,
-                    now
-                ],
-            )?;
-            self.conn.last_insert_rowid()
-        };
-
-        Ok(StoredDecision {
-            id,
-            item_id,
-            segment_id,
-            model_id: result.model_id.clone(),
-            question_key: result.question_key.clone(),
-            schema_version: result.schema_version.clone(),
-            decision_type: result.decision_type.clone(),
-            outcome: result.outcome.clone(),
-            score: result.score,
-            confidence: result.confidence,
-            probabilities: result.probabilities.clone(),
-            created_at_ms: now,
-        })
+        upsert_decision_on_conn(&self.conn, item_id, segment_id, result)
     }
 
     pub fn evaluate_item_decisions(
@@ -127,10 +50,12 @@ impl Catalog {
         validate_decision_results(questions, &raw_results)?;
 
         let seg_id = resolved_segment.map(|s| s.id);
+        let tx = self.conn.unchecked_transaction()?;
         let mut stored = Vec::with_capacity(raw_results.len());
         for res in &raw_results {
-            stored.push(self.store_decision(item_id, seg_id, res)?);
+            stored.push(upsert_decision_on_conn(&tx, item_id, seg_id, res)?);
         }
+        tx.commit()?;
         Ok(stored)
     }
 
@@ -189,6 +114,7 @@ impl Catalog {
         }
 
         let mut ranked: Vec<(usize, TriageMatchItem)> = Vec::new();
+        let mut pending_writes: Vec<(i64, Option<i64>, DecisionResult)> = Vec::new();
         for (idx, m) in matches.iter().enumerate() {
             let (item_id, resolved_seg, input) =
                 self.build_decision_input_for_locator(&m.locator, m.segment_id)?;
@@ -198,7 +124,7 @@ impl Catalog {
             let seg_id = resolved_seg.map(|s| s.id).or(m.segment_id);
             if options.persist {
                 for res in &results {
-                    self.store_decision(item_id, seg_id, res)?;
+                    pending_writes.push((item_id, seg_id, res.clone()));
                 }
             }
 
@@ -225,6 +151,14 @@ impl Catalog {
                     priority_score,
                 },
             ));
+        }
+
+        if !pending_writes.is_empty() {
+            let tx = self.conn.unchecked_transaction()?;
+            for (item_id, seg_id, res) in &pending_writes {
+                upsert_decision_on_conn(&tx, *item_id, *seg_id, res)?;
+            }
+            tx.commit()?;
         }
 
         ranked.sort_by(|(idx_a, a), (idx_b, b)| {
@@ -285,27 +219,33 @@ impl Catalog {
 
         let seg_filter = resolved_segment.as_ref().map(|s| s.id);
         let mut stmt = self.conn.prepare(
-            "SELECT content
+            "SELECT kind, content
              FROM interpretations
              WHERE item_id = ?1
                AND (?2 IS NULL OR segment_id IS NULL OR segment_id = ?2)
              ORDER BY id ASC",
         )?;
-        let texts: Vec<String> = stmt
+        let rows: Vec<(String, String)> = stmt
             .query_map(params![item.item_id, seg_filter], |row| {
-                row.get::<_, String>(0)
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
 
         let mut input = DecisionInput::default();
         let header = format!("File: {} ({})", item.relative_path, item.media_kind);
-        let joined_text = texts
-            .into_iter()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let mut has_extracted_text = false;
+        let mut non_empty_texts = Vec::with_capacity(rows.len());
+        for (kind, content) in rows {
+            let trimmed = content.trim();
+            if !trimmed.is_empty() {
+                if kind != InterpretationKind::LocatorSummary.as_str() {
+                    has_extracted_text = true;
+                }
+                non_empty_texts.push(trimmed.to_string());
+            }
+        }
+        let joined_text = non_empty_texts.join("\n\n");
 
         if joined_text.is_empty() {
             input = input.with_text(header);
@@ -315,49 +255,88 @@ impl Catalog {
 
         match item.media_kind {
             ItemMediaKind::Image => {
-                if let Some(source) = self.load_source_for_item(item.item_id)?
-                    && let Ok(connector) = self.connector_for_source(&source)
-                    && let Ok(materialized) = connector.materialize(&item.locator)
+                let mut visual_err: Option<CatalogError> = None;
+                let source = self
+                    .load_source_for_item(item.item_id)?
+                    .ok_or_else(|| CatalogError::SourceNotFound(item.source_name.clone()))?;
+                match self
+                    .connector_for_source(&source)
+                    .and_then(|c| c.materialize(&item.locator).map_err(CatalogError::from))
                 {
-                    if let Ok(bounded) = render_bounded_image_jpeg(
-                        materialized.path(),
-                        DEFAULT_DECISION_IMAGE_MAX_DIM,
-                    ) {
-                        drop(materialized);
-                        input = input.with_image(DecisionImage::from_bytes(
-                            bounded.bytes,
-                            bounded.mime_type,
-                        ));
-                    } else {
-                        let mime = infer_image_mime_type(materialized.path());
-                        if matches!(
-                            mime,
-                            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
-                        ) && let Ok(bytes) = std::fs::read(materialized.path())
-                        {
-                            drop(materialized);
-                            input = input.with_image(DecisionImage::from_bytes(bytes, mime));
+                    Ok(materialized) => {
+                        match render_bounded_image_jpeg(
+                            materialized.path(),
+                            DEFAULT_DECISION_IMAGE_MAX_DIM,
+                        ) {
+                            Ok(bounded) => {
+                                drop(materialized);
+                                input = input.with_image(DecisionImage::from_bytes(
+                                    bounded.bytes,
+                                    bounded.mime_type,
+                                ));
+                            }
+                            Err(render_err) => {
+                                let mime = infer_image_mime_type(materialized.path());
+                                if matches!(
+                                    mime,
+                                    "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                                ) && let Ok(Some(bytes)) = read_file_bounded(
+                                    materialized.path(),
+                                    MAX_RAW_DECISION_IMAGE_BYTES,
+                                ) {
+                                    drop(materialized);
+                                    input =
+                                        input.with_image(DecisionImage::from_bytes(bytes, mime));
+                                } else {
+                                    drop(materialized);
+                                    visual_err = Some(CatalogError::Interpreter(render_err));
+                                }
+                            }
                         }
                     }
+                    Err(err) => {
+                        visual_err = Some(err);
+                    }
+                }
+                if !has_extracted_text && let Some(err) = visual_err {
+                    return Err(err);
                 }
             }
             ItemMediaKind::Video => {
-                if let Some(source) = self.load_source_for_item(item.item_id)?
-                    && let Ok(connector) = self.connector_for_source(&source)
-                    && let Ok(materialized) = connector.materialize(&item.locator)
+                let mut visual_err: Option<CatalogError> = None;
+                let source = self
+                    .load_source_for_item(item.item_id)?
+                    .ok_or_else(|| CatalogError::SourceNotFound(item.source_name.clone()))?;
+                match self
+                    .connector_for_source(&source)
+                    .and_then(|c| c.materialize(&item.locator).map_err(CatalogError::from))
                 {
-                    let timestamp_ms = resolved_segment
-                        .as_ref()
-                        .map(|seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2)
-                        .unwrap_or(0);
-                    if let Ok(kf) = extract_keyframe_jpeg(
-                        materialized.path(),
-                        timestamp_ms,
-                        DEFAULT_PEEK_KEYFRAME_MAX_DIM,
-                    ) {
-                        input = input.with_image(DecisionImage::from_bytes(kf.bytes, kf.mime_type));
+                    Ok(materialized) => {
+                        let timestamp_ms = resolved_segment
+                            .as_ref()
+                            .map(|seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2)
+                            .unwrap_or(0);
+                        match extract_keyframe_jpeg(
+                            materialized.path(),
+                            timestamp_ms,
+                            DEFAULT_PEEK_KEYFRAME_MAX_DIM,
+                        ) {
+                            Ok(kf) => {
+                                input = input
+                                    .with_image(DecisionImage::from_bytes(kf.bytes, kf.mime_type));
+                            }
+                            Err(err) => {
+                                visual_err = Some(CatalogError::Interpreter(err));
+                            }
+                        }
+                        drop(materialized);
                     }
-                    drop(materialized);
+                    Err(err) => {
+                        visual_err = Some(err);
+                    }
+                }
+                if !has_extracted_text && let Some(err) = visual_err {
+                    return Err(err);
                 }
             }
             ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => {}
@@ -391,6 +370,73 @@ impl Catalog {
         }
         Ok(decisions)
     }
+}
+
+fn read_file_bounded(path: &Path, max_bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let file = std::fs::File::open(path)?;
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)?;
+    if (buf.len() as u64) > max_bytes {
+        return Ok(None);
+    }
+    Ok(Some(buf))
+}
+
+fn upsert_decision_on_conn(
+    conn: &Connection,
+    item_id: i64,
+    segment_id: Option<i64>,
+    result: &DecisionResult,
+) -> Result<StoredDecision> {
+    let now = now_epoch_ms();
+    let probabilities_json =
+        serde_json::to_string(&result.probabilities).unwrap_or_else(|_| "{}".to_string());
+
+    let id: i64 = conn.query_row(
+        "INSERT INTO decisions (
+             item_id, segment_id, model_name, question_key, schema_version,
+             decision_type, answer, score, confidence, probabilities_json, created_at_ms
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name)
+         DO UPDATE SET
+             decision_type = excluded.decision_type,
+             answer = excluded.answer,
+             score = excluded.score,
+             confidence = excluded.confidence,
+             probabilities_json = excluded.probabilities_json,
+             created_at_ms = excluded.created_at_ms
+         RETURNING id",
+        params![
+            item_id,
+            segment_id,
+            result.model_id,
+            result.question_key,
+            result.schema_version,
+            result.decision_type,
+            result.outcome,
+            result.score,
+            result.confidence,
+            probabilities_json,
+            now
+        ],
+        |row| row.get(0),
+    )?;
+
+    Ok(StoredDecision {
+        id,
+        item_id,
+        segment_id,
+        model_id: result.model_id.clone(),
+        question_key: result.question_key.clone(),
+        schema_version: result.schema_version.clone(),
+        decision_type: result.decision_type.clone(),
+        outcome: result.outcome.clone(),
+        score: result.score,
+        confidence: result.confidence,
+        probabilities: result.probabilities.clone(),
+        created_at_ms: now,
+    })
 }
 
 pub fn triage_texts(

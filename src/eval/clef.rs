@@ -9,8 +9,7 @@ use crate::catalog::{Catalog, DecisionFilter, PeekRequest, PeekView, SearchQuery
 use crate::eval::{
     AnswerKey, AnswerKeySource, BaselineDiff, DEFAULT_SEGMENT_WINDOW_SECS, DiffStatus, EvalConfig,
     EvalError, MetricDiff, Result, Scorecard, compute_corpus_fingerprint_for_mode,
-    open_and_sync_temp_catalog, percentile, resolve_source_item_path, strip_segment_suffix,
-    utc_timestamp_iso8601,
+    open_and_sync_temp_catalog, percentile, resolve_source_item_path, utc_timestamp_iso8601,
 };
 use crate::interpreter::{
     DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, InterpreterSuite,
@@ -327,7 +326,7 @@ pub fn evaluate_clef_on_catalog(
 
     for case in &clef.cases {
         let locator = resolve_case_locator(sources, &case.item)?;
-        let norm_loc = normalize_locator_key(&locator);
+        let norm_loc = super::canonicalize_locator_key(&locator);
         if !case.expected_clutter {
             keeper_locators.insert(norm_loc.clone());
         }
@@ -426,7 +425,7 @@ pub fn evaluate_clef_on_catalog(
     let filtered_matches = catalog.search(&filter_query)?;
     let returned_locators: HashSet<String> = filtered_matches
         .iter()
-        .map(|m| normalize_locator_key(&m.locator))
+        .map(|m| super::canonicalize_locator_key(&m.locator))
         .collect();
     let filter_matches_expected = returned_locators == flagged_locators
         && (keeper_false_positives_at_threshold > 0
@@ -539,14 +538,6 @@ pub fn run_clef_eval(
         clef: Some(clef_scorecard),
         agent: None,
     })
-}
-
-fn normalize_locator_key(raw: &str) -> String {
-    let base = strip_segment_suffix(raw);
-    let canonical = std::fs::canonicalize(base)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| base.to_string());
-    canonical.replace('\\', "/")
 }
 
 fn resolve_case_locator(sources: &[AnswerKeySource], item: &str) -> Result<String> {

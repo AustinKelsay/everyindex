@@ -39,9 +39,46 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Validates that a LaunchAgent label is safe for filenames and `launchctl` service specs.
+pub fn validate_launchd_label(label: &str) -> Result<(), String> {
+    if label.is_empty()
+        || label == "."
+        || label == ".."
+        || label.contains("..")
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(format!(
+            "invalid launchd label '{label}': must be non-empty ASCII [A-Za-z0-9._-] without '..'"
+        ));
+    }
+    Ok(())
+}
+
+fn sanitize_label_for_filename(label: &str) -> String {
+    let sanitized: String = label
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-') {
+                b as char
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = sanitized.replace("..", "_");
+    if trimmed.is_empty() || trimmed == "." {
+        DEFAULT_LAUNCHD_LABEL.to_string()
+    } else {
+        trimmed
+    }
+}
+
 /// Returns the default macOS LaunchAgent plist path (`~/Library/LaunchAgents/<label>.plist`).
 pub fn default_plist_path(label: &str) -> PathBuf {
-    let filename = format!("{label}.plist");
+    let safe = sanitize_label_for_filename(label);
+    let filename = format!("{safe}.plist");
     if let Some(home) = home_dir() {
         return home.join("Library").join("LaunchAgents").join(filename);
     }
@@ -50,7 +87,7 @@ pub fn default_plist_path(label: &str) -> PathBuf {
 
 /// Returns stdout/stderr log paths under `<catalog_dir>/logs/` (keeping custom/temp Catalogs hermetic).
 pub fn default_log_paths_for_catalog(catalog_path: &Path, label: &str) -> (PathBuf, PathBuf) {
-    let safe_label = label.replace('/', "_");
+    let safe_label = sanitize_label_for_filename(label);
     let base_dir = catalog_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -201,6 +238,8 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
 
 /// Atomically writes the LaunchAgent plist file and creates parent/log directories.
 pub fn write_launchd_plist(path: &Path, config: &LaunchdConfig) -> std::io::Result<()> {
+    validate_launchd_label(&config.label)
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
     for target in [path, &config.stdout_log_path, &config.stderr_log_path] {
         if let Some(parent) = target.parent()
             && !parent.as_os_str().is_empty()
@@ -246,6 +285,7 @@ fn current_uid() -> Result<String, String> {
 
 /// Loads (or reloads) a LaunchAgent plist into the current macOS GUI domain via `launchctl`.
 pub fn launchd_load(plist_path: &Path, label: &str) -> Result<(), String> {
+    validate_launchd_label(label)?;
     let uid = current_uid()?;
     let domain = format!("gui/{uid}");
     let service = format!("{domain}/{label}");
@@ -255,20 +295,29 @@ pub fn launchd_load(plist_path: &Path, label: &str) -> Result<(), String> {
         .args(["bootout", &service])
         .output();
 
-    let out = Command::new("launchctl")
-        .args(["bootstrap", &domain])
-        .arg(plist_path)
-        .output()
-        .map_err(|e| format!("failed to invoke launchctl bootstrap: {e}"))?;
-    if !out.status.success() {
+    // `launchctl bootout` tears down asynchronously on macOS, so retry `bootstrap` briefly
+    // if the domain has not finished releasing the previous service instance.
+    let mut last_err = String::new();
+    for attempt in 0..3u64 {
+        let out = Command::new("launchctl")
+            .args(["bootstrap", &domain])
+            .arg(plist_path)
+            .output()
+            .map_err(|e| format!("failed to invoke launchctl bootstrap: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
+        last_err = if stderr.is_empty() {
             format!("launchctl bootstrap exited with {}", out.status)
         } else {
             format!("launchctl bootstrap failed: {stderr}")
-        });
+        };
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(200 * (attempt + 1)));
+        }
     }
-    Ok(())
+    Err(last_err)
 }
 
 /// Unloads a LaunchAgent from the current macOS GUI domain via `launchctl bootout`.
@@ -276,6 +325,7 @@ pub fn launchd_load(plist_path: &Path, label: &str) -> Result<(), String> {
 /// Returns `Ok(true)` if unloaded, `Ok(false)` only when the service was already absent,
 /// and `Err(...)` for genuine `launchctl` unload failures so callers preserve the plist.
 pub fn launchd_unload(label: &str) -> Result<bool, String> {
+    validate_launchd_label(label)?;
     let uid = current_uid()?;
     let service = format!("gui/{uid}/{label}");
     let out = Command::new("launchctl")
@@ -307,23 +357,27 @@ pub fn launchd_unload(label: &str) -> Result<bool, String> {
 /// Queries whether the plist file exists on disk and whether `launchctl` currently tracks the agent.
 pub fn launchd_status(plist_path: &Path, label: &str) -> LaunchdStatus {
     let plist_installed = plist_path.is_file();
-    let (loaded, launchctl_detail) = match current_uid() {
-        Ok(uid) => {
-            let service = format!("gui/{uid}/{label}");
-            match Command::new("launchctl").args(["print", &service]).output() {
-                Ok(out) if out.status.success() => {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    let summary = stdout
-                        .lines()
-                        .find(|l| l.contains("state ="))
-                        .map(|l| l.trim().to_string());
-                    (true, summary)
+    let (loaded, launchctl_detail) = if let Err(err) = validate_launchd_label(label) {
+        (false, Some(err))
+    } else {
+        match current_uid() {
+            Ok(uid) => {
+                let service = format!("gui/{uid}/{label}");
+                match Command::new("launchctl").args(["print", &service]).output() {
+                    Ok(out) if out.status.success() => {
+                        let stdout = String::from_utf8_lossy(&out.stdout);
+                        let summary = stdout
+                            .lines()
+                            .find(|l| l.contains("state ="))
+                            .map(|l| l.trim().to_string());
+                        (true, summary)
+                    }
+                    Ok(_) => (false, None),
+                    Err(err) => (false, Some(format!("launchctl unavailable: {err}"))),
                 }
-                Ok(_) => (false, None),
-                Err(err) => (false, Some(format!("launchctl unavailable: {err}"))),
             }
+            Err(err) => (false, Some(err)),
         }
-        Err(err) => (false, Some(err)),
     };
 
     LaunchdStatus {

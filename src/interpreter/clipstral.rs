@@ -3,11 +3,16 @@
 use crate::interpreter::{
     CLIPSTRAL_EMBEDDING_DIM, InterpreterError, VisualEmbeddingInterpreter, l2_normalize_embedding,
 };
+use crate::subprocess::{
+    CLIPSTRAL_REQUEST_TIMEOUT, configure_process_group, graceful_shutdown_child,
+    read_line_with_deadline, write_all_with_deadline,
+};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Default HuggingFace MLX repo for Clipstral on Apple Silicon.
 pub const DEFAULT_CLIPSTRAL_MODEL: &str = "notnotsamuel/mistral-multimodal-embed-1B-MLX";
@@ -37,17 +42,20 @@ struct HelperResponse {
 
 struct WorkerProcess {
     child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    stdin: Option<ChildStdin>,
+    stdout: ChildStdout,
+    pending_stdout: Vec<u8>,
 }
 
 impl WorkerProcess {
     fn spawn(program: &str, args: &[String]) -> Result<Self, InterpreterError> {
-        let mut child = Command::new(program)
-            .args(args)
+        let mut cmd = Command::new(program);
+        cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        configure_process_group(&mut cmd);
+        let mut child = cmd
             .spawn()
             .map_err(|err| InterpreterError::VisualEmbedding {
                 message: format!("failed to launch Clipstral helper '{program}': {err}"),
@@ -68,43 +76,49 @@ impl WorkerProcess {
 
         Ok(Self {
             child,
-            stdin,
-            stdout: BufReader::new(stdout),
+            stdin: Some(stdin),
+            stdout,
+            pending_stdout: Vec::new(),
         })
     }
 
     fn send_request(
         &mut self,
         req: &HelperRequest<'_>,
+        timeout: Duration,
     ) -> Result<HelperResponse, InterpreterError> {
+        let deadline = Instant::now() + timeout;
         let mut payload =
             serde_json::to_string(req).map_err(|err| InterpreterError::VisualEmbedding {
                 message: format!("failed to serialize helper request: {err}"),
             })?;
         payload.push('\n');
-        self.stdin.write_all(payload.as_bytes()).map_err(|err| {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| InterpreterError::VisualEmbedding {
+                message: "Clipstral helper stdin already closed".to_string(),
+            })?;
+        write_all_with_deadline(stdin, payload.as_bytes(), deadline, timeout).map_err(|err| {
             InterpreterError::VisualEmbedding {
                 message: format!("failed writing request to Clipstral helper: {err}"),
             }
         })?;
-        self.stdin
-            .flush()
-            .map_err(|err| InterpreterError::VisualEmbedding {
-                message: format!("failed flushing request to Clipstral helper: {err}"),
-            })?;
 
-        let mut line = String::new();
-        let bytes =
-            self.stdout
-                .read_line(&mut line)
-                .map_err(|err| InterpreterError::VisualEmbedding {
-                    message: format!("failed reading response from Clipstral helper: {err}"),
-                })?;
-        if bytes == 0 {
+        let Some(line) = read_line_with_deadline(
+            &mut self.stdout,
+            &mut self.pending_stdout,
+            deadline,
+            timeout,
+        )
+        .map_err(|err| InterpreterError::VisualEmbedding {
+            message: format!("failed reading response from Clipstral helper: {err}"),
+        })?
+        else {
             return Err(InterpreterError::VisualEmbedding {
                 message: "Clipstral helper exited unexpectedly (EOF on stdout)".to_string(),
             });
-        }
+        };
 
         serde_json::from_str::<HelperResponse>(&line).map_err(|err| {
             InterpreterError::VisualEmbedding {
@@ -119,9 +133,11 @@ impl WorkerProcess {
 
 impl Drop for WorkerProcess {
     fn drop(&mut self) {
-        let _ = self.stdin.flush();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.flush();
+            drop(stdin);
+        }
+        graceful_shutdown_child(&mut self.child, Duration::from_millis(300));
     }
 }
 
@@ -131,6 +147,7 @@ pub struct ClipstralSubprocessInterpreter {
     args: Vec<String>,
     model_id: String,
     version: String,
+    request_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
 }
 
@@ -147,8 +164,15 @@ impl ClipstralSubprocessInterpreter {
             args,
             model_id,
             version,
+            request_timeout: CLIPSTRAL_REQUEST_TIMEOUT,
             worker: Mutex::new(None),
         }
+    }
+
+    /// Overrides the per-request wall-clock timeout for the persistent helper worker.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.request_timeout = timeout;
+        self
     }
 
     /// Launches the disposable `helpers/clipstral/clipstral_embed.py` helper via `uv run`.
@@ -227,7 +251,7 @@ impl ClipstralSubprocessInterpreter {
         }
 
         let worker = guard.as_mut().expect("worker initialized above");
-        match worker.send_request(req) {
+        match worker.send_request(req, self.request_timeout) {
             Ok(resp) => Ok(resp),
             Err(err) => {
                 // Drop dead worker so a future call can cleanly respawn if needed.

@@ -1,6 +1,7 @@
 //! Video Segment slicing via ffprobe/ffmpeg within Clipstral's <=60s window.
 
 use crate::interpreter::InterpreterError;
+use crate::subprocess::{MEDIA_EXTRACT_TIMEOUT, MEDIA_PROBE_TIMEOUT, run_command_with_timeout};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -62,21 +63,22 @@ pub fn plan_segments(duration_ms: i64, window_ms: i64) -> Vec<VideoSegmentSpec> 
 
 /// Probes the total media duration in milliseconds using `ffprobe`.
 pub fn probe_duration_ms(path: &Path) -> Result<i64, InterpreterError> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(path)
-        .output()
-        .map_err(|err| InterpreterError::VideoProcessing {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+    ])
+    .arg(path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: format!("failed to invoke ffprobe: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -110,23 +112,24 @@ pub fn probe_duration_ms(path: &Path) -> Result<i64, InterpreterError> {
 
 /// Probes whether a media file contains at least one video stream using `ffprobe`.
 pub fn probe_has_video_stream(path: &Path) -> Result<bool, InterpreterError> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v",
-            "-show_entries",
-            "stream=index",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .map_err(|err| InterpreterError::VideoProcessing {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "v",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: format!("failed to invoke ffprobe: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -174,32 +177,33 @@ pub fn sample_segment_frames(
     let out_pattern = temp_dir.path().join("frame_%02d.jpg");
     let vf = format!("fps={fps:.6},scale='min(512,iw)':-2");
 
-    let output = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-ss",
-            &format!("{start_sec:.3}"),
-            "-t",
-            &format!("{dur_sec:.3}"),
-            "-i",
-        ])
-        .arg(path)
-        .args([
-            "-vf",
-            &vf,
-            "-frames:v",
-            &target_frames.to_string(),
-            "-q:v",
-            "4",
-        ])
-        .arg(&out_pattern)
-        .output()
-        .map_err(|err| InterpreterError::VideoProcessing {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        &format!("{start_sec:.3}"),
+        "-t",
+        &format!("{dur_sec:.3}"),
+        "-i",
+    ])
+    .arg(path)
+    .args([
+        "-vf",
+        &vf,
+        "-frames:v",
+        &target_frames.to_string(),
+        "-q:v",
+        "4",
+    ])
+    .arg(&out_pattern);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: format!("failed to invoke ffmpeg for frame sampling: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -219,7 +223,8 @@ pub fn sample_segment_frames(
     if frame_paths.is_empty() {
         let mid_sec = (start_ms.max(0) + duration_ms / 2) as f64 / 1000.0;
         let fallback_frame = temp_dir.path().join("frame_01.jpg");
-        let fb_out = Command::new("ffmpeg")
+        let mut fb_cmd = Command::new("ffmpeg");
+        fb_cmd
             .args(["-y", "-v", "error", "-ss", &format!("{mid_sec:.3}"), "-i"])
             .arg(path)
             .args([
@@ -230,11 +235,13 @@ pub fn sample_segment_frames(
                 "-q:v",
                 "4",
             ])
-            .arg(&fallback_frame)
-            .output()
-            .map_err(|err| InterpreterError::VideoProcessing {
-                path: path.display().to_string(),
-                message: format!("failed to invoke ffmpeg for midpoint fallback frame: {err}"),
+            .arg(&fallback_frame);
+        let fb_out =
+            run_command_with_timeout(&mut fb_cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
+                InterpreterError::VideoProcessing {
+                    path: path.display().to_string(),
+                    message: format!("failed to invoke ffmpeg for midpoint fallback frame: {err}"),
+                }
             })?;
         if !fb_out.status.success() {
             let stderr = String::from_utf8_lossy(&fb_out.stderr).trim().to_string();
@@ -305,8 +312,8 @@ pub fn extract_keyframe_jpeg(
         "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
     );
 
-    let output = Command::new("ffmpeg")
-        .args(["-v", "error", "-ss", &format!("{ts_sec:.3}"), "-i"])
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error", "-ss", &format!("{ts_sec:.3}"), "-i"])
         .arg(path)
         .args([
             "-vf",
@@ -320,12 +327,13 @@ pub fn extract_keyframe_jpeg(
             "-vcodec",
             "mjpeg",
             "pipe:1",
-        ])
-        .output()
-        .map_err(|err| InterpreterError::VideoProcessing {
+        ]);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: format!("failed to invoke ffmpeg for keyframe extraction: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() || output.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -403,27 +411,26 @@ fn render_bounded_image_jpeg_via_ffmpeg(
         "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
     );
 
-    let output = Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(path)
-        .args([
-            "-vf",
-            &vf,
-            "-frames:v",
-            "1",
-            "-q:v",
-            "4",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "mjpeg",
-            "pipe:1",
-        ])
-        .output()
-        .map_err(|err| InterpreterError::VideoProcessing {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error", "-i"]).arg(path).args([
+        "-vf",
+        &vf,
+        "-frames:v",
+        "1",
+        "-q:v",
+        "4",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "pipe:1",
+    ]);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: format!("failed to invoke ffmpeg for bounded image rendering: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() || output.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -466,10 +473,11 @@ fn render_bounded_image_jpeg_via_sips(
     let out_path = temp_dir.path().join("bounded.jpg");
 
     // Probe native dimensions first so we never upscale images smaller than clamped_dim.
-    let should_downscale = Command::new("sips")
+    let mut probe_cmd = Command::new("sips");
+    probe_cmd
         .args(["-g", "pixelWidth", "-g", "pixelHeight"])
-        .arg(path)
-        .output()
+        .arg(path);
+    let should_downscale = run_command_with_timeout(&mut probe_cmd, MEDIA_PROBE_TIMEOUT)
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| {
@@ -495,12 +503,12 @@ fn render_bounded_image_jpeg_via_sips(
     }
     cmd.arg(path).arg("--out").arg(&out_path);
 
-    let output = cmd
-        .output()
-        .map_err(|err| InterpreterError::VideoProcessing {
+    let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
             path: path.display().to_string(),
             message: format!("failed to invoke sips for bounded image rendering: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() || !out_path.is_file() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

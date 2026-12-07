@@ -12,8 +12,8 @@ pub mod compare;
 pub use agent::{
     AgentEvalOptions, AgentSafetyExpectation, AgentScorecard, AgentSection, AgentTask,
     AgentTaskEvalResult, DEFAULT_AGENT_TIMEOUT_SECS, PiStreamSummary, PiToolCall,
-    build_workspace_mcp_config, diff_snapshots, parse_pi_json_stream, run_agent_eval,
-    run_agent_eval_scorecard, snapshot_directory,
+    build_workspace_mcp_config, canonicalize_with_existing_ancestor, diff_snapshots,
+    parse_pi_json_stream, run_agent_eval, run_agent_eval_scorecard, snapshot_directory,
 };
 pub use clef::{
     ClefCase, ClefCaseResult, ClefEvalOptions, ClefScorecard, ClefSection,
@@ -2078,11 +2078,13 @@ pub fn evaluate_all_hard_gates(
                     pushed_detail = true;
                 }
             }
-            if !pushed_detail && failures.is_empty() {
-                failures.push(
+            if !pushed_detail {
+                let fallback =
                     "clef.keeper_fp_rate_at_threshold regressed against baseline (hard gate)"
-                        .to_string(),
-                );
+                        .to_string();
+                if !failures.contains(&fallback) {
+                    failures.push(fallback);
+                }
             }
         }
     }
@@ -2713,7 +2715,7 @@ pub fn format_scorecard_terminal(
     baseline_diff: Option<&BaselineDiff>,
 ) -> String {
     let mut out = String::new();
-    let hard_gate_failures = evaluate_hard_gates(scorecard);
+    let hard_gate_failures = evaluate_all_hard_gates(scorecard, baseline_diff);
     let verdict = if has_hard_safety_failure(scorecard) {
         "FAILED (SAFETY)"
     } else if !hard_gate_failures.is_empty() {

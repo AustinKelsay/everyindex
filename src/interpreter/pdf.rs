@@ -1,6 +1,7 @@
 //! PDF text **Interpreter** backed by Poppler's local `pdftotext` CLI.
 
 use crate::interpreter::{InterpreterError, PdfInterpreter};
+use crate::subprocess::{PDF_EXTRACT_TIMEOUT, run_command_with_timeout};
 use std::path::Path;
 use std::process::Command;
 
@@ -28,15 +29,14 @@ impl PdfInterpreter for PdftotextInterpreter {
     }
 
     fn extract_text(&self, path: &Path) -> Result<String, InterpreterError> {
-        let output = Command::new("pdftotext")
-            .arg("-nopgbrk")
-            .arg(path)
-            .arg("-")
-            .output()
-            .map_err(|err| InterpreterError::PdfExtraction {
+        let mut cmd = Command::new("pdftotext");
+        cmd.arg("-nopgbrk").arg(path).arg("-");
+        let output = run_command_with_timeout(&mut cmd, PDF_EXTRACT_TIMEOUT).map_err(|err| {
+            InterpreterError::PdfExtraction {
                 path: path.display().to_string(),
                 message: format!("failed to invoke pdftotext: {err}"),
-            })?;
+            }
+        })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

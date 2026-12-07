@@ -13,7 +13,9 @@ use super::{
 };
 
 use crate::connector::{ItemMediaKind, ItemStatus};
-use crate::interpreter::{InterpretationKind, encode_base64, extract_keyframe_jpeg};
+use crate::interpreter::{
+    InterpretationKind, encode_base64, extract_keyframe_jpeg, render_bounded_image_jpeg,
+};
 use rusqlite::{OptionalExtension, params};
 
 impl Catalog {
@@ -133,7 +135,6 @@ impl Catalog {
         if wants_excerpts || wants_ocr {
             let max_chars = request.max_chars.max(1);
             let seg_filter = resolved_segment.as_ref().map(|s| s.id);
-            let skip_unfiltered_segment_transcripts = seg_filter.is_none() && wants_transcript;
             let ocr_only = wants_ocr && !wants_excerpts;
             let mut stmt = self.conn.prepare(
                 "SELECT interpreter_name, interpreter_version, kind, content, segment_id
@@ -158,14 +159,11 @@ impl Catalog {
             })?;
 
             for row in rows {
-                let (interpreter_name, interpreter_version, kind, content, segment_id) = row?;
+                let (interpreter_name, interpreter_version, kind, content, _segment_id) = row?;
                 if ocr_only && kind != InterpretationKind::Ocr.as_str() {
                     continue;
                 }
-                if skip_unfiltered_segment_transcripts
-                    && segment_id.is_some()
-                    && kind == InterpretationKind::Transcript.as_str()
-                {
+                if wants_transcript && kind == InterpretationKind::Transcript.as_str() {
                     continue;
                 }
                 let total_chars = content.chars().count();
@@ -279,8 +277,17 @@ impl Catalog {
                 .ok_or_else(|| CatalogError::SourceNotFound(result.source_name.clone()))?;
             let connector = self.connector_for_source(&source)?;
             let materialized = connector.materialize(&result.locator)?;
-            let extracted =
-                extract_keyframe_jpeg(materialized.path(), timestamp_ms, request.keyframe_max_dim)?;
+            let extracted = match result.media_kind {
+                ItemMediaKind::Image => {
+                    render_bounded_image_jpeg(materialized.path(), request.keyframe_max_dim)?
+                }
+                ItemMediaKind::Video => extract_keyframe_jpeg(
+                    materialized.path(),
+                    timestamp_ms,
+                    request.keyframe_max_dim,
+                )?,
+                _ => unreachable!("guarded by media_kind match above"),
+            };
             drop(materialized);
             let byte_len = extracted.bytes.len();
             result.keyframe = Some(PeekKeyframe {

@@ -10,18 +10,29 @@ use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, ItemSnapshot, LocalFolderConnector, MaterializedItem,
     ScannedItem, SourceKind,
 };
+use crate::subprocess::{
+    RCLONE_COPY_TIMEOUT, RCLONE_LIST_TIMEOUT, run_command_with_timeout,
+    run_command_with_timeout_and_dir_cap,
+};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tempfile::TempDir;
 
 pub const RCLONE_SCHEME: &str = "rclone://";
+
+/// Default maximum remote file size materialized into `/tmp` by `rclone copyto` (512 MiB).
+pub const DEFAULT_MAX_RCLONE_MATERIALIZE_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct RcloneConnector {
     root: String,
     binary: PathBuf,
+    max_materialize_bytes: u64,
+    known_sizes: Arc<Mutex<HashMap<String, u64>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,14 +55,26 @@ struct RcloneLsEntry {
 
 impl RcloneConnector {
     pub fn new(root: impl Into<String>) -> Self {
+        let max_materialize_bytes = std::env::var("EIDX_RCLONE_MAX_BYTES")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(DEFAULT_MAX_RCLONE_MATERIALIZE_BYTES);
         Self {
             root: root.into(),
             binary: Self::default_binary(),
+            max_materialize_bytes,
+            known_sizes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub fn with_binary(mut self, binary: impl Into<PathBuf>) -> Self {
         self.binary = binary.into();
+        self
+    }
+
+    pub fn with_max_materialize_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_materialize_bytes = max_bytes;
         self
     }
 
@@ -164,18 +187,21 @@ impl RcloneConnector {
         }
     }
 
-    fn run_rclone(&self, args: &[&str]) -> Result<std::process::Output, ConnectorError> {
-        Command::new(&self.binary)
-            .args(args)
-            .output()
-            .map_err(|err| ConnectorError::CommandFailed {
-                command: format!("{} {}", self.binary.display(), args.join(" ")),
-                message: err.to_string(),
-            })
+    fn run_rclone(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<std::process::Output, ConnectorError> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.args(args);
+        run_command_with_timeout(&mut cmd, timeout).map_err(|err| ConnectorError::CommandFailed {
+            command: format!("{} {}", self.binary.display(), args.join(" ")),
+            message: err.to_string(),
+        })
     }
 
     fn lsjson_single(&self, remote_spec: &str) -> Result<Option<RcloneLsEntry>, ConnectorError> {
-        let output = self.run_rclone(&["lsjson", "--hash", remote_spec])?;
+        let output = self.run_rclone(&["lsjson", "--hash", remote_spec], RCLONE_LIST_TIMEOUT)?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let lower = stderr.to_ascii_lowercase();
@@ -214,13 +240,16 @@ impl Connector for RcloneConnector {
         let (remote, base_subpath) = Self::split_remote_root(&normalized_root)
             .ok_or_else(|| ConnectorError::InvalidRoot(normalized_root.clone()))?;
 
-        let output = self.run_rclone(&[
-            "lsjson",
-            "--recursive",
-            "--files-only",
-            "--hash",
-            &normalized_root,
-        ])?;
+        let output = self.run_rclone(
+            &[
+                "lsjson",
+                "--recursive",
+                "--files-only",
+                "--hash",
+                &normalized_root,
+            ],
+            RCLONE_LIST_TIMEOUT,
+        )?;
         if !output.status.success() {
             return Err(ConnectorError::CommandFailed {
                 command: format!(
@@ -288,12 +317,53 @@ impl Connector for RcloneConnector {
             });
         }
 
+        if let Ok(mut sizes) = self.known_sizes.lock() {
+            sizes.clear();
+            for item in &items {
+                sizes.insert(item.locator.clone(), item.size_bytes);
+            }
+        }
+
         items.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Ok(items)
     }
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         let remote_spec = Self::locator_to_remote_spec(locator)?;
+        if self.max_materialize_bytes > 0 {
+            let cached_size = self
+                .known_sizes
+                .lock()
+                .ok()
+                .and_then(|sizes| sizes.get(locator).copied());
+            let known_size = match cached_size {
+                Some(size) if size > 0 => Some(size),
+                _ => match self.lsjson_single(&remote_spec)? {
+                    Some(entry) => {
+                        let size = u64::try_from(entry.size).ok().filter(|&s| s > 0);
+                        if let Some(s) = size
+                            && let Ok(mut sizes) = self.known_sizes.lock()
+                        {
+                            sizes.insert(locator.to_string(), s);
+                        }
+                        size
+                    }
+                    None => return Err(ConnectorError::SourceMissing(locator.to_string())),
+                },
+            };
+            if let Some(size) = known_size
+                && size > self.max_materialize_bytes
+            {
+                return Err(ConnectorError::CommandFailed {
+                    command: format!("{} copyto {remote_spec}", self.binary.display()),
+                    message: format!(
+                        "refusing to materialize '{locator}': remote size ({size} bytes) exceeds limit ({} bytes; override via EIDX_RCLONE_MAX_BYTES)",
+                        self.max_materialize_bytes
+                    ),
+                });
+            }
+        }
+
         let temp_dir = TempDir::new()?;
         let file_name = Self::parse_locator(locator)
             .and_then(|(_, rel)| rel.rsplit('/').next())
@@ -302,7 +372,15 @@ impl Connector for RcloneConnector {
         let temp_file = temp_dir.path().join(file_name);
         let temp_str = temp_file.to_string_lossy();
 
-        let output = self.run_rclone(&["copyto", &remote_spec, &temp_str])?;
+        let dir_cap = (self.max_materialize_bytes > 0)
+            .then_some((temp_dir.path(), self.max_materialize_bytes));
+        let mut cmd = Command::new(&self.binary);
+        cmd.args(["copyto", &remote_spec, temp_str.as_ref()]);
+        let output = run_command_with_timeout_and_dir_cap(&mut cmd, RCLONE_COPY_TIMEOUT, dir_cap)
+            .map_err(|err| ConnectorError::CommandFailed {
+            command: format!("{} copyto {remote_spec} {temp_str}", self.binary.display()),
+            message: err.to_string(),
+        })?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let lower = stderr.to_ascii_lowercase();
@@ -315,6 +393,37 @@ impl Connector for RcloneConnector {
             return Err(ConnectorError::CommandFailed {
                 command: format!("{} copyto {remote_spec} {temp_str}", self.binary.display()),
                 message: stderr.trim().to_string(),
+            });
+        }
+
+        // Fail-closed final validation: the materialized file must exist, be a regular file,
+        // and stay within the byte cap.
+        let meta = std::fs::metadata(&temp_file).map_err(|err| ConnectorError::CommandFailed {
+            command: format!("{} copyto {remote_spec} {temp_str}", self.binary.display()),
+            message: if err.kind() == std::io::ErrorKind::NotFound && self.max_materialize_bytes > 0
+            {
+                format!(
+                    "refusing to materialize '{locator}': remote transfer produced no file (may exceed limit of {} bytes; override via EIDX_RCLONE_MAX_BYTES)",
+                    self.max_materialize_bytes
+                )
+            } else {
+                format!("failed to validate materialized file '{locator}': {err}")
+            },
+        })?;
+        if !meta.is_file() {
+            return Err(ConnectorError::CommandFailed {
+                command: format!("{} copyto {remote_spec} {temp_str}", self.binary.display()),
+                message: format!("materialized path for '{locator}' is not a regular file"),
+            });
+        }
+        if self.max_materialize_bytes > 0 && meta.len() > self.max_materialize_bytes {
+            return Err(ConnectorError::CommandFailed {
+                command: format!("{} copyto {remote_spec} {temp_str}", self.binary.display()),
+                message: format!(
+                    "refusing to materialize '{locator}': downloaded file ({} bytes) exceeds limit ({} bytes; override via EIDX_RCLONE_MAX_BYTES)",
+                    meta.len(),
+                    self.max_materialize_bytes
+                ),
             });
         }
 
@@ -377,7 +486,7 @@ fn classify_mime_type(mime: &str) -> Option<ItemMediaKind> {
 /// Parse an RFC3339 timestamp (e.g. `2026-04-12T18:30:45.123456789Z` or `+02:00`) into Unix nanoseconds.
 pub fn parse_rfc3339_ns(raw: &str) -> Option<i64> {
     let s = raw.trim();
-    if s.len() < 20 {
+    if s.len() < 20 || !s.is_ascii() {
         return None;
     }
     let bytes = s.as_bytes();
@@ -396,6 +505,9 @@ pub fn parse_rfc3339_ns(raw: &str) -> Option<i64> {
     let hour: i64 = s[11..13].parse().ok()?;
     let minute: i64 = s[14..16].parse().ok()?;
     let second: i64 = s[17..19].parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=60).contains(&second) {
+        return None;
+    }
 
     let rest = &s[19..];
     let (frac_ns, tz_part) = if let Some(after_dot) = rest.strip_prefix('.') {
@@ -417,10 +529,16 @@ pub fn parse_rfc3339_ns(raw: &str) -> Option<i64> {
 
     let tz_offset_secs: i64 = if tz_part.eq_ignore_ascii_case("Z") || tz_part.is_empty() {
         0
-    } else if tz_part.len() >= 6 && (tz_part.starts_with('+') || tz_part.starts_with('-')) {
+    } else if tz_part.len() == 6
+        && (tz_part.starts_with('+') || tz_part.starts_with('-'))
+        && tz_part.as_bytes()[3] == b':'
+    {
         let sign: i64 = if tz_part.starts_with('-') { -1 } else { 1 };
         let tz_h: i64 = tz_part[1..3].parse().ok()?;
         let tz_m: i64 = tz_part[4..6].parse().ok()?;
+        if !(0..=23).contains(&tz_h) || !(0..=59).contains(&tz_m) {
+            return None;
+        }
         sign * (tz_h * 3600 + tz_m * 60)
     } else {
         return None;

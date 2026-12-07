@@ -8,7 +8,7 @@ use crate::eval::agent::compute_common_cohort_agent;
 use crate::eval::clef::compute_common_cohort_clef;
 use crate::eval::{
     BaselineDiff, DiffStatus, EvalError, Result, Scorecard, compute_common_cohort_retrieval,
-    diff_scorecards, evaluate_hard_gates, has_hard_safety_failure,
+    diff_scorecards, evaluate_all_hard_gates, has_hard_safety_failure,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -234,7 +234,7 @@ pub fn compare_scorecards(
     }
 
     let diff = diff_scorecards(scorecard_b, scorecard_a, max_regression);
-    let hard_gate_failures = evaluate_hard_gates(scorecard_b);
+    let hard_gate_failures = evaluate_all_hard_gates(scorecard_b, Some(&diff));
     let safety_failed = has_hard_safety_failure(scorecard_b);
 
     let status = if safety_failed

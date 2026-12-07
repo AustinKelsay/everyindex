@@ -2,8 +2,8 @@
 //! extension, hashes content for change detection. Strictly read-only.
 
 use crate::connector::{
-    Connector, ConnectorError, ItemMediaKind, ItemSnapshot, MaterializedItem, ScannedItem,
-    SourceKind,
+    Connector, ConnectorError, ItemMediaKind, ItemSnapshot, MaterializedItem, ScanError,
+    ScannedItem, SourceKind,
 };
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -27,7 +27,7 @@ impl LocalFolderConnector {
             "txt" | "md" | "markdown" | "csv" | "json" | "toml" | "yaml" | "yml" | "log"
             | "rst" => Some(ItemMediaKind::Text),
             "pdf" => Some(ItemMediaKind::Pdf),
-            "png" | "jpg" | "jpeg" | "webp" | "heic" | "tiff" | "tif" | "bmp" | "gif" => {
+            "png" | "jpg" | "jpeg" | "webp" | "heic" | "heif" | "tiff" | "tif" | "bmp" | "gif" => {
                 Some(ItemMediaKind::Image)
             }
             "mov" | "mp4" | "m4v" | "mkv" | "webm" => Some(ItemMediaKind::Video),
@@ -97,18 +97,37 @@ impl Connector for LocalFolderConnector {
     }
 
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
+        let (items, _errors) = self.scan_with_errors()?;
+        Ok(items)
+    }
+
+    fn scan_with_errors(&self) -> Result<(Vec<ScannedItem>, Vec<ScanError>), ConnectorError> {
         if !self.root.is_dir() {
             return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
         }
         let canonical_root = std::fs::canonicalize(&self.root)?;
         let mut items = Vec::new();
+        let mut errors = Vec::new();
 
-        for entry in WalkDir::new(&canonical_root)
+        for entry_res in WalkDir::new(&canonical_root)
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !is_hidden(e))
         {
-            let entry = entry?;
+            let entry = match entry_res {
+                Ok(e) => e,
+                Err(err) => {
+                    let locator = err
+                        .path()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| canonical_root.to_string_lossy().into_owned());
+                    errors.push(ScanError {
+                        locator,
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+            };
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -116,7 +135,16 @@ impl Connector for LocalFolderConnector {
             let Some(media_kind) = Self::classify_extension(path) else {
                 continue;
             };
-            let metadata = entry.metadata()?;
+            let metadata = match entry.metadata() {
+                Ok(m) => m,
+                Err(err) => {
+                    errors.push(ScanError {
+                        locator: path.to_string_lossy().into_owned(),
+                        message: err.to_string(),
+                    });
+                    continue;
+                }
+            };
             let size_bytes = metadata.len();
             let modified_ns = metadata
                 .modified()
@@ -144,7 +172,7 @@ impl Connector for LocalFolderConnector {
         }
 
         items.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-        Ok(items)
+        Ok((items, errors))
     }
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {

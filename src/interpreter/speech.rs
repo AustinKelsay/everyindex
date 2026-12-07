@@ -4,6 +4,9 @@
 //! without copying source files into the Catalog (ADR 0002, ADR 0003, ADR 0006).
 
 use crate::interpreter::{InterpreterError, VideoSegmentSpec};
+use crate::subprocess::{
+    MEDIA_EXTRACT_TIMEOUT, MEDIA_PROBE_TIMEOUT, SPEECH_TIMEOUT, run_command_with_timeout,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,23 +46,24 @@ pub struct AlignedSegmentTranscript {
 
 /// Probes via `ffprobe` whether a media file contains at least one audio stream.
 pub fn probe_has_audio_stream(path: &Path) -> Result<bool, InterpreterError> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "a",
-            "-show_entries",
-            "stream=index",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .map_err(|err| InterpreterError::SpeechTranscription {
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "a",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
+        InterpreterError::SpeechTranscription {
             path: path.display().to_string(),
             message: format!("failed to invoke ffprobe for audio stream check: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -93,16 +97,17 @@ pub fn extract_audio_wav(path: &Path) -> Result<ExtractedAudio, InterpreterError
         .unwrap_or_else(|| "audio".to_string());
     let wav_path = temp_dir.path().join(format!("{stem}.wav"));
 
-    let output = Command::new("ffmpeg")
-        .args(["-y", "-v", "error", "-i"])
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-v", "error", "-i"])
         .arg(path)
         .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
-        .arg(&wav_path)
-        .output()
-        .map_err(|err| InterpreterError::SpeechTranscription {
+        .arg(&wav_path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
+        InterpreterError::SpeechTranscription {
             path: path.display().to_string(),
             message: format!("failed to invoke ffmpeg for audio extraction: {err}"),
-        })?;
+        }
+    })?;
 
     if !output.status.success() || !wav_path.is_file() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -324,13 +329,14 @@ impl SpeechInterpreter for CommandSpeechInterpreter {
             resolved_args.push(input_str.into_owned());
         }
 
-        let output = Command::new(&self.program)
-            .args(&resolved_args)
-            .output()
-            .map_err(|err| InterpreterError::SpeechTranscription {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&resolved_args);
+        let output = run_command_with_timeout(&mut cmd, SPEECH_TIMEOUT).map_err(|err| {
+            InterpreterError::SpeechTranscription {
                 path: audio_path.display().to_string(),
                 message: format!("failed to launch speech command '{}': {err}", self.program),
-            })?;
+            }
+        })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -436,15 +442,15 @@ impl SpeechInterpreter for WhisperCliSpeechInterpreter {
             cmd.arg("-l").arg(lang);
         }
 
-        let output = cmd
-            .output()
-            .map_err(|err| InterpreterError::SpeechTranscription {
+        let output = run_command_with_timeout(&mut cmd, SPEECH_TIMEOUT).map_err(|err| {
+            InterpreterError::SpeechTranscription {
                 path: audio_path.display().to_string(),
                 message: format!(
                     "failed to launch whisper-cli '{}': {err}",
                     self.binary.display()
                 ),
-            })?;
+            }
+        })?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

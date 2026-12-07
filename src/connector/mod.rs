@@ -185,6 +185,12 @@ impl MaterializedItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanError {
+    pub locator: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemSnapshot {
     pub size_bytes: u64,
     pub modified_ns: i64,
@@ -215,6 +221,10 @@ pub enum ConnectorError {
 pub trait Connector {
     fn kind(&self) -> SourceKind;
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError>;
+    /// Lists Items while collecting per-entry walk/metadata errors instead of aborting the scan.
+    fn scan_with_errors(&self) -> Result<(Vec<ScannedItem>, Vec<ScanError>), ConnectorError> {
+        Ok((self.scan()?, Vec::new()))
+    }
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
     fn inspect(&self, locator: &str) -> Result<ItemSnapshot, ConnectorError>;
     fn exists(&self, locator: &str) -> Result<bool, ConnectorError>;

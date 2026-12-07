@@ -25,7 +25,7 @@ use everyindex::launchd::{
     DEFAULT_LAUNCHD_INTERVAL_SECS, DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS,
     LaunchdConfig, default_launchd_path_env, default_log_paths_for_catalog, default_plist_path,
     launchd_load, launchd_status, launchd_unload, remove_launchd_plist, render_launchd_plist,
-    write_launchd_plist,
+    validate_launchd_label, write_launchd_plist,
 };
 use everyindex::mcp::{McpServer, build_mcp_client_config, privacy_boundary_notice};
 use std::io::Read;
@@ -207,7 +207,7 @@ enum Commands {
         /// Maximum snippet length in characters
         #[arg(long, default_value_t = DEFAULT_MAX_SNIPPET_CHARS)]
         max_snippet_chars: usize,
-        /// Optional minimum cosine similarity floor for visual matches (default 0.18 for text queries, 0.0 for --image)
+        /// Optional minimum cosine similarity floor for visual matches (default 0.18 for text queries, 0.0001 for --image)
         #[arg(long, allow_hyphen_values = true)]
         min_visual_similarity: Option<f32>,
         /// Include the reference image itself in `--image` similarity search results
@@ -491,12 +491,14 @@ fn absolutize_path(path: &Path) -> PathBuf {
     normalized
 }
 
-fn resolve_launchd_label(label: Option<&str>) -> String {
-    label
+fn resolve_launchd_label(label: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
+    let resolved = label
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(DEFAULT_LAUNCHD_LABEL)
-        .to_string()
+        .to_string();
+    validate_launchd_label(&resolved)?;
+    Ok(resolved)
 }
 
 fn resolve_plist_path(plist_path: Option<&Path>, label: &str) -> PathBuf {
@@ -526,7 +528,7 @@ fn build_launchd_config_from_cli(
 ) -> Result<LaunchdConfig, Box<dyn std::error::Error>> {
     let source = args.source.as_deref();
     let segment_window_secs = args.segment_window_secs;
-    let label = resolve_launchd_label(args.label.as_deref());
+    let label = resolve_launchd_label(args.label.as_deref())?;
     let no_watch_paths = args.no_watch_paths;
 
     let sources = ensure_registered_source(catalog, source)?;
@@ -772,7 +774,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             },
     } = cli.command
     {
-        let resolved_label = resolve_launchd_label(label.as_deref());
+        let resolved_label = resolve_launchd_label(label.as_deref())?;
         let resolved_plist = resolve_plist_path(plist_path.as_deref(), &resolved_label);
         let status = launchd_status(&resolved_plist, &resolved_label);
         if cli.json {
@@ -799,7 +801,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             },
     } = cli.command
     {
-        let resolved_label = resolve_launchd_label(label.as_deref());
+        let resolved_label = resolve_launchd_label(label.as_deref())?;
         let resolved_plist = resolve_plist_path(plist_path.as_deref(), &resolved_label);
         let unloaded = if no_load {
             false
@@ -995,31 +997,78 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let mut tick: usize = 0;
             loop {
                 tick += 1;
-                let reports = match source {
-                    Some(name) => vec![catalog.sync_source(name, &interpreters)?],
-                    None => catalog.sync_all_sources(&interpreters)?,
+                let mut had_error = false;
+                let target_names: Vec<String> = match source {
+                    Some(name) => vec![name.clone()],
+                    None => match catalog.list_sources() {
+                        Ok(sources) => sources.into_iter().map(|s| s.name).collect(),
+                        Err(err) => {
+                            had_error = true;
+                            if cli.json {
+                                eprintln!(
+                                    "{}",
+                                    serde_json::to_string(&serde_json::json!({
+                                        "tick": tick,
+                                        "error": err.to_string(),
+                                    }))?
+                                );
+                            } else {
+                                eprintln!(
+                                    "[watch #{tick}] transient catalog error listing sources (will retry): {err}"
+                                );
+                            }
+                            Vec::new()
+                        }
+                    },
                 };
-                if cli.json {
-                    println!(
-                        "{}",
-                        serde_json::to_string(&serde_json::json!({
-                            "tick": tick,
-                            "reports": reports,
-                        }))?
-                    );
-                } else {
-                    for r in &reports {
+
+                let mut reports = Vec::with_capacity(target_names.len());
+                for name in &target_names {
+                    match catalog.sync_source(name, &interpreters) {
+                        Ok(report) => reports.push(report),
+                        Err(err) => {
+                            had_error = true;
+                            if cli.json {
+                                eprintln!(
+                                    "{}",
+                                    serde_json::to_string(&serde_json::json!({
+                                        "tick": tick,
+                                        "source": name,
+                                        "error": err.to_string(),
+                                    }))?
+                                );
+                            } else {
+                                eprintln!(
+                                    "[watch #{tick}] transient sync error for '{name}' (will retry): {err}"
+                                );
+                            }
+                        }
+                    }
+                }
+
+                if !reports.is_empty() || !had_error {
+                    if cli.json {
                         println!(
-                            "[watch #{tick}] '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
-                            r.source_name,
-                            r.indexed,
-                            r.updated,
-                            r.skipped,
-                            r.marked_stale,
-                            r.errors.len()
+                            "{}",
+                            serde_json::to_string(&serde_json::json!({
+                                "tick": tick,
+                                "reports": reports,
+                            }))?
                         );
-                        for err in &r.errors {
-                            eprintln!("  error [{}]: {}", err.locator, err.message);
+                    } else {
+                        for r in &reports {
+                            println!(
+                                "[watch #{tick}] '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
+                                r.source_name,
+                                r.indexed,
+                                r.updated,
+                                r.skipped,
+                                r.marked_stale,
+                                r.errors.len()
+                            );
+                            for err in &r.errors {
+                                eprintln!("  error [{}]: {}", err.locator, err.message);
+                            }
                         }
                     }
                 }

@@ -1096,7 +1096,7 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Proce
     })
 }
 
-fn canonicalize_with_existing_ancestor(path: &Path) -> PathBuf {
+pub fn canonicalize_with_existing_ancestor(path: &Path) -> PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(path) {
         return canonical;
     }

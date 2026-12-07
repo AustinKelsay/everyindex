@@ -9,11 +9,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use everyindex::eval::{
     AgentEvalOptions, AnswerKey, ClefEvalOptions, DEFAULT_AGENT_TIMEOUT_SECS,
     DEFAULT_MAX_REGRESSION, DEFAULT_SEGMENT_WINDOW_SECS, DEFAULT_TOP_K, DiffStatus,
-    RetrievalEvalOptions, compare_scorecards, diff_scorecards, evaluate_all_hard_gates,
-    expand_tilde, find_unresolved_items_for_corpus, format_comparison_terminal,
-    format_scorecard_terminal, has_hard_safety_failure, read_scorecard, run_agent_eval,
-    run_agent_eval_scorecard, run_clef_eval, run_retrieval_and_clef_eval, run_retrieval_eval,
-    utc_timestamp_filename, write_scorecard_atomic,
+    RetrievalEvalOptions, canonicalize_with_existing_ancestor, compare_scorecards, diff_scorecards,
+    evaluate_all_hard_gates, expand_tilde, find_unresolved_items_for_corpus,
+    format_comparison_terminal, format_scorecard_terminal, has_hard_safety_failure, read_scorecard,
+    run_agent_eval, run_agent_eval_scorecard, run_clef_eval, run_retrieval_and_clef_eval,
+    run_retrieval_eval, utc_timestamp_filename, write_scorecard_atomic,
 };
 use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
@@ -22,7 +22,7 @@ use everyindex::interpreter::{
     WhisperCliSpeechInterpreter,
 };
 use everyindex::mcp::privacy_boundary_notice;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Debug, Parser)]
@@ -237,22 +237,6 @@ fn resolve_default_private_out_dir() -> Result<PathBuf, Box<dyn std::error::Erro
     Err("cannot determine default private --out-dir because HOME is unset; pass --out-dir <PATH> explicitly".into())
 }
 
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp.as_os_str());
-                }
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
 fn resolve_path_for_containment(path: &Path) -> std::io::Result<PathBuf> {
     let expanded = expand_tilde(&path.to_string_lossy());
     let abs = if expanded.is_absolute() {
@@ -260,25 +244,7 @@ fn resolve_path_for_containment(path: &Path) -> std::io::Result<PathBuf> {
     } else {
         std::env::current_dir()?.join(expanded)
     };
-    let normalized = lexical_normalize(&abs);
-
-    let mut missing_tail = Vec::new();
-    let mut cursor = normalized.as_path();
-    while !cursor.exists() {
-        let Some(name) = cursor.file_name() else {
-            break;
-        };
-        missing_tail.push(name.to_os_string());
-        match cursor.parent() {
-            Some(parent) => cursor = parent,
-            None => break,
-        }
-    }
-    let mut resolved = std::fs::canonicalize(cursor).unwrap_or_else(|_| cursor.to_path_buf());
-    for seg in missing_tail.into_iter().rev() {
-        resolved.push(seg);
-    }
-    Ok(resolved)
+    Ok(canonicalize_with_existing_ancestor(&abs))
 }
 
 fn detect_repo_roots() -> Vec<PathBuf> {
