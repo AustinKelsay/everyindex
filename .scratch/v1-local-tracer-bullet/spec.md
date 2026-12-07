@@ -62,5 +62,5 @@ Build `organize-everything` as a local, private, agent-first engine on macOS tha
 
 ## Further Notes
 
-- **Dogfood target:** Validate end-to-end against `~/Desktop/Screens` (~147 items) and `~/Downloads` (~307 items) for exact screenshot/PDF OCR search, visual screen-recording **Segment** retrieval, and Clef clutter triage into an undoable **Action plan**.
+- **Dogfood target:** Validate end-to-end against local screenshots and downloads folders (`~/Desktop/Screens` and `~/Downloads`) for exact screenshot/PDF OCR search, visual screen-recording **Segment** retrieval, and Clef clutter triage.
 - All v1 blocking open questions in `.scratch/open-questions/map.md` are resolved; slice `01` is on the frontier and ready to implement.

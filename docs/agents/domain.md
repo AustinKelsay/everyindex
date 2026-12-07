@@ -1,36 +1,32 @@
 # Domain Docs
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+How contributors and engineering agents should use Everyindex's domain documentation.
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at the repo root, or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: scan `docs/adr/README.md` (one-line index with status and key files), then read ADRs that touch the area you're about to work in. Each ADR's `## Amendments / Current State` section records how the shipped code evolved. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
-
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+- **`GLOSSARY.md`** at the repo root — canonical terms (`Catalog`, `Source`, `Item`, `Segment`, `Interpretation`, `Match`, `Peek`, `Decision`, `Privacy boundary`) and terms to avoid.
+- **`docs/adr/README.md`** — one-line index of all architectural decisions (`0001`–`0011`). Read the ADRs that touch the area you are editing; each ADR's `## Amendments / Current State` section records how the shipped code evolved.
 
 ## File structure
-
-Single-context repo (most repos):
 
 ```
 /
 ├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
+├── docs/
+│   ├── architecture.md
+│   └── adr/
+│       ├── 0001-agent-first-local-interface-over-human-gui.md
+│       ├── 0002-in-place-catalog-not-managed-vault.md
+│       └── 0011-everyindex-read-only-multimodal-index.md
 └── src/
 ```
 
 ## Use the glossary's vocabulary
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
-
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
+When naming a domain concept (in an issue title, refactor proposal, doc comment, or test name), use the term defined in `GLOSSARY.md` and avoid retired synonyms (for example, use `Match` rather than `Hit`, and do not reintroduce retired `Action plan` / `Approval policy` terminology).
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
+If a proposal contradicts an accepted ADR, surface it explicitly rather than silently overriding it:
 
-> _Contradicts ADR-0002 (index-in-place catalog), but worth reopening because…_
+> _Contradicts ADR-0011 (read-only Sources), but worth reopening because…_

@@ -2,7 +2,7 @@
 
 **Local, private, read-only multimodal index across your Mac, iCloud, Apple Photos, and Google Drive—giving you and your AI agents two-stage Search, Peek, and Clef triage without copying or modifying a single file.**
 
-[![Walkthrough Video Poster](marketing/out/poster.png)](./guide/index.html)
+[![Walkthrough Video Poster](marketing/out/poster.png)](./guide/GUIDE.md)
 
 > **Explore visually:** [Interactive Visual Guide (`guide/index.html`)](./guide/index.html) · [Widescreen PDF Guide (`guide/everyindex-guide.pdf`)](./guide/everyindex-guide.pdf) · [Markdown Guide (`guide/GUIDE.md`)](./guide/GUIDE.md) · [Video Contact Sheet](./marketing/out/video-contact-sheet.png) · [Chapters (`chapters.json`)](./marketing/out/chapters.json)
 
@@ -23,20 +23,27 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 
 ## Quick Start
 
-### Prerequisites (macOS Apple Silicon)
-
-- Rust toolchain (`cargo`), `ffmpeg` + `ffprobe`, `poppler` (`pdftotext`), and `uv` (for the Clipstral MLX helper)
-- Optional local models: Whisper GGML model (`whisper-cli`, e.g. `ggml-large-v3-turbo-q5_0.bin`) and Ollama with `clef-flash` / `clef` for **Decision** triage
-
-### Build & Install
+### Prerequisites & Setup (macOS Apple Silicon)
 
 ```bash
+# 1. Install local media, PDF, and Python helper tools
+brew install ffmpeg poppler uv
+
+# 2. Build release binaries (`eidx` leans fast without `eval`; add `--features eval` for `eidx-eval`)
 cargo build --release --features eval --bin eidx --bin eidx-eval
 
-# Optional: symlink onto PATH
+# 3. Symlink onto PATH (optional — Clipstral helper resolves automatically through symlinks)
+mkdir -p ~/.local/bin
 ln -sf "$PWD/target/release/eidx" ~/.local/bin/eidx
 ln -sf "$PWD/target/release/eidx-eval" ~/.local/bin/eidx-eval
+
+# 4. Verify local tools, permissions, helper lockfile, and optional Ollama/Whisper models
+eidx doctor
 ```
+
+Optional local models:
+- **Speech transcription:** `brew install whisper-cpp` + download a Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`) and pass `--whisper-model`.
+- **Decision triage:** Ollama with `ollama pull clef-flash` (9B default) or `ollama pull clef` (27B).
 
 The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Override it with `--catalog <PATH>` or `EIDX_CATALOG`.
 
@@ -52,6 +59,8 @@ eidx source add --kind icloud-drive --name icloud-docs
 eidx source add --kind apple-photos --name photos
 # eidx source add --kind rclone --name gdrive gdrive:
 eidx source list
+# Remove a Source from the Catalog later without touching files on disk:
+# eidx source remove downloads
 
 # Run OCR + PDF + Clipstral 8bit + Whisper across all Sources
 eidx --visual \

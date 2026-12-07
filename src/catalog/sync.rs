@@ -34,7 +34,11 @@ impl Catalog {
         let sources = self.list_sources()?;
         let mut reports = Vec::with_capacity(sources.len());
         for source in sources {
-            reports.push(self.sync_source_record(&source, interpreters)?);
+            match self.sync_source_record(&source, interpreters) {
+                Ok(report) => reports.push(report),
+                Err(CatalogError::SourceNotFound(_)) => continue,
+                Err(err) => return Err(err),
+            }
         }
         Ok(reports)
     }
@@ -44,10 +48,11 @@ impl Catalog {
         source_name: &str,
         interpreters: &InterpreterSuite,
     ) -> Result<SyncReport> {
+        let _mutation_guard = self.acquire_mutation_lock()?;
         let source = self
             .find_source_by_name(source_name)?
             .ok_or_else(|| CatalogError::SourceNotFound(source_name.to_string()))?;
-        self.sync_source_record(&source, interpreters)
+        self.sync_source_locked(&source, interpreters)
     }
 
     fn sync_source_record(
@@ -56,6 +61,22 @@ impl Catalog {
         interpreters: &InterpreterSuite,
     ) -> Result<SyncReport> {
         let _mutation_guard = self.acquire_mutation_lock()?;
+        let current = self
+            .find_source_by_id(source.id)?
+            .filter(|s| {
+                s.name == source.name
+                    && s.kind == source.kind
+                    && s.root_locator == source.root_locator
+            })
+            .ok_or_else(|| CatalogError::SourceNotFound(source.name.clone()))?;
+        self.sync_source_locked(&current, interpreters)
+    }
+
+    fn sync_source_locked(
+        &mut self,
+        source: &Source,
+        interpreters: &InterpreterSuite,
+    ) -> Result<SyncReport> {
         if source.kind == SourceKind::IcloudDrive {
             self.reconcile_legacy_icloud_placeholder_locators(source.id)?;
         }

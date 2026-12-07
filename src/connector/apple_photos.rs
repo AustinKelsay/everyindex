@@ -113,17 +113,41 @@ impl ApplePhotosConnector {
 
     fn open_readonly_db(&self) -> Result<Connection, ConnectorError> {
         let db_path = self.database_path();
-        if !db_path.is_file() {
-            return Err(ConnectorError::InvalidRoot(format!(
-                "Apple Photos database not found at '{}'",
-                db_path.display()
-            )));
+        match std::fs::metadata(&db_path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                return Err(ConnectorError::InvalidRoot(format!(
+                    "Apple Photos database path is not a regular file: '{}'",
+                    db_path.display()
+                )));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(ConnectorError::InvalidRoot(format!(
+                    "Permission denied reading Apple Photos database '{}'. Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.",
+                    db_path.display()
+                )));
+            }
+            Err(_) => {
+                return Err(ConnectorError::InvalidRoot(format!(
+                    "Apple Photos database not found at '{}'",
+                    db_path.display()
+                )));
+            }
         }
         let conn = Connection::open_with_flags(
             &db_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .map_err(|err| ConnectorError::Database(err.to_string()))?;
+        .map_err(|err| {
+            let msg = err.to_string();
+            if msg.contains("unable to open database file") || msg.contains("authorization denied") {
+                ConnectorError::Database(format!(
+                    "{msg} (if reading ~/Pictures/Photos Library.photoslibrary, grant Full Disk Access in System Settings -> Privacy & Security -> Full Disk Access)"
+                ))
+            } else {
+                ConnectorError::Database(msg)
+            }
+        })?;
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(|err| ConnectorError::Database(err.to_string()))?;
         Ok(conn)

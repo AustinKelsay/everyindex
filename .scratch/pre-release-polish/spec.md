@@ -1,6 +1,6 @@
 # Pre-Release Polish & Hardening Spec
 
-**Status:** in-progress
+**Status:** done
 
 ## Goal
 

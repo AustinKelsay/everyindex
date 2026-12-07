@@ -1,0 +1,398 @@
+//! `eidx doctor` — non-destructive local environment and Catalog diagnostics.
+//!
+//! Checks required and optional local tools, Apple Vision OCR support, Clipstral
+//! helper resolution, local Ollama / Clef reachability, Apple Photos Full Disk
+//! Access readability, and local Catalog stats without creating or modifying any
+//! files on disk.
+
+use super::{Cli, CliResult, absolutize_path, default_catalog_path, resolve_default_helper_script};
+use everyindex::catalog::{Catalog, CatalogStats};
+use everyindex::connector::ApplePhotosConnector;
+use serde::Serialize;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CheckStatus {
+    Ok,
+    Warn,
+    Error,
+}
+
+impl CheckStatus {
+    fn tag(&self) -> &'static str {
+        match self {
+            CheckStatus::Ok => "OK",
+            CheckStatus::Warn => "WARN",
+            CheckStatus::Error => "ERROR",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DoctorCheck {
+    name: String,
+    status: CheckStatus,
+    detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct DoctorReport {
+    version: String,
+    ok: bool,
+    catalog_path: String,
+    catalog_exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_stats: Option<CatalogStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_error: Option<String>,
+    checks: Vec<DoctorCheck>,
+}
+
+fn check_binary(name: &str, bin: &Path, args: &[&str], hint: &str) -> DoctorCheck {
+    match Command::new(bin).args(args).output() {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let first_line = stdout
+                .lines()
+                .chain(stderr.lines())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("available")
+                .to_string();
+            DoctorCheck {
+                name: name.to_string(),
+                status: CheckStatus::Ok,
+                detail: first_line,
+                hint: None,
+            }
+        }
+        Ok(out) => DoctorCheck {
+            name: name.to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("exited with status {}", out.status),
+            hint: Some(hint.to_string()),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => DoctorCheck {
+            name: name.to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("'{}' not found on PATH", bin.display()),
+            hint: Some(hint.to_string()),
+        },
+        Err(err) => DoctorCheck {
+            name: name.to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("failed to run '{}': {err}", bin.display()),
+            hint: Some(hint.to_string()),
+        },
+    }
+}
+
+fn check_apple_vision() -> DoctorCheck {
+    if cfg!(target_os = "macos") {
+        DoctorCheck {
+            name: "apple_vision_ocr".to_string(),
+            status: CheckStatus::Ok,
+            detail: "macOS native Apple Vision OCR compiled in".to_string(),
+            hint: None,
+        }
+    } else {
+        DoctorCheck {
+            name: "apple_vision_ocr".to_string(),
+            status: CheckStatus::Warn,
+            detail: "Apple Vision OCR is macOS-only; image OCR skipped on this platform"
+                .to_string(),
+            hint: None,
+        }
+    }
+}
+
+fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
+    let helper = cli
+        .clipstral_helper
+        .clone()
+        .unwrap_or_else(resolve_default_helper_script);
+    if helper.is_file() {
+        let resolved = absolutize_path(&helper);
+        let has_lock = resolved
+            .parent()
+            .is_some_and(|dir| dir.join("uv.lock").is_file());
+        DoctorCheck {
+            name: "clipstral_helper".to_string(),
+            status: CheckStatus::Ok,
+            detail: format!(
+                "{} (uv.lock: {})",
+                resolved.display(),
+                if has_lock { "present" } else { "absent" }
+            ),
+            hint: None,
+        }
+    } else {
+        DoctorCheck {
+            name: "clipstral_helper".to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("not found at {}", helper.display()),
+            hint: Some(
+                "Run from the repository checkout, symlink `eidx` from target/release, or pass --clipstral-helper <PATH>."
+                    .to_string(),
+            ),
+        }
+    }
+}
+
+fn check_ollama_and_clef(ollama_url: &str, clef_model: &str) -> DoctorCheck {
+    let base = ollama_url.trim_end_matches('/');
+    let tags_url = format!("{base}/api/tags");
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(2)))
+        .build();
+    let agent: ureq::Agent = config.into();
+    match agent.get(&tags_url).call() {
+        Ok(mut resp) => {
+            let body: serde_json::Value = resp
+                .body_mut()
+                .read_json()
+                .unwrap_or_else(|_| serde_json::json!({}));
+            let models: Vec<&str> = body
+                .get("models")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let has_clef = models.iter().any(|name| {
+                *name == clef_model
+                    || name
+                        .strip_prefix(clef_model)
+                        .is_some_and(|rest| rest.starts_with(':'))
+            });
+            if has_clef {
+                DoctorCheck {
+                    name: "ollama_clef".to_string(),
+                    status: CheckStatus::Ok,
+                    detail: format!("{base} reachable; model '{clef_model}' available"),
+                    hint: None,
+                }
+            } else {
+                DoctorCheck {
+                    name: "ollama_clef".to_string(),
+                    status: CheckStatus::Warn,
+                    detail: format!(
+                        "{base} reachable, but model '{clef_model}' is not pulled ({} local model(s))",
+                        models.len()
+                    ),
+                    hint: Some(format!(
+                        "Pull the Clef Decision model with `ollama pull {clef_model}` for `eidx triage`."
+                    )),
+                }
+            }
+        }
+        Err(_) => DoctorCheck {
+            name: "ollama_clef".to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("Ollama not reachable at {base}"),
+            hint: Some(format!(
+                "Start Ollama (`ollama serve`) and pull `{clef_model}` if you want `eidx triage`."
+            )),
+        },
+    }
+}
+
+fn check_apple_photos_access() -> DoctorCheck {
+    if !cfg!(target_os = "macos") {
+        return DoctorCheck {
+            name: "apple_photos_fda".to_string(),
+            status: CheckStatus::Ok,
+            detail: "skipped (non-macOS)".to_string(),
+            hint: None,
+        };
+    }
+    let Some(lib) = ApplePhotosConnector::default_root() else {
+        return DoctorCheck {
+            name: "apple_photos_fda".to_string(),
+            status: CheckStatus::Warn,
+            detail: "HOME is unset; cannot locate default Photos library".to_string(),
+            hint: None,
+        };
+    };
+    let db = lib.join("database").join("Photos.sqlite");
+    match std::fs::metadata(&db) {
+        Ok(meta) if meta.is_file() => match std::fs::File::open(&db) {
+            Ok(_) => DoctorCheck {
+                name: "apple_photos_fda".to_string(),
+                status: CheckStatus::Ok,
+                detail: format!("readable ({})", db.display()),
+                hint: None,
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => DoctorCheck {
+                name: "apple_photos_fda".to_string(),
+                status: CheckStatus::Warn,
+                detail: format!("permission denied reading {}", db.display()),
+                hint: Some(
+                    "Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access."
+                        .to_string(),
+                ),
+            },
+            Err(err) => DoctorCheck {
+                name: "apple_photos_fda".to_string(),
+                status: CheckStatus::Warn,
+                detail: format!("cannot open {}: {err}", db.display()),
+                hint: None,
+            },
+        },
+        Ok(_) => DoctorCheck {
+            name: "apple_photos_fda".to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("{} is not a regular file", db.display()),
+            hint: None,
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => DoctorCheck {
+            name: "apple_photos_fda".to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("permission denied inspecting {}", db.display()),
+            hint: Some(
+                "Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access."
+                    .to_string(),
+            ),
+        },
+        Err(_) => DoctorCheck {
+            name: "apple_photos_fda".to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("no default Apple Photos library at {}", lib.display()),
+            hint: None,
+        },
+    }
+}
+
+pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
+    let rclone_bin = cli
+        .rclone_bin
+        .clone()
+        .unwrap_or_else(|| Path::new("rclone").to_path_buf());
+
+    let mut checks = vec![
+        check_apple_vision(),
+        check_binary(
+            "pdftotext",
+            Path::new("pdftotext"),
+            &["-v"],
+            "Install Poppler for PDF text extraction: `brew install poppler`.",
+        ),
+        check_binary(
+            "ffmpeg",
+            Path::new("ffmpeg"),
+            &["-version"],
+            "Install FFmpeg for video Segment frames & audio extraction: `brew install ffmpeg`.",
+        ),
+        check_binary(
+            "ffprobe",
+            Path::new("ffprobe"),
+            &["-version"],
+            "Install FFmpeg (includes ffprobe) for video duration probing: `brew install ffmpeg`.",
+        ),
+        check_binary(
+            "uv",
+            Path::new("uv"),
+            &["--version"],
+            "Install uv for the local Clipstral MLX visual helper: `brew install uv`.",
+        ),
+        check_clipstral_helper(cli),
+        check_binary(
+            "whisper_cli",
+            &cli.whisper_bin,
+            &["--help"],
+            "Optional: install whisper.cpp (`brew install whisper-cpp`) and pass --whisper-model for speech transcription.",
+        ),
+        check_ollama_and_clef(&cli.ollama_url, &cli.clef_model),
+        check_binary(
+            "rclone",
+            &rclone_bin,
+            &["version"],
+            "Optional: install rclone (`brew install rclone`) to index Google Drive / cloud remotes.",
+        ),
+        check_apple_photos_access(),
+    ];
+
+    let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
+    let catalog_exists = catalog_path.is_file();
+    let (catalog_stats, catalog_error) = if catalog_exists {
+        match Catalog::open_readonly(&catalog_path).and_then(|c| c.stats()) {
+            Ok(stats) => (Some(stats), None),
+            Err(err) => {
+                let msg = err.to_string();
+                checks.push(DoctorCheck {
+                    name: "catalog_db".to_string(),
+                    status: CheckStatus::Error,
+                    detail: format!("failed to inspect {}: {msg}", catalog_path.display()),
+                    hint: Some(
+                        "Verify file permissions and SQLite integrity on the Catalog path."
+                            .to_string(),
+                    ),
+                });
+                (None, Some(msg))
+            }
+        }
+    } else {
+        (None, None)
+    };
+
+    let ok = !checks
+        .iter()
+        .any(|c| matches!(c.status, CheckStatus::Error));
+
+    let report = DoctorReport {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        ok,
+        catalog_path: catalog_path.display().to_string(),
+        catalog_exists,
+        catalog_stats,
+        catalog_error,
+        checks,
+    };
+
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("Everyindex v{} — Local Environment Doctor", report.version);
+        println!();
+        for c in &report.checks {
+            println!("[{:7}] {:18} {}", c.status.tag(), c.name, c.detail);
+            if let Some(ref hint) = c.hint {
+                println!("          hint: {hint}");
+            }
+        }
+        println!();
+        if let Some(ref stats) = report.catalog_stats {
+            println!(
+                "Catalog: {} (schema v{}, {} bytes)",
+                report.catalog_path, stats.schema_version, stats.db_bytes
+            );
+            println!(
+                "  Sources: {} | Items: {} active, {} stale | Segments: {} | Interpretations: {} | Embeddings: {} | Decisions: {}",
+                stats.sources,
+                stats.active_items,
+                stats.stale_items,
+                stats.segments,
+                stats.interpretations,
+                stats.embeddings,
+                stats.decisions
+            );
+        } else if let Some(ref err) = report.catalog_error {
+            println!("Catalog: {} (ERROR: {err})", report.catalog_path);
+        } else {
+            println!(
+                "Catalog: {} (not initialized yet — register a Source with `eidx source add <PATH>`)",
+                report.catalog_path
+            );
+        }
+    }
+
+    Ok(())
+}

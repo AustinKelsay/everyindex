@@ -198,7 +198,7 @@ def generate_documents(root: Path) -> None:
             "Purchase Order: PO-99214",
             "Issue Date: October 31, 2026",
             "Due Date: November 30, 2026",
-            "Bill To: Organize Everything Labs LLC, Austin TX",
+            "Bill To: Everyindex Labs LLC, Austin TX",
             "",
             "Line Items:",
             "1. Dedicated Mac Studio Build Runners (Oct 2026) ............ $1,240.00",
@@ -339,7 +339,7 @@ def render_whiteboard_diagram(path: Path) -> None:
     boxes = [
         ((50, 120, 270, 240), (226, 240, 255), (42, 108, 200), "Local Sources", "Mac Folders & Media"),
         ((350, 120, 610, 240), (230, 248, 236), (34, 134, 78), "SQLite Catalog", "FTS5 + sqlite-vec"),
-        ((690, 120, 910, 240), (244, 235, 255), (112, 66, 190), "MCP Server", "Search + Peek + Plan"),
+        ((690, 120, 910, 240), (244, 235, 255), (112, 66, 190), "MCP Server", "Search + Peek + Triage"),
         ((150, 350, 440, 480), (255, 243, 224), (196, 114, 24), "Clipstral MLX", "Visual & Video Vectors"),
         ((520, 350, 810, 480), (254, 232, 236), (186, 48, 76), "Clef Decision Model", "Clutter vs Keeper Scoring"),
     ]
@@ -372,7 +372,7 @@ def render_conference_schedule(path: Path) -> None:
         ("09:00 AM", "Room 304B", "Keynote: Local-First Agent Indexes on Apple Silicon"),
         ("10:45 AM", "Room 210A", "Multimodal Retrieval with Clipstral & sqlite-vec"),
         ("01:30 PM", "Room 304B", "Calibrated Decision Models: Non-Generative Triage"),
-        ("03:15 PM", "Hall C", "Reversible Action Plans & Safety Journals for Agents"),
+        ("03:15 PM", "Hall C", "Read-Only Indexes & Privacy Boundaries for Agents"),
         ("05:00 PM", "Terrace", "Lightning Demos: Local Eval Harnesses"),
     ]
     y = 148
@@ -392,7 +392,7 @@ def render_gtd_dashboard(path: Path) -> None:
     draw.text((46, 72), "WEEKLY PRIORITY GOALS & NEXT ACTIONS", fill=(22, 34, 52), font=load_font(26, bold=True))
 
     goals = [
-        ("[DONE]", (26, 138, 78), "Ship two-tier synthetic & private eval harness (oe-eval)"),
+        ("[DONE]", (26, 138, 78), "Ship two-tier synthetic & private eval harness (eidx-eval)"),
         ("[NEXT]", (32, 98, 204), "Review Q4 Cloud Budget & approve Acme Invoice INV-4821"),
         ("[NEXT]", (32, 98, 204), "Book December 19 flight to Denver (Confirmation window)"),
         ("[WAIT]", (194, 120, 22), "Renew US Passport before January international travel"),
@@ -494,7 +494,7 @@ def render_debug_stacktrace(path: Path, *, variant: int) -> None:
 
     lines = [
         ("$ cargo check --all-targets", (148, 214, 152)),
-        ("   Compiling organize-everything v0.1.0", (170, 178, 192)),
+        ("   Compiling everyindex v0.1.0", (170, 178, 192)),
         ("error[E0382]: borrow of moved value: `catalog_handle`", (248, 96, 96)),
         ("  --> src/catalog/sync.rs:214:19", (112, 180, 246)),
         ("   |", (112, 180, 246)),
@@ -509,7 +509,7 @@ def render_debug_stacktrace(path: Path, *, variant: int) -> None:
         lines.append(("warning: unused variable: `retry_count` in src/catalog/sync.rs:198", (245, 196, 98)))
         lines.append(("error: aborting due to 1 previous error; 1 warning emitted", (248, 96, 96)))
     else:
-        lines.append(("error: could not compile `organize-everything` due to 1 previous error", (248, 96, 96)))
+        lines.append(("error: could not compile `everyindex` due to 1 previous error", (248, 96, 96)))
 
     y = 70
     font = load_font(18, mono=True)
@@ -672,15 +672,15 @@ def render_sunset_mountain(path: Path) -> None:
 def render_qr_terminal_demo(path: Path) -> None:
     img = Image.new("RGB", (CANVAS_W, CANVAS_H), (18, 22, 28))
     draw = ImageDraw.Draw(img)
-    draw_window_chrome(draw, "oe pair — Local Device Pairing Terminal", dark=True)
+    draw_window_chrome(draw, "eidx pair — Local Device Pairing Terminal", dark=True)
 
-    draw.text((46, 86), "$ oe mcp pair --device ipad-pro", fill=(124, 224, 154), font=load_font(22, mono=True))
+    draw.text((46, 86), "$ eidx mcp pair --device ipad-pro", fill=(124, 224, 154), font=load_font(22, mono=True))
     draw.text((46, 134), "Scan QR code on your local network", fill=(230, 236, 244), font=load_font(24, bold=True))
     draw.text((46, 182), "PAIRING TOKEN: PAIR-9041", fill=(250, 206, 92), font=load_font(26, bold=True))
     draw.text((46, 236), "Local-only mTLS handshake (ADR 0006)", fill=(154, 166, 184), font=load_font(19))
     draw.text((46, 276), "Expires in 04:52", fill=(154, 166, 184), font=load_font(19))
 
-    draw_qr_matrix(draw, 580, 130, 13, "OE-9041-PAIRING")
+    draw_qr_matrix(draw, 580, 130, 13, "EIDX-9041-PAIRING")
     save_png(img, path)
 
 
@@ -1049,7 +1049,7 @@ def generate_media(root: Path) -> None:
             render_video_slide(
                 bg=(28, 30, 62),
                 accent=(74, 58, 168),
-                heading="WELCOME TO ORGANIZE EVERYTHING",
+                heading="WELCOME TO EVERYINDEX",
                 subheading="LOCAL PRIVATE AGENT CATALOG DASHBOARD",
                 footer="Scene 1 (0s - 12s)  |  Apple Silicon Native Indexing",
             ),

@@ -49,11 +49,20 @@ pub fn privacy_boundary_notice() -> &'static str {
 
 /// Builds a standard copy-paste MCP client JSON configuration object for `eidx mcp serve`.
 pub fn build_mcp_client_config(command: &str, catalog_path: Option<&std::path::Path>) -> Value {
-    let mut args: Vec<String> = Vec::new();
+    let mut extra_args: Vec<String> = Vec::new();
     if let Some(catalog) = catalog_path {
-        args.push("--catalog".to_string());
-        args.push(catalog.to_string_lossy().into_owned());
+        extra_args.push("--catalog".to_string());
+        extra_args.push(catalog.to_string_lossy().into_owned());
     }
+    build_mcp_client_config_with_args(command, &extra_args)
+}
+
+/// Builds a copy-paste MCP client JSON configuration object forwarding explicit global `eidx`
+/// flags (such as `--catalog`, `--visual`, `--clipstral-*`, `--clef-model`, `--ollama-url`,
+/// `--rclone-bin`) before `mcp serve`.
+pub fn build_mcp_client_config_with_args(command: &str, global_args: &[String]) -> Value {
+    let mut args: Vec<String> = Vec::with_capacity(global_args.len() + 2);
+    args.extend(global_args.iter().cloned());
     args.push("mcp".to_string());
     args.push("serve".to_string());
 

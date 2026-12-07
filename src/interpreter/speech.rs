@@ -61,7 +61,10 @@ pub fn probe_has_audio_stream(path: &Path) -> Result<bool, InterpreterError> {
     let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
         InterpreterError::SpeechTranscription {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffprobe for audio stream check: {err}"),
+            message: format!(
+                "failed to invoke ffprobe for audio stream check: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -105,7 +108,10 @@ pub fn extract_audio_wav(path: &Path) -> Result<ExtractedAudio, InterpreterError
     let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
         InterpreterError::SpeechTranscription {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffmpeg for audio extraction: {err}"),
+            message: format!(
+                "failed to invoke ffmpeg for audio extraction: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -446,8 +452,9 @@ impl SpeechInterpreter for WhisperCliSpeechInterpreter {
             InterpreterError::SpeechTranscription {
                 path: audio_path.display().to_string(),
                 message: format!(
-                    "failed to launch whisper-cli '{}': {err}",
-                    self.binary.display()
+                    "failed to launch whisper-cli '{}': {}",
+                    self.binary.display(),
+                    err.with_missing_hint("install whisper.cpp with `brew install whisper-cpp`")
                 ),
             }
         })?;

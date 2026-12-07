@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#   "huggingface-hub>=0.25",
-#   "mlx>=0.32.4",
-#   "mlx-vlm>=0.1.25",
-#   "numpy>=1.26",
-#   "opencv-python>=4.10",
-#   "pillow>=10.0",
-#   "tokenizers>=0.21",
-# ]
-# ///
 """Disposable local Clipstral (MLX) embedding helper for Everyindex (ADR 0007).
+
+Dependencies are declared once in `helpers/clipstral/pyproject.toml` and pinned
+in `helpers/clipstral/uv.lock`; invoke via:
+  uv run --project helpers/clipstral --frozen helpers/clipstral/clipstral_embed.py
 
 Speaks a narrow JSON-lines (NDJSON) protocol over stdin/stdout so the Rust core stays
 completely decoupled and this directory can be deleted once native Rust/Ollama Clipstral
@@ -46,6 +38,8 @@ import tempfile
 from typing import Any
 
 DEFAULT_MODEL_ID = "notnotsamuel/mistral-multimodal-embed-1B-MLX"
+# Pinned HuggingFace commit SHA for supply-chain reproducibility.
+DEFAULT_MODEL_REVISION = "8470638d023144d57a4d6428b4c780f00ebd66a2"
 DEFAULT_PRESET = "8bit"
 DEFAULT_IMAGE_SIZE = 448
 DEFAULT_FRAME_BATCH = 4
@@ -104,11 +98,17 @@ class ClipstralMlxEngine:
         preset: str = DEFAULT_PRESET,
         image_size: int = DEFAULT_IMAGE_SIZE,
         frame_batch: int = DEFAULT_FRAME_BATCH,
+        revision: str | None = None,
     ) -> None:
         self.model_id = model_id
         self.preset = preset
         self.image_size = image_size
         self.frame_batch = frame_batch
+        self.revision = (
+            revision
+            if revision is not None
+            else (DEFAULT_MODEL_REVISION if model_id == DEFAULT_MODEL_ID else None)
+        )
         self._backend: str | None = None
         self._model: Any = None
         self._processor: Any = None
@@ -128,17 +128,20 @@ class ClipstralMlxEngine:
             f"weights/{self.preset}.safetensors",
             "*.safetensors",
         ]
+        download_kwargs: dict[str, Any] = {"allow_patterns": patterns}
+        if self.revision:
+            download_kwargs["revision"] = self.revision
         with contextlib.redirect_stdout(sys.stderr):
             try:
                 snap = snapshot_download(
                     self.model_id,
-                    allow_patterns=patterns,
                     local_files_only=True,
+                    **download_kwargs,
                 )
             except Exception:
                 snap = snapshot_download(
                     self.model_id,
-                    allow_patterns=patterns,
+                    **download_kwargs,
                 )
         return Path(snap).resolve()
 
@@ -146,10 +149,20 @@ class ClipstralMlxEngine:
         if self._model is not None and self._backend is not None:
             return
 
+        # Validate the actual MLX runtime BEFORE resolving/downloading multi-GB
+        # HuggingFace snapshots so non-Apple-Silicon hosts fail fast cleanly.
+        try:
+            import mlx.core as mx  # type: ignore[import-not-found]
+        except (ImportError, OSError) as exc:
+            raise RuntimeError(
+                "MLX (`mlx.core`) is not usable on this host. Local Clipstral MLX visual "
+                "embeddings require Apple Silicon macOS (run via "
+                "`uv run --project helpers/clipstral --frozen helpers/clipstral/clipstral_embed.py`), "
+                "or configure a custom embedder via `--clipstral-cmd`."
+            ) from exc
+
         snap_dir = self._resolve_snapshot_dir()
         if (snap_dir / "clipstral.py").is_file() and (snap_dir / "preprocess.py").is_file():
-            import mlx.core as mx  # type: ignore[import-not-found]
-
             if mx.metal.is_available():
                 mx.set_default_device(mx.gpu)
 
@@ -172,7 +185,7 @@ class ClipstralMlxEngine:
             from mlx_vlm import load  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
-                "mlx-vlm is not installed. Run via `uv run --project helpers/clipstral "
+                "mlx-vlm is not installed. Run via `uv run --project helpers/clipstral --frozen "
                 "helpers/clipstral/clipstral_embed.py` on Apple Silicon."
             ) from exc
 
@@ -432,6 +445,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Weight preset for native Clipstral MLX repos (4bit, 6bit, 8bit, fp16; default: {DEFAULT_PRESET})",
     )
     parser.add_argument(
+        "--revision",
+        default=os.environ.get("EIDX_CLIPSTRAL_REVISION"),
+        help=f"Optional HuggingFace commit SHA or ref (default pinned SHA for {DEFAULT_MODEL_ID}: {DEFAULT_MODEL_REVISION})",
+    )
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="Validate helper CLI, protocol contract, and optional MLX dependency status without loading weights",
@@ -449,7 +467,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_check:
         return run_self_check(args.model)
 
-    engine = ClipstralMlxEngine(args.model, preset=args.preset)
+    engine = ClipstralMlxEngine(
+        args.model,
+        preset=args.preset,
+        revision=args.revision,
+    )
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:

@@ -28,6 +28,7 @@ use std::process::ExitCode;
 #[derive(Debug, Parser)]
 #[command(
     name = "eidx-eval",
+    version,
     about = "Two-tier synthetic and private Eval & Regression Harness for Everyindex"
 )]
 struct Cli {
@@ -202,23 +203,54 @@ fn resolve_default_helper_script() -> PathBuf {
         return relative;
     }
     if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(4) {
-            let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
-            if candidate.is_file() {
-                return candidate;
+        let mut bases = vec![exe.clone()];
+        if let Ok(canonical) = std::fs::canonicalize(&exe)
+            && canonical != exe
+        {
+            bases.push(canonical);
+        }
+        for base in bases {
+            for ancestor in base.ancestors().skip(1).take(4) {
+                let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
+                if candidate.is_file() {
+                    return candidate;
+                }
             }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        let installed = PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("everyindex")
+            .join("helpers")
+            .join("clipstral")
+            .join("clipstral_embed.py");
+        if installed.is_file() {
+            return installed;
         }
     }
     relative
 }
 
 fn resolve_default_eidx_bin() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join(if cfg!(windows) { "eidx.exe" } else { "eidx" });
-        if sibling.is_file() {
-            return sibling;
+    let bin_name = if cfg!(windows) { "eidx.exe" } else { "eidx" };
+    if let Ok(exe) = std::env::current_exe() {
+        let mut bases = vec![exe.clone()];
+        if let Ok(canonical) = std::fs::canonicalize(&exe)
+            && canonical != exe
+        {
+            bases.push(canonical);
+        }
+        for base in bases {
+            if let Some(dir) = base.parent() {
+                let sibling = dir.join(bin_name);
+                if sibling.is_file() {
+                    return sibling;
+                }
+            }
         }
     }
     PathBuf::from("eidx")
@@ -758,7 +790,7 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                         );
                     } else {
                         eprintln!(
-                            "Hint: pass --no-baseline for an offline/partial run without baseline gating, or run with --suite all --visual to match evals/baseline.json."
+                            "Hint: pass --no-baseline for an offline/partial run without baseline gating, or run with --suite all --visual --whisper-model <PATH> (or --speech-cmd) to match evals/baseline.json."
                         );
                     }
                 }

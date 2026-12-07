@@ -37,11 +37,17 @@ pub enum CatalogError {
     UnknownItemStatus(String),
     #[error("source not found: {0}")]
     SourceNotFound(String),
+    #[error(
+        "source name '{name}' is already registered for '{existing_root}'; choose a different --name or remove it first with `eidx source remove {name}`"
+    )]
+    DuplicateSourceName { name: String, existing_root: String },
     #[error("item not found for locator: {0}")]
     ItemNotFound(String),
     #[error("segment not found: {0}")]
     SegmentNotFound(String),
-    #[error("visual embedding interpreter is required for image similarity search")]
+    #[error(
+        "visual embedding interpreter is required for image similarity search (pass --visual or configure --clipstral-cmd)"
+    )]
     VisualInterpreterRequired,
     #[error(
         "image_path '{0}' is outside registered Sources; pass an indexed locator, image_item_id, or a path inside a registered Source"
@@ -67,6 +73,35 @@ pub struct SyncReport {
     pub skipped: usize,
     pub marked_stale: usize,
     pub errors: Vec<SyncItemError>,
+}
+
+/// Summary returned by [`crate::catalog::Catalog::remove_source`].
+///
+/// Removing a **Source** deletes only its entries from the local **Catalog**;
+/// files in the underlying Source are never touched (ADR 0011).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveSourceReport {
+    pub source_name: String,
+    pub root_locator: String,
+    pub removed_items: usize,
+    pub removed_segments: usize,
+    pub removed_interpretations: usize,
+    pub removed_embeddings: usize,
+    pub removed_decisions: usize,
+}
+
+/// Read-only summary of local **Catalog** health and row counts for `eidx doctor`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogStats {
+    pub schema_version: i64,
+    pub db_bytes: u64,
+    pub sources: usize,
+    pub active_items: usize,
+    pub stale_items: usize,
+    pub segments: usize,
+    pub interpretations: usize,
+    pub embeddings: usize,
+    pub decisions: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -6,7 +6,7 @@ Blocked by: None
 
 ## Question
 
-Which real messy folder(s) on this Mac should be our first dogfood **Source** (for example, `~/Desktop/Screens`, `~/Downloads`, or a subset of `~/Desktop/Reference`), and what 5–10 concrete search and cleanup scenarios define "v1 actually works"?
+Which real messy folder(s) on macOS should be our first dogfood **Source** (for example, `~/Desktop/Screens` or `~/Downloads`), and what 5–10 concrete search and cleanup scenarios define "v1 actually works"?
 
 Examples of what to capture:
 - 3–5 real **Search & Peek** queries across documents, screenshots, photos, and screen recordings (including at least one visual video **Segment** query and one exact-OCR query).
@@ -16,7 +16,7 @@ Deliverable: A crisp evaluation checklist that guides v1 tracer-bullet verificat
 
 ## Answer
 
-Locked in **`~/Desktop/Screens` (~147 items) + `~/Downloads` (~307 items)** as the initial v1 dogfood **Sources**.
+Locked in **`~/Desktop/Screens` + `~/Downloads`** as the initial v1 dogfood **Sources**.
 
 v1 success bar:
 1. An **Agent** finds a specific screenshot or PDF by exact words inside it (OCR/text).

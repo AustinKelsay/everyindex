@@ -1,9 +1,10 @@
 //! `eidx` — the Owner/Agent command-line interface over the local Catalog.
 //!
-//! Thin clap front end split into focused submodules (`source`, `query`, `mcp`).
+//! Thin clap front end split into focused submodules (`source`, `query`, `mcp`, `doctor`).
 //! Everyindex never moves, renames, copies, or deletes files; all behavior lives
 //! in the `everyindex` library.
 
+mod doctor;
 mod mcp;
 mod query;
 mod source;
@@ -28,6 +29,7 @@ pub type CliResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 #[derive(Debug, Parser)]
 #[command(
     name = "eidx",
+    version,
     about = "Everyindex: local, private, read-only, agent-first multimodal index"
 )]
 pub struct Cli {
@@ -184,6 +186,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: McpCommands,
     },
+    /// Inspect local dependencies, model helper resolution, permissions, and Catalog health
+    Doctor,
 }
 
 #[derive(Debug, Args)]
@@ -388,6 +392,11 @@ pub enum SourceCommands {
     },
     /// List registered Sources
     List,
+    /// Remove a registered Source and its Catalog entries (never touches Source files on disk)
+    Remove {
+        /// Registered Source name to remove
+        name: String,
+    },
 }
 
 pub(crate) fn default_catalog_path() -> PathBuf {
@@ -409,11 +418,33 @@ pub(crate) fn resolve_default_helper_script() -> PathBuf {
         return relative;
     }
     if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(4) {
-            let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
-            if candidate.is_file() {
-                return candidate;
+        let mut bases = vec![exe.clone()];
+        if let Ok(canonical) = std::fs::canonicalize(&exe)
+            && canonical != exe
+        {
+            bases.push(canonical);
+        }
+        for base in bases {
+            for ancestor in base.ancestors().skip(1).take(4) {
+                let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
+                if candidate.is_file() {
+                    return candidate;
+                }
             }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        let installed = PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("everyindex")
+            .join("helpers")
+            .join("clipstral")
+            .join("clipstral_embed.py");
+        if installed.is_file() {
+            return installed;
         }
     }
     relative
@@ -507,6 +538,7 @@ pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
 pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
+        Commands::Doctor => return doctor::run_doctor(&cli),
         Commands::Mcp {
             command: McpCommands::Setup,
         } => return mcp::run_mcp_setup(&cli),
@@ -543,7 +575,7 @@ pub fn run(cli: Cli) -> CliResult {
     }
 
     match &cli.command {
-        Commands::Source { command } => source::run_source(&cli, &catalog, command),
+        Commands::Source { command } => source::run_source(&cli, &mut catalog, command),
         Commands::Sync {
             source,
             segment_window_secs,
@@ -568,5 +600,6 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
+        Commands::Doctor => unreachable!("handled prior to opening Catalog"),
     }
 }

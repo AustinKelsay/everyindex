@@ -78,9 +78,16 @@ fn mutation_lock_path_for(catalog_path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(os))
 }
 
+struct ImmutableReadonlyState {
+    resolved_path: PathBuf,
+    initial_fingerprint: Option<(u64, std::time::SystemTime)>,
+}
+
 pub struct Catalog {
     conn: Connection,
     lock_path: Option<PathBuf>,
+    readonly_resolved_path: Option<PathBuf>,
+    readonly_immutable: Option<ImmutableReadonlyState>,
     visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
     rclone_bin: Option<PathBuf>,
 }
@@ -101,6 +108,57 @@ impl Catalog {
         Ok(Self {
             conn,
             lock_path,
+            readonly_resolved_path: None,
+            readonly_immutable: None,
+            visual_interpreter: None,
+            rclone_bin: None,
+        })
+    }
+
+    /// Opens an existing local **Catalog** strictly read-only without running schema
+    /// migrations or creating WAL sidecar files (used by `eidx doctor`).
+    ///
+    /// Resolves symlinks first so live `-wal`/`-shm` sidecars next to the real target
+    /// database are always detected. When no live `-wal`/`-shm` exists, opens with SQLite
+    /// `immutable=1` URI mode so no sidecars are materialized; [`Catalog::stats`] rechecks
+    /// sidecar state in both directions (live WAL activation and writer shutdown) before
+    /// querying so it neither reads stale state nor recreates `-wal`/`-shm` on a closed DB.
+    pub fn open_readonly(path: impl AsRef<Path>) -> Result<Self> {
+        ensure_sqlite_vec_registered();
+        let path = path.as_ref();
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let has_live_sidecar = has_wal_or_shm_sidecar(&resolved);
+
+        let (conn, readonly_immutable) = if has_live_sidecar {
+            let conn = Connection::open_with_flags(
+                &resolved,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            (conn, None)
+        } else {
+            let initial_fingerprint = file_size_mtime(&resolved);
+            let uri = sqlite_immutable_readonly_uri(&resolved);
+            let conn = Connection::open_with_flags(
+                &uri,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_URI
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            (
+                conn,
+                Some(ImmutableReadonlyState {
+                    resolved_path: resolved.clone(),
+                    initial_fingerprint,
+                }),
+            )
+        };
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(Self {
+            conn,
+            lock_path: None,
+            readonly_resolved_path: Some(resolved),
+            readonly_immutable,
             visual_interpreter: None,
             rclone_bin: None,
         })
@@ -189,25 +247,89 @@ impl Catalog {
         name: Option<&str>,
     ) -> Result<Source> {
         let raw_path = library_path.as_ref();
-        if !raw_path.exists() {
-            return Err(CatalogError::InvalidSourcePath {
-                path: raw_path.display().to_string(),
-                reason: "Photos library path does not exist".to_string(),
-            });
+        match std::fs::metadata(raw_path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: raw_path.display().to_string(),
+                    reason: "Photos library path is not a directory bundle".to_string(),
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: raw_path.display().to_string(),
+                    reason: format!(
+                        "Permission denied accessing Apple Photos library '{}'. Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.",
+                        raw_path.display()
+                    ),
+                });
+            }
+            Err(_) => {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: raw_path.display().to_string(),
+                    reason: "Photos library path does not exist".to_string(),
+                });
+            }
         }
-        let canonical = std::fs::canonicalize(raw_path)?;
-        if !canonical.is_dir() {
-            return Err(CatalogError::InvalidSourcePath {
-                path: canonical.display().to_string(),
-                reason: "Photos library path is not a directory bundle".to_string(),
-            });
-        }
+        let canonical = std::fs::canonicalize(raw_path).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                CatalogError::InvalidSourcePath {
+                    path: raw_path.display().to_string(),
+                    reason: format!(
+                        "Permission denied accessing Apple Photos library '{}'. Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.",
+                        raw_path.display()
+                    ),
+                }
+            } else {
+                CatalogError::Io(err)
+            }
+        })?;
         let db_path = canonical.join("database").join("Photos.sqlite");
-        if !db_path.is_file() {
-            return Err(CatalogError::InvalidSourcePath {
-                path: canonical.display().to_string(),
-                reason: format!("expected Apple Photos database at '{}'", db_path.display()),
-            });
+        match std::fs::metadata(&db_path) {
+            Ok(meta) if meta.is_file() => {
+                if let Err(err) = std::fs::File::open(&db_path) {
+                    if err.kind() == std::io::ErrorKind::PermissionDenied {
+                        return Err(CatalogError::InvalidSourcePath {
+                            path: canonical.display().to_string(),
+                            reason: format!(
+                                "Permission denied reading Apple Photos database '{}'. Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.",
+                                db_path.display()
+                            ),
+                        });
+                    }
+                    return Err(CatalogError::InvalidSourcePath {
+                        path: canonical.display().to_string(),
+                        reason: format!(
+                            "Cannot read Apple Photos database '{}': {err}",
+                            db_path.display()
+                        ),
+                    });
+                }
+            }
+            Ok(_) => {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: canonical.display().to_string(),
+                    reason: format!(
+                        "Apple Photos database path is not a regular file: '{}'",
+                        db_path.display()
+                    ),
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: canonical.display().to_string(),
+                    reason: format!(
+                        "Permission denied reading Apple Photos database '{}'. Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.",
+                        db_path.display()
+                    ),
+                });
+            }
+            Err(_) => {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: canonical.display().to_string(),
+                    reason: format!("expected Apple Photos database at '{}'", db_path.display()),
+                });
+            }
         }
 
         let root_locator = canonical.to_string_lossy().into_owned();
@@ -219,6 +341,12 @@ impl Catalog {
             Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
             _ => ApplePhotosConnector::library_name_for_root(&canonical),
         };
+        if let Some(conflict) = self.find_source_by_name(&derived_name)? {
+            return Err(CatalogError::DuplicateSourceName {
+                name: derived_name,
+                existing_root: conflict.root_locator,
+            });
+        }
 
         let now = now_epoch_ms();
         self.conn.execute(
@@ -252,6 +380,12 @@ impl Catalog {
             Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
             _ => RcloneConnector::default_source_name(&normalized),
         };
+        if let Some(conflict) = self.find_source_by_name(&derived_name)? {
+            return Err(CatalogError::DuplicateSourceName {
+                name: derived_name,
+                existing_root: conflict.root_locator,
+            });
+        }
 
         let now = now_epoch_ms();
         self.conn.execute(
@@ -318,6 +452,12 @@ impl Catalog {
                 .filter(|n| !n.is_empty() && n != "com~apple~CloudDocs")
                 .unwrap_or_else(|| fallback_name.to_string()),
         };
+        if let Some(conflict) = self.find_source_by_name(&derived_name)? {
+            return Err(CatalogError::DuplicateSourceName {
+                name: derived_name,
+                existing_root: conflict.root_locator,
+            });
+        }
 
         let now = now_epoch_ms();
         self.conn.execute(
@@ -350,6 +490,190 @@ impl Catalog {
         Ok(sources)
     }
 
+    /// Removes a registered **Source** and all of its **Catalog** entries (Items,
+    /// Segments, Interpretations, FTS5 entries, `vec_embeddings`, and Decisions) in
+    /// one atomic transaction. Never touches any file in the underlying Source (ADR 0011).
+    pub fn remove_source(&mut self, name: &str) -> Result<RemoveSourceReport> {
+        let _lock = self.acquire_mutation_lock()?;
+        let source = self
+            .find_source_by_name(name)?
+            .ok_or_else(|| CatalogError::SourceNotFound(name.to_string()))?;
+
+        let tx = self.conn.transaction()?;
+        let removed_items: usize = tx.query_row(
+            "SELECT COUNT(*) FROM items WHERE source_id = ?1",
+            params![source.id],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let removed_segments: usize = tx.query_row(
+            "SELECT COUNT(*) FROM segments WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)",
+            params![source.id],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let removed_interpretations: usize = tx.query_row(
+            "SELECT COUNT(*) FROM interpretations WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)",
+            params![source.id],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let removed_embeddings: usize = tx.query_row(
+            "SELECT COUNT(*) FROM embeddings WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)",
+            params![source.id],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let removed_decisions: usize = tx.query_row(
+            "SELECT COUNT(*) FROM decisions WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)",
+            params![source.id],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+
+        // Clean virtual tables (`interpretations_fts` and `vec_embeddings`) before cascading `DELETE FROM sources`.
+        tx.execute(
+            "DELETE FROM interpretations_fts
+             WHERE rowid IN (
+                 SELECT id FROM interpretations
+                 WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)
+             )",
+            params![source.id],
+        )?;
+        tx.execute(
+            "DELETE FROM vec_embeddings
+             WHERE rowid IN (
+                 SELECT id FROM embeddings
+                 WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)
+             )",
+            params![source.id],
+        )?;
+        // Preserve historical rows in pre-ADR-0011 legacy tables (`action_plan_items`,
+        // `action_journal`) while clearing their non-cascading nullable FKs to this Source/Items.
+        for legacy_table in ["action_plan_items", "action_journal"] {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    params![legacy_table],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if exists {
+                tx.execute(
+                    &format!(
+                        "UPDATE {legacy_table} SET item_id = NULL
+                         WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)"
+                    ),
+                    params![source.id],
+                )?;
+                tx.execute(
+                    &format!("UPDATE {legacy_table} SET source_id = NULL WHERE source_id = ?1"),
+                    params![source.id],
+                )?;
+            }
+        }
+        tx.execute("DELETE FROM sources WHERE id = ?1", params![source.id])?;
+        tx.commit()?;
+
+        Ok(RemoveSourceReport {
+            source_name: source.name,
+            root_locator: source.root_locator,
+            removed_items,
+            removed_segments,
+            removed_interpretations,
+            removed_embeddings,
+            removed_decisions,
+        })
+    }
+
+    /// Returns lightweight **Catalog** health and row-count statistics for diagnostics.
+    pub fn stats(&self) -> Result<CatalogStats> {
+        if let Some(ref state) = self.readonly_immutable {
+            if Self::immutable_snapshot_may_be_stale(state) {
+                return Self::read_fresh_readonly_stats(&state.resolved_path);
+            }
+            let stats = Self::query_stats_on_conn(&self.conn)?;
+            if Self::immutable_snapshot_may_be_stale(state) {
+                return Self::read_fresh_readonly_stats(&state.resolved_path);
+            }
+            return Ok(stats);
+        }
+        // If `open_readonly` opened a live-WAL handle while a writer was active, and that
+        // writer has since closed and cleaned up `-wal`/`-shm`, avoid querying `self.conn`
+        // (which would recreate `-wal`/`-shm` sidecars) and read via immutable mode instead.
+        if let Some(ref resolved) = self.readonly_resolved_path
+            && !has_wal_or_shm_sidecar(resolved)
+        {
+            return Self::read_fresh_readonly_stats(resolved);
+        }
+        Self::query_stats_on_conn(&self.conn)
+    }
+
+    fn immutable_snapshot_may_be_stale(state: &ImmutableReadonlyState) -> bool {
+        has_wal_or_shm_sidecar(&state.resolved_path)
+            || file_size_mtime(&state.resolved_path) != state.initial_fingerprint
+    }
+
+    fn read_fresh_readonly_stats(resolved: &Path) -> Result<CatalogStats> {
+        let conn = if has_wal_or_shm_sidecar(resolved) {
+            Connection::open_with_flags(
+                resolved,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?
+        } else {
+            let uri = sqlite_immutable_readonly_uri(resolved);
+            Connection::open_with_flags(
+                &uri,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_URI
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?
+        };
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Self::query_stats_on_conn(&conn)
+    }
+
+    fn query_stats_on_conn(conn: &Connection) -> Result<CatalogStats> {
+        let schema_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        let db_bytes = conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let sources: usize =
+            conn.query_row("SELECT COUNT(*) FROM sources", [], |r| r.get::<_, i64>(0))? as usize;
+        let active_items: usize = conn.query_row(
+            "SELECT COUNT(*) FROM items WHERE status = 'active'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let stale_items: usize = conn.query_row(
+            "SELECT COUNT(*) FROM items WHERE status != 'active'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let segments: usize =
+            conn.query_row("SELECT COUNT(*) FROM segments", [], |r| r.get::<_, i64>(0))? as usize;
+        let interpretations: usize =
+            conn.query_row("SELECT COUNT(*) FROM interpretations", [], |r| {
+                r.get::<_, i64>(0)
+            })? as usize;
+        let embeddings: usize = conn.query_row("SELECT COUNT(*) FROM embeddings", [], |r| {
+            r.get::<_, i64>(0)
+        })? as usize;
+        let decisions: usize =
+            conn.query_row("SELECT COUNT(*) FROM decisions", [], |r| r.get::<_, i64>(0))? as usize;
+
+        Ok(CatalogStats {
+            schema_version,
+            db_bytes,
+            sources,
+            active_items,
+            stale_items,
+            segments,
+            interpretations,
+            embeddings,
+            decisions,
+        })
+    }
+
     fn find_source_by_root(&self, root_locator: &str) -> Result<Option<Source>> {
         self.conn
             .query_row(
@@ -375,6 +699,52 @@ impl Catalog {
             .optional()
             .map_err(CatalogError::from)
     }
+
+    pub(super) fn find_source_by_id(&self, id: i64) -> Result<Option<Source>> {
+        self.conn
+            .query_row(
+                "SELECT id, name, kind, root_locator, created_at_ms, last_synced_at_ms
+                 FROM sources
+                 WHERE id = ?1",
+                params![id],
+                row_to_source,
+            )
+            .optional()
+            .map_err(CatalogError::from)
+    }
+}
+
+fn file_size_mtime(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    Some((meta.len(), modified))
+}
+
+fn has_wal_or_shm_sidecar(path: &Path) -> bool {
+    let mut wal_os = path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    if Path::new(&wal_os).exists() {
+        return true;
+    }
+    let mut shm_os = path.as_os_str().to_os_string();
+    shm_os.push("-shm");
+    Path::new(&shm_os).exists()
+}
+
+fn sqlite_immutable_readonly_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut encoded = String::with_capacity(raw.len() + 32);
+    encoded.push_str("file:");
+    for ch in raw.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            other => encoded.push(other),
+        }
+    }
+    encoded.push_str("?mode=ro&immutable=1");
+    encoded
 }
 
 fn row_to_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<Source> {

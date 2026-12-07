@@ -58,7 +58,13 @@ impl WorkerProcess {
         let mut child = cmd
             .spawn()
             .map_err(|err| InterpreterError::VisualEmbedding {
-                message: format!("failed to launch Clipstral helper '{program}': {err}"),
+                message: if err.kind() == std::io::ErrorKind::NotFound && program == "uv" {
+                    format!(
+                        "failed to launch Clipstral helper '{program}': {err} (install uv with `brew install uv`)"
+                    )
+                } else {
+                    format!("failed to launch Clipstral helper '{program}': {err}")
+                },
             })?;
 
         let stdin = child
@@ -185,6 +191,9 @@ impl ClipstralSubprocessInterpreter {
         {
             args.push("--project".to_string());
             args.push(parent.to_string_lossy().into_owned());
+            if parent.join("uv.lock").is_file() {
+                args.push("--frozen".to_string());
+            }
         }
         args.push(script.to_string_lossy().into_owned());
         args.push("--model".to_string());

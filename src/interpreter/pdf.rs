@@ -41,7 +41,10 @@ impl PdfInterpreter for PdftotextInterpreter {
         )
         .map_err(|err| InterpreterError::PdfExtraction {
             path: path.display().to_string(),
-            message: format!("failed to invoke pdftotext: {err}"),
+            message: format!(
+                "failed to invoke pdftotext: {}",
+                err.with_missing_hint("install Poppler with `brew install poppler`")
+            ),
         })?;
 
         if !output.status.success() {

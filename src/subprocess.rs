@@ -25,6 +25,17 @@ pub(crate) enum SubprocessError {
     TimedOut(Duration),
 }
 
+impl SubprocessError {
+    pub(crate) fn with_missing_hint(&self, hint: &str) -> String {
+        match self {
+            SubprocessError::Io(io_err) if io_err.kind() == io::ErrorKind::NotFound => {
+                format!("{io_err} ({hint})")
+            }
+            other => other.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for SubprocessError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -194,7 +194,7 @@ impl RcloneConnector {
         cmd.args(args);
         run_command_with_timeout(&mut cmd, timeout).map_err(|err| ConnectorError::CommandFailed {
             command: format!("{} {}", self.binary.display(), args.join(" ")),
-            message: err.to_string(),
+            message: err.with_missing_hint("install rclone with `brew install rclone`"),
         })
     }
 

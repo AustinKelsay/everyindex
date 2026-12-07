@@ -1,6 +1,6 @@
 # 04 — CLI Ergonomics, Packaging & Pre-Release Hygiene
 
-**Status:** ready
+**Status:** done
 
 ## Requirements
 

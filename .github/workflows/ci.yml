@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   check-and-test:
-    name: Clippy, Tests & Release Build (macOS)
+    name: Clippy, Rustdoc, Tests & Release Build (macOS)
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -38,8 +38,38 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+      - name: Check Rustdoc warnings
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --all-features --lib
+
+      - name: Check Python and JavaScript script syntax
+        run: |
+          python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py
+          node --check guide/build.mjs
+          node --check guide/src/capture.mjs
+
       - name: Run unit and integration tests
         run: cargo test --all-features --quiet
 
       - name: Build release binaries
         run: cargo build --release --all-features --bin eidx --bin eidx-eval
+
+  linux-check:
+    name: Cross-Platform Compile Check (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check lean eidx binary without eval feature
+        run: cargo check --bin eidx --no-default-features
+
+      - name: Check all targets with all features
+        run: cargo check --all-targets --all-features

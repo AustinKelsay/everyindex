@@ -26,4 +26,4 @@
 
 - Branch off `main` for every change.
 - Build test-first with `/tdd` through Module Interfaces. Integration tests in `tests/` exercise external behaviour and invariants using fake Adapters at the Seams.
-- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15`.
+- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15` plus cross-platform compile checks on `ubuntu-latest`.

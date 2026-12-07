@@ -108,7 +108,11 @@ fn build_launchd_config_from_cli(
             );
         }
     }
-    if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
+    let model_path = Path::new(&cli.clipstral_model);
+    if model_path.is_dir() {
+        program_arguments.push("--clipstral-model".to_string());
+        program_arguments.push(absolutize_path(model_path).to_string_lossy().into_owned());
+    } else if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
         program_arguments.push("--clipstral-model".to_string());
         program_arguments.push(cli.clipstral_model.clone());
     }
@@ -233,7 +237,7 @@ pub(crate) fn run_launchd_uninstall(
     Ok(())
 }
 
-pub(crate) fn run_source(cli: &Cli, catalog: &Catalog, command: &SourceCommands) -> CliResult {
+pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceCommands) -> CliResult {
     match command {
         SourceCommands::Add { root, name, kind } => {
             let source_kind: SourceKind = (*kind).into();
@@ -285,6 +289,24 @@ pub(crate) fn run_source(cli: &Cli, catalog: &Catalog, command: &SourceCommands)
                 }
             }
         }
+        SourceCommands::Remove { name } => {
+            let report = catalog.remove_source(name)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "Removed source '{}' ({}) from Catalog: {} item(s), {} segment(s), {} interpretation(s), {} embedding(s), {} decision(s) cleared.",
+                    report.source_name,
+                    report.root_locator,
+                    report.removed_items,
+                    report.removed_segments,
+                    report.removed_interpretations,
+                    report.removed_embeddings,
+                    report.removed_decisions
+                );
+                println!("Source files on disk were not modified.");
+            }
+        }
     }
     Ok(())
 }
@@ -302,6 +324,10 @@ pub(crate) fn run_sync(
     };
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&reports)?);
+    } else if reports.is_empty() {
+        println!(
+            "No Sources registered yet. Register one with `eidx source add <PATH> --name <NAME>`."
+        );
     } else {
         for r in reports {
             println!(

@@ -324,7 +324,10 @@ pub fn probe_media(path: &Path) -> Result<MediaProbe, InterpreterError> {
     let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffprobe: {err}"),
+            message: format!(
+                "failed to invoke ffprobe: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -358,7 +361,10 @@ pub fn probe_duration_ms(path: &Path) -> Result<i64, InterpreterError> {
     let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffprobe: {err}"),
+            message: format!(
+                "failed to invoke ffprobe: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -409,7 +415,10 @@ pub fn probe_has_video_stream(path: &Path) -> Result<bool, InterpreterError> {
     let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffprobe: {err}"),
+            message: format!(
+                "failed to invoke ffprobe: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -499,7 +508,10 @@ fn sample_segment_frames_with_max_dim(
     let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffmpeg for frame sampling: {err}"),
+            message: format!(
+                "failed to invoke ffmpeg for frame sampling: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -531,7 +543,10 @@ fn sample_segment_frames_with_max_dim(
             run_command_with_timeout(&mut fb_cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
                 InterpreterError::VideoProcessing {
                     path: path.display().to_string(),
-                    message: format!("failed to invoke ffmpeg for midpoint fallback frame: {err}"),
+                    message: format!(
+                        "failed to invoke ffmpeg for midpoint fallback frame: {}",
+                        err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+                    ),
                 }
             })?;
         if !fb_out.status.success() {
@@ -622,7 +637,10 @@ pub fn extract_keyframe_jpeg(
     let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffmpeg for keyframe extraction: {err}"),
+            message: format!(
+                "failed to invoke ffmpeg for keyframe extraction: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 
@@ -719,7 +737,10 @@ fn render_bounded_image_jpeg_via_ffmpeg(
     let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {
             path: path.display().to_string(),
-            message: format!("failed to invoke ffmpeg for bounded image rendering: {err}"),
+            message: format!(
+                "failed to invoke ffmpeg for bounded image rendering: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
         }
     })?;
 

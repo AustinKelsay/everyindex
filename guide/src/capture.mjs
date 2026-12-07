@@ -76,13 +76,13 @@ function parseCommand(display, H) {
   return argv;
 }
 
-// Pre-builds the Clipstral helper's PEP 723 script environment in the private uv
+// Pre-builds the Clipstral helper's pinned project environment in the private uv
 // cache, so the first `eidx --visual` call prints no uv install chatter and never
 // reuses a cached env whose interpreter lives under ~/.local/share/uv.
 function ensureClipstralEnv(repo, uvEnv) {
   const env = { ...process.env, ...uvEnv };
-  const r = spawnSync('uv', ['sync', '-q', '--script', path.join(repo, 'helpers/clipstral/clipstral_embed.py')], { env, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`[capture] uv sync --script failed: ${r.stderr}`);
+  const r = spawnSync('uv', ['sync', '-q', '--frozen', '--project', path.join(repo, 'helpers/clipstral')], { env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`[capture] uv sync --frozen --project failed: ${r.stderr}`);
 }
 
 export function runCapture({ repo, outDir }) {
