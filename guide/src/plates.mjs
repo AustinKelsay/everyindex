@@ -1,4 +1,4 @@
-// Builds the six annotated 2x plates from captured oe output.
+// Builds the six annotated 2x plates from captured eidx output.
 // Each plate is a real-output terminal (plus product-data cards) on obsidian;
 // spotlight cutouts and sage rings are measured from the live DOM.
 import fs from 'node:fs';
@@ -16,9 +16,11 @@ function hlOut(line) {
   s = s.replace(/(#\d+-\d+)(\s\[\d+ms\.\.\d+ms\])?/g, '<span class="seg">$1$2</span>');
   s = s.replace(/=(yes)\b/g, '=<span class="yes">$1</span>');
   s = s.replace(/=(no)\b/g, '=<span class="no">$1</span>');
-  s = s.replace(/(auto_approved)/g, '<span class="yes">$1</span>');
-  s = s.replace(/(requires_confirmation)/g, '<span class="warn">$1</span>');
   s = s.replace(/(indexed=[1-9]\d*)/g, '<span class="yes">$1</span>');
+  s = s.replace(/(updated=0)\b/g, '<span class="hdr">$1</span>');
+  s = s.replace(/(&quot;readOnlyHint&quot;:true|&quot;destructiveHint&quot;:false)/g, '<span class="yes">$1</span>');
+  s = s.replace(/(&quot;readOnlyHint&quot;:false)/g, '<span class="warn">$1</span>');
+  s = s.replace(/(loaded=false)/g, '<span class="hdr">$1</span>');
   s = s.replace(/^(=== PRIVACY BOUNDARY WARNING.*===)$/, '<span class="warn">$1</span>');
   s = s.replace(/^(---.*---)$/, '<span class="hdr">$1</span>');
   return s;
@@ -28,7 +30,9 @@ function hlCmd(line) {
   let s = esc(line);
   s = s.replace(/(~\/&quot;.*?&quot;|&quot;.*?&quot;)/g, '<span class="str">$1</span>');
   s = s.replace(/(^|\s)(--?[a-z][a-z0-9-]*)/g, '$1<span class="flag">$2</span>');
-  s = s.replace(/^(oe|cp)\b/, '<span class="bin">$1</span>');
+  s = s.replace(/^(eidx|cp)\b/, '<span class="bin">$1</span>');
+  s = s.replace(/(\|\s+|^\s*)(jq)\b/, '$1<span class="bin">$2</span>');
+  s = s.replace(/^(EOF)$/, '<span class="hdr">$1</span>');
   return s;
 }
 
@@ -37,15 +41,16 @@ function secs(ms) {
 }
 
 // spots: { [spotId]: { cmd?: bool, match?: RegExp | 'all' } } for this step
-function block(step, spots = {}, { prompt = 'organize-everything %', took = true } = {}) {
+function block(step, spots = {}, { prompt = 'everyindex %', took = true } = {}) {
   const cmdLines = step.display.split('\n');
   const outLines = step.out ? step.out.split('\n') : [];
   const cmdSpot = Object.entries(spots).find(([, v]) => v.cmd)?.[0];
+  const cmdMatch = (l) => Object.entries(spots).find(([, v]) => v.cmdMatch instanceof RegExp && v.cmdMatch.test(l))?.[0];
   const rows = [];
   cmdLines.forEach((l, i) => {
     const pre = i === 0 ? `<span class="pr">${esc(prompt)}</span> ` : '';
     const badge = i === 0 && took ? `<span class="took">${secs(step.ms)}</span>` : '';
-    rows.push({ spot: cmdSpot, html: `<div class="ln cmd${i === 0 && took ? ' first' : ''}">${pre}${hlCmd(l)}${badge}</div>` });
+    rows.push({ spot: cmdSpot || cmdMatch(l), html: `<div class="ln cmd${i === 0 && took ? ' first' : ''}">${pre}${hlCmd(l)}${badge}</div>` });
   });
   outLines.forEach((l) => {
     const sp = Object.entries(spots).find(([, v]) => v.match === 'all' || (v.match instanceof RegExp && v.match.test(l)))?.[0];
@@ -167,7 +172,7 @@ function page(body, extraCss = '') {
 function boardCard(session) {
   const rows = session.board.map((r, i) => {
     const pct = (r.pYes * 100).toFixed(0);
-    return `<div class="br"${i < session.facts.clutterSelected ? ' data-spot="board"' : ''}>
+    return `<div class="br"${r.outcome === 'yes' && r.confidence >= 0.8 ? ' data-spot="board"' : ''}>
       <span class="bn">${esc(r.name)}</span>
       <span class="pill ${r.outcome}">${r.outcome}</span>
       <span class="track"><span class="fill ${r.outcome}" style="width:${pct}%"></span><span class="mark"></span></span>
@@ -184,7 +189,7 @@ function boardCard(session) {
         <div class="bh"><span class="bn">Item in screens</span><span>Call</span><span>P(yes) <em>· 0.80 bar</em></span><span></span><span class="cv">Conf</span></div>
         ${rows}
       </div>`, { style: 'flex: 1 1 auto;' })}
-    ${win('triage --json · bucket · choice', `
+    ${win('triage --json --no-persist · bucket · choice', `
       <div class="board choice fit">
         ${choiceRows}
         <div class="cfoot">outcome <b>${esc(c.outcome)}</b> · confidence ${c.confidence.toFixed(2)}</div>
@@ -215,16 +220,79 @@ const BOARD_CSS = `
   .cfoot { margin-top: 4px; font-size: 12px; color: #8d9a89; } .cfoot b { color: #cfe6a9; }
 `;
 
-function policyCard(session) {
-  const lines = session.policy.trimEnd().split('\n').map((l) => {
-    let s = esc(l);
-    s = s.replace(/^(\[\[?[^\]]+\]\]?)$/, '<span class="hdr">$1</span>');
-    s = s.replace(/^([a-z_]+)( = )/, '<span class="flag">$1</span>$2');
-    s = s.replace(/(&quot;[^&]*&quot;)/g, '<span class="str">$1</span>');
-    return `<div class="ln"${/decision|question_key|expected_outcome|min_confidence/.test(l) ? ' data-spot="rule"' : ''}>${s || '&nbsp;'}</div>`;
-  }).join('');
-  return win('~/.config/oe/policy.toml', `<div class="term-body" style="font-size:13.5px">${lines}</div>`, { style: 'flex: none; height: 372px;' });
+function plistCard(session) {
+  const lines = session.plist.trimEnd().split('\n');
+  let spot = null;
+  const html = lines.map((l) => {
+    const key = l.match(/<key>([^<]+)<\/key>/)?.[1];
+    if (key) spot = /^(WatchPaths|StartInterval)$/.test(key) ? 'plist' : null;
+    else if (/^\s*<key>|^\s*<\/dict>/.test(l)) spot = null;
+    let t = esc(l);
+    t = t.replace(/(&lt;\/?(?:key|string|integer|array|dict|plist)[^&]*&gt;)/g, '<span class="xt">$1</span>');
+    t = t.replace(/(&lt;key&gt;<\/span>)([^&]+)(<span)/, '$1<span class="flag">$2</span>$3');
+    return `<div class="ln"${spot ? ` data-spot="${spot}"` : ''}>${t || '&nbsp;'}</div>`;
+  });
+  // Consecutive spotted lines share one group so the ring wraps them as a block.
+  let out = '';
+  for (let i = 0; i < html.length;) {
+    const m = html[i].match(/ data-spot="(\w+)"/);
+    if (!m) { out += html[i++]; continue; }
+    let inner = '';
+    while (i < html.length && html[i].includes(` data-spot="${m[1]}"`)) inner += html[i++].replace(` data-spot="${m[1]}"`, '');
+    out += `<div class="spotgrp" data-spot="${m[1]}">${inner}</div>`;
+  }
+  return win('~/Library/LaunchAgents/com.everyindex.sync.plist', `<div class="term-body plist" data-max="15" style="font-size:12px">${out}</div>`, { cls: 'term', style: 'flex: 1;' });
 }
+
+const PLIST_CSS = `
+  .plist .xt { color: #6f7d6c; }
+  .plist .spotgrp { margin: 8px 0; }
+`;
+
+function syncCard(session) {
+  const f = session.facts;
+  const rows = [
+    ['Items indexed', `${f.itemsIndexed} across ${f.sources} Sources`, ''],
+    ['Idle pass', `${f.sync2Ms} ms, updated=${f.idleUpdated}, indexed=${f.idleIndexed}`, 'inplace'],
+    ['Files copied', `${f.filesCopied}`, 'inplace'],
+    ['Files modified', `${f.filesModified} (sha1 + mtime, before vs after)`, 'inplace'],
+    ['Catalog', `one SQLite file, ${(f.catalogBytes / 1e6).toFixed(1)} MB`, ''],
+  ];
+  return win('in-place check · temp HOME', `
+    <div class="kf-rows fit sync-rows" data-max="17">${rows.map(([a, b, sp]) => `<div class="kr"${sp ? ` data-spot="${sp}"` : ''}><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`, { style: 'flex: 1 1 auto;' });
+}
+
+const SYNC_CSS = `
+  .sync-rows { flex: 1; padding: 22px; justify-content: center; gap: 14px; }
+  .sync-rows .kr { grid-template-columns: 7.6em 1fr; }
+`;
+
+function toolsCard(session) {
+  const writes = { search: 'nothing', peek: 'nothing', triage: 'Catalog Decisions only' };
+  const rows = session.mcp.tools.map((t) => `
+      <div class="tr-row" data-spot="tools">
+        <span class="tn">${esc(t.name)}</span>
+        <span class="tt">${esc(t.title)}</span>
+        <span class="pill ${t.readOnly ? 'yes' : 'no'}">${t.readOnly ? 'read-only' : 'Catalog write'}</span>
+        <span class="tw">${esc(writes[t.name] || '')}</span>
+      </div>`).join('');
+  return win('tools/list · everyindex MCP server', `
+    <div class="board tools fit" data-max="15">
+      <div class="tr-row th"><span>Tool</span><span>Title</span><span>Hint</span><span>Writes</span></div>
+      ${rows}
+      <div class="cfoot">destructiveHint=false on every tool · <b>0 tools move, rename, delete, or write Source files</b></div>
+    </div>`, { style: 'flex: none;' });
+}
+
+const TOOLS_CSS = `
+  .tools { gap: 6px; padding: 12px 16px 14px; }
+  .tr-row { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) 7.4em 10.4em; gap: 0.8em; align-items: center; padding: 0.45em 0.6em; border-radius: 8px; }
+  .tr-row.th { color: #8d9a89; font-size: 0.82em; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; border-bottom: 1px solid rgba(232,240,228,0.08); }
+  .tn { font-family: ui-monospace, "SF Mono", Menlo, monospace; color: #dfe6dc; font-weight: 600; }
+  .tt { color: #b7c1b4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tw { color: #c9d3c6; font-size: 0.92em; }
+  .tools .pill.no { color: #f0c987; border-color: rgba(240,201,135,0.4); background: rgba(240,201,135,0.08); }
+`;
 
 function keyframeCard(session, kfUri) {
   const k = session.keyframe;
@@ -256,30 +324,34 @@ const KF_CSS = `
 export function plateSpecs(session, captureDir) {
   const S = session.steps;
   const kfUri = `data:image/jpeg;base64,${fs.readFileSync(path.join(captureDir, 'keyframe.jpg')).toString('base64')}`;
-  const T = 'zsh · /workspace/organize-everything';
+  const T = 'zsh · /workspace/everyindex';
+  const f = session.facts;
   return [
     {
       id: '01-sources-and-sync',
-      alt: 'oe source add registers four Sources in place, then a first sync indexes 25 Items and an idle sync skips all 25.',
-      html: page(term(T, [
-        block(S.add_screens, { reg: { match: 'all' } }),
-        block(S.add_notes), block(S.add_recordings), block(S.add_art),
-        block(S.sync1),
-        block(S.sync2, { idle: { cmd: true, match: 'all' } }),
-      ], { style: 'flex: 1;', font: 15 })),
+      alt: `eidx source add registers ${f.sources} Sources in place, a first sync indexes ${f.itemsIndexed} Items, and an idle sync skips all ${f.idleSkipped} in ${f.sync2Ms} ms with 0 files copied and 0 files modified.`,
+      html: page(`
+        <div class="col" style="flex: 1.62;">${term(T, [
+          block(S.add_screens, { reg: { match: 'all' } }),
+          block(S.add_notes), block(S.add_recordings), block(S.add_art),
+          block(S.sync1),
+          block(S.sync2, { idle: { cmd: true, match: 'all' } }),
+        ], { style: 'flex: 1;', font: 14 })}</div>
+        <div class="col" style="flex: 1;">${syncCard(session)}</div>`, KF_CSS + SYNC_CSS),
     },
     {
       id: '02-hybrid-search',
-      alt: 'oe search returns compact Matches from OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript.',
+      alt: 'eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.',
       html: page(term(T, [
         block(S.search_text, { seg: { match: /#15000-30000 \[/ } }),
-        block(S.search_visual, { vis: { match: /ocean_lighthouse_art\.png/ } }),
+        block(S.search_visual, { vis: { match: /ocean_lighthouse_art\.png - / } }),
         block(S.search_speech, { tr: { match: /\(recordings:transcript\)/ } }),
+        block(S.search_image, { img: { cmd: true, match: /^\[[\d.]+\] \(art:visual\) ~\/Pictures\/Art\/ocean_lighthouse_art/ } }),
       ], { style: 'flex: 1;', font: 15 })),
     },
     {
       id: '03-bounded-peek',
-      alt: 'oe peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.',
+      alt: 'eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.',
       html: page(`
         <div class="col" style="flex: 1.25;">${term(T, [
           block(S.peek_keyframe, { peek: { match: /^(keyframe:|--- ocr)/ } }),
@@ -289,40 +361,36 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '04-clef-triage',
-      alt: 'Clef triage scores every screenshot with a calibrated yes or no, and only two clear the synthetic 0.80 demo confidence bar.',
+      alt: `Clef triage scores every screenshot with a calibrated yes or no Decision, ${f.clutterSelected} of ${f.screensEvaluated} clear the synthetic 0.80 demo bar, and eidx search --decision filters Matches by that stored Decision.`,
       html: page(`
         <div class="col" style="flex: 1;">${boardCard(session)}</div>
         <div class="col" style="flex: 1.12;">${term(T, [
           block(S.triage_select, { sel: { match: /=yes/ } }),
           block(S.triage_choice),
-          block(S.triage_score),
-          block(S.search_decision),
+          block(S.search_decision, { dec: { cmd: true, match: 'all' } }),
         ], { style: 'flex: 1;', font: 13 })}</div>`, BOARD_CSS),
     },
     {
-      id: '05-plan-policy-undo',
-      alt: 'An Approval policy auto-approves archiving high-confidence clutter, a keeper still needs confirmation, and oe undo restores both files. The policy shows your home directory as ~/ only for privacy; destination_prefix needs an absolute path.',
+      id: '05-watch-and-launchd',
+      alt: 'A new screenshot lands, one eidx watch tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.',
       html: page(`
-        <div class="col" style="flex: 0.78;">${policyCard(session)}${term('Action journal', [block(S.journal, {}, { took: false })], { style: 'flex: 1;', font: 12.5, max: 14 })}</div>
-        <div class="col" style="flex: 1.22;">${term(T, [
-          block(S.propose_auto, { auto: { match: 'all' } }),
-          block(S.propose_keeper),
-          block(S.execute),
-          block(S.undo, { undo: { match: 'all' } }),
-        ], { style: 'flex: 1;', font: 13 })}</div>`),
-    },
-    {
-      id: '06-background-and-mcp',
-      alt: 'oe watch indexes a new screenshot on its first tick, launchd install writes a LaunchAgent, and oe mcp setup prints the Privacy boundary warning.',
-      html: page(`
-        <div class="col" style="flex: 1;">${term(T, [
+        <div class="col" style="flex: 1.08;">${term(T, [
           block(S.drop_new, {}, { took: false }),
           block(S.watch, { watch: { match: /\[watch #1\] 'screens'/ } }),
-          block(S.launchd),
-        ], { style: 'flex: 1;', font: 13.5 })}</div>
+          block(S.launchd, { ld: { match: /^Installed LaunchAgent/ } }),
+        ], { style: 'flex: 1;', font: 14 })}</div>
+        <div class="col" style="flex: 1;">${plistCard(session)}</div>`, PLIST_CSS),
+    },
+    {
+      id: '06-mcp-and-privacy',
+      alt: 'eidx mcp setup prints the Privacy boundary warning and a client config, and a real tools/list call over stdio shows only search, peek, and triage, with no tool that changes files.',
+      html: page(`
         <div class="col" style="flex: 1;">${term(T, [
-          block(S.mcp_setup, { priv: { match: /PRIVACY BOUNDARY|^Privacy boundary:/ }, poe: { match: /"--policy-only-execution"/ } }),
-        ], { style: 'flex: 1;', font: 13.5 })}</div>`),
+          block(S.mcp_setup, { priv: { match: /PRIVACY BOUNDARY|^Privacy boundary:/ } }),
+        ], { style: 'flex: 1;', font: 13.5 })}</div>
+        <div class="col" style="flex: 1.08;">${term(T, [
+          block(S.mcp_serve, { list: { match: /^\{"name"/ } }),
+        ], { style: 'flex: 1;', font: 13 })}${toolsCard(session)}</div>`, BOARD_CSS + TOOLS_CSS),
     },
   ];
 }

@@ -1,15 +1,21 @@
-// Runs the real ./target/release/oe binary against a throwaway copy of the
+// Runs the real ./target/release/eidx binary against a throwaway copy of the
 // committed synthetic evals/corpus/ inside a temp HOME, then scrubs every
-// captured line to clean display paths. Nothing here touches the Owner's real
-// Catalog, Desktop, Downloads, or Pictures.
+// captured line to clean display paths. Nothing here reads or touches the
+// Owner's real Catalog, ~/.local/share/, Desktop, Downloads, or Pictures.
+//
+// Model inputs live outside ~/.local/share so the real data dir is never read:
+//   Whisper GGML model  EIDX_GUIDE_WHISPER_MODEL or ~/.cache/eidx-guide/whisper/ggml-large-v3-turbo-q5_0.bin
+//   uv cache + Pythons  ~/.cache/eidx-guide/uv-cache and ~/.cache/eidx-guide/uv-python, so the
+//                       Clipstral helper's PEP 723 script env never runs a Python from ~/.local/share
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const NNBSP = ' ';
-const CLUTTER_Q = 'Is this temporary throwaway clutter safe to archive?';
+const NNBSP = ' ';
+const CLUTTER_Q = 'Is this temporary throwaway clutter safe to ignore?';
+const WHISPER_NAME = 'ggml-large-v3-turbo-q5_0.bin';
 
 // Corpus folder -> fake-home folder + Source name.
 const LAYOUT = [
@@ -29,12 +35,14 @@ function walk(dir) {
   return out;
 }
 
+const sha1 = (f) => crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex');
+
 function fingerprint(H) {
   const map = {};
   for (const l of LAYOUT) {
-    const root = path.join(H, l.to);
-    for (const f of walk(root)) {
-      map[path.relative(H, f)] = crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex');
+    for (const f of walk(path.join(H, l.to))) {
+      const st = fs.statSync(f);
+      map[path.relative(H, f)] = `${sha1(f)}:${st.mtimeMs}`;
     }
   }
   return map;
@@ -68,27 +76,48 @@ function parseCommand(display, H) {
   return argv;
 }
 
+// Pre-builds the Clipstral helper's PEP 723 script environment in the private uv
+// cache, so the first `eidx --visual` call prints no uv install chatter and never
+// reuses a cached env whose interpreter lives under ~/.local/share/uv.
+function ensureClipstralEnv(repo, uvEnv) {
+  const env = { ...process.env, ...uvEnv };
+  const r = spawnSync('uv', ['sync', '-q', '--script', path.join(repo, 'helpers/clipstral/clipstral_embed.py')], { env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`[capture] uv sync --script failed: ${r.stderr}`);
+}
+
 export function runCapture({ repo, outDir }) {
-  const OE = path.join(repo, 'target/release/oe');
-  if (!fs.existsSync(OE)) throw new Error('Missing target/release/oe; run: cargo build --release --bin oe');
+  const EIDX = path.join(repo, 'target/release/eidx');
+  if (!fs.existsSync(EIDX)) throw new Error('Missing target/release/eidx; run: cargo build --release --bin eidx');
   const RH = os.homedir();
-  const T = fs.realpathSync(fs.mkdtempSync('/tmp/oe-guide-'));
-  const H = path.join(T, 'home');
-  const clefModel = process.env.OE_GUIDE_CLEF_MODEL || 'clef';
-  const whisperReal = path.join(RH, '.local/share/organize-everything/models/ggml-large-v3-turbo-q5_0.bin');
+  const cacheRoot = path.join(RH, '.cache/eidx-guide');
+  const whisperReal = process.env.EIDX_GUIDE_WHISPER_MODEL || path.join(cacheRoot, 'whisper', WHISPER_NAME);
+  if (whisperReal.startsWith(path.join(RH, '.local/share'))) throw new Error('[capture] refuse to read models from ~/.local/share');
   const hasWhisper = fs.existsSync(whisperReal);
+  const clefModel = process.env.EIDX_GUIDE_CLEF_MODEL || 'clef';
+  const uvEnv = {
+    UV_CACHE_DIR: path.join(cacheRoot, 'uv-cache'),
+    UV_PYTHON_INSTALL_DIR: path.join(cacheRoot, 'uv-python'),
+    UV_PYTHON_PREFERENCE: 'only-managed',
+    UV_PYTHON: '3.14',
+    HF_HOME: process.env.HF_HOME || path.join(RH, '.cache/huggingface'),
+  };
+  ensureClipstralEnv(repo, uvEnv);
+
+  const T = fs.realpathSync(fs.mkdtempSync('/tmp/eidx-guide-'));
+  const H = path.join(T, 'home');
 
   const scrub = (s) => {
     let t = String(s);
     for (const [from, to] of [
       [H, '~'],
       [H.replace(/^\/private/, ''), '~'],
-      [T, '/tmp/oe-guide'],
-      [T.replace(/^\/private/, ''), '/tmp/oe-guide'],
-      [repo, '/workspace/organize-everything'],
+      [T, '/tmp/eidx-guide'],
+      [T.replace(/^\/private/, ''), '/tmp/eidx-guide'],
+      [repo, '/workspace/everyindex'],
       [RH, '~'],
     ]) t = t.split(from).join(to);
-    // The CLI uses an em-dash as a list separator and in one notice; plates use an ASCII hyphen.
+    // The CLI uses an em-dash as a list separator and in the Privacy boundary notice;
+    // plates use an ASCII hyphen.
     t = t.replace(/—/g, '-');
     return t;
   };
@@ -102,30 +131,38 @@ export function runCapture({ repo, outDir }) {
         fs.copyFileSync(path.join(repo, 'evals/corpus', l.from, f), path.join(dst, f));
       }
     }
+    // A real copy (not a symlink) so `mcp setup` prints ~/.local/bin/eidx.
     fs.mkdirSync(path.join(H, '.local/bin'), { recursive: true });
-    fs.symlinkSync(OE, path.join(H, '.local/bin/oe'));
-    const dataDir = path.join(H, '.local/share/organize-everything');
+    fs.copyFileSync(EIDX, path.join(H, '.local/bin/eidx'));
+    fs.chmodSync(path.join(H, '.local/bin/eidx'), 0o755);
+    const dataDir = path.join(H, '.local/share/everyindex');
     fs.mkdirSync(path.join(dataDir, 'models'), { recursive: true });
-    if (hasWhisper) fs.symlinkSync(whisperReal, path.join(dataDir, 'models/ggml-large-v3-turbo-q5_0.bin'));
+    if (hasWhisper) fs.symlinkSync(whisperReal, path.join(dataDir, 'models', WHISPER_NAME));
 
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('OE_')));
-    Object.assign(env, {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('EIDX_') && !k.startsWith('OE_') && !k.startsWith('UV_')));
+    // A minimal PATH (Homebrew tools, uv, whisper-cli, ffmpeg, ollama, jq): the generated
+    // LaunchAgent plist records PATH, so it must never echo this machine's shell PATH.
+    Object.assign(env, uvEnv, {
       HOME: H,
-      PATH: `${path.join(H, '.local/bin')}:${process.env.PATH}`,
-      UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(RH, '.cache/uv'),
-      UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR || path.join(RH, '.local/share/uv/python'),
-      HF_HOME: process.env.HF_HOME || path.join(RH, '.cache/huggingface'),
+      PATH: [path.join(H, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
     });
 
     const steps = {};
-    const run = (key, display, { hidden = false, allowFail = false } = {}) => {
-      const argv = parseCommand(display, H);
-      const bin = argv[0] === 'oe' ? path.join(H, '.local/bin/oe') : argv[0] === 'cp' ? '/bin/cp' : null;
-      if (!bin) throw new Error(`unsupported command: ${argv[0]}`);
+    // shell: true runs the displayed text verbatim through /bin/sh (heredoc + pipe);
+    // otherwise the displayed words are parsed and exec'd directly.
+    const run = (key, display, { hidden = false, allowFail = false, shell = false } = {}) => {
+      let r;
       const t0 = performance.now();
-      const r = spawnSync('/bin/sh', ['-c', 'exec "$0" "$@" 2>&1', bin, ...argv.slice(1)], {
-        cwd: repo, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-      });
+      if (shell) {
+        r = spawnSync('/bin/sh', ['-c', `{\n${display}\n} 2>&1`], { cwd: H, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      } else {
+        const argv = parseCommand(display, H);
+        const bin = argv[0] === 'eidx' ? path.join(H, '.local/bin/eidx') : argv[0] === 'cp' ? '/bin/cp' : null;
+        if (!bin) throw new Error(`unsupported command: ${argv[0]}`);
+        r = spawnSync('/bin/sh', ['-c', 'exec "$0" "$@" 2>&1', bin, ...argv.slice(1)], {
+          cwd: repo, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input: '',
+        });
+      }
       const ms = performance.now() - t0;
       if (r.status !== 0 && !allowFail) throw new Error(`[capture] ${key} failed (${r.status}):\n${scrub(r.stdout)}`);
       const raw = r.stdout;
@@ -135,128 +172,134 @@ export function runCapture({ repo, outDir }) {
     };
     const json = (key, display) => JSON.parse(run(key, display, { hidden: true }));
 
-    // 2. Sources + sync.
-    for (const l of LAYOUT) run(`add_${l.name}`, `oe source add ~/${l.to} --name ${l.name}`);
+    // 2. Sources + sync. Every Source is read in place.
+    for (const l of LAYOUT) run(`add_${l.name}`, `eidx source add ~/${l.to} --name ${l.name}`);
     const before = fingerprint(H);
-    const whisperFlag = hasWhisper ? ' \\\n  --whisper-model ~/.local/share/organize-everything/models/ggml-large-v3-turbo-q5_0.bin' : '';
-    run('sync1', `oe --visual${whisperFlag} \\\n  sync`);
-    run('sync2', `oe --visual${whisperFlag} \\\n  sync`);
+    const whisperFlag = hasWhisper ? ` \\\n  --whisper-model ~/.local/share/everyindex/models/${WHISPER_NAME}` : '';
+    run('sync1', `eidx --visual${whisperFlag} \\\n  sync`);
+    run('sync2', `eidx --visual${whisperFlag} \\\n  sync`);
     const after = fingerprint(H);
-    const sourcesUnchanged = JSON.stringify(before) === JSON.stringify(after);
+    const filesModified = Object.keys(before).filter((k) => before[k] !== after[k]).length
+      + Object.keys(after).filter((k) => !(k in before)).length;
     // A "copy" is any file under the Catalog folder whose bytes match a Source Item.
-    const corpusHashes = new Set(Object.values(before));
-    const dataFiles = walk(dataDir).filter((f) => !f.includes('/models/')
-      && corpusHashes.has(crypto.createHash('sha1').update(fs.readFileSync(f)).digest('hex')));
+    const corpusHashes = new Set(Object.values(before).map((v) => v.split(':')[0]));
+    const catalogFiles = () => walk(dataDir).filter((f) => !f.includes('/models/'));
+    const filesCopied = catalogFiles().filter((f) => corpusHashes.has(sha1(f))).length;
     const catalogBytes = fs.statSync(path.join(dataDir, 'catalog.sqlite')).size;
     const corpusBytes = Object.keys(before).reduce((a, rel) => a + fs.statSync(path.join(H, rel)).size, 0);
 
-    // 3. Search (human output for the plate, JSON for locators).
-    run('search_text', 'oe --visual search "canary 503" --limit 4');
-    run('search_visual', 'oe --visual search "red and white striped lighthouse over dark ocean waves" --limit 3');
-    run('search_speech', 'oe --visual search "reimbursement ledger approved" --limit 3');
-    const canary = json('search_text_json', 'oe --visual --json search "canary 503" --limit 4');
+    // 3. Hybrid search (human output for the plate, JSON for locators).
+    run('search_text', 'eidx --visual search "canary 503" --limit 4');
+    run('search_visual', 'eidx --visual search "red and white striped lighthouse over dark ocean waves" --limit 2');
+    run('search_speech', 'eidx --visual search "reimbursement ledger approved" --limit 2');
+    run('search_image', 'eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2');
+    const canary = json('search_text_json', 'eidx --visual --json search "canary 503" --limit 4');
     const seg = canary.find((m) => m.media_kind === 'video' && m.segment_id != null);
-    const speech = json('search_speech_json', 'oe --visual --json search "reimbursement ledger approved" --limit 3');
+    if (!seg) throw new Error('[capture] no video Segment Match for "canary 503"');
+    const speech = json('search_speech_json', 'eidx --visual --json search "reimbursement ledger approved" --limit 2');
     const tr = speech.find((m) => m.interpretation_kind === 'transcript');
     const homeRel = (loc) => '~/"' + path.relative(H, loc) + '"';
 
-    // 4. Peek.
+    // 4. Bounded peek.
     const segLoc = seg.locator;
-    run('peek_keyframe', `oe peek ${homeRel(segLoc)} --keyframe`);
-    const kf = json('peek_keyframe_json', `oe --json peek ${homeRel(segLoc)} --keyframe`);
+    run('peek_keyframe', `eidx peek ${homeRel(segLoc)} --keyframe`);
+    const kf = json('peek_keyframe_json', `eidx --json peek ${homeRel(segLoc)} --keyframe`);
     fs.writeFileSync(path.join(outDir, 'keyframe.jpg'), Buffer.from(kf.keyframe.data_base64, 'base64'));
     const keyframe = { ...kf.keyframe, data_base64: undefined, locator: scrub(kf.segment.timestamp_locator) };
-    if (tr) run('peek_transcript', `oe peek ${homeRel(tr.locator)} --transcript`);
+    if (tr) run('peek_transcript', `eidx peek ${homeRel(tr.locator)} --transcript`);
 
-    // 5. Clef triage.
+    // 5. Clef triage: Decisions are stored in the Catalog, never applied to files.
     const instr = `--instructions "${CLUTTER_Q}"`;
-    const all = json('triage_all_json', `oe --clef-model ${clefModel} --json triage --source screens --all --question is_throwaway_clutter --kind noul ${instr}`);
+    const all = json('triage_all_json', `eidx --clef-model ${clefModel} --json triage --source screens --all --question is_throwaway_clutter --kind noul ${instr}`);
     const board = all.selected.map((s) => {
       const d = s.decisions[0];
-      return {
-        name: scrub(s.matched.relative_path),
-        outcome: d.outcome,
-        pYes: d.probabilities.yes,
-        confidence: d.confidence,
-      };
+      return { name: scrub(s.matched.relative_path), outcome: d.outcome, pYes: d.probabilities.yes, confidence: d.confidence };
     });
-    run('triage_select', `oe --clef-model ${clefModel} triage --source screens --all \\\n  --question is_throwaway_clutter --kind noul \\\n  --expect yes --min-confidence 0.80 \\\n  ${instr}`);
+    const clutterSelected = all.selected.filter((s) => s.decisions[0].outcome === 'yes' && s.decisions[0].confidence >= 0.8).length;
+    run('triage_select', `eidx --clef-model ${clefModel} triage --source screens --all \\\n  --question is_throwaway_clutter --kind noul \\\n  --expect yes --min-confidence 0.80 \\\n  ${instr}`);
     const receipt = `~/"Desktop/Screens/Receipt Scan 2026-10-14.png"`;
-    run('triage_choice', `oe --clef-model ${clefModel} triage --locator ${receipt} \\\n  --question bucket --kind choice \\\n  --option receipt --option reference --option debug --option personal \\\n  --instructions "Which folder bucket does this Item belong in?"`);
-    const choice = json('triage_choice_json', `oe --clef-model ${clefModel} --json triage --no-persist --locator ${receipt} --question bucket --kind choice --option receipt --option reference --option debug --option personal --instructions "Which folder bucket does this Item belong in?"`).selected[0].decisions[0];
-    const alert = `~/"Desktop/Screens/Screenshot 2026-11-18 at 9.42.10${NNBSP}AM.png"`;
-    run('triage_score', `oe --clef-model ${clefModel} triage --locator ${alert} \\\n  --question urgency --kind score --min 0 --max 10 \\\n  --instructions "How urgent is this for an on-call engineer?"`);
-    run('search_decision', 'oe search --decision is_throwaway_clutter=yes --min-confidence 0.80');
+    const choiceArgs = '--question bucket --kind choice --option receipt --option reference --option debug --option personal --instructions "Which bucket does this Item belong in?"';
+    run('triage_choice', `eidx --clef-model ${clefModel} triage --no-persist --locator ${receipt} \\\n  --question bucket --kind choice \\\n  --option receipt --option reference --option debug --option personal \\\n  --instructions "Which bucket does this Item belong in?"`);
+    const choice = json('triage_choice_json', `eidx --clef-model ${clefModel} --json triage --no-persist --locator ${receipt} ${choiceArgs}`).selected[0].decisions[0];
+    run('search_decision', 'eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80');
+    const afterTriage = fingerprint(H);
+    const triageUnchanged = JSON.stringify(after) === JSON.stringify(afterTriage);
 
-    // 6. Approval policy, plan, execute, undo.
-    fs.mkdirSync(path.join(H, '.config/oe'), { recursive: true });
-    const policyPath = path.join(H, '.config/oe/policy.toml');
-    const archive = path.join(H, 'Desktop/Screens/_ClutterArchive');
-    const policyText = `mode = "auto_rules"
-
-[[auto_approve_rules]]
-name = "auto-archive-clutter"
-action_kinds = ["archive"]
-source_name = "screens"
-destination_prefix = "${archive}"
-
-[auto_approve_rules.decision]
-question_key = "is_throwaway_clutter"
-expected_outcome = "yes"
-min_confidence = 0.80
-`;
-    fs.writeFileSync(policyPath, policyText);
-    const selected = all.selected.filter((s) => s.decisions[0].outcome === 'yes' && s.decisions[0].confidence >= 0.8);
-    if (!selected.length) throw new Error('No clutter cleared the 0.80 bar; cannot demo auto-approval');
-    const archiveArgs = selected.map((s) => `--archive ${homeRel(s.matched.locator)}`).join(' \\\n  ');
-    const proposeOut = run('propose_auto', `oe plan propose --policy ~/.config/oe/policy.toml \\\n  ${archiveArgs} \\\n  --dest ~/Desktop/Screens/_ClutterArchive --note "Archive high-confidence clutter"`);
-    const planId = proposeOut.match(/Plan (plan-[\w-]+)/)[1];
-    run('propose_keeper', `oe plan propose --policy ~/.config/oe/policy.toml \\\n  --archive ~/"Desktop/Screens/Tax Summary 2025 Reference.png" \\\n  --dest ~/Desktop/Screens/_ClutterArchive`);
-    run('execute', `oe plan execute ${planId}`);
-    const archivedCount = fs.readdirSync(archive).length;
-    run('journal', `oe plan journal --plan ${planId}`);
-    run('undo', `oe undo --plan ${planId}`);
-    const restored = selected.every((s) => fs.existsSync(s.matched.locator)) && fs.readdirSync(archive).length === 0;
-
-    // 7. Always-on + MCP.
+    // 6. Always-on: a new screenshot lands, one watch tick indexes it, launchd keeps it fresh.
     run('drop_new', `cp ~/Pictures/Art/qr_code_terminal_demo.png ~/"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02${NNBSP}AM.png"`);
-    run('watch', 'oe --visual watch --interval-secs 2 --max-runs 2');
-    run('launchd', 'oe --visual launchd install --interval-secs 300 --no-load');
-    run('mcp_setup', 'oe mcp setup --policy ~/.config/oe/policy.toml --policy-only-execution');
+    const beforeWatch = fingerprint(H);
+    run('watch', 'eidx --visual watch --interval-secs 2 --max-runs 1');
+    run('launchd', 'eidx --visual launchd install --no-load');
+    const plistPath = path.join(H, 'Library/LaunchAgents/com.everyindex.sync.plist');
+    if (!fs.existsSync(plistPath)) throw new Error('[capture] launchd install wrote no plist');
+    const plist = scrub(fs.readFileSync(plistPath, 'utf8'));
+    const watchUnchanged = JSON.stringify(beforeWatch) === JSON.stringify(fingerprint(H));
 
-    const sync1 = steps.sync1.out;
+    // 7. Read-only MCP.
+    run('mcp_setup', 'eidx mcp setup');
+    // tools/list over real JSON-RPC stdio; jq keeps only each tool's name and safety hints.
+    const listRaw = run('mcp_tools_json', `eidx mcp serve 2>/dev/null <<'EOF' | jq -c '.result.tools // empty'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+EOF`, { shell: true, hidden: true });
+    const list = JSON.parse(listRaw.trim());
+    run('mcp_serve', `eidx mcp serve <<'EOF' | \\
+  jq -c '.result.tools[]? | {name, readOnlyHint: .annotations.readOnlyHint,
+    destructiveHint: .annotations.destructiveHint}'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+EOF`, { shell: true });
+    const mcpTools = list.map((t) => ({
+      name: t.name,
+      title: t.annotations?.title || '',
+      readOnly: t.annotations?.readOnlyHint === true,
+      destructive: t.annotations?.destructiveHint === true,
+      idempotent: t.annotations?.idempotentHint === true,
+      openWorld: t.annotations?.openWorldHint === true,
+      params: Object.keys(t.inputSchema?.properties || {}),
+    }));
+    const names = mcpTools.map((t) => t.name).sort().join(',');
+    if (names !== 'peek,search,triage') throw new Error(`[capture] expected exactly search, peek, triage over MCP, got ${names}`);
+    // search and peek are readOnlyHint=true. triage is readOnlyHint=false only because it
+    // stores Decisions in the Catalog; no tool is destructive and none can touch a Source file.
+    if (mcpTools.some((t) => t.destructive)) throw new Error('[capture] an MCP tool is annotated destructive');
+    if (!mcpTools.filter((t) => t.name !== 'triage').every((t) => t.readOnly)) throw new Error('[capture] search or peek is not annotated read-only');
+
+    const final = fingerprint(H);
     const sumField = (txt, f) => [...txt.matchAll(new RegExp(`${f}=(\\d+)`, 'g'))].reduce((a, m) => a + Number(m[1]), 0);
     const session = {
-      schema: 1,
+      schema: 2,
       capturedOn: new Date().toISOString().slice(0, 10),
       clefModel,
       whisper: hasWhisper,
       steps,
-      policy: scrub(policyText),
       keyframe,
       board,
       choice: { outcome: choice.outcome, confidence: choice.confidence, probabilities: choice.probabilities },
-      planId,
+      plist,
+      mcp: { tools: mcpTools },
       facts: {
         sources: LAYOUT.length,
-        itemsIndexed: sumField(sync1, 'indexed'),
+        itemsIndexed: sumField(steps.sync1.out, 'indexed'),
         idleSkipped: sumField(steps.sync2.out, 'skipped'),
         idleIndexed: sumField(steps.sync2.out, 'indexed'),
+        idleUpdated: sumField(steps.sync2.out, 'updated'),
         sync1Ms: steps.sync1.ms,
         sync2Ms: steps.sync2.ms,
-        filesCopied: dataFiles.length,
-        catalogFolder: walk(dataDir).filter((f) => !f.includes('/models/')).map((f) => scrub(f)),
-        sourcesUnchanged,
+        filesCopied,
+        filesModified,
+        catalogFolder: catalogFiles().map((f) => scrub(f)),
+        sourcesUnchanged: filesModified === 0 && triageUnchanged && watchUnchanged,
         catalogBytes,
         corpusBytes,
-        archivedCount,
-        restored,
-        clutterSelected: selected.length,
+        clutterSelected,
         screensEvaluated: all.evaluated,
+        watchIndexed: sumField(steps.watch.out, 'indexed'),
+        sourceFilesAfter: Object.keys(final).length,
       },
     };
     const text = JSON.stringify(session, null, 2);
-    for (const bad of [RH, T, 'oe-guide-', '/Users/']) {
+    for (const bad of [RH, T, 'eidx-guide-', '/Users/']) {
       if (text.includes(bad)) throw new Error(`[capture] scrub failed: found ${bad === RH ? 'real home path' : bad}`);
     }
     fs.writeFileSync(path.join(outDir, 'session.json'), text + '\n');

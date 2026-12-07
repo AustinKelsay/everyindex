@@ -15,12 +15,12 @@ export function buildMarkdown(spec) {
   L.push(`# ${spec.title}`, '');
   L.push(`**${spec.subtitle}**`, '');
   const v = spec.video;
-  L.push('Open the interactive version at [`index.html`](index.html) or the widescreen PDF at [`organize-everything-guide.pdf`](organize-everything-guide.pdf).', '');
+  L.push('Open the interactive version at [`index.html`](index.html) or the widescreen PDF at [`everyindex-guide.pdf`](everyindex-guide.pdf).', '');
   L.push(`> ${spec.audience}. ${spec.capturedNote}`, '');
   if (v.chapters.length) {
     L.push('## Walkthrough video', '');
     if (v.poster) L.push(`[![Walkthrough video poster](${v.poster})](${v.poster})`, '');
-    L.push(`The walkthrough MP4 (\`marketing/out/organize-everything-explainer.mp4\`, about 24 MB) is kept out of git and generated locally: run \`${v.renderCmd}\` from the repo root, then open [\`index.html\`](index.html) to play it with chapter buttons.${v.sheet ? ` Without rendering, browse the tracked [video contact sheet](${v.sheet}) or the [poster](${v.poster}).` : ''}`, '');
+    L.push(`The walkthrough MP4 (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) is kept out of git and generated locally: run \`${v.renderCmd}\` from the repo root, then open [\`index.html\`](index.html) to play it with chapter buttons.${v.sheet ? ` Without rendering, browse the tracked [video contact sheet](${v.sheet}) or the [poster](${v.poster}).` : ''}`, '');
     L.push('| Time | Chapter |', '| --- | --- |');
     for (const c of v.chapters) L.push(`| ${c.label} | ${c.name} |`);
     L.push('');
@@ -47,12 +47,12 @@ export function buildMarkdown(spec) {
     L.push('---', '');
   });
   L.push(`## ${spec.promptsTitle}`, '');
-  L.push('Connect your Agent with `oe mcp setup`, then try:', '');
+  L.push('Connect your Agent with `eidx mcp setup`, then try:', '');
   spec.prompts.forEach((p, i) => L.push(`${i + 1}. **${p.tag}** (${p.sub}): "${p.text}"`));
   L.push('', '---', '');
   L.push(`## ${spec.closing.title}`, '');
   L.push('```bash', spec.closing.command, '```', '');
-  L.push('Rebuild this guide with `node guide/build.mjs` (add `--capture` to re-run every `oe` command).', '');
+  L.push('Rebuild this guide with `node guide/build.mjs` (add `--capture` to re-run every `eidx` command).', '');
   return trimLines(L.join('\n'));
 }
 
@@ -110,15 +110,15 @@ export function buildHtml(spec) {
     <section class="part" id="video">
       <div class="part-kicker">Watch first · 1080p walkthrough</div>
       <h2>The ${Math.round(v.duration)} second tour</h2>
-      <p class="lead">See the whole flow, from indexing in place to a cleanup you can undo with one command. Jump to any chapter below.</p>
+      <p class="lead">See the whole flow, from indexing in place to a read-only MCP server your Agent can search. Jump to any chapter below.</p>
       <div class="video-card">
         <div class="player">
-          <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Organize Everything walkthrough video"></video>
+          <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Everyindex walkthrough video"></video>
           <div class="video-missing" id="video-missing" hidden>
             ${v.poster ? `<img src="${esc(v.poster)}" alt="Walkthrough video poster" width="1920" height="1080">` : ''}
             <div class="vm-banner" role="status">
               <strong>Video not rendered yet.</strong>
-              <span>The 24 MB walkthrough MP4 is kept out of git. Run <code>${esc(v.renderCmd)}</code> from the repo root to render it locally${v.sheet ? `, or browse the <a href="${esc(v.sheet)}">video contact sheet</a>` : ''}.</span>
+              <span>The walkthrough MP4${v.sizeNote ? ` (${esc(v.sizeNote)})` : ''} is kept out of git. Run <code>${esc(v.renderCmd)}</code> from the repo root to render it locally${v.sheet ? `, or browse the <a href="${esc(v.sheet)}">video contact sheet</a>` : ''}.</span>
             </div>
           </div>
         </div>
@@ -134,7 +134,7 @@ export function buildHtml(spec) {
     <section class="part" id="prompts">
       <div class="part-kicker">Try it with your Agent</div>
       <h2>${esc(spec.promptsTitle)}</h2>
-      <p class="lead">Connect any MCP Agent with <code>oe mcp setup</code>, then paste one of these.</p>
+      <p class="lead">Connect any MCP Agent with <code>eidx mcp setup</code>, then paste one of these.</p>
       <div class="prompts">
         ${spec.prompts.map((p, i) => `
         <div class="prompt">
@@ -150,7 +150,7 @@ export function buildHtml(spec) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Organize Everything · Visual Guide</title>
+<title>Everyindex · Visual Guide</title>
 <link rel="icon" href="${emblemDataUri({ size: 64 })}">
 <style>
   @font-face { font-family: "Space Grotesk"; src: url("assets/SpaceGrotesk.ttf") format("truetype"); font-weight: 300 700; }
@@ -283,7 +283,7 @@ export function buildHtml(spec) {
 </head>
 <body>
 <header class="topnav">
-  <a class="brand" href="#top">${emblemSvg({ size: 28 })}<span>Organize Everything</span></a>
+  <a class="brand" href="#top">${emblemSvg({ size: 28 })}<span>Everyindex</span></a>
   <nav class="nav" aria-label="Guide sections">
     ${v.chapters.length || v.exists ? '<a href="#video">Video</a>' : ''}
     ${nav}
@@ -293,13 +293,13 @@ export function buildHtml(spec) {
 <section class="hero" id="top">
   <div class="hero-inner">
     <div class="hero-mark">${emblemSvg({ size: 64 })}</div>
-    <div class="eyebrow">Organize Everything · Visual Guide</div>
+    <div class="eyebrow">Everyindex · Visual Guide</div>
     <div class="rule"></div>
     <h1>${esc(spec.title)}</h1>
     <p>${esc(spec.subtitle)}</p>
     <div class="actions">
       ${v.chapters.length || v.exists ? '<a class="btn btn-primary" href="#video">Watch the walkthrough</a>' : '<a class="btn btn-primary" href="#part-1">Start reading</a>'}
-      <a class="btn btn-ghost" href="organize-everything-guide.pdf">Widescreen PDF</a>
+      <a class="btn btn-ghost" href="everyindex-guide.pdf">Widescreen PDF</a>
       <a class="btn btn-ghost" href="GUIDE.md">Markdown</a>
     </div>
     <div class="pills">${spec.parts.map((p, i) => `<a href="#part-${i + 1}">Part ${i + 1}: ${esc(p.title)}</a>`).join('')}</div>
@@ -322,7 +322,7 @@ export function buildHtml(spec) {
     </div>
   </div>
 </section>
-<footer>Organize Everything · Local, private, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="organize-everything-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
+<footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
 <dialog id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
 <script>
   const lb = document.getElementById('lb');
@@ -397,11 +397,11 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
   const chrome = (page, label, body, id = '') => `
   <section class="page night" ${id ? `id="${id}"` : ''} data-page="${page}">
     <header class="run-head">
-      <div class="rh-brand"><img src="${mark}" alt=""><span>ORGANIZE EVERYTHING</span><span class="rh-sep">·</span><span class="rh-sub">VISUAL GUIDE</span></div>
+      <div class="rh-brand"><img src="${mark}" alt=""><span>EVERYINDEX</span><span class="rh-sep">·</span><span class="rh-sub">VISUAL GUIDE</span></div>
       <div class="rh-sec">${esc(label)}</div>
     </header>
     <div class="page-main">${body}</div>
-    <footer class="run-foot"><span>Local, private, agent-first</span><span class="rf-page">${pad2(page)} / ${pad2(total)}</span></footer>
+    <footer class="run-foot"><span>Local, private, read-only, agent-first</span><span class="rf-page">${pad2(page)} / ${pad2(total)}</span></footer>
   </section>`;
 
   const pages = [];
@@ -410,11 +410,11 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
     <div class="cover-grid">
       <div class="cover-hero">
         <img class="cover-logo" src="${mark}" alt="">
-        <div class="eyebrow">Organize Everything · Visual Guide</div>
+        <div class="eyebrow">Everyindex · Visual Guide</div>
         <div class="rule"></div>
         <h1>${esc(spec.title)}</h1>
         <p class="cover-sub">${esc(spec.subtitle)}</p>
-        <div class="cover-foot">${esc(spec.audience)}. Real <code>oe</code> output on a synthetic corpus, captured ${esc(spec.capturedOn)}.</div>
+        <div class="cover-foot">${esc(spec.audience)}. Real <code>eidx</code> output on a synthetic corpus, captured ${esc(spec.capturedOn)}.</div>
       </div>
       <nav class="toc">
         <div class="toc-kicker">What's inside</div>
@@ -432,7 +432,7 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
         <aside class="copy">
           <div class="cp-kicker">Walkthrough video</div><div class="cp-rule"></div>
           <h2>The ${Math.round(v.duration)} second tour</h2>
-          <div class="cp-body"><p>The whole flow in one pass, from indexing in place to a cleanup you can undo with one command.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
+          <div class="cp-body"><p>The whole flow in one pass, from indexing in place to a read-only MCP server your Agent can search.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>
         </aside>
       </div>`, 'video'));
@@ -483,7 +483,7 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
   </section>`);
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Organize Everything · Visual Guide</title>
+<html lang="en"><head><meta charset="utf-8"><title>Everyindex · Visual Guide</title>
 <style>
   @font-face { font-family: "Space Grotesk"; src: url("${font}") format("truetype"); font-weight: 300 700; }
   @page { size: 13.3333in 7.5in; margin: 0; }

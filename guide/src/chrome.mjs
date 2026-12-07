@@ -115,7 +115,7 @@ class Page {
 }
 
 export async function launchChrome() {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-guide-chrome-'));
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eidx-guide-chrome-'));
   const proc = spawn(findChrome(), [
     '--headless=new',
     '--remote-debugging-port=0',

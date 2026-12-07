@@ -1,5 +1,5 @@
 // Guide copy. Every number is read from the captured session so the
-// plates, HTML, Markdown, and PDF stay in sync with real oe output.
+// plates, HTML, Markdown, and PDF stay in sync with real eidx output.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -21,9 +21,11 @@ function probe(mp4) {
   };
 }
 
+export const VIDEO_FILE = 'everyindex-explainer.mp4';
+
 export function videoSpec(repo) {
   const out = path.join(repo, 'marketing/out');
-  const mp4 = path.join(out, 'organize-everything-explainer.mp4');
+  const mp4 = path.join(out, VIDEO_FILE);
   const posterName = ['poster.png', 'preview-03-reveal.png'].find((p) => fs.existsSync(path.join(out, p)));
   const sheetName = fs.existsSync(path.join(out, 'video-contact-sheet.png')) ? 'video-contact-sheet.png' : null;
   const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -48,10 +50,13 @@ export function videoSpec(repo) {
     chapters = (timing.chapters || []).map((c) => ({ t: start[c.startId], label: mmss(start[c.startId]), name: c.title })).filter((c) => c.t != null);
     source = 'timing.json';
   }
+  const mb = exists ? Math.round(fs.statSync(mp4).size / 1e6) : null;
   return {
     exists,
     chapterSource: source,
-    src: '../marketing/out/organize-everything-explainer.mp4',
+    file: `marketing/out/${VIDEO_FILE}`,
+    src: `../marketing/out/${VIDEO_FILE}`,
+    sizeNote: mb ? `about ${mb} MB` : null,
     poster: posterName ? `../marketing/out/${posterName}` : null,
     posterAbs: posterName ? path.join(out, posterName) : null,
     sheet: sheetName ? `../marketing/out/${sheetName}` : null,
@@ -70,34 +75,36 @@ export function guideSpec(session, video) {
   const ocrChars = S.peek_keyframe.out.match(/total_chars=(\d+)/)?.[1];
   const kfKb = (session.keyframe.byte_len / 1024).toFixed(0);
   const choiceP = session.choice.probabilities[session.choice.outcome].toFixed(2);
-  const filesLine = f.filesCopied === 0 && f.sourcesUnchanged
-    ? `0 copied, 0 changed. One Catalog file of ${mb} MB.`
-    : `${f.filesCopied} extra files in the Catalog folder. Sources unchanged: ${f.sourcesUnchanged ? 'yes' : 'no'}.`;
+  const lookAlike = S.search_image.out.match(/^\[(\d\.\d+)\] \([a-z]+:visual\) \S*?([^/\s]+\.png)/m);
+  const filesLine = f.filesCopied === 0 && f.filesModified === 0 && f.sourcesUnchanged
+    ? `0 copied, 0 modified. One Catalog file of ${mb} MB.`
+    : `${f.filesCopied} copied, ${f.filesModified} modified. Sources unchanged: ${f.sourcesUnchanged ? 'yes' : 'no'}.`;
+  const tools = session.mcp.tools.map((t) => t.name);
 
   return {
-    title: 'Organize Everything, Visually',
+    title: 'Everyindex, Visually',
     shortTitle: 'Visual Guide',
-    subtitle: 'Index files where they live. Find them by words, pictures, or speech. Let your Agent tidy up behind an Approval policy, with one-command undo.',
-    audience: 'For Mac users and the AI Agents they trust with their files',
-    capturedNote: `Every plate is real \`oe\` output, captured on ${session.capturedOn} against the synthetic \`evals/corpus/\` in a throwaway Catalog.`,
+    subtitle: 'Index every file, photo, screenshot, and recording in place. Find anything by words, visuals, speech, or Clef Decisions. Strictly read-only.',
+    audience: 'For Mac users and the AI Agents they trust to read their files',
+    capturedNote: `Every plate is real \`eidx\` output, captured on ${session.capturedOn} against the synthetic \`evals/corpus/\` in a throwaway Catalog.`,
     video,
     parts: [
       {
         nav: 'Connect',
         title: 'Connect & Index in Place',
         short: 'Sources, Interpreters, incremental sync',
-        lead: 'Point `oe` at folders you already use. It reads them in place and keeps a small local **Catalog** of what is inside.',
+        lead: 'Point `eidx` at folders you already use. It reads them in place and keeps a small local **Catalog** of what is inside. Your files are never copied, moved, or modified.',
         steps: [
           {
             plate: '01-sources-and-sync',
             title: 'Register Sources, then sync',
             paragraphs: [
-              '`oe source add` registers a folder as a **Source**. Your files stay where they are. The Catalog records where each **Item** lives and what it contains.',
-              '`oe sync` runs local **Interpreters** on new or changed Items. Run it again and every unchanged Item is skipped.',
+              '`eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.',
+              '`eidx sync` runs local **Interpreters** on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.',
             ],
             bullets: [
               { label: 'First pass', desc: `${f.itemsIndexed} Items across ${f.sources} Sources in ${s1} s` },
-              { label: 'Idle pass', desc: `${f.idleSkipped} skipped, ${f.idleIndexed} indexed, in ${f.sync2Ms} ms` },
+              { label: 'Idle pass', desc: `${f.idleSkipped} skipped, updated=${f.idleUpdated}, in ${f.sync2Ms} ms` },
               { label: 'Your files', desc: filesLine },
             ],
             note: { kicker: 'More Sources', text: 'iCloud Drive, Apple Photos, and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.' },
@@ -110,39 +117,39 @@ export function guideSpec(session, video) {
           rows: [
             ['**Apple Vision OCR**', 'Screenshots, photos, video keyframes', 'Exact words inside images'],
             ['**pdftotext**', 'PDFs', 'Page text'],
-            ['**Clipstral MLX** (8bit)', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
+            ['**Clipstral MLX**', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
             ['**Whisper** (`whisper-cli`)', 'Speech in audio and video', 'Timestamped transcripts'],
             ['**Clef** via Ollama', 'Items you choose to triage', 'Calibrated Decisions (Part 2)'],
           ],
-          foot: 'Every Interpreter runs on this Mac. Indexing never uploads an Item.',
+          foot: 'Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.',
         },
       },
       {
         nav: 'Search',
-        title: 'Search, Peek & Clef Triage',
+        title: 'Hybrid Search, Bounded Peek & Clef Triage',
         short: 'Two-stage eyes and calibrated Decisions',
-        lead: 'Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** opens one Match with a bounded view.',
+        lead: 'Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** opens one Match with a bounded view. **Triage** adds calibrated Decisions you can filter by.',
         steps: [
           {
             plate: '02-hybrid-search',
-            title: 'Search words, pictures, and speech at once',
+            title: 'Search words, visuals, and speech at once',
             paragraphs: [
-              '`oe search` ranks in tiers: exact text first, then visual matches above a 0.18 similarity floor, then a looser text fallback.',
+              'With `--visual`, `eidx search` fuses text and Clipstral visual rankings. One query can match OCR, PDF text, a transcript, or a picture with no words.',
               'Video hits come back as **Segments**. The locator carries the time range, like `#15000-30000`.',
             ],
             bullets: [
-              { label: 'Exact text', desc: 'OCR, PDF text, and notes, ranked first' },
               { label: 'Visual', desc: 'Clipstral finds the lighthouse art with no matching words' },
               { label: 'Speech', desc: 'A Whisper transcript Match with its exact range' },
-            ],
-            note: { kicker: 'Search by example', text: '`oe --visual search --image <file>` finds look-alike Images and Segments. The reference is left out unless you pass `--include-self`.' },
-            cli: S.search_text.display,
+              lookAlike ? { label: 'Look-alike', desc: `\`--image\` ranks ${lookAlike[2]} closest at ${lookAlike[1]}` } : null,
+            ].filter(Boolean),
+            note: { kicker: 'Bounded by design', text: 'Snippets cap at 180 characters and `--limit` defaults to 10.' },
+            cli: [S.search_text.display, S.search_image.display].join('\n'),
           },
           {
             plate: '03-bounded-peek',
             title: 'Peek at one Match, not the whole file',
             paragraphs: [
-              'Pass any Match locator to `oe peek`. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.',
+              'Pass any Match locator to `eidx peek`. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.',
               'Every view is bounded. Excerpts cap at 1000 characters by default and page with `--offset`. Keyframes default to 512 px.',
             ],
             bullets: [
@@ -155,9 +162,9 @@ export function guideSpec(session, video) {
             plate: '04-clef-triage',
             title: 'Triage with calibrated Clef Decisions',
             paragraphs: [
-              '`oe triage` asks a typed question: `noul` for yes or no, `choice` for one of your options, `score` for a number.',
-              'Each **Decision** stores its outcome, probabilities, and confidence. Search filters and your Approval policy can both use it.',
-              'The 0.80 bar here is a synthetic demo threshold for this small corpus. The eval suite gates auto-approval at 0.85.',
+              '`eidx triage` asks Clef a typed question: `noul` for yes or no, `choice` for one of your options, `score` for a number.',
+              'Each **Decision** stores its outcome, probabilities, and confidence in the Catalog. `eidx search --decision` filters Matches by it. Decisions never change Items.',
+              'The 0.80 bar is a synthetic demo threshold. The Clef eval suite grades at 0.85.',
             ],
             bullets: [
               { label: 'Clutter', desc: `${f.clutterSelected} of ${f.screensEvaluated} screenshots cleared the 0.80 demo bar` },
@@ -165,73 +172,73 @@ export function guideSpec(session, video) {
               { label: 'Choice', desc: `The hotel receipt landed in ${session.choice.outcome} at ${choiceP} probability` },
             ].filter(Boolean),
             note: session.clefModel === 'clef'
-              ? { kicker: 'Model', text: 'This guide uses the 27B `clef` model with `--clef-model clef`. The default is `clef-flash` 9B.' }
+              ? { kicker: 'Model', text: 'Shown with the 27B `clef` model. The default is `clef-flash` 9B.' }
               : null,
-            cli: S.triage_select.display,
+            cli: [S.triage_select.display, S.search_decision.display].join('\n'),
           },
         ],
         table: {
-          title: 'Search and Peek at a glance',
+          title: 'Search, Peek, and Triage at a glance',
           headers: ['Command', 'Returns'],
           rows: [
-            ['`oe search "words"`', 'Compact Matches with short snippets'],
-            ['`oe --visual search "a scene"`', 'Adds visual Matches above the 0.18 floor'],
-            ['`oe --visual search --image <file>`', 'Look-alike Images and video Segments'],
-            ['`oe search --decision key=outcome`', 'Items filtered by a stored Decision'],
-            ['`oe peek <locator> --keyframe`', 'One bounded JPEG frame'],
-            ['`oe peek <locator> --transcript`', 'One bounded transcript window'],
-            ['`oe triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85`', 'Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`)'],
+            ['`eidx search "words"`', 'Compact Matches with short snippets'],
+            ['`eidx --visual search "a scene"`', 'Fuses visual Matches above the 0.18 similarity floor'],
+            ['`eidx --visual search --image <file>`', 'Look-alike Images and video Segments'],
+            ['`eidx search --decision key=outcome`', 'Matches filtered by a stored Decision'],
+            ['`eidx peek <locator> --keyframe`', 'One bounded JPEG frame'],
+            ['`eidx peek <locator> --transcript`', 'One bounded transcript window'],
+            ['`eidx triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85`', 'Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`)'],
           ],
           foot: 'Matches stay small on purpose. Your Agent peeks only at what it needs.',
         },
       },
       {
-        nav: 'Act',
-        title: 'Approval-Gated Actions, Undo & Always-On MCP',
-        short: 'Action plans, policy, journal, watch, MCP',
-        lead: 'Every change is staged first. Your **Approval policy** decides what may run. The **Action journal** records every step for one-command undo.',
+        nav: 'Always-on',
+        title: 'Always-On Background Sync & Read-Only MCP',
+        short: 'watch, launchd, and three read-only MCP tools',
+        lead: 'Keep the Catalog fresh without thinking about it, then hand it to your Agent through MCP. Every tool reads. None can change a file.',
         steps: [
           {
-            plate: '05-plan-policy-undo',
-            title: 'Stage, approve, execute, undo',
+            plate: '05-watch-and-launchd',
+            title: 'Keep the Catalog fresh on its own',
             paragraphs: [
-              '`oe plan propose` stages an **Action plan** without touching disk. Actions are move, rename, archive, export, and tag. Permanent deletion is never offered.',
-              'The default policy is confirm-all. This `policy.toml` auto-approves only archiving screens clutter that Clef marked yes at the 0.80 demo bar. The tax summary still waits for `--yes`.',
-              '`oe undo` reverses your Actions and refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.',
+              '`eidx watch` runs an incremental sync on an interval. Here one tick picked up a new screenshot and skipped everything else.',
+              '`eidx launchd install` writes a macOS LaunchAgent that syncs when a Source folder changes (`WatchPaths`), with a 300 s fallback (`StartInterval`). `--no-load` only writes the plist. Drop it to start syncing right away.',
             ],
             bullets: [
-              { label: 'Executed', desc: `${f.archivedCount} files archived, each written to the Action journal` },
-              { label: 'Undone', desc: f.restored ? 'Both files back in place after `oe undo --plan`' : 'Undo did not restore every file' },
+              { label: 'New file', desc: `indexed=${f.watchIndexed} on the first watch tick, every other Item skipped` },
+              { label: 'LaunchAgent', desc: `\`com.everyindex.sync\` watches all ${f.sources} Source folders` },
             ],
-            note: { kicker: 'Absolute paths', text: '`destination_prefix` needs an absolute path. The matcher does not expand `~/`; the plate shows it only to scrub your home directory.' },
-            cli: [S.propose_auto.display, 'oe plan execute <PLAN_ID>', 'oe undo --plan <PLAN_ID>'].join('\n'),
+            note: { kicker: 'Manage it', text: '`eidx launchd status` checks it, and `eidx launchd uninstall` removes it. Logs live beside the Catalog.' },
+            cli: [S.watch.display, S.launchd.display].join('\n'),
           },
           {
-            plate: '06-background-and-mcp',
-            title: 'Keep it fresh, then hand it to your Agent',
+            plate: '06-mcp-and-privacy',
+            title: 'Hand the Catalog to your Agent, read-only',
             paragraphs: [
-              '`oe watch` syncs on an interval. `oe launchd install` writes a macOS LaunchAgent that syncs when folders change, with a timed fallback. Drop `--no-load` to load it right away.',
-              '`oe mcp setup` prints the **Privacy boundary** warning and a ready MCP config. With `--policy-only-execution`, the server rejects `approved_by_owner: true`, so only policy-approved Actions run over MCP.',
+              '`eidx mcp setup` prints the **Privacy boundary** warning and a ready MCP client config.',
+              `\`eidx mcp serve\` speaks standard MCP over stdio and lists exactly ${tools.length} tools: ${tools.map((t) => `\`${t}\``).join(', ')}. None can move, rename, delete, or write a Source file. \`triage\` only stores Decisions in the Catalog.`,
             ],
             bullets: [
-              { label: 'New screenshot', desc: 'Indexed on the first watch tick, skipped on the next' },
+              { label: 'Read-only', desc: '`search` and `peek` carry `readOnlyHint: true`' },
+              { label: 'Destructive', desc: '`destructiveHint: false` on every tool' },
             ],
             note: { kicker: 'Privacy boundary', text: 'A cloud model connected as your Agent receives whatever MCP tools return. Prefer a local or privacy-preserving model.' },
-            cli: [S.watch.display, S.launchd.display, S.mcp_setup.display].join('\n'),
+            cli: [S.mcp_setup.display, 'eidx mcp serve'].join('\n'),
           },
         ],
         table: {
-          title: 'Safety at a glance',
+          title: 'Always-on and MCP at a glance',
           headers: ['Piece', 'What it does'],
           rows: [
-            ['**Action plan**', 'A staged preview. Nothing moves until it executes.'],
-            ['**Approval policy**', 'Confirm-all by default. Opt-in rules by Action kind, Source, destination, and Decision.'],
-            ['`--policy-only-execution`', 'MCP Agents cannot approve their own plans.'],
-            ['**Action journal**', 'An append-only record of every executed Action.'],
-            ['`oe undo`', 'Reverses the latest plan, a named plan, or one journal entry. Refuses unsafe conflicts: missing files, occupied destinations, modified exports, or cloud-only Items.'],
+            ['`eidx watch`', 'Incremental sync on an interval. `--max-runs` stops after N ticks for scripts.'],
+            ['`eidx launchd install`', 'A LaunchAgent with WatchPaths and a timed fallback. Also `status` and `uninstall`.'],
+            ['`eidx mcp setup`', 'The Privacy boundary warning plus a copy-paste client config'],
+            ['`eidx mcp serve`', 'Three MCP tools over stdio: search, peek, and triage'],
+            ['**Source Items**', 'Indexed in place. Never copied, moved, renamed, or modified.'],
             ['**Privacy boundary**', 'Indexing stays local. An Agent provider sees only what tools return.'],
           ],
-          foot: 'MCP tools: search, peek, triage, propose_action_plan, execute_action_plan, action_status, undo_action.',
+          foot: `MCP tools: ${tools.join(', ')}. No tool changes a file.`,
         },
       },
     ],
@@ -239,15 +246,15 @@ export function guideSpec(session, video) {
     prompts: [
       { tag: 'Find a moment', sub: 'search + peek', text: 'Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.' },
       { tag: 'Hear it', sub: 'transcript', text: 'Search for the voice note about the reimbursement ledger and quote the transcript with its time range.' },
-      { tag: 'Look-alikes', sub: 'image search', text: 'Find screenshots that look like debug_stacktrace_tmp_01.png and tell me the closest match.' },
-      { tag: 'Triage', sub: 'noul', text: 'Triage my screens Source with the yes or no question is_throwaway_clutter. List only yes answers at 0.80 confidence or higher. Do not change any files.' },
-      { tag: 'Tidy up', sub: 'Action plan', text: 'Propose an Action plan that archives those screenshots into ~/Desktop/Screens/_ClutterArchive. Show me the plan and wait for my approval.' },
-      { tag: 'Undo', sub: 'Action journal', text: 'Undo the last Action plan and confirm every file is back where it started.' },
+      { tag: 'Look-alikes', sub: 'image search', text: 'Find pictures that look like sunset_mountain_landscape.png and tell me the closest match.' },
+      { tag: 'Triage', sub: 'noul', text: 'Triage my screens Source with the yes or no question is_throwaway_clutter. List only yes answers at 0.80 confidence or higher.' },
+      { tag: 'Filter', sub: 'Decision search', text: 'Search for Items where is_throwaway_clutter is yes at 0.80 or higher and tell me what they have in common.' },
+      { tag: 'Sort it', sub: 'choice', text: 'Ask Clef which bucket Receipt Scan 2026-10-14.png belongs in: receipt, reference, debug, or personal. Do not store the Decision.' },
     ],
     closing: {
-      eyebrow: 'Organize Everything',
+      eyebrow: 'Everyindex',
       title: 'What will you find first?',
-      command: 'oe source add ~/Desktop --name desktop',
+      command: 'eidx source add ~/Desktop --name desktop',
     },
   };
 }

@@ -1,4 +1,4 @@
-// Procedural ambient soundtrack for the Organize Everything explainer.
+// Procedural ambient soundtrack for the Everyindex (eidx) explainer.
 // Calm detuned pad + scene-locked felt chimes + a soft dawn shimmer, 48 kHz stereo,
 // exactly timing.duration seconds long (frame-locked to the video).
 // Loudness mastering (two-pass ffmpeg loudnorm to -16 LUFS, TP -1.5, LRA <= 5) happens in render.ts.
@@ -47,6 +47,7 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
     [at("clef"), C.Em7],
     [at("part3"), C.Fmaj9],
     [at("always"), C.G69],
+    [scenes.find((s) => s.id === "always")!.stages![1], C.Am9],
     [at("dawn"), C.CmajBright],
   ];
   const ATT = 2.2;

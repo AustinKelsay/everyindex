@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
-<title>Organize Everything: explainer film</title>
+<title>Everyindex: explainer film</title>
 <style>
   @font-face { font-family: 'Funnel Sans'; src: url('./assets/fonts/funnel-sans-400.ttf') format('truetype'); font-weight: 400; font-display: block; }
   @font-face { font-family: 'Funnel Sans'; src: url('./assets/fonts/funnel-sans-500.ttf') format('truetype'); font-weight: 500; font-display: block; }
@@ -71,9 +71,9 @@
   .chapter .sub { font-size: 30px; color: var(--muted); }
 
   /* ---------- Overview ---------- */
-  .ov-head { position: absolute; left: 0; right: 0; top: 196px; text-align: center; }
-  .ov-head h2 { font-size: 66px; font-weight: 700; letter-spacing: -0.03em; color: var(--ivory); margin-top: 22px; }
-  .ov-row { position: absolute; left: 140px; right: 140px; top: 410px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+  .ov-head { position: absolute; left: 0; right: 0; top: 232px; text-align: center; }
+  .ov-head .ov-emb { width: 76px; height: 76px; display: block; margin: 0 auto 26px; }
+  .ov-row { position: absolute; left: 140px; right: 140px; top: 400px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
   .ov-card { border-radius: 24px; padding: 44px 42px 46px; min-height: 318px; }
   .nw { white-space: nowrap; }
   .ov-card svg { width: 56px; height: 56px; display: block; margin-bottom: 30px; }
@@ -87,7 +87,7 @@
   .beat-head .h { font-size: 44px; font-weight: 700; letter-spacing: -0.025em; color: var(--ivory); white-space: nowrap; }
 
   .win {
-    position: absolute; left: 264px; top: 150px; width: 1392px; height: 757px; border-radius: 16px; overflow: hidden;
+    position: absolute; left: 240px; top: 150px; width: 1440px; height: 757px; border-radius: 16px; overflow: hidden;
     background: rgba(12, 17, 16, 0.95); border: 1px solid rgba(232, 240, 228, 0.15);
     box-shadow: 0 40px 110px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(0, 0, 0, 0.35);
   }
@@ -106,7 +106,7 @@
   .clip { position: relative; height: 667px; overflow: hidden; }
   .lines { position: absolute; left: 0; top: 0; width: 100%; }
   .ln {
-    position: absolute; left: 0; width: 122ch; font-family: var(--mono); font-size: 18px; line-height: 29px;
+    position: absolute; left: 0; width: 126ch; font-family: var(--mono); font-size: 18px; line-height: 29px;
     white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; color: var(--muted); opacity: 0;
     font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0;
   }
@@ -118,6 +118,7 @@
   .ln .sg { color: var(--sage); }
   .ln .sd { color: var(--sand); }
   .ln .rs { color: var(--rose); }
+  .ln .nw { white-space: nowrap; }
   .ring {
     position: absolute; border: 1.5px solid var(--sage); border-radius: 10px; opacity: 0; pointer-events: none;
     background: rgba(175, 197, 142, 0.055);
@@ -175,19 +176,24 @@
         <circle cx="42.5" cy="35.5" r="6.2" fill="none" stroke="#afc58e" stroke-width="2.6"/>
         <path d="M47 40l4.6 4.6" stroke="#afc58e" stroke-width="2.8" stroke-linecap="round"/>
       </svg>
-      <div class="kicker a-k">Local agent toolkit</div>
+      <div class="kicker a-k">Local · Private · Read-only</div>
       <div class="rule a-r"></div>
-      <h1 class="a-h">Organize Everything</h1>
-      <div class="sub a-s">Local eyes and reversible hands for your AI agents.</div>
-      <div class="pill a-p">oe --help</div>
+      <h1 class="a-h">Everyindex</h1>
+      <div class="sub a-s">One local multimodal index across every file, photo, and recording.</div>
+      <div class="pill a-p">eidx --help</div>
     </div>
   </section>
 
   <!-- 2. Overview -->
   <section class="scene" id="s-overview" data-kind="card">
     <div class="ov-head a-h">
+      <svg class="ov-emb" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="5" y="5" width="54" height="54" rx="15" fill="rgba(175,197,142,0.08)" stroke="#afc58e" stroke-width="2.4"/>
+        <path d="M17 22h28M17 32h16M17 42h20" stroke="#f3f5f0" stroke-width="3.2" stroke-linecap="round"/>
+        <circle cx="42.5" cy="35.5" r="6.2" fill="none" stroke="#afc58e" stroke-width="2.6"/>
+        <path d="M47 40l4.6 4.6" stroke="#afc58e" stroke-width="2.8" stroke-linecap="round"/>
+      </svg>
       <div class="rule a-r"></div>
-      <h2>Three ideas</h2>
     </div>
     <div class="ov-row">
       <div class="ov-card glass a-c1">
@@ -197,13 +203,13 @@
       </div>
       <div class="ov-card glass a-c2">
         <svg viewBox="0 0 56 56" aria-hidden="true"><path d="M5 28s8.5-14 23-14 23 14 23 14-8.5 14-23 14S5 28 5 28z" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linejoin="round"/><circle cx="28" cy="28" r="7" fill="none" stroke="#afc58e" stroke-width="2.4"/><circle cx="28" cy="28" r="2.6" fill="#afc58e"/></svg>
-        <h3>Local lenses</h3>
+        <h3>Every modality</h3>
         <p>Vision OCR, <span class="nw">Clipstral 8-bit MLX,</span> Whisper, Clef.</p>
       </div>
       <div class="ov-card glass a-c3">
-        <svg viewBox="0 0 56 56" aria-hidden="true"><path d="M18 20h17a11 11 0 0 1 0 22H20" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linecap="round"/><path d="M24 12l-8 8 8 8" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <h3>Reversible hands</h3>
-        <p>ApprovalPolicy, Action journal, <span class="nw">one-command Undo.</span></p>
+        <svg viewBox="0 0 56 56" aria-hidden="true"><rect x="12" y="25" width="32" height="22" rx="5" fill="none" stroke="#afc58e" stroke-width="2.4"/><path d="M19 25v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linecap="round"/><circle cx="28" cy="36" r="3" fill="#afc58e"/></svg>
+        <h3>Strictly read-only</h3>
+        <p>Two-stage <span class="nw">Search &amp; Peek.</span> Zero copies. <span class="nw">Zero mutations.</span></p>
       </div>
     </div>
   </section>
@@ -223,9 +229,9 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Index</span><span class="h">Register Sources, then sync in place</span></div>
     </div>
-    <div class="win" data-term="sync"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: oe</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="sync"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Four Sources, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
+      <div class="cap glass" data-stage="0">Four kinds of Source, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
     </div>
   </section>
 
@@ -245,7 +251,7 @@
       <div class="hd" data-stage="0"><span class="tag">Search</span><span class="h">Search returns compact Matches</span></div>
       <div class="hd" data-stage="1"><span class="tag">Peek</span><span class="h">Peek opens one Segment</span></div>
     </div>
-    <div class="win" data-term="search"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: oe · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="search"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="kf" id="kf">
         <div class="shot">
           <div class="t1">Q3 Budget Review</div>
@@ -268,9 +274,9 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Triage</span><span class="h">Clef separates clutter from records</span></div>
     </div>
-    <div class="win" data-term="clef"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: oe</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="clef"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Calibrated yes or no with confidence. <b>Clutter scores 0.99 yes;</b> records score no.</div>
+      <div class="cap glass" data-stage="0">Calibrated yes or no with confidence. <b>Then filter Search and Peek by Decision.</b></div>
     </div>
   </section>
 
@@ -279,36 +285,25 @@
     <div class="chapter glass">
       <div class="kicker a-k">Part 3</div>
       <div class="rule a-r"></div>
-      <h2 class="a-h">Reversible hands</h2>
-      <div class="sub a-s">Staged, gated, undoable.</div>
+      <h2 class="a-h">Always on,<br><span class="nw">strictly read-only</span></h2>
+      <div class="sub a-s">Zero mutations.</div>
     </div>
   </section>
 
-  <!-- 9. Plan, policy, execute, undo beat -->
-  <section class="scene" id="s-actions" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Policy</span><span class="h">A policy decides what runs</span></div>
-      <div class="hd" data-stage="1"><span class="tag">Undo</span><span class="h">Execute, then undo the plan</span></div>
-    </div>
-    <div class="win" data-term="actions"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: oe</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
-    <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Only Clef-confirmed screen clutter auto-approves. <b>Everything else waits for you.</b></div>
-      <div class="cap glass" data-stage="1">Undo reverses journaled Actions. <b>Unsafe conflicts and deletes are refused.</b></div>
-    </div>
-  </section>
-
-  <!-- 10. Always on + privacy beat -->
+  <!-- 9. Always on + read-only MCP beat -->
   <section class="scene" id="s-always" data-kind="beat">
     <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Background</span><span class="h">Always on, private by default</span></div>
+      <div class="hd" data-stage="0"><span class="tag">Background</span><span class="h">The Catalog stays fresh on its own</span></div>
+      <div class="hd" data-stage="1"><span class="tag">MCP</span><span class="h">Agents get three read-only tools</span></div>
     </div>
-    <div class="win" data-term="always"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: oe</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="always"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">A LaunchAgent keeps the Catalog fresh. <b>Indexing never leaves your Mac.</b></div>
+      <div class="cap glass" data-stage="0">A LaunchAgent syncs on file changes and every five minutes. <b>Nothing is moved or rewritten.</b></div>
+      <div class="cap glass" data-stage="1">Search, peek, triage. <b>No write or delete tools.</b> Indexing stays local on Apple Silicon.</div>
     </div>
   </section>
 
-  <!-- 11. Dawn closing card -->
+  <!-- 10. Dawn closing card -->
   <section class="scene center" id="s-dawn" data-kind="outro">
     <div class="dawn-card" id="dawn-card">
       <svg class="emblem a-emb" viewBox="0 0 64 64" aria-hidden="true">
@@ -317,9 +312,9 @@
         <circle cx="42.5" cy="35.5" r="6.2" fill="none" stroke="#5f7d43" stroke-width="2.6"/>
         <path d="M47 40l4.6 4.6" stroke="#5f7d43" stroke-width="2.8" stroke-linecap="round"/>
       </svg>
-      <h2 class="a-h">Index in place.<br>Undo your Actions.</h2>
-      <div class="sub a-s">Give your AI eyes and hands. Keep every file in place.</div>
-      <div class="cta a-p">oe --help</div>
+      <h2 class="a-h">Index in place.<br>Find anything.</h2>
+      <div class="sub a-s">Give your AI agents local eyes across Mac, iCloud, Photos, and Drive.</div>
+      <div class="cta a-p">eidx --help</div>
     </div>
   </section>
 
@@ -482,49 +477,49 @@ function drawSky(t, d) {
 }
 
 // ---------- terminal engine ----------
-const LH = 29, CAP = 23, COLS = 122;
+const LH = 29, CAP = 23, COLS = 126;
 const PRIV = 'Privacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.';
-const PRIV_MCP = 'Privacy boundary: Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac; source Items are indexed in place and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and Action plans) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.';
-const PLAN = 'plan-1796586927842-59991-1';
+const PRIV_MCP = 'Privacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac; source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches and peek excerpts/keyframes/transcripts/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.';
+const LA = 'com.everyindex.sync';
 
 const TERMS = {
   sync: {
     items: [
-      { cmd: 'oe source add ~/Screens --name screens', at: 0.45 },
+      { cmd: 'eidx source add ~/Screens --name screens', at: 0.45 },
       { out: "Registered source 'screens' (local_folder) -> ~/Screens" },
       { out: PRIV, cls: 'dim' },
-      { cmd: 'oe source add ~/Downloads --name downloads', gap: 0.08 },
-      { out: "Registered source 'downloads' (local_folder) -> ~/Downloads" },
-      { out: PRIV, cls: 'dim' },
-      { cmd: 'oe source add --kind icloud-drive --name icloud-docs', gap: 0.08 },
+      { cmd: 'eidx source add --kind icloud-drive --name icloud-docs', gap: 0.08 },
       { out: "Registered source 'icloud-docs' (icloud_drive) -> ~/Library/Mobile Documents/com~apple~CloudDocs" },
       { out: PRIV, cls: 'dim' },
-      { cmd: 'oe source add --kind apple-photos --name photos', gap: 0.08 },
+      { cmd: 'eidx source add --kind apple-photos --name photos', gap: 0.08 },
       { out: "Registered source 'photos' (apple_photos) -> ~/Pictures/Photos Library.photoslibrary" },
       { out: PRIV, cls: 'dim' },
-      { cmd: 'oe --visual --whisper-model ~/.local/share/organize-everything/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
+      { cmd: 'eidx source add gdrive:Documents --kind rclone --name gdrive', gap: 0.08 },
+      { out: "Registered source 'gdrive' (rclone) -> gdrive:Documents" },
+      { out: PRIV, cls: 'dim' },
+      { cmd: 'eidx --visual --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
       { out: "Synced 'screens': indexed=214, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'downloads': indexed=388, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
       { out: "Synced 'icloud-docs': indexed=612, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
       { out: "Synced 'photos': indexed=1480, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { cmd: 'time oe sync', gap: 0.08 },
+      { out: "Synced 'gdrive': indexed=388, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
+      { cmd: 'time eidx sync', gap: 0.08 },
       { out: "Synced 'screens': indexed=0, updated=0, skipped=214, stale=0, errors=0", id: 'idleA' },
-      { out: "Synced 'downloads': indexed=0, updated=0, skipped=388, stale=0, errors=0" },
       { out: "Synced 'icloud-docs': indexed=0, updated=0, skipped=612, stale=0, errors=0" },
       { out: "Synced 'photos': indexed=0, updated=0, skipped=1480, stale=0, errors=0" },
-      { out: 'oe sync  0.02s user 0.05s system 68% cpu 0.104 total', id: 'idleB' },
+      { out: "Synced 'gdrive': indexed=0, updated=0, skipped=388, stale=0, errors=0" },
+      { out: 'eidx sync  0.02s user 0.05s system 68% cpu 0.104 total', id: 'idleB' },
       { prompt: true },
     ],
     rings: [{ a: 'idleA', b: 'idleB', to: 6.4 }],
   },
   search: {
     items: [
-      { cmd: 'oe --visual search "q3 budget review"', at: 0.5 },
+      { cmd: 'eidx --visual search "q3 budget review"', at: 0.5 },
       { out: '[0.0331] (screens:hybrid) ~/Screens/q3-review.mov#42000-57000 [42000ms..57000ms] · So for Q3 the budget line moves', id: 'm1', stagger: 0.1 },
-      { out: '[0.0318] (downloads:hybrid) ~/Downloads/q3-budget-draft.pdf · Q3 budget draft. Shared drive line items and vendor totals', stagger: 0.1 },
+      { out: '[0.0318] (gdrive:hybrid) rclone://gdrive/Documents/q3-budget-draft.pdf · Q3 budget draft. Shared drive line items', stagger: 0.1 },
       { out: '[0.0296] (icloud-docs:hybrid) ~/Library/Mobile Documents/com~apple~CloudDocs/q3-notes.pdf · Q3 budget review agenda', stagger: 0.1 },
       { out: '[0.0271] (photos:hybrid) photos://Photos Library/7C2E91A4-5B1D-4F0E-9A3C-2D8F1B6E4A10 · Q3 BUDGET whiteboard', id: 'm4', stagger: 0.1 },
-      { cmd: 'oe peek ~/Screens/q3-review.mov#42000-57000 --keyframe --transcript', at: 3.95 },
+      { cmd: 'eidx peek ~/Screens/q3-review.mov#42000-57000 --keyframe --transcript', at: 3.95 },
       { out: '~/Screens/q3-review.mov#42000-57000 [source=screens, kind=video, status=active, bytes=48213504]', id: 'p1' },
       { out: 'segment: id=318 index=2 range=42000ms..57000ms locator=~/Screens/q3-review.mov#42000-57000' },
       { out: 'keyframe: 512x288 image/jpeg @ 49500ms (18736 bytes; pass --json for base64 payload)' },
@@ -537,15 +532,18 @@ const TERMS = {
   },
   clef: {
     items: [
-      { cmd: 'oe --clef-model clef triage --all --question is_throwaway_clutter --kind noul \\', at: 0.45 },
+      { cmd: 'eidx --clef-model clef triage --all --question is_throwaway_clutter --kind noul \\', at: 0.3 },
       { cont: '  --instructions "Is this throwaway clutter, like debug logs or scratch notes? Receipts and invoices are records."' },
-      { out: 'Triaged 5 catalog candidates -> 5 selected:', gap: 0.35 },
-      { out: '[0.9915] (is_throwaway_clutter=yes (0.99)) ~/Screens/debug-log.txt · debug log tmp stack trace line 1', id: 'y1', stagger: 0.1 },
-      { out: '[0.9879] (is_throwaway_clutter=yes (0.99)) ~/Screens/scratch.txt · TODO scratch test test asdf copy of copy', id: 'y2', stagger: 0.1 },
-      { out: '[0.0278] (is_throwaway_clutter=no (0.97)) ~/Downloads/receipt-hardware.txt · Receipt Hardware store Total 82.10', id: 'n1', stagger: 0.1 },
-      { out: '[0.0085] (is_throwaway_clutter=no (0.99)) ~/Downloads/utility-receipt.txt · Tax receipt 2026 City Water Utility Paid 214.55 Keep for records', stagger: 0.1 },
-      { out: '[0.0051] (is_throwaway_clutter=no (0.99)) ~/Downloads/acme-invoice-q3.txt · Invoice INV-2041 Acme Studio Total due: 1,240.00 USD Quarterly invoice Q3', id: 'n3', stagger: 0.1 },
-      { cmd: 'oe peek ~/Screens/debug-log.txt --decisions', at: 3.5 },
+      { out: 'Triaged 5 catalog candidates -> 5 selected:', gap: 0.18 },
+      { out: '[0.9915] (is_throwaway_clutter=yes (0.99)) ~/Screens/debug-log.txt · debug log tmp stack trace line 1', id: 'y1', stagger: 0.06 },
+      { out: '[0.9879] (is_throwaway_clutter=yes (0.99)) ~/Screens/scratch.txt · TODO scratch test test asdf copy of copy', id: 'y2', stagger: 0.06 },
+      { out: '[0.0278] (is_throwaway_clutter=no (0.97)) rclone://gdrive/Documents/receipt-hardware.txt · Receipt Hardware store Total 82.10', id: 'n1', stagger: 0.06 },
+      { out: '[0.0085] (is_throwaway_clutter=no (0.99)) ~/Screens/utility-receipt.txt · Tax receipt 2026 City Water Utility Paid 214.55', stagger: 0.06 },
+      { out: '[0.0051] (is_throwaway_clutter=no (0.99)) rclone://gdrive/Documents/acme-invoice-q3.txt · Invoice INV-2041 Acme Studio', id: 'n3', stagger: 0.06 },
+      { cmd: 'eidx search --decision is_throwaway_clutter=yes --min-confidence 0.9', at: 2.6 },
+      { out: '[0.9915] (screens:decision) ~/Screens/debug-log.txt · is_throwaway_clutter=yes (0.99) · debug-log.txt', id: 'f1' },
+      { out: '[0.9879] (screens:decision) ~/Screens/scratch.txt · is_throwaway_clutter=yes (0.99) · scratch.txt', id: 'f2' },
+      { cmd: 'eidx peek ~/Screens/debug-log.txt --decisions', at: 4.1 },
       { out: '~/Screens/debug-log.txt [source=screens, kind=text, status=active, bytes=33]' },
       { out: 'decision: is_throwaway_clutter@v1 (clef, noul) = yes [confidence=0.9915]', id: 'dc' },
       { out: '--- text (plain_text@1.0) [offset=0, total_chars=33, truncated=false] ---' },
@@ -553,74 +551,49 @@ const TERMS = {
       { out: 'stack trace line 1' },
       { prompt: true },
     ],
-    rings: [{ a: 'y1', b: 'y2', to: 3.25 }, { a: 'n1', b: 'n3', from: 3.35, to: 4.45 }, { a: 'dc', b: 'dc', from: 4.6, to: 5.6 }],
-  },
-  actions: {
-    items: [
-      { cmd: 'cat ~/.config/oe/policy.toml', at: 0.45 },
-      { out: 'mode = "auto_rules"', stagger: 0.03 },
-      { out: '', stagger: 0.03 },
-      { out: '[[auto_approve_rules]]', stagger: 0.03 },
-      { out: 'name = "screen-clutter"', stagger: 0.03 },
-      { out: 'action_kind = "archive"', stagger: 0.03 },
-      { out: 'source_name = "screens"', stagger: 0.03 },
-      { out: '', stagger: 0.03 },
-      { out: '[auto_approve_rules.decision]', id: 'd1', stagger: 0.03 },
-      { out: 'question_key = "is_throwaway_clutter"', stagger: 0.03 },
-      { out: 'expected_outcome = "yes"', stagger: 0.03 },
-      { out: 'min_confidence = 0.85', id: 'd4', stagger: 0.03 },
-      { cmd: 'oe plan propose --policy ~/.config/oe/policy.toml --dest ~/Screens/_Archive \\', at: 1.5 },
-      { cont: '    --archive ~/Screens/debug-log.txt --archive ~/Screens/scratch.txt' },
-      { out: `Plan ${PLAN} [status=staged, approval=auto_approved, actions=2]`, id: 'pp1', gap: 0.2 },
-      { out: '  [0] archive (auto_approved rule=screen-clutter): ~/Screens/debug-log.txt -> ~/Screens/_Archive/debug-log.txt' },
-      { out: '  [1] archive (auto_approved rule=screen-clutter): ~/Screens/scratch.txt -> ~/Screens/_Archive/scratch.txt', id: 'pp3' },
-      { cmd: `oe plan execute ${PLAN}`, at: 4.3 },
-      { out: `Executed plan ${PLAN} (2 action(s), approved_by_owner=false, auto_approved=true):` },
-      { out: '  #1 [archive] ~/Screens/debug-log.txt -> ~/Screens/_Archive/debug-log.txt' },
-      { out: '  #2 [archive] ~/Screens/scratch.txt -> ~/Screens/_Archive/scratch.txt' },
-      { cmd: `oe undo --plan ${PLAN}`, gap: 0.25 },
-      { out: `Restored 2 action(s) from plan ${PLAN}:`, id: 'u1' },
-      { out: '  #3 [undo_archive] ~/Screens/_Archive/scratch.txt -> ~/Screens/scratch.txt' },
-      { out: '  #4 [undo_archive] ~/Screens/_Archive/debug-log.txt -> ~/Screens/debug-log.txt', id: 'u3' },
-      { cmd: 'oe plan propose --plan-file delete.json', at: 6.35 },
-      { out: "error: permanent deletion is forbidden at the Action boundary (ADR 0005): 'delete'", id: 'e1' },
-      { prompt: true },
-    ],
-    rings: [
-      { a: 'd1', b: 'd4', to: 2.35 },
-      { a: 'pp1', b: 'pp3', to: 3.95 },
-      { a: 'u1', b: 'u3', to: 6.85 },
-      { a: 'e1', b: 'e1', from: 7.0, to: 8.0 },
-    ],
+    rings: [{ a: 'y1', b: 'n3', to: 2.6 }, { a: 'f1', b: 'f2', to: 4.1 }, { a: 'dc', b: 'dc', to: 5.6 }],
   },
   always: {
     items: [
-      { cmd: 'oe --visual launchd install --interval-secs 300', at: 0.45 },
-      { out: "Installed LaunchAgent 'com.organize-everything.sync' -> ~/Library/LaunchAgents/com.organize-everything.sync.plist (loaded=true)", id: 'l1' },
-      { out: 'Logs: ~/.local/share/organize-everything/logs/com.organize-everything.sync.out.log | ~/.local/share/organize-everything/logs/com.organize-everything.sync.err.log', id: 'l2', cls: 'dim' },
-      { cmd: 'oe --visual mcp serve --policy ~/.config/oe/policy.toml --policy-only-execution', at: 2.2 },
-      { out: 'organize-everything MCP server ready on stdio.', gap: 0.25 },
-      { out: 'Policy-only execution enabled: MCP Agents cannot set approved_by_owner=true.', id: 'm2', stagger: 0.12 },
-      { out: PRIV_MCP, id: 'm3', stagger: 0.12 },
+      { cmd: 'eidx --visual launchd install --interval-secs 300', at: 0.45 },
+      { out: `Installed LaunchAgent '${LA}' -> ~/Library/LaunchAgents/${LA}.plist (loaded=true)`, id: 'l1' },
+      { out: `Logs: ~/.local/share/everyindex/logs/${LA}.out.log | ~/.local/share/everyindex/logs/${LA}.err.log`, id: 'l2', cls: 'dim' },
+      { cmd: 'eidx --visual watch --interval-secs 60', at: 2.65 },
+      { out: "[watch #1] 'screens': indexed=2, updated=1, skipped=212, stale=0, errors=0", id: 'w1', gap: 0.35 },
+      { out: "[watch #1] 'icloud-docs': indexed=0, updated=1, skipped=611, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #1] 'photos': indexed=3, updated=0, skipped=1480, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #1] 'gdrive': indexed=0, updated=0, skipped=388, stale=0, errors=0", id: 'w4', stagger: 0.1 },
+      { out: '^C', cls: 'dim', gap: 2.0 },
+      { cmd: "eidx --visual mcp serve < list-tools.jsonl | jq -r '.result.tools[]?.name'", at: 7.25 },
+      { out: 'Everyindex read-only MCP server ready on stdio.', gap: 0.25 },
+      { out: PRIV_MCP, id: 'pv', stagger: 0.12 },
+      { out: 'search', id: 't1', gap: 0.5 },
+      { out: 'peek', stagger: 0.1 },
+      { out: 'triage', id: 't3', stagger: 0.1 },
+      { prompt: true },
     ],
-    rings: [{ a: 'l1', b: 'l1', to: 2.3 }, { a: 'm2', b: 'm3', to: 5.6 }],
+    rings: [{ a: 'l1', b: 'l2', to: 2.55 }, { a: 'w1', b: 'w4', to: 6.6 }, { a: 'pv', b: 'pv', to: 10.6 }, { a: 't1', b: 't3', from: 10.7, to: 13.4 }],
   },
 };
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const HL = [
-  [/(updated=0)/g, 'iv'],
+  [/(?<=^Synced [^\n]*)(updated=0)/g, 'iv'],
+  [/(non-private|speech-to-text|privacy-preserving)/g, 'nw'],
   [/(\d\.\d{3} total)/g, 'sg'],
   [/(=yes \(0\.\d\d\))/g, 'sg'],
   [/(=no \(0\.\d\d\))/g, 'sd'],
-  [/(approval=auto_approved|auto_approved=true)/g, 'sg'],
-  [/(\[undo_archive\])/g, 'sg'],
-  [/^(error:)/g, 'rs'],
   [/^(Privacy boundary:)/g, 'sg'],
+  [/(stay 100% local on this Mac)/g, 'iv'],
+  [/(never modified)/g, 'iv'],
   [/^(\[0\.\d{4}\])/g, 'iv'],
   [/(#\d{5}-\d{5})/g, 'sg'],
-  [/(--policy-only-execution|Policy-only execution enabled:)/g, 'sg'],
+  [/(512x288 image\/jpeg)/g, 'sg'],
+  [/(:decision\))/g, 'sg'],
   [/(\(loaded=true\))/g, 'sg'],
+  [/^(\[watch #\d+\])/g, 'sg'],
+  [/(read-only MCP server)/g, 'sg'],
+  [/^(search|peek|triage)$/g, 'sg'],
   [/(= yes \[confidence=0\.\d+\])/g, 'sg'],
 ];
 function highlight(text) {
@@ -851,7 +824,7 @@ window.__copyManifest = function () {
       };
     }
     const visible = s.id === 'dawn' ? s.end - TIMING.sunrise.cardIn : s.end - s.start;
-    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.pill,.cta')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ')).join(' ');
+    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.pill,.cta')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ')).join(' ');
     return { id: s.id, kind: 'card', start: s.start, end: s.end, visible, text: text.replace(/\s+/g, ' ').trim(), words: words(text) };
   });
 };

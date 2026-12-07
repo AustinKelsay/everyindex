@@ -6,7 +6,7 @@
 //   bun marketing/render.ts --determinism  QA + capture every 6th frame twice in parallel tabs and compare hashes
 //
 // Full render writes exactly these artifacts (and removes anything stale in marketing/out/):
-//   organize-everything-explainer.mp4  H.264 yuv420p BT.709 (1/1/1), +faststart, AAC -16 LUFS, native chapters
+//   everyindex-explainer.mp4           H.264 yuv420p BT.709 (1/1/1), +faststart, AAC -16 LUFS, native chapters
 //   chapters.json                      [{ title, startSec, label }]
 //   poster.png                         crisp 1920x1080 title card (rendered straight from the scene)
 //   video-contact-sheet.png            4x3 sheet of beat midpoints extracted from the FINAL encoded MP4
@@ -20,11 +20,11 @@ import { SAMPLE_RATE, synthesizeSoundtrack } from "./audio.ts";
 const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const MK = resolve(import.meta.dir);
 const OUT_DIR = join(MK, "out");
-const FINAL = join(OUT_DIR, "organize-everything-explainer.mp4");
+const FINAL = join(OUT_DIR, "everyindex-explainer.mp4");
 const FPS = timing.fps;
 const TOTAL_FRAMES = Math.round(timing.duration * FPS);
 const PREVIEW = process.argv.includes("--preview");
-const WORKERS = Number(process.env.OE_RENDER_WORKERS || 6);
+const WORKERS = Number(process.env.EIDX_RENDER_WORKERS || 6);
 const LUFS = -16.0, TP = -1.5, LRA = 5;
 
 if (Math.abs(TOTAL_FRAMES / FPS - timing.duration) > 1e-9) throw new Error("duration must be a whole number of frames");
@@ -52,14 +52,14 @@ const server = Bun.serve({
   },
 });
 const sceneUrl = `http://127.0.0.1:${server.port}/scene.html`;
-const userDataDir = mkdtempSync(join(tmpdir(), "oe-chrome-"));
+const userDataDir = mkdtempSync(join(tmpdir(), "eidx-chrome-"));
 const debugPort = 19422 + Math.floor(Math.random() * 1000);
 const chrome = spawn({
   cmd: [
     CHROME, "--headless=new", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${userDataDir}`,
     "--window-size=1920,1080", "--force-device-scale-factor=1", "--hide-scrollbars", "--mute-audio",
     "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-gpu-sandbox",
-    "--force-color-profile=srgb", ...(process.env.OE_CHROME_GPU ? [] : ["--disable-gpu", "--disable-gpu-compositing"]), "--no-first-run", "--no-default-browser-check", "about:blank",
+    "--force-color-profile=srgb", ...(process.env.EIDX_CHROME_GPU ? [] : ["--disable-gpu", "--disable-gpu-compositing"]), "--no-first-run", "--no-default-browser-check", "about:blank",
   ],
   stdout: "ignore",
   stderr: "ignore",
@@ -162,7 +162,23 @@ async function runQa(cdp: CDP) {
       throw new Error(`Privacy QA failed (${label}): personal path found`);
     }
   }
-  console.log("Copy QA passed | 0 em-dashes, 0 personal paths");
+  // Brand QA: Everyindex is strictly read-only. No legacy brand, CLI name, or mutation vocabulary may survive.
+  const BANNED: [RegExp, string][] = [
+    [/organize-everything/i, '"organize-everything"'],
+    [/organize everything/i, '"Organize Everything"'],
+    [/(^|[^A-Za-z0-9_.\/-])oe\s/m, '"oe "'],
+    [/undo/i, '"undo"'],
+    [/policy\.toml/i, '"policy.toml"'],
+    [/approved_by_owner|auto_approve|plan (propose|execute)/i, "Action/plan vocabulary"],
+  ];
+  const brandTargets = [...raw, ["chapters", chapterList().map((c) => `${c.title} ${c.label}`).join("\n")]];
+  for (const [label, text] of brandTargets) {
+    for (const [re, name] of BANNED) {
+      const m = text.match(re);
+      if (m) throw new Error(`Brand QA failed (${label}): found ${name} near "${text.slice(Math.max(0, (m.index ?? 0) - 30), (m.index ?? 0) + 40).replace(/\n/g, " ")}"`);
+    }
+  }
+  console.log("Copy QA passed | 0 em-dashes, 0 personal paths | Brand QA: 0 organize-everything, 0 Organize Everything, 0 \"oe \", 0 undo, 0 policy.toml");
 
   // Pacing QA (Finite Guides canon): cards <= 215 WPM visible; beat callouts <= 205 WPM solid, <= 240 WPM visible.
   const man: any[] = await cdp.eval("window.__copyManifest()");
@@ -195,10 +211,10 @@ async function runQa(cdp: CDP) {
     const res: string[] = await cdp.eval(`window.__layoutQa(${(f / FPS).toFixed(6)})`);
     res.forEach((r) => issues.add(`t=${(f / FPS).toFixed(2)} ${r}`));
   }
-  if (process.env.OE_DUMP_TERMS) console.log(JSON.stringify(await cdp.eval("window.__termRows()"), null, 1));
+  if (process.env.EIDX_DUMP_TERMS) console.log(JSON.stringify(await cdp.eval("window.__termRows()"), null, 1));
   if (issues.size) {
     const msg = `Layout QA failed:\n${[...issues].slice(0, 40).join("\n")}`;
-    if (PREVIEW && process.env.OE_QA_WARN) console.warn(msg);
+    if (PREVIEW && process.env.EIDX_QA_WARN) console.warn(msg);
     else throw new Error(msg);
   }
   console.log(`Layout QA passed | ${Math.ceil(TOTAL_FRAMES / 5)} sampled frames: 0 clipped text, 0 overlaps, 0 safe-area breaches`);
@@ -235,16 +251,18 @@ function masterAudio(work: string): string {
 // ---------------- chapters ----------------
 type Chapter = { title: string; startSec: number; label: string };
 function chapterList(): Chapter[] {
-  return timing.chapters.map((c) => {
-    const s = timing.scenes.find((x) => x.id === c.startId);
+  return (timing.chapters as { startId: string; stage?: number; title: string; label: string }[]).map((c) => {
+    const s = timing.scenes.find((x) => x.id === c.startId) as { start: number; stages?: number[] } | undefined;
     if (!s) throw new Error(`unknown chapter scene ${c.startId}`);
-    return { title: c.title, startSec: Number(s.start.toFixed(3)), label: c.label };
+    const start = c.stage != null ? s.stages?.[c.stage] : s.start;
+    if (start == null) throw new Error(`unknown chapter stage ${c.startId}#${c.stage}`);
+    return { title: c.title, startSec: Number(start.toFixed(3)), label: c.label };
   });
 }
 function ffmeta(chs: Chapter[]): string {
   const e = (s: string) => s.replace(/([=;#\\\n])/g, "\\$1");
   const totalMs = Math.round(timing.duration * 1000);
-  const lines = [";FFMETADATA1", `title=${e(timing.title)}`, "artist=Organize Everything", ""];
+  const lines = [";FFMETADATA1", `title=${e(timing.title)}`, "artist=Everyindex", ""];
   chs.forEach((c, i) => {
     const start = Math.round(c.startSec * 1000);
     const end = i + 1 < chs.length ? Math.round(chs[i + 1].startSec * 1000) : totalMs;
@@ -281,7 +299,7 @@ function verify(chs: Chapter[]) {
   if (moov < 0 || (mdat >= 0 && moov > mdat)) fail("moov atom is not at the front (+faststart)");
   const loud = lufsStats(FINAL);
   return {
-    file: "marketing/out/organize-everything-explainer.mp4",
+    file: "marketing/out/everyindex-explainer.mp4",
     sizeMB: Number((Number(info.format.size) / 1048576).toFixed(2)),
     formatDuration: Number(info.format.duration),
     video: { codec: v.codec_name, profile: v.profile, width: v.width, height: v.height, pix_fmt: v.pix_fmt, r_frame_rate: v.r_frame_rate, frames: Number(v.nb_read_frames), duration: vdur, color: `${v.color_primaries}/${v.color_transfer}/${v.color_space}`, range: v.color_range },
@@ -292,7 +310,7 @@ function verify(chs: Chapter[]) {
 }
 
 // ---------------- main ----------------
-const work = mkdtempSync(join(tmpdir(), "oe-render-"));
+const work = mkdtempSync(join(tmpdir(), "eidx-render-"));
 try {
   await waitForChrome();
   const qa = await openTab();

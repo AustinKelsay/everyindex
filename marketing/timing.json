@@ -3,7 +3,7 @@
   "width": 1920,
   "height": 1080,
   "duration": 60.0,
-  "title": "Organize Everything: Local eyes and reversible hands for your AI agents",
+  "title": "Everyindex: One local multimodal index across every file, photo, and recording",
   "transition": { "in": 0.45, "out": 0.3 },
   "sunrise": { "start": 53.0, "end": 55.2, "cardIn": 54.6 },
   "scenes": [
@@ -15,24 +15,23 @@
     { "id": "search", "kind": "beat", "start": 23.8, "end": 31.4, "stages": [23.8, 27.6] },
     { "id": "clef", "kind": "beat", "start": 31.4, "end": 37.0, "stages": [31.4] },
     { "id": "part3", "kind": "card", "start": 37.0, "end": 39.4 },
-    { "id": "actions", "kind": "beat", "start": 39.4, "end": 47.4, "stages": [39.4, 43.4] },
-    { "id": "always", "kind": "beat", "start": 47.4, "end": 53.0, "stages": [47.4] },
+    { "id": "always", "kind": "beat", "start": 39.4, "end": 53.0, "stages": [39.4, 46.2] },
     { "id": "dawn", "kind": "outro", "start": 53.0, "end": 60.0 }
   ],
   "chapters": [
-    { "startId": "title", "title": "Organize Everything", "label": "Intro" },
+    { "startId": "title", "title": "Everyindex", "label": "Intro" },
     { "startId": "overview", "title": "Three ideas", "label": "Overview" },
     { "startId": "part1", "title": "Index without copying", "label": "Part 1" },
     { "startId": "part2", "title": "Search, then Peek", "label": "Part 2" },
     { "startId": "clef", "title": "Calibrated Clef triage", "label": "Part 2" },
-    { "startId": "part3", "title": "Policy-gated actions and Undo", "label": "Part 3" },
-    { "startId": "always", "title": "Always on, private by default", "label": "Part 3" },
-    { "startId": "dawn", "title": "Index in place. Undo your Actions.", "label": "Outro" }
+    { "startId": "part3", "title": "Always on, strictly read-only", "label": "Part 3" },
+    { "startId": "always", "stage": 1, "title": "Three read-only MCP tools", "label": "Part 3" },
+    { "startId": "dawn", "title": "Index in place. Find anything.", "label": "Outro" }
   ],
   "poster": 3.4,
   "contactSheet": {
     "grid": [4, 3],
-    "times": [3.4, 10.4, 14.2, 20.4, 27.2, 30.8, 36.4, 38.8, 42.9, 46.9, 51.4, 58.0]
+    "times": [3.4, 10.4, 14.2, 20.4, 27.2, 30.8, 36.4, 38.8, 45.6, 49.2, 52.6, 58.0]
   },
-  "qaTransitions": [4.6, 12.6, 27.75, 37.0, 53.9]
+  "qaTransitions": [4.6, 12.6, 27.75, 37.0, 46.35, 53.9]
 }

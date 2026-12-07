@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Organize Everything visual guide builder.
+// Everyindex visual guide builder.
 //
 //   node guide/build.mjs            # reuse guide/captures/session.json (or capture if missing)
-//   node guide/build.mjs --capture  # re-run every oe command against a temp Catalog first
+//   node guide/build.mjs --capture  # re-run every eidx command against a temp Catalog first
 //
 // Outputs: guide/annotated/*.png, guide/index.html, guide/GUIDE.md,
-//          guide/organize-everything-guide.pdf
-// Requires: Node 22+ (global WebSocket), Google Chrome. Capture also needs
-//           target/release/oe, Ollama with the Clef model, and the Clipstral helper.
+//          guide/everyindex-guide.pdf
+// Requires: Node 22+ (global WebSocket), Google Chrome, jq. Capture also needs
+//           target/release/eidx, uv, whisper-cli, Ollama with the Clef model, and a
+//           Whisper GGML model under ~/.cache/eidx-guide/whisper/ (see src/capture.mjs).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,7 +26,10 @@ const CAPTURES = path.join(GUIDE, 'captures');
 const ANNOTATED = path.join(GUIDE, 'annotated');
 const ASSETS = path.join(GUIDE, 'assets');
 const FONT = path.join(ASSETS, 'SpaceGrotesk.ttf');
-const PDF_OUT = path.join(GUIDE, 'organize-everything-guide.pdf');
+const PDF_NAME = 'everyindex-guide.pdf';
+const PDF_OUT = path.join(GUIDE, PDF_NAME);
+// Pre-rebrand output; removed so only one PDF ships.
+const OLD_PDF = path.join(GUIDE, 'organize-everything-guide.pdf');
 const args = new Set(process.argv.slice(2));
 
 const log = (m) => process.stdout.write(`${m}\n`);
@@ -37,14 +41,25 @@ function assertClean(label, text) {
     [/—/, 'em-dash'],
     [new RegExp(RH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'real home path'],
     [/\/Users\//, '/Users/ path'],
-    [/\/tmp\/oe-guide-|\/private\/tmp/, 'temp path'],
+    [/\/tmp\/(?:eidx|oe)-guide-|\/private\/tmp|\/var\/folders\//, 'temp path'],
+    [/\.local\/share\/(?!everyindex\/)/, 'real data dir outside the temp Catalog'],
     [/\bfinite\b/i, 'Finite branding'],
-    [/undo anything/i, 'overstated undo guarantee'],
+    [/organize[- ]?everything/i, 'old Organize Everything brand'],
+    [/(^|[\s`"'(>$])oe\s+(?:--|source|sync|search|peek|triage|watch|launchd|mcp|plan|undo)\b/m, 'old oe command'],
+    [/\boe-eval\b|\/oe\b/, 'old oe binary'],
+    [/\bundo\b/i, 'undo (Everyindex is read-only)'],
+    [/policy\.toml|plan (?:propose|execute|journal)|approval policy|action plan/i, 'Action plan or Approval policy'],
   ];
   for (const [re, what] of checks) {
     const m = text.match(re);
     if (m) throw new Error(`Copy QA failed (${label}): contains ${what} near "${text.slice(Math.max(0, m.index - 40), m.index + 40)}"`);
   }
+}
+
+// Generated text files must pass `git diff --check`.
+function assertNoTrailingWhitespace(label, text) {
+  const bad = text.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /[ \t]$/.test(l));
+  if (bad.length) throw new Error(`Whitespace QA failed (${label}): trailing whitespace on line(s) ${bad.slice(0, 5).map(([n]) => n).join(', ')}`);
 }
 
 // The printed PDF must carry no URI annotation that points at this machine
@@ -77,10 +92,10 @@ async function main() {
   const sessionPath = path.join(CAPTURES, 'session.json');
   let session;
   if (args.has('--capture') || !fs.existsSync(sessionPath)) {
-    log('[1/5] Capturing real oe output against a temp Catalog over evals/corpus/ ...');
+    log('[1/5] Capturing real eidx output against a temp HOME + Catalog over evals/corpus/ ...');
     session = runCapture({ repo: REPO, outDir: CAPTURES });
   } else {
-    log('[1/5] Reusing guide/captures/session.json (pass --capture to re-run oe)');
+    log('[1/5] Reusing guide/captures/session.json (pass --capture to re-run eidx)');
     session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
   }
   assertClean('captures/session.json', JSON.stringify(session));
@@ -93,7 +108,7 @@ async function main() {
   let n = 0;
   spec.parts.forEach((part) => part.steps.forEach((st, idx) => { st.num = ++n; st.idx = idx; st.alt = altById[st.plate]; }));
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oe-guide-build-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eidx-guide-build-'));
   const chrome = await launchChrome();
   try {
     // 2. Plates.
@@ -122,15 +137,22 @@ async function main() {
       log(`  ${p.id}.png  rings=${rects.length}  fonts=${fit.map((f) => f.font).join('/')}`);
     }
     fs.writeFileSync(path.join(ANNOTATED, 'spots.json'), JSON.stringify(spots, null, 2) + '\n');
+    // Drop plates from earlier guide versions so only the current six ship.
+    for (const f of fs.readdirSync(ANNOTATED)) {
+      if (f.endsWith('.png') && !spots[f.slice(0, -4)]) { fs.rmSync(path.join(ANNOTATED, f)); log(`  removed stale plate ${f}`); }
+    }
 
     // 3. Markdown + HTML.
     log('[3/5] Writing GUIDE.md and index.html ...');
     const md = buildMarkdown(spec);
     assertClean('GUIDE.md', md);
+    assertNoTrailingWhitespace('GUIDE.md', md);
     fs.writeFileSync(path.join(GUIDE, 'GUIDE.md'), md);
     const html = buildHtml(spec);
     assertClean('index.html', html);
+    assertNoTrailingWhitespace('index.html', html);
     fs.writeFileSync(path.join(GUIDE, 'index.html'), html);
+    log('  GUIDE.md + index.html: copy-clean, 0 trailing-whitespace lines');
 
     // 4. PDF.
     log('[4/5] Printing 16:9 PDF ...');
@@ -148,8 +170,11 @@ async function main() {
     if (pp.errors.length) throw new Error(`PDF JS errors: ${pp.errors.join('; ')}`);
     await pp.pdf(PDF_OUT);
     await pp.close();
+    if (fs.existsSync(OLD_PDF)) { fs.rmSync(OLD_PDF); log('  removed the stale pre-rebrand PDF'); }
     const links = assertPdfLinksClean(PDF_OUT);
-    log(`  organize-everything-guide.pdf  ${total} pages, ${qa.imgs} images, 0 layout issues`);
+    const pdfText = spawnSync('pdftotext', ['-layout', PDF_OUT, '-'], { encoding: 'utf8' });
+    if (pdfText.status === 0) assertClean('PDF text layer', pdfText.stdout);
+    log(`  ${PDF_NAME}  ${total} pages, ${qa.imgs} images, 0 layout issues${pdfText.status === 0 ? ', text layer copy-clean' : ''}`);
     log(`  link QA (${links.via}): ${links.uris} URI annotation(s), 0 file:// or host paths`);
 
     // 5. Interactive HTML QA at desktop and phone widths.

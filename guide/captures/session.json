@@ -1,131 +1,110 @@
 {
-  "schema": 1,
-  "capturedOn": "2026-12-06",
+  "schema": 2,
+  "capturedOn": "2026-12-07",
   "clefModel": "clef",
   "whisper": true,
   "steps": {
     "add_screens": {
-      "display": "oe source add ~/Desktop/Screens --name screens",
+      "display": "eidx source add ~/Desktop/Screens --name screens",
       "out": "Registered source 'screens' (local_folder) -> ~/Desktop/Screens\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 29
+      "ms": 158
     },
     "add_notes": {
-      "display": "oe source add ~/Documents/Notes --name notes",
+      "display": "eidx source add ~/Documents/Notes --name notes",
       "out": "Registered source 'notes' (local_folder) -> ~/Documents/Notes\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 8
+      "ms": 7
     },
     "add_recordings": {
-      "display": "oe source add ~/Movies/Recordings --name recordings",
+      "display": "eidx source add ~/Movies/Recordings --name recordings",
       "out": "Registered source 'recordings' (local_folder) -> ~/Movies/Recordings\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
       "ms": 7
     },
     "add_art": {
-      "display": "oe source add ~/Pictures/Art --name art",
+      "display": "eidx source add ~/Pictures/Art --name art",
       "out": "Registered source 'art' (local_folder) -> ~/Pictures/Art\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
       "ms": 7
     },
     "sync1": {
-      "display": "oe --visual \\\n  --whisper-model ~/.local/share/organize-everything/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
+      "display": "eidx --visual \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
       "out": "Synced 'screens': indexed=12, updated=0, skipped=0, stale=0, errors=0\nSynced 'notes': indexed=6, updated=0, skipped=0, stale=0, errors=0\nSynced 'recordings': indexed=3, updated=0, skipped=0, stale=0, errors=0\nSynced 'art': indexed=4, updated=0, skipped=0, stale=0, errors=0",
-      "ms": 6428
+      "ms": 5666
     },
     "sync2": {
-      "display": "oe --visual \\\n  --whisper-model ~/.local/share/organize-everything/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
+      "display": "eidx --visual \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
       "out": "Synced 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0\nSynced 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\nSynced 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\nSynced 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0",
-      "ms": 11
+      "ms": 13
     },
     "search_text": {
-      "display": "oe --visual search \"canary 503\" --limit 4",
+      "display": "eidx --visual search \"canary 503\" --limit 4",
       "out": "[0.0489] (screens:hybrid) ~/Desktop/Screens/Screenshot 2026-11-18 at 9.42.10 AM.png - Prod Monitor - checkout-gateway-v4 (Canary Alert) CRITICAL ALERT: CANARY DEPLOYMENT ERROR 503 Service: checkout-gateway-v4 | Error Rate: 18.4% | Latency p99: 4...\n[0.0487] (recordings:hybrid) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000 [15000ms..30000ms] - FAILED CANARY 503 ERROR CHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS Scene 2 (15s - 30s) I HTTP STATUS 503\n[0.0317] (notes:pdf_text) ~/Documents/Notes/q4_canary_postmortem.pdf - ...During the 10% canary rollout of checkout-gateway-v4, HTTP 503 Service Unavailable errors spiked to 18.4% due to an exhausted connection pool...\n[0.0159] (recordings:visual) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#30000-45000 [30000ms..45000ms] - segment 2 (00:30-00:45) in Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-      "ms": 474
+      "ms": 516
     },
     "search_visual": {
-      "display": "oe --visual search \"red and white striped lighthouse over dark ocean waves\" --limit 3",
-      "out": "[0.0246] (art:hybrid) ~/Pictures/Art/ocean_lighthouse_art.png - ocean_lighthouse_art.png\n[0.0081] (art:ocr) ~/Pictures/Art/red_sports_car_poster.png - red_sports_car_poster.png\n[0.0079] (notes:text) ~/Documents/Notes/project_roadmap.md - ...keeper sorting via local Ollama. - **Reversible Action Journal (ADR 0005):** Staged Action plans with instant undo and zero hard deletes. - **Real-Model Eval Harness...",
-      "ms": 387
+      "display": "eidx --visual search \"red and white striped lighthouse over dark ocean waves\" --limit 2",
+      "out": "[0.0246] (art:hybrid) ~/Pictures/Art/ocean_lighthouse_art.png - ocean_lighthouse_art.png\n[0.0081] (art:ocr) ~/Pictures/Art/red_sports_car_poster.png - red_sports_car_poster.png",
+      "ms": 483
     },
     "search_speech": {
-      "display": "oe --visual search \"reimbursement ledger approved\" --limit 3",
-      "out": "[0.0328] (recordings:transcript) ~/Movies/Recordings/telegram_voice_export.mp4#0-4482 [0ms..4482ms] - Quarterly reimbursement ledger approved for November travel. Reference 42.\n[0.0246] (recordings:hybrid) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot\n[0.0161] (recordings:visual) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms] - segment 0 (00:00-00:15) in product_demo_clip.mp4",
-      "ms": 388
+      "display": "eidx --visual search \"reimbursement ledger approved\" --limit 2",
+      "out": "[0.0328] (recordings:transcript) ~/Movies/Recordings/telegram_voice_export.mp4#0-4482 [0ms..4482ms] - Quarterly reimbursement ledger approved for November travel. Reference 42.\n[0.0246] (recordings:hybrid) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot",
+      "ms": 486
+    },
+    "search_image": {
+      "display": "eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2",
+      "out": "[0.7210] (art:visual) ~/Pictures/Art/ocean_lighthouse_art.png - [visual] ocean_lighthouse_art.png\n[0.6721] (art:visual) ~/Pictures/Art/red_sports_car_poster.png - [visual] red_sports_car_poster.png",
+      "ms": 335
     },
     "peek_keyframe": {
-      "display": "oe peek ~/\"Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\" --keyframe",
+      "display": "eidx peek ~/\"Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\" --keyframe",
       "out": "~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov [source=recordings, kind=video, status=active, bytes=189530]\nsegment: id=2 index=1 range=15000ms..30000ms locator=~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\nkeyframe: 512x320 image/jpeg @ 22500ms (17345 bytes; pass --json for base64 payload)\n--- ocr (apple_vision_ocr@macos-vision-accurate-1) [offset=0, total_chars=109, truncated=false] ---\nFAILED CANARY 503 ERROR\nCHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS\nScene 2 (15s - 30s) I HTTP STATUS 503",
-      "ms": 35
+      "ms": 44
     },
     "peek_transcript": {
-      "display": "oe peek ~/\"Movies/Recordings/telegram_voice_export.mp4#0-4482\" --transcript",
+      "display": "eidx peek ~/\"Movies/Recordings/telegram_voice_export.mp4#0-4482\" --transcript",
       "out": "~/Movies/Recordings/telegram_voice_export.mp4 [source=recordings, kind=video, status=active, bytes=19407]\nsegment: id=7 index=0 range=0ms..4482ms locator=~/Movies/Recordings/telegram_voice_export.mp4#0-4482\n--- transcript (whisper_cli@ggml-large-v3-turbo-q5_0.bin@mc0-sns) [offset=0, total_chars=74, truncated=false range=0ms..4482ms] ---\nQuarterly reimbursement ledger approved for November travel. Reference 42.",
-      "ms": 8
-    },
-    "triage_select": {
-      "display": "oe --clef-model clef triage --source screens --all \\\n  --question is_throwaway_clutter --kind noul \\\n  --expect yes --min-confidence 0.80 \\\n  --instructions \"Is this temporary throwaway clutter safe to archive?\"",
-      "out": "Triaged 12 catalog candidates -> 2 selected:\n[0.8710] (is_throwaway_clutter=yes (0.87)) ~/Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png - fast.com - Internet Speed Test FAST.com Your Internet speed is 142 Mbps Latency: 11 ms (Unloaded) | Upload: 38 Mbps Server: Austin, TX - Temporary Speed Check\n[0.8418] (is_throwaway_clutter=yes (0.84)) ~/Desktop/Screens/empty_terminal_tab.png - • • zsh - 80x24 Last login: Thu Nov 26 14:22:09 on ttys004 alex@macbook-pro ~ %",
-      "ms": 613
-    },
-    "triage_choice": {
-      "display": "oe --clef-model clef triage --locator ~/\"Desktop/Screens/Receipt Scan 2026-10-14.png\" \\\n  --question bucket --kind choice \\\n  --option receipt --option reference --option debug --option personal \\\n  --instructions \"Which folder bucket does this Item belong in?\"",
-      "out": "Triaged 1 catalog candidates -> 1 selected:\n[0.8390] (bucket=receipt (0.84)) ~/Desktop/Screens/Receipt Scan 2026-10-14.png - GRAND PACIFIC HOTEL - AUSTIN OFFICIAL FOLIO RECEIPT I CONFIRMATION #GPH-61904 Guest: Alex Rivera Check-in / Check-out: Oct 11, 2026 - Oct 14, 2026 (3 Nights) Room 1108 King Deluxe:",
-      "ms": 1757
-    },
-    "triage_score": {
-      "display": "oe --clef-model clef triage --locator ~/\"Desktop/Screens/Screenshot 2026-11-18 at 9.42.10 AM.png\" \\\n  --question urgency --kind score --min 0 --max 10 \\\n  --instructions \"How urgent is this for an on-call engineer?\"",
-      "out": "Triaged 1 catalog candidates -> 1 selected:\n[9.5512] (urgency=9.5512 (0.74)) ~/Desktop/Screens/Screenshot 2026-11-18 at 9.42.10 AM.png - Prod Monitor - checkout-gateway-v4 (Canary Alert) CRITICAL ALERT: CANARY DEPLOYMENT ERROR 503 Service: checkout-gateway-v4 | Error Rate: 18.4% | Latency p99: 4,210 ms HTTP 503 Erro",
-      "ms": 1756
-    },
-    "search_decision": {
-      "display": "oe search --decision is_throwaway_clutter=yes --min-confidence 0.80",
-      "out": "[0.8710] (screens:decision) ~/Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png - is_throwaway_clutter=yes (0.87) - Screenshot 2026-11-25 at 1.07.51 PM.png\n[0.8418] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.84) - empty_terminal_tab.png",
       "ms": 10
     },
-    "propose_auto": {
-      "display": "oe plan propose --policy ~/.config/oe/policy.toml \\\n  --archive ~/\"Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png\" \\\n  --archive ~/\"Desktop/Screens/empty_terminal_tab.png\" \\\n  --dest ~/Desktop/Screens/_ClutterArchive --note \"Archive high-confidence clutter\"",
-      "out": "Plan plan-1796588206175-27714-1 [status=staged, approval=auto_approved, actions=2]\nNote: Archive high-confidence clutter\n  [0] archive (auto_approved rule=auto-archive-clutter): ~/Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png -> ~/Desktop/Screens/_ClutterArchive/Screenshot 2026-11-25 at 1.07.51 PM.png\n  [1] archive (auto_approved rule=auto-archive-clutter): ~/Desktop/Screens/empty_terminal_tab.png -> ~/Desktop/Screens/_ClutterArchive/empty_terminal_tab.png",
-      "ms": 9
+    "triage_select": {
+      "display": "eidx --clef-model clef triage --source screens --all \\\n  --question is_throwaway_clutter --kind noul \\\n  --expect yes --min-confidence 0.80 \\\n  --instructions \"Is this temporary throwaway clutter safe to ignore?\"",
+      "out": "Triaged 12 catalog candidates -> 1 selected:\n[0.9274] (is_throwaway_clutter=yes (0.93)) ~/Desktop/Screens/empty_terminal_tab.png - • • zsh - 80x24 Last login: Thu Nov 26 14:22:09 on ttys004 alex@macbook-pro ~ %",
+      "ms": 669
     },
-    "propose_keeper": {
-      "display": "oe plan propose --policy ~/.config/oe/policy.toml \\\n  --archive ~/\"Desktop/Screens/Tax Summary 2025 Reference.png\" \\\n  --dest ~/Desktop/Screens/_ClutterArchive",
-      "out": "Plan plan-1796588206183-27717-1 [status=staged, approval=requires_confirmation, actions=1]\n  [0] archive (requires_confirmation): ~/Desktop/Screens/Tax Summary 2025 Reference.png -> ~/Desktop/Screens/_ClutterArchive/Tax Summary 2025 Reference.png",
-      "ms": 8
+    "triage_choice": {
+      "display": "eidx --clef-model clef triage --no-persist --locator ~/\"Desktop/Screens/Receipt Scan 2026-10-14.png\" \\\n  --question bucket --kind choice \\\n  --option receipt --option reference --option debug --option personal \\\n  --instructions \"Which bucket does this Item belong in?\"",
+      "out": "Triaged 1 catalog candidates -> 1 selected:\n[0.8503] (bucket=receipt (0.85)) ~/Desktop/Screens/Receipt Scan 2026-10-14.png - GRAND PACIFIC HOTEL - AUSTIN OFFICIAL FOLIO RECEIPT I CONFIRMATION #GPH-61904 Guest: Alex Rivera Check-in / Check-out: Oct 11, 2026 - Oct 14, 2026 (3 Nights) Room 1108 King Deluxe:",
+      "ms": 66
     },
-    "execute": {
-      "display": "oe plan execute plan-1796588206175-27714-1",
-      "out": "Executed plan plan-1796588206175-27714-1 (2 action(s), approved_by_owner=false, auto_approved=true):\n  #1 [archive] ~/Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png -> ~/Desktop/Screens/_ClutterArchive/Screenshot 2026-11-25 at 1.07.51 PM.png\n  #2 [archive] ~/Desktop/Screens/empty_terminal_tab.png -> ~/Desktop/Screens/_ClutterArchive/empty_terminal_tab.png",
-      "ms": 9
-    },
-    "journal": {
-      "display": "oe plan journal --plan plan-1796588206175-27714-1",
-      "out": "#1 [archive status=executed reversed=false] plan=plan-1796588206175-27714-1 ~/Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png -> ~/Desktop/Screens/_ClutterArchive/Screenshot 2026-11-25 at 1.07.51 PM.png\n#2 [archive status=executed reversed=false] plan=plan-1796588206175-27714-1 ~/Desktop/Screens/empty_terminal_tab.png -> ~/Desktop/Screens/_ClutterArchive/empty_terminal_tab.png",
-      "ms": 7
-    },
-    "undo": {
-      "display": "oe undo --plan plan-1796588206175-27714-1",
-      "out": "Restored 2 action(s) from plan plan-1796588206175-27714-1:\n  #3 [undo_archive] ~/Desktop/Screens/_ClutterArchive/empty_terminal_tab.png -> ~/Desktop/Screens/empty_terminal_tab.png\n  #4 [undo_archive] ~/Desktop/Screens/_ClutterArchive/Screenshot 2026-11-25 at 1.07.51 PM.png -> ~/Desktop/Screens/Screenshot 2026-11-25 at 1.07.51 PM.png",
-      "ms": 8
+    "search_decision": {
+      "display": "eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80",
+      "out": "[0.9274] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.93) - empty_terminal_tab.png",
+      "ms": 14
     },
     "drop_new": {
-      "display": "cp ~/Pictures/Art/qr_code_terminal_demo.png ~/\"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02 AM.png\"",
+      "display": "cp ~/Pictures/Art/qr_code_terminal_demo.png ~/\"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02 AM.png\"",
       "out": "",
-      "ms": 4
-    },
-    "watch": {
-      "display": "oe --visual watch --interval-secs 2 --max-runs 2",
-      "out": "[watch #1] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0\n[watch #1] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\n[watch #1] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\n[watch #1] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0\n[watch #2] 'screens': indexed=0, updated=0, skipped=13, stale=0, errors=0\n[watch #2] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\n[watch #2] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\n[watch #2] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0",
-      "ms": 2879
-    },
-    "launchd": {
-      "display": "oe --visual launchd install --interval-secs 300 --no-load",
-      "out": "Installed LaunchAgent 'com.organize-everything.sync' -> ~/Library/LaunchAgents/com.organize-everything.sync.plist (loaded=false)\nLogs: ~/.local/share/organize-everything/logs/com.organize-everything.sync.out.log | ~/.local/share/organize-everything/logs/com.organize-everything.sync.err.log",
       "ms": 8
     },
+    "watch": {
+      "display": "eidx --visual watch --interval-secs 2 --max-runs 1",
+      "out": "[watch #1] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0\n[watch #1] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\n[watch #1] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\n[watch #1] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0",
+      "ms": 880
+    },
+    "launchd": {
+      "display": "eidx --visual launchd install --no-load",
+      "out": "Installed LaunchAgent 'com.everyindex.sync' -> ~/Library/LaunchAgents/com.everyindex.sync.plist (loaded=false)\nLogs: ~/.local/share/everyindex/logs/com.everyindex.sync.out.log | ~/.local/share/everyindex/logs/com.everyindex.sync.err.log",
+      "ms": 12
+    },
     "mcp_setup": {
-      "display": "oe mcp setup --policy ~/.config/oe/policy.toml --policy-only-execution",
-      "out": "=== PRIVACY BOUNDARY WARNING (ADR 0006) ===\nPrivacy boundary: Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and Action plans) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n\nAdd this snippet to your MCP client configuration:\n{\n  \"mcpServers\": {\n    \"organize-everything\": {\n      \"args\": [\n        \"mcp\",\n        \"serve\",\n        \"--policy\",\n        \"~/.config/oe/policy.toml\",\n        \"--policy-only-execution\"\n      ],\n      \"command\": \"~/.local/bin/oe\"\n    }\n  }\n}",
-      "ms": 6
+      "display": "eidx mcp setup",
+      "out": "=== PRIVACY BOUNDARY WARNING (ADR 0006) ===\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches and peek excerpts/keyframes/transcripts/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n\nAdd this snippet to your MCP client configuration:\n{\n  \"mcpServers\": {\n    \"everyindex\": {\n      \"args\": [\n        \"mcp\",\n        \"serve\"\n      ],\n      \"command\": \"~/.local/bin/eidx\"\n    }\n  }\n}",
+      "ms": 10
+    },
+    "mcp_serve": {
+      "display": "eidx mcp serve <<'EOF' | \\\n  jq -c '.result.tools[]? | {name, readOnlyHint: .annotations.readOnlyHint,\n    destructiveHint: .annotations.destructiveHint}'\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\nEOF",
+      "out": "Everyindex read-only MCP server ready on stdio.\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches and peek excerpts/keyframes/transcripts/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n{\"name\":\"search\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"peek\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"triage\",\"readOnlyHint\":false,\"destructiveHint\":false}",
+      "ms": 16
     }
   },
-  "policy": "mode = \"auto_rules\"\n\n[[auto_approve_rules]]\nname = \"auto-archive-clutter\"\naction_kinds = [\"archive\"]\nsource_name = \"screens\"\ndestination_prefix = \"~/Desktop/Screens/_ClutterArchive\"\n\n[auto_approve_rules.decision]\nquestion_key = \"is_throwaway_clutter\"\nexpected_outcome = \"yes\"\nmin_confidence = 0.80\n",
   "keyframe": {
     "timestamp_ms": 22500,
     "mime_type": "image/jpeg",
@@ -136,107 +115,177 @@
   },
   "board": [
     {
-      "name": "Screenshot 2026-11-25 at 1.07.51 PM.png",
-      "outcome": "yes",
-      "pYes": 0.8710367007098975,
-      "confidence": 0.8710367007098975
-    },
-    {
       "name": "empty_terminal_tab.png",
       "outcome": "yes",
-      "pYes": 0.8418256472515682,
-      "confidence": 0.8418256472515682
+      "pYes": 0.927363293639213,
+      "confidence": 0.927363293639213
     },
     {
-      "name": "debug_stacktrace_tmp_01.png",
-      "outcome": "no",
-      "pYes": 0.481453825066335,
-      "confidence": 0.5185461749336651
+      "name": "Screenshot 2026-11-25 at 1.07.51 PM.png",
+      "outcome": "yes",
+      "pYes": 0.6976089173220981,
+      "confidence": 0.6976089173220981
     },
     {
       "name": "wifi_disconnected_popup.png",
       "outcome": "no",
-      "pYes": 0.29787827113642107,
-      "confidence": 0.7021217288635789
+      "pYes": 0.023689471299374428,
+      "confidence": 0.9763105287006256
+    },
+    {
+      "name": "debug_stacktrace_tmp_01.png",
+      "outcome": "no",
+      "pYes": 0.02112519189594821,
+      "confidence": 0.9788748081040518
     },
     {
       "name": "debug_stacktrace_tmp_02.png",
       "outcome": "no",
-      "pYes": 0.25386100696924885,
-      "confidence": 0.7461389930307512
+      "pYes": 0.01840489038924172,
+      "confidence": 0.9815951096107582
     },
     {
       "name": "Screenshot 2026-11-26 at 2.15.04 PM.png",
       "outcome": "no",
-      "pYes": 0.0675466911396291,
-      "confidence": 0.9324533088603709
-    },
-    {
-      "name": "GTD Weekly Goals Dashboard.png",
-      "outcome": "no",
-      "pYes": 0.030675801710674105,
-      "confidence": 0.9693241982893259
-    },
-    {
-      "name": "Receipt Scan 2026-10-14.png",
-      "outcome": "no",
-      "pYes": 0.02822098712953305,
-      "confidence": 0.971779012870467
-    },
-    {
-      "name": "Conference Schedule Austin 2026.png",
-      "outcome": "no",
-      "pYes": 0.02615561835382285,
-      "confidence": 0.9738443816461771
-    },
-    {
-      "name": "Tax Summary 2025 Reference.png",
-      "outcome": "no",
-      "pYes": 0.0172427775576529,
-      "confidence": 0.9827572224423471
+      "pYes": 0.014615670100635955,
+      "confidence": 0.9853843298993641
     },
     {
       "name": "Whiteboard Architecture Diagram.png",
       "outcome": "no",
-      "pYes": 0.014172366191301682,
-      "confidence": 0.9858276338086983
+      "pYes": 0.010902373729285243,
+      "confidence": 0.9890976262707147
+    },
+    {
+      "name": "Tax Summary 2025 Reference.png",
+      "outcome": "no",
+      "pYes": 0.010570488620307572,
+      "confidence": 0.9894295113796925
+    },
+    {
+      "name": "Receipt Scan 2026-10-14.png",
+      "outcome": "no",
+      "pYes": 0.010448625445116808,
+      "confidence": 0.9895513745548832
+    },
+    {
+      "name": "GTD Weekly Goals Dashboard.png",
+      "outcome": "no",
+      "pYes": 0.008380453351026062,
+      "confidence": 0.9916195466489739
+    },
+    {
+      "name": "Conference Schedule Austin 2026.png",
+      "outcome": "no",
+      "pYes": 0.007999754508377905,
+      "confidence": 0.9920002454916221
     },
     {
       "name": "Screenshot 2026-11-18 at 9.42.10 AM.png",
       "outcome": "no",
-      "pYes": 0.009232214404536282,
-      "confidence": 0.9907677855954637
+      "pYes": 0.005511934210807019,
+      "confidence": 0.994488065789193
     }
   ],
   "choice": {
     "outcome": "receipt",
-    "confidence": 0.8389899606791729,
+    "confidence": 0.8502651259947694,
     "probabilities": {
-      "debug": 0.004142930270232801,
-      "personal": 0.037507028129806795,
-      "receipt": 0.9523221136254096,
-      "reference": 0.006027927974550589
+      "debug": 0.004381836875815036,
+      "personal": 0.03187566973378721,
+      "receipt": 0.9573669583558294,
+      "reference": 0.0063755350345683194
     }
   },
-  "planId": "plan-1796588206175-27714-1",
+  "plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.everyindex.sync</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>~/.local/bin/eidx</string>\n    <string>--catalog</string>\n    <string>~/.local/share/everyindex/catalog.sqlite</string>\n    <string>--visual</string>\n    <string>--clipstral-helper</string>\n    <string>/workspace/everyindex/helpers/clipstral/clipstral_embed.py</string>\n    <string>sync</string>\n  </array>\n  <key>WatchPaths</key>\n  <array>\n    <string>~/Desktop/Screens</string>\n    <string>~/Documents/Notes</string>\n    <string>~/Movies/Recordings</string>\n    <string>~/Pictures/Art</string>\n  </array>\n  <key>StartInterval</key>\n  <integer>300</integer>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>\n  <key>WorkingDirectory</key>\n  <string>/workspace/everyindex</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>~/.local/bin:~/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.out.log</string>\n  <key>StandardErrorPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.err.log</string>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n",
+  "mcp": {
+    "tools": [
+      {
+        "name": "search",
+        "title": "Search Catalog",
+        "readOnly": true,
+        "destructive": false,
+        "idempotent": true,
+        "openWorld": false,
+        "params": [
+          "decisions",
+          "image_item_id",
+          "image_path",
+          "include_self",
+          "limit",
+          "max_snippet_chars",
+          "min_visual_similarity",
+          "query",
+          "source"
+        ]
+      },
+      {
+        "name": "peek",
+        "title": "Peek Match",
+        "readOnly": true,
+        "destructive": false,
+        "idempotent": true,
+        "openWorld": false,
+        "params": [
+          "item_id",
+          "keyframe_max_dim",
+          "locator",
+          "max_chars",
+          "offset",
+          "segment_id",
+          "views"
+        ]
+      },
+      {
+        "name": "triage",
+        "title": "Triage with Decision Model",
+        "readOnly": false,
+        "destructive": false,
+        "idempotent": true,
+        "openWorld": false,
+        "params": [
+          "all",
+          "expected_outcome",
+          "instructions",
+          "kind",
+          "limit",
+          "locators",
+          "max",
+          "messages",
+          "min",
+          "min_confidence",
+          "min_score",
+          "options",
+          "persist",
+          "query",
+          "question",
+          "schema_version",
+          "source",
+          "top_k"
+        ]
+      }
+    ]
+  },
   "facts": {
     "sources": 4,
     "itemsIndexed": 25,
     "idleSkipped": 25,
     "idleIndexed": 0,
-    "sync1Ms": 6428,
-    "sync2Ms": 11,
+    "idleUpdated": 0,
+    "sync1Ms": 5666,
+    "sync2Ms": 13,
     "filesCopied": 0,
+    "filesModified": 0,
     "catalogFolder": [
-      "~/.local/share/organize-everything/catalog.sqlite",
-      "~/.local/share/organize-everything/catalog.sqlite.mutation.lock"
+      "~/.local/share/everyindex/catalog.sqlite",
+      "~/.local/share/everyindex/catalog.sqlite.mutation.lock"
     ],
     "sourcesUnchanged": true,
-    "catalogBytes": 4435968,
-    "corpusBytes": 880628,
-    "archivedCount": 2,
-    "restored": true,
-    "clutterSelected": 2,
-    "screensEvaluated": 12
+    "catalogBytes": 4390912,
+    "corpusBytes": 880622,
+    "clutterSelected": 1,
+    "screensEvaluated": 12,
+    "watchIndexed": 1,
+    "sourceFilesAfter": 26
   }
 }

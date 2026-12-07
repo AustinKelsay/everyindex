@@ -1,4 +1,4 @@
-// Organize Everything's own guide artwork: an eye-lens mark and a
+// Everyindex's own guide artwork: an eye-lens mark and a
 // twilight-to-dawn mountain horizon, drawn as deterministic inline SVG.
 
 function rng(seed) {
@@ -94,7 +94,7 @@ export function emblemSvg({ size = 64, tone = 'night' } = {}) {
   const edge = night ? 'rgba(175,197,142,0.55)' : 'rgba(70,100,55,0.45)';
   const lid = night ? '#afc58e' : '#466437';
   const iris = night ? '#f3f5f0' : '#20251f';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="Organize Everything">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="Everyindex">
   <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="${tile}" stroke="${edge}" stroke-width="1.5"/>
   <path d="M10 32 C18 19.5 25 15.5 32 15.5 C39 15.5 46 19.5 54 32 C46 44.5 39 48.5 32 48.5 C25 48.5 18 44.5 10 32 Z" fill="none" stroke="${lid}" stroke-width="2.6" stroke-linejoin="round"/>
   <circle cx="32" cy="32" r="9.5" fill="none" stroke="${iris}" stroke-width="2"/>

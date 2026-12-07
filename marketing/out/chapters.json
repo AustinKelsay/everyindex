@@ -1,6 +1,6 @@
 [
   {
-    "title": "Organize Everything",
+    "title": "Everyindex",
     "startSec": 0,
     "label": "Intro"
   },
@@ -25,17 +25,17 @@
     "label": "Part 2"
   },
   {
-    "title": "Policy-gated actions and Undo",
+    "title": "Always on, strictly read-only",
     "startSec": 37,
     "label": "Part 3"
   },
   {
-    "title": "Always on, private by default",
-    "startSec": 47.4,
+    "title": "Three read-only MCP tools",
+    "startSec": 46.2,
     "label": "Part 3"
   },
   {
-    "title": "Index in place. Undo your Actions.",
+    "title": "Index in place. Find anything.",
     "startSec": 53,
     "label": "Outro"
   }
