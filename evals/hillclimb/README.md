@@ -105,4 +105,9 @@ Say in the PR body which metrics moved and link the Ledger. A new snapshot or qu
 
 ## Next climb
 
-The 2026-12-08 climb (`ledgers/2026-12-08-semantic-gate.md`) shipped a better query instruction (+0.011 MRR on dev and +0.010 on test, both private). It rejected a relative-margin gate and `qwen3-embedding:4b`: neither improved the held-out synthetic paraphrases, and 4B was worse on the private test split. The synthetic `semantic` category is still at 3/12 Hit@1. Two causes remain: short abstract paraphrases score under the 0.55 gate on a small corpus, and related screenshots or recordings outrank the document when the gate is cleared. The next ideas are item-type-aware fusion (when the dense top hit is a document, don't let image Items that only share its topic outrank it) and a query set written by people rather than the local model. Judge both against both baselines.
+The 2026-12-08 climbs shipped a better query instruction (`ledgers/2026-12-08-semantic-gate.md`) and tested making `--semantic` safe by default (`ledgers/2026-12-08-semantic-default.md`). The second one shipped nothing. Treating near-equal dense cosines as ties, and a type-aware guard (images get no dense boost when the dense top hit is a confident document), each gained +0.02 to +0.03 dev MRR, but both were flat on test. Across all queries, semantic is about even with lexical on screenshots (−0.004 MRR) and photos (−0.008), and well ahead on documents, audio/video and negatives. Open leads:
+- the no-match cutoff costs two photo queries;
+- near-duplicate screenshots could be grouped as one result instead of re-ranked;
+- a query set written by people rather than the local model would give a second view of the screenshot gap.
+
+Judge every change against both baselines.
