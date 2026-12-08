@@ -253,7 +253,7 @@ fn committed_semantic_baseline_gates_dropping_semantic() {
         "everyindex-synthetic-semantic-v1"
     );
     let ret = baseline.retrieval.as_ref().unwrap();
-    assert_eq!(ret.by_category["semantic"].evaluated, 6);
+    assert_eq!(ret.by_category["semantic"].evaluated, 12);
 
     assert!(
         diff_scorecards(&baseline, &baseline, 0.05)

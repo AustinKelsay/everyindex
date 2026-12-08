@@ -40,3 +40,4 @@ Private snapshot (6,582 Items), 393 known-item queries, dev/test split (Ledger: 
 ## Amendments / Current State
 
 - Shipped in v0.2.0. The final config's metrics on both splits are pinned as the `semantic` config in `evals/hillclimb/baseline.json` (re-measured on v0.2.0, identical to the Ledger), next to the default `lexical` config. Later changes to these constants run `run_eval.py --check` against it (ADR 0013).
+- 2026-12-08: the query-side instruction is now "Retrieve the personal document that matches this description" (was the model card's generic search instruction). Private set: MRR@20 +0.011 on dev and +0.010 on test, Hit@1 +0.022 on both; one audio/video query in eight drops on test. Documents are embedded without an instruction, so no re-embed and no `version()` bump. The same climb rejected a relative-margin gate and `qwen3-embedding:4b` (Ledger `evals/hillclimb/ledgers/2026-12-08-semantic-gate.md`); the 0.55 gate and 0.21 floor are unchanged.

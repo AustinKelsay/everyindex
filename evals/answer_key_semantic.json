@@ -59,6 +59,60 @@
         "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
       },
       {
+        "id": "sem-invoice-server-rental-statement",
+        "category": "semantic",
+        "query": "statement asking us to settle up for rented servers",
+        "expected_items": [
+          "docs/acme_invoice_4821.pdf"
+        ],
+        "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
+      },
+      {
+        "id": "sem-dental-hsa-paperwork",
+        "category": "semantic",
+        "query": "dentist visit paperwork for my health savings account",
+        "expected_items": [
+          "docs/dental_receipt_oct2026.pdf"
+        ],
+        "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
+      },
+      {
+        "id": "sem-postmortem-purchase-backend",
+        "category": "semantic",
+        "query": "review of what broke when we slowly shipped the new purchase backend",
+        "expected_items": [
+          "docs/q4_canary_postmortem.pdf"
+        ],
+        "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
+      },
+      {
+        "id": "sem-architecture-keep-files-in-place",
+        "category": "semantic",
+        "query": "how the tool leaves my documents where they are and keeps everything on this computer",
+        "expected_items": [
+          "docs/architecture_notes.md"
+        ],
+        "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
+      },
+      {
+        "id": "sem-roadmap-before-year-end",
+        "category": "semantic",
+        "query": "what we intend to ship before the year ends",
+        "expected_items": [
+          "docs/project_roadmap.md"
+        ],
+        "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
+      },
+      {
+        "id": "sem-grocery-breakfast-snacks",
+        "category": "semantic",
+        "query": "shopping list for breakfast and snacks",
+        "expected_items": [
+          "docs/grocery_list.txt"
+        ],
+        "notes": "Paraphrase sharing no rare words with its target; evaluated only with --semantic (ADR 0012)."
+      },
+      {
         "id": "pdf-acme-invoice",
         "category": "exact_text",
         "query": "INV-4821 PO-99214",

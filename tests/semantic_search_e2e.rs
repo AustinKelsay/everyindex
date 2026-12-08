@@ -660,3 +660,36 @@ fn dense_match_snippet_comes_from_the_best_matching_chunk() {
     );
     assert!(!long_match.snippet.contains("filler0 "));
 }
+
+#[test]
+fn ollama_query_embedding_uses_the_personal_document_instruction_and_documents_do_not() {
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+    let seen = Arc::clone(&bodies);
+    let server = common::spawn_mock_http_server(move |req| {
+        let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+        let n = body["input"].as_array().map_or(0, Vec::len);
+        seen.lock().unwrap().push(body);
+        let mut v = vec![0.0f32; TEXT_EMBEDDING_DIM];
+        v[0] = 1.0;
+        common::MockHttpResponse::ok_json(&serde_json::json!({ "embeddings": vec![v; n] }))
+    })
+    .expect_requests(2);
+
+    let embedder =
+        everyindex::interpreter::OllamaTextEmbeddingInterpreter::new(server.url(), "test-embed");
+    embedder
+        .embed_query("tax receipts from last spring")
+        .unwrap();
+    embedder
+        .embed_documents(&["plain document text".to_string()])
+        .unwrap();
+    server.join().unwrap();
+
+    let bodies = bodies.lock().unwrap();
+    // Chosen by the 2026-12-08 hill climb (evals/hillclimb/ledgers/2026-12-08-semantic-gate.md).
+    assert_eq!(
+        bodies[0]["input"][0],
+        "Instruct: Retrieve the personal document that matches this description\nQuery:tax receipts from last spring"
+    );
+    assert_eq!(bodies[1]["input"][0], "plain document text");
+}

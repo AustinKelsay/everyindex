@@ -30,8 +30,12 @@ pub const MAX_CHUNKS_PER_ITEM: usize = 60;
 /// Characters of the first chunk that follow the filename in the Item head entry.
 pub const HEAD_TEXT_CHARS: usize = 600;
 
+/// Query-side instruction for Qwen3-Embedding. Documents are embedded without one, so changing
+/// it needs no re-embed (and no `version()` bump). Chosen by the 2026-12-08 hill climb
+/// (`evals/hillclimb/ledgers/2026-12-08-semantic-gate.md`) over the model card's generic
+/// "Given a search query, retrieve relevant documents that answer the query".
 const QUERY_INSTRUCTION_PREFIX: &str =
-    "Instruct: Given a search query, retrieve relevant documents that answer the query\nQuery:";
+    "Instruct: Retrieve the personal document that matches this description\nQuery:";
 const DOCUMENT_BATCH: usize = 16;
 const OLLAMA_TIMEOUT_SECS: u64 = 120;
 
