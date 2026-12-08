@@ -559,6 +559,10 @@ fn apple_photos_video_with_only_a_still_preview_is_interpreted_as_an_image() {
         .peek(&PeekRequest::new(&locator).with_keyframe())
         .unwrap();
     assert_eq!(peeked.media_kind, ItemMediaKind::Video);
+    // Only a still is local, so sound stays unknown rather than guessed.
+    let media = peeked.media.clone().expect("media facts");
+    assert_eq!(media.format.as_deref(), Some("mov"));
+    assert_eq!(media.has_audio, None);
     let keyframe = peeked.keyframe.expect("keyframe from the still preview");
     assert_eq!(keyframe.mime_type, "image/jpeg");
     assert!(keyframe.byte_len > 0);

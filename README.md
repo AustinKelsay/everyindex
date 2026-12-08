@@ -140,6 +140,18 @@ eidx --clef-model clef triage --source screens --all \
 eidx search --decision is_throwaway_clutter=yes --min-confidence 0.85 --source screens
 ```
 
+### 4. Filter by Media Facts
+
+Every Sync records each Item's width, height, duration, whether it has sound, and its format. Filter any search by them, or list Items by them alone (newest first):
+
+```bash
+eidx search --kind video --has-audio=false              # videos without sound
+eidx search "conference talk" --kind video --has-audio  # narrow a query
+eidx search --kind image --min-width 400 --min-height 400 --format jpeg,png,gif
+```
+
+A fact Everyindex could not check is unknown and matches no filter. For example, the sound of an Apple Photos video whose original is only in iCloud is unknown, because Everyindex never downloads it. MCP `search` takes the same filters (`kinds`, `has_audio`, `formats`, `min_width`, `min_height`), and `peek` shows the stored facts under `media`.
+
 `eidx triage` stores its **Decisions** in the **Catalog** (pass `--no-persist` to skip). It reports what to look at; it never touches the files themselves.
 
 ---

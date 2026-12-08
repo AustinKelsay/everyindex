@@ -5,8 +5,8 @@ use super::{
     build_visual_interpreter,
 };
 use everyindex::catalog::{
-    Catalog, DecisionFilter, PeekRequest, SearchQuery, TriageCandidates, TriageOptions,
-    TriageTextInput, triage_texts,
+    Catalog, DecisionFilter, MediaFilter, PeekRequest, SearchQuery, TriageCandidates,
+    TriageOptions, TriageTextInput, triage_texts,
 };
 use everyindex::interpreter::{DecisionQuestion, OllamaClefInterpreter};
 use std::io::Read;
@@ -104,6 +104,13 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         )?);
     }
 
+    let media_filter = MediaFilter {
+        kinds: args.kind.iter().map(|&k| k.into()).collect(),
+        has_audio: args.has_audio,
+        formats: args.format.clone(),
+        min_width: args.min_width,
+        min_height: args.min_height,
+    };
     let mut q = match (&args.query, &args.image) {
         (Some(text), None) => SearchQuery::new(text),
         (None, Some(img_path)) => {
@@ -112,12 +119,16 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         (None, None) if !decision_filters.is_empty() => {
             SearchQuery::from_decisions(decision_filters.clone())
         }
+        (None, None) if !media_filter.is_empty() => {
+            SearchQuery::from_media_filter(media_filter.clone())
+        }
         _ => {
             return Err(
-                "provide a search <QUERY>, --image <PATH>, or --decision <KEY[=OUTCOME]>".into(),
+                "provide a search <QUERY>, --image <PATH>, --decision <KEY[=OUTCOME]>, or a media filter (--kind, --has-audio, --format, --min-width, --min-height)".into(),
             );
         }
     }
+    .with_media_filter(media_filter)
     .with_limit(args.limit)
     .with_max_snippet_chars(args.max_snippet_chars);
 
@@ -191,6 +202,11 @@ pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResu
             "{} [source={}, kind={}, status={}, bytes={}]",
             result.locator, result.source_name, result.media_kind, result.status, result.size_bytes
         );
+        if let Some(summary) = result.media.as_ref().map(|m| m.summary())
+            && !summary.is_empty()
+        {
+            println!("media: {summary}");
+        }
         if let Some(seg) = &result.segment {
             println!(
                 "segment: id={} index={} range={}ms..{}ms locator={}",

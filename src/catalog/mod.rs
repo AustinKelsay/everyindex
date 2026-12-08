@@ -20,7 +20,8 @@
 //! | `backfill` | Interpretation upgrades for unchanged Items |
 //! | `interpretations` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
 //! | `text_embedding` | Opt-in `text_embedding` stage: chunk stored text, embed, store dense vectors |
-//! | `search` | FTS5 lexical + sqlite-vec visual retrieval, RRF fusion, Decision filters |
+//! | `media_facts` | `media_facts` stage: width, height, duration, has-audio, format for search filters |
+//! | `search` | FTS5 lexical + sqlite-vec visual retrieval, RRF fusion, Decision and media filters |
 //! | `peek` | Bounded Peek views of one Match |
 //! | `triage` | Decision model evaluation, Decision persistence, triage ranking |
 //! | `snippet` | Bounded text shaping for snippets and excerpts |
@@ -29,6 +30,7 @@ mod backfill;
 mod interpretations;
 mod items;
 mod maintenance;
+mod media_facts;
 mod peek;
 mod schema;
 mod search;

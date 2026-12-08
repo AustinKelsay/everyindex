@@ -6,10 +6,13 @@
 //! text-to-image kNN pass over sqlite-vec; the two rankings are merged with
 //! reciprocal-rank fusion (RRF). Image queries run visual kNN only. Decision-only
 //! queries select Items/Segments by stored Decisions, and Decision filters can
-//! further narrow any query. Results are bounded snippets, never full content.
+//! further narrow any query; media filters (kind, sound, format, size) do the same over
+//! stored media facts, or list Items by them alone. Results are bounded snippets, never
+//! full content.
 
 mod decisions;
 mod lexical;
+mod media;
 mod reference_image;
 mod semantic;
 mod visual;
@@ -58,7 +61,8 @@ impl Catalog {
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
         let has_decision_filters = !query.decision_filters.is_empty();
-        let fetch_limit = if has_decision_filters {
+        let has_media_filter = !query.media_filter.is_empty();
+        let fetch_limit = if has_decision_filters || has_media_filter {
             (limit * 8).max(64)
         } else {
             limit
@@ -89,11 +93,7 @@ impl Catalog {
                 hits.retain(|m| m.item_id != excluded_id);
             }
             hits.truncate(fetch_limit);
-            return confident(self.apply_decision_filters_to_matches(
-                hits,
-                &query.decision_filters,
-                limit,
-            ));
+            return confident(self.apply_item_filters(hits, query, limit));
         }
 
         let trimmed_text = query
@@ -105,8 +105,17 @@ impl Catalog {
         // 2. Decision-only search without a text or image query.
         let Some(raw_text) = trimmed_text else {
             if has_decision_filters {
-                return confident(self.search_by_decisions(
+                let hits = self.search_by_decisions(
                     &query.decision_filters,
+                    query.source.as_deref(),
+                    fetch_limit,
+                    max_snippet_chars,
+                )?;
+                return confident(self.apply_item_filters(hits, query, limit));
+            }
+            if has_media_filter {
+                return confident(self.search_by_media(
+                    &query.media_filter,
                     query.source.as_deref(),
                     limit,
                     max_snippet_chars,
@@ -139,11 +148,7 @@ impl Catalog {
                 max_snippet_chars,
                 false,
             )?;
-            return confident(self.apply_decision_filters_to_matches(
-                hits,
-                &query.decision_filters,
-                limit,
-            ));
+            return confident(self.apply_item_filters(hits, query, limit));
         }
 
         let candidate_limit = (fetch_limit * 4).max(64);
@@ -181,11 +186,7 @@ impl Catalog {
                 visual_hits,
                 fetch_limit,
             );
-            return confident(self.apply_decision_filters_to_matches(
-                fused,
-                &query.decision_filters,
-                limit,
-            ));
+            return confident(self.apply_item_filters(fused, query, limit));
         };
 
         // Semantic (dense) pass: max-sim over stored text chunks, fused after lexical + visual.
@@ -230,11 +231,7 @@ impl Catalog {
             && visual_top < NO_MATCH_VISUAL_COSINE;
         let fused = fuse_dense(base, dense_matches, fetch_limit);
         Ok(SearchOutcome {
-            matches: self.apply_decision_filters_to_matches(
-                fused,
-                &query.decision_filters,
-                limit,
-            )?,
+            matches: self.apply_item_filters(fused, query, limit)?,
             confident: !no_confident_match,
         })
     }

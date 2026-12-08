@@ -463,6 +463,8 @@ impl Catalog {
         // Opt-in `--semantic` stage: embeds stored text only, so it needs no Connector.
         let embedded = self.run_text_embedding_stage(source.id, &source.name, interpreters)?;
         report.errors.extend(embedded.errors);
+        // Width, height, duration, sound and format for search filters.
+        report.errors.extend(self.run_media_facts_stage(source)?);
 
         Ok(report)
     }

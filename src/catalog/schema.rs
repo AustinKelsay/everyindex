@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -118,6 +118,22 @@ CREATE INDEX IF NOT EXISTS idx_text_chunks_item ON text_chunks(item_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS vec_text_chunks USING vec0(
     embedding float[1024]
+);
+
+-- Per-Item media facts for search filters (`media_facts` stage). NULL means unknown.
+-- `size_bytes` / `modified_ns` snapshot the Item when the facts were taken, so a changed
+-- Item is re-probed; `facts_version` re-probes everything when the probing logic changes.
+CREATE TABLE IF NOT EXISTS media_facts (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    width INTEGER,
+    height INTEGER,
+    duration_ms INTEGER,
+    has_audio INTEGER,
+    format TEXT,
+    size_bytes INTEGER NOT NULL,
+    modified_ns INTEGER NOT NULL,
+    facts_version INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS decisions (

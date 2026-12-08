@@ -242,7 +242,7 @@ pub enum Commands {
 #[derive(Debug, Args)]
 pub struct SearchArgs {
     /// Natural-language search query text
-    #[arg(required_unless_present_any = ["image", "decision"])]
+    #[arg(required_unless_present_any = ["image", "decision", "kind", "has_audio", "format", "min_width", "min_height"])]
     pub query: Option<String>,
     /// Reference image path for visual similarity search across Images and video Segments
     #[arg(long, conflicts_with = "query")]
@@ -271,6 +271,52 @@ pub struct SearchArgs {
     /// Include the reference image itself in `--image` similarity search results
     #[arg(long, default_value_t = false)]
     pub include_self: bool,
+    /// Keep only Items of this media kind; repeatable. With no query, lists matching Items
+    #[arg(long, value_enum)]
+    pub kind: Vec<CliMediaKind>,
+    /// Keep only files with (`--has-audio`) or without (`--has-audio=false`) an audio stream.
+    /// Items whose sound is unknown (iCloud-only videos) match neither
+    #[arg(
+        long,
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub has_audio: Option<bool>,
+    /// Keep only these file formats, as extensions (`jpeg`, `png`, `mov`, ...); repeatable or comma-separated
+    #[arg(long, value_delimiter = ',')]
+    pub format: Vec<String>,
+    /// Minimum pixel width
+    #[arg(long)]
+    pub min_width: Option<u32>,
+    /// Minimum pixel height
+    #[arg(long)]
+    pub min_height: Option<u32>,
+}
+
+/// Item media kinds for `search --kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum CliMediaKind {
+    Image,
+    Video,
+    Audio,
+    Pdf,
+    Text,
+}
+
+impl From<CliMediaKind> for everyindex::connector::ItemMediaKind {
+    fn from(kind: CliMediaKind) -> Self {
+        use everyindex::connector::ItemMediaKind;
+        match kind {
+            CliMediaKind::Image => ItemMediaKind::Image,
+            CliMediaKind::Video => ItemMediaKind::Video,
+            CliMediaKind::Audio => ItemMediaKind::Audio,
+            CliMediaKind::Pdf => ItemMediaKind::Pdf,
+            CliMediaKind::Text => ItemMediaKind::Text,
+        }
+    }
 }
 
 #[derive(Debug, Args)]

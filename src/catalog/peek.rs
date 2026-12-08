@@ -55,6 +55,7 @@ impl Catalog {
         let wants_keyframe = request.views.contains(&PeekView::Keyframe);
         let wants_transcript = request.views.contains(&PeekView::Transcript);
         let wants_decisions = request.views.contains(&PeekView::Decisions);
+        result.media = self.load_media_facts(result.item_id)?;
 
         if resolved_segment.is_none() && wants_keyframe && result.media_kind == ItemMediaKind::Video
         {
@@ -364,6 +365,7 @@ impl Catalog {
                         status,
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
+                        media: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,
@@ -419,6 +421,7 @@ impl Catalog {
                         status,
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
+                        media: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,

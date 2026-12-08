@@ -13,6 +13,7 @@ pub use local::LocalFolderConnector;
 pub use rclone::{RCLONE_SCHEME, RcloneConnector};
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -245,4 +246,18 @@ pub trait Connector {
         Ok((self.scan()?, Vec::new()))
     }
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
+    /// Media facts this Connector knows without opening any file, keyed by locator. Used by
+    /// the `media_facts` stage before it probes local files; most Connectors know none.
+    fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
+        Ok(HashMap::new())
+    }
+}
+
+/// Media facts a Connector can report from its own metadata (Apple Photos keeps them in
+/// `Photos.sqlite`, so they cover iCloud-only Items as well).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MediaHints {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_ms: Option<i64>,
 }

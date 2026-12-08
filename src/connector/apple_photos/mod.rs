@@ -8,8 +8,8 @@
 //! refuses any in-library mutation.
 
 use crate::connector::{
-    Connector, ConnectorError, ItemMediaKind, LocalFolderConnector, MaterializedItem, ScannedItem,
-    SourceKind,
+    Connector, ConnectorError, ItemMediaKind, LocalFolderConnector, MaterializedItem, MediaHints,
+    ScannedItem, SourceKind,
 };
 use rusqlite::{Connection, OpenFlags};
 use std::collections::{HashMap, HashSet};
@@ -382,6 +382,61 @@ impl ApplePhotosConnector {
     }
 }
 
+impl ApplePhotosConnector {
+    /// Pixel size and duration per locator from `ZASSET` (`ZWIDTH`, `ZHEIGHT`, `ZDURATION`),
+    /// for every non-trashed asset, downloaded or not. Missing columns yield no hint.
+    fn load_media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
+        let conn = self.open_readonly_db()?;
+        let cols = table_columns(&conn, "ZASSET")?;
+        let col = |name: &str| {
+            if cols.contains(name) {
+                format!("a.{name}")
+            } else {
+                "NULL".to_string()
+            }
+        };
+        let trashed = if cols.contains("ZTRASHEDSTATE") {
+            " AND COALESCE(a.ZTRASHEDSTATE, 0) = 0"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT a.ZUUID, {}, {}, {} FROM ZASSET a
+             WHERE a.ZUUID IS NOT NULL AND a.ZUUID != ''{trashed}",
+            col("ZWIDTH"),
+            col("ZHEIGHT"),
+            col("ZDURATION"),
+        );
+        let db_err = |err: rusqlite::Error| ConnectorError::Database(err.to_string());
+        let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |row| {
+                let uuid: String = row.get(0)?;
+                let width: Option<i64> = row.get(1)?;
+                let height: Option<i64> = row.get(2)?;
+                let duration_secs: Option<f64> = row.get(3)?;
+                Ok((uuid, width, height, duration_secs))
+            })
+            .map_err(db_err)?;
+        let positive = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok()).filter(|v| *v > 0);
+        let mut hints = HashMap::new();
+        for row in rows {
+            let (uuid, width, height, duration_secs) = row.map_err(db_err)?;
+            let hint = MediaHints {
+                width: positive(width),
+                height: positive(height),
+                duration_ms: duration_secs
+                    .filter(|d| d.is_finite() && *d > 0.0)
+                    .map(|d| (d * 1000.0).round() as i64),
+            };
+            if hint != MediaHints::default() {
+                hints.insert(self.format_locator(&uuid), hint);
+            }
+        }
+        Ok(hints)
+    }
+}
+
 impl Connector for ApplePhotosConnector {
     fn kind(&self) -> SourceKind {
         SourceKind::ApplePhotos
@@ -502,6 +557,10 @@ impl Connector for ApplePhotosConnector {
             return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
         };
         Ok(MaterializedItem::borrowed(local_path))
+    }
+
+    fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
+        self.load_media_hints()
     }
 }
 
@@ -932,5 +991,73 @@ mod tests {
             .find(|i| i.locator.ends_with(vid_local))
             .unwrap();
         assert_eq!(full.for_interpretation().media_kind, ItemMediaKind::Video);
+    }
+
+    #[test]
+    fn media_hints_read_size_and_duration_for_every_asset_downloaded_or_not() {
+        let tmp = TempDir::new().unwrap();
+        let lib = tmp.path().join("Hints.photoslibrary");
+        let db_dir = lib.join("database");
+        std::fs::create_dir_all(&db_dir).unwrap();
+        let conn = Connection::open(db_dir.join("Photos.sqlite")).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE ZASSET (
+                Z_PK INTEGER PRIMARY KEY,
+                ZUUID TEXT NOT NULL,
+                ZKIND INTEGER NOT NULL,
+                ZWIDTH INTEGER,
+                ZHEIGHT INTEGER,
+                ZDURATION REAL,
+                ZTRASHEDSTATE INTEGER DEFAULT 0
+            );
+            INSERT INTO ZASSET VALUES
+                (1, 'C1111111-1111-1111-1111-111111111111', 0, 4032, 3024, 0.0, 0),
+                (2, 'C2222222-2222-2222-2222-222222222222', 1, 1080, 1920, 12.25, 0),
+                (3, 'C3333333-3333-3333-3333-333333333333', 0, 0, 0, NULL, 0),
+                (4, 'C4444444-4444-4444-4444-444444444444', 0, 800, 600, 0.0, 1);
+            "#,
+        )
+        .unwrap();
+        drop(conn);
+
+        let hints = ApplePhotosConnector::new(&lib).media_hints().unwrap();
+        let hint = |uuid: &str| hints.get(&format!("photos://Hints/{uuid}")).copied();
+        assert_eq!(
+            hint("C1111111-1111-1111-1111-111111111111"),
+            Some(MediaHints {
+                width: Some(4032),
+                height: Some(3024),
+                duration_ms: None
+            })
+        );
+        assert_eq!(
+            hint("C2222222-2222-2222-2222-222222222222"),
+            Some(MediaHints {
+                width: Some(1080),
+                height: Some(1920),
+                duration_ms: Some(12_250)
+            })
+        );
+        // No usable values, or trashed: no hint.
+        assert_eq!(hint("C3333333-3333-3333-3333-333333333333"), None);
+        assert_eq!(hint("C4444444-4444-4444-4444-444444444444"), None);
+
+        // Older schemas without the columns give no hints rather than an error.
+        let old = tmp.path().join("Old.photoslibrary");
+        std::fs::create_dir_all(old.join("database")).unwrap();
+        Connection::open(old.join("database/Photos.sqlite"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT NOT NULL);
+                 INSERT INTO ZASSET VALUES (1, 'D1111111-1111-1111-1111-111111111111');",
+            )
+            .unwrap();
+        assert!(
+            ApplePhotosConnector::new(&old)
+                .media_hints()
+                .unwrap()
+                .is_empty()
+        );
     }
 }

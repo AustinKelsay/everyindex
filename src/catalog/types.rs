@@ -240,6 +240,89 @@ pub struct SearchQuery {
     pub min_visual_similarity: f32,
     pub exclude_self: bool,
     pub restrict_reference_image_to_sources: bool,
+    /// Keeps only Items whose stored media facts satisfy every set field.
+    pub media_filter: MediaFilter,
+}
+
+/// Narrows a search to Items by kind and stored media facts (see `media_facts`). Every set
+/// field must hold. An unknown fact never matches: a video whose sound could not be checked
+/// is neither `has_audio = true` nor `has_audio = false`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaFilter {
+    /// Item media kinds to keep (any of them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<ItemMediaKind>,
+    /// Whether the file has an audio stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_audio: Option<bool>,
+    /// File formats to keep (any of them), as normalized lowercase extensions such as
+    /// `jpeg`, `png`, `heic`, `mov`, `pdf` (see [`normalize_media_format`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<String>,
+    /// Minimum pixel width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_width: Option<u32>,
+    /// Minimum pixel height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_height: Option<u32>,
+}
+
+impl MediaFilter {
+    pub fn is_empty(&self) -> bool {
+        self.kinds.is_empty()
+            && self.has_audio.is_none()
+            && self.formats.is_empty()
+            && self.min_width.is_none()
+            && self.min_height.is_none()
+    }
+}
+
+/// Normalizes a file extension or format name to the form stored in `media_facts.format`:
+/// lowercase, without a leading dot, with common aliases folded (`jpg` → `jpeg`,
+/// `tif` → `tiff`, `heif` → `heic`).
+pub fn normalize_media_format(raw: &str) -> String {
+    let lower = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+    match lower.as_str() {
+        "jpg" | "jpe" | "jfif" => "jpeg".to_string(),
+        "tif" => "tiff".to_string(),
+        "heif" => "heic".to_string(),
+        _ => lower,
+    }
+}
+
+/// Stored per-Item media facts (`media_facts`). `None` means unknown.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaFacts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_audio: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+impl MediaFacts {
+    /// A compact line such as `1920×1080 · 12.5 s · sound · mov`; empty when nothing is known.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let (Some(w), Some(h)) = (self.width, self.height) {
+            parts.push(format!("{w}×{h}"));
+        }
+        if let Some(ms) = self.duration_ms {
+            parts.push(format!("{:.1} s", ms as f64 / 1000.0));
+        }
+        match self.has_audio {
+            Some(true) => parts.push("sound".to_string()),
+            Some(false) => parts.push("no sound".to_string()),
+            None => {}
+        }
+        parts.extend(self.format.clone());
+        parts.join(" · ")
+    }
 }
 
 impl SearchQuery {
@@ -254,6 +337,7 @@ impl SearchQuery {
             min_visual_similarity: DEFAULT_TEXT_MIN_VISUAL_SIMILARITY,
             exclude_self: false,
             restrict_reference_image_to_sources: false,
+            media_filter: MediaFilter::default(),
         }
     }
 
@@ -268,6 +352,7 @@ impl SearchQuery {
             min_visual_similarity: DEFAULT_IMAGE_MIN_VISUAL_SIMILARITY,
             exclude_self: true,
             restrict_reference_image_to_sources: false,
+            media_filter: MediaFilter::default(),
         }
     }
 
@@ -286,11 +371,22 @@ impl SearchQuery {
             min_visual_similarity: 0.0,
             exclude_self: false,
             restrict_reference_image_to_sources: false,
+            media_filter: MediaFilter::default(),
         }
+    }
+
+    /// A listing of every Item that passes `filter`, without a text or image query.
+    pub fn from_media_filter(filter: MediaFilter) -> Self {
+        Self::from_decisions(Vec::new()).with_media_filter(filter)
     }
 
     pub fn with_source(mut self, source: impl Into<String>) -> Self {
         self.source = Some(source.into());
+        self
+    }
+
+    pub fn with_media_filter(mut self, filter: MediaFilter) -> Self {
+        self.media_filter = filter;
         self
     }
 
@@ -658,6 +754,9 @@ pub struct PeekResult {
     pub status: ItemStatus,
     pub size_bytes: u64,
     pub modified_ms: i64,
+    /// Stored width, height, duration, sound and format, once the `media_facts` stage ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaFacts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub segment: Option<PeekSegment>,
     pub excerpts: Vec<PeekExcerpt>,
@@ -667,4 +766,32 @@ pub struct PeekResult {
     pub transcript: Option<PeekTranscript>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<StoredDecision>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_formats_fold_common_aliases() {
+        for (raw, want) in [
+            ("JPG", "jpeg"),
+            (".jpeg", "jpeg"),
+            ("tif", "tiff"),
+            ("HEIF", "heic"),
+            ("mov", "mov"),
+        ] {
+            assert_eq!(normalize_media_format(raw), want, "{raw}");
+        }
+        let facts = MediaFacts {
+            width: Some(1920),
+            height: Some(1080),
+            duration_ms: Some(12_500),
+            has_audio: Some(false),
+            format: Some("mov".into()),
+        };
+        assert_eq!(facts.summary(), "1920×1080 · 12.5 s · no sound · mov");
+        assert_eq!(MediaFacts::default().summary(), "");
+        assert!(MediaFilter::default().is_empty());
+    }
 }

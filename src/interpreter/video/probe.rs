@@ -17,6 +17,8 @@ pub struct MediaProbe {
     pub video_window_ms: Option<(i64, i64)>,
     pub has_video: bool,
     pub has_audio: bool,
+    /// Display width and height of the first video stream (rotation applied), when reported.
+    pub dimensions: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,11 +42,59 @@ struct FfprobeStream {
     #[serde(default)]
     codec_type: Option<String>,
     #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    side_data_list: Vec<FfprobeSideData>,
+    #[serde(default)]
     start_time: Option<String>,
     #[serde(default)]
     duration: Option<String>,
     #[serde(default)]
     tags: Option<std::collections::HashMap<String, String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeSideData {
+    #[serde(default)]
+    rotation: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeStreamsOnly {
+    #[serde(default)]
+    streams: Vec<FfprobeStream>,
+}
+
+/// Display size of a stream: `width × height`, swapped when a display matrix or legacy
+/// `rotate` tag turns it by a quarter turn.
+fn stream_display_dimensions(stream: &FfprobeStream) -> Option<(u32, u32)> {
+    let (w, h) = (stream.width?, stream.height?);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let rotation = stream
+        .side_data_list
+        .iter()
+        .find_map(|d| d.rotation)
+        .or_else(|| {
+            stream
+                .tags
+                .as_ref()
+                .and_then(|t| t.get("rotate"))
+                .and_then(|v| v.trim().parse::<f64>().ok())
+        })
+        .unwrap_or(0.0);
+    let quarter_turns = (rotation / 90.0).round().rem_euclid(2.0);
+    Some(if quarter_turns == 1.0 { (h, w) } else { (w, h) })
+}
+
+fn first_video_dimensions(streams: &[FfprobeStream]) -> Option<(u32, u32)> {
+    streams
+        .iter()
+        .filter(|s| s.codec_type.as_deref() == Some("video"))
+        .find_map(stream_display_dimensions)
 }
 
 fn parse_valid_duration_secs(raw: &str) -> Option<f64> {
@@ -251,6 +301,7 @@ fn parse_ffprobe_media_json(bytes: &[u8], path: &Path) -> Result<MediaProbe, Int
         video_window_ms,
         has_video,
         has_audio,
+        dimensions: first_video_dimensions(&parsed.streams),
     })
 }
 
@@ -289,6 +340,84 @@ pub fn probe_media(path: &Path) -> Result<MediaProbe, InterpreterError> {
     }
 
     parse_ffprobe_media_json(&output.stdout, path)
+}
+
+/// Pixel width and height of a still image. HEIC/HEIF goes through `sips` on macOS (FFmpeg
+/// may report a single tile's size for those); everything else through `ffprobe`.
+pub fn probe_image_dimensions(path: &Path) -> Result<(u32, u32), InterpreterError> {
+    #[cfg(target_os = "macos")]
+    {
+        let is_heif = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"));
+        if is_heif {
+            return probe_image_dimensions_via_sips(path);
+        }
+    }
+    let mut cmd = Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_streams",
+        "-of",
+        "json",
+    ])
+    .arg(path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!(
+                "failed to invoke ffprobe: {}",
+                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+            ),
+        }
+    })?;
+    let parsed: Option<FfprobeStreamsOnly> = output
+        .status
+        .success()
+        .then(|| serde_json::from_slice(&output.stdout).ok())
+        .flatten();
+    if let Some(dims) = parsed.and_then(|p| first_video_dimensions(&p.streams)) {
+        return Ok(dims);
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(dims) = probe_image_dimensions_via_sips(path) {
+        return Ok(dims);
+    }
+    Err(InterpreterError::VideoProcessing {
+        path: path.display().to_string(),
+        message: "could not read image dimensions".to_string(),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn probe_image_dimensions_via_sips(path: &Path) -> Result<(u32, u32), InterpreterError> {
+    let mut cmd = Command::new("sips");
+    cmd.args(["-g", "pixelWidth", "-g", "pixelHeight"])
+        .arg(path);
+    let output = run_command_with_timeout(&mut cmd, MEDIA_PROBE_TIMEOUT).map_err(|err| {
+        InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("failed to invoke sips: {err}"),
+        }
+    })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix(name))
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|v| *v > 0)
+    };
+    match (field("pixelWidth:"), field("pixelHeight:")) {
+        (Some(w), Some(h)) if output.status.success() => Ok((w, h)),
+        _ => Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: "sips reported no pixel dimensions".to_string(),
+        }),
+    }
 }
 
 /// Probes the total media duration in milliseconds using `ffprobe`.
@@ -472,5 +601,31 @@ mod tests {
 
         let invalid = br#"{"format": {"duration": "N/A"}, "streams": [{"codec_type": "video"}]}"#;
         assert!(parse_ffprobe_media_json(invalid, Path::new("clip.mkv")).is_err());
+    }
+
+    #[test]
+    fn dimensions_come_from_the_first_video_stream_and_follow_quarter_turn_rotation() {
+        let probe = |json: &str| {
+            parse_ffprobe_media_json(json.as_bytes(), Path::new("clip.mov"))
+                .unwrap()
+                .dimensions
+        };
+        let portrait_phone = r#"{"format": {"duration": "3.0"}, "streams": [
+            {"codec_type": "audio"},
+            {"codec_type": "video", "width": 1920, "height": 1080,
+             "side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}]}
+        ]}"#;
+        assert_eq!(probe(portrait_phone), Some((1080, 1920)));
+        let legacy_tag = r#"{"format": {"duration": "3.0"}, "streams": [
+            {"codec_type": "video", "width": 640, "height": 480, "tags": {"rotate": "270"}}
+        ]}"#;
+        assert_eq!(probe(legacy_tag), Some((480, 640)));
+        let upside_down = r#"{"format": {"duration": "3.0"}, "streams": [
+            {"codec_type": "video", "width": 640, "height": 480,
+             "side_data_list": [{"side_data_type": "Display Matrix", "rotation": 180}]}
+        ]}"#;
+        assert_eq!(probe(upside_down), Some((640, 480)));
+        let audio_only = r#"{"format": {"duration": "3.0"}, "streams": [{"codec_type": "audio"}]}"#;
+        assert_eq!(probe(audio_only), None);
     }
 }

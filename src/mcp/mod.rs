@@ -7,9 +7,10 @@
 
 use crate::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
-    DEFAULT_SEARCH_LIMIT, DecisionFilter, PeekRequest, PeekView, SearchQuery, TriageCandidates,
-    TriageOptions, TriageTextInput, triage_texts,
+    DEFAULT_SEARCH_LIMIT, DecisionFilter, MediaFilter, PeekRequest, PeekView, SearchQuery,
+    TriageCandidates, TriageOptions, TriageTextInput, triage_texts,
 };
+use crate::connector::ItemMediaKind;
 use crate::interpreter::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionInterpreter,
     DecisionQuestion, OllamaClefInterpreter,
@@ -231,6 +232,13 @@ impl McpServer {
             decision_filters.push(parse_decision_filter_input(raw)?);
         }
 
+        let media_filter = MediaFilter {
+            kinds: input.kinds,
+            has_audio: input.has_audio,
+            formats: input.formats,
+            min_width: input.min_width,
+            min_height: input.min_height,
+        };
         let query_text = input.query.filter(|s| !s.trim().is_empty());
         let image_path = input
             .image_path
@@ -251,13 +259,17 @@ impl McpServer {
             (None, None) if !decision_filters.is_empty() => {
                 SearchQuery::from_decisions(decision_filters.clone())
             }
+            (None, None) if !media_filter.is_empty() => {
+                SearchQuery::from_media_filter(media_filter.clone())
+            }
             _ => {
                 return Err(
-                    "search requires at least one of 'query', 'image_path', or 'decisions'"
+                    "search requires at least one of 'query', 'image_path', 'decisions', or a media filter ('kinds', 'has_audio', 'formats', 'min_width', 'min_height')"
                         .to_string(),
                 );
             }
         }
+        .with_media_filter(media_filter)
         .with_limit(applied_limit)
         .with_max_snippet_chars(applied_max_snippet_chars);
 
@@ -643,6 +655,16 @@ struct SearchToolArgs {
     min_visual_similarity: Option<f32>,
     #[serde(default)]
     include_self: Option<bool>,
+    #[serde(default)]
+    kinds: Vec<ItemMediaKind>,
+    #[serde(default)]
+    has_audio: Option<bool>,
+    #[serde(default)]
+    formats: Vec<String>,
+    #[serde(default)]
+    min_width: Option<u32>,
+    #[serde(default)]
+    min_height: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -719,7 +741,7 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "search",
-            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source and Decision filters. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
+            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source, Decision and media filters. Media filters alone (no query) list matching Items, newest first: for example `kinds: [\"video\"], has_audio: false` lists videos without sound. Unknown facts never match (an iCloud-only video whose sound could not be checked is in neither list); `peek` shows an Item's stored facts under `media`. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -784,6 +806,30 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "boolean",
                         "default": false,
                         "description": "When true, include the reference Item itself in image_path/image_item_id similarity results."
+                    },
+                    "kinds": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["image", "video", "audio", "pdf", "text"] },
+                        "description": "Keep only Items of these media kinds."
+                    },
+                    "has_audio": {
+                        "type": "boolean",
+                        "description": "Keep only Items whose file has (true) or lacks (false) an audio stream. Items whose sound is unknown match neither."
+                    },
+                    "formats": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Keep only these file formats, as extensions (jpeg, png, gif, heic, webp, mov, mp4, m4a, pdf, ...; jpg, tif and heif are folded into jpeg, tiff and heic)."
+                    },
+                    "min_width": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Minimum pixel width (images and videos)."
+                    },
+                    "min_height": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Minimum pixel height (images and videos)."
                     }
                 }
             },

@@ -689,7 +689,7 @@ fn icloud_drive_active_to_evicted_to_restored_lifecycle_preserves_item_id() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Populated legacy DB migration (user_version = 0 -> 3)
+// 4. Populated legacy DB migration (user_version = 0 -> 4)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -814,7 +814,7 @@ fn catalog_open_migrates_populated_legacy_db_deduplicates_decisions_and_preserve
         .unwrap();
     }
 
-    // Open through Catalog::open -> triggers full legacy migration to user_version = 3.
+    // Open through Catalog::open -> triggers full legacy migration to user_version = 4.
     let catalog = Catalog::open(&db_path).unwrap();
 
     // Legacy item remains searchable by both lexical query and deduplicated Decision.
@@ -838,7 +838,15 @@ fn catalog_open_migrates_populated_legacy_db_deduplicates_decisions_and_preserve
     let user_version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(user_version, 3);
+    assert_eq!(user_version, 4);
+    let has_media_facts: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_facts')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(has_media_facts, "migration adds the media_facts table");
 
     let dec_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM decisions", [], |r| r.get(0))
