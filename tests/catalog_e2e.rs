@@ -622,3 +622,54 @@ fn upgraded_ocr_or_pdf_interpreter_selectively_backfills_only_that_interpreter()
         1
     );
 }
+
+#[test]
+fn exact_duplicate_files_are_pushed_after_distinct_search_results() {
+    let dir = TempDir::new().unwrap();
+    let src_dir = dir.path().join("notes");
+    std::fs::create_dir_all(src_dir.join("copies")).unwrap();
+
+    // Two exact byte-identical copies with dense query-term matches so they rank #1 and #2 before dedup.
+    let repeated = "lantern festival lantern festival lantern festival Kyoto";
+    std::fs::write(src_dir.join("copy_a.txt"), repeated).unwrap();
+    std::fs::write(src_dir.join("copies/copy_b.txt"), repeated).unwrap();
+    // A distinct file with a single mention (ranks below both exact copies in raw BM25).
+    std::fs::write(
+        src_dir.join("distinct.txt"),
+        "Travel journal notes mentioning lantern once alongside many unrelated filler words about trains, tea, and temples.",
+    )
+    .unwrap();
+
+    let catalog_path = dir.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_local_source(&src_dir, Some("notes"))
+        .unwrap();
+    let (ocr, _) = FakeOcrInterpreter::new(&[]);
+    let suite = InterpreterSuite::new(Box::new(ocr), Box::new(PdftotextInterpreter));
+    let report = catalog.sync_source("notes", &suite).unwrap();
+    assert_eq!(report.indexed, 3);
+
+    // With limit=2, both distinct files appear before the exact duplicate copy.
+    let top2 = catalog
+        .search(&SearchQuery::new("lantern").with_limit(2))
+        .unwrap();
+    assert_eq!(top2.len(), 2);
+    assert!(
+        top2.iter().any(|m| m.relative_path == "distinct.txt"),
+        "distinct file should surface in top 2 ahead of exact copy: {top2:?}"
+    );
+    let copy_count_in_top2 = top2
+        .iter()
+        .filter(|m| m.relative_path.contains("copy_"))
+        .count();
+    assert_eq!(copy_count_in_top2, 1);
+
+    // With limit=10, nothing is hidden — the exact copy still appears at the end.
+    let all = catalog
+        .search(&SearchQuery::new("lantern").with_limit(10))
+        .unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[1].relative_path, "distinct.txt");
+    assert!(all[2].relative_path.contains("copy_"));
+}

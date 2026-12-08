@@ -55,7 +55,7 @@ A known-item query names one Item, but a library often holds a burst shot, a ret
 uv run --with numpy evals/hillclimb/label_equivalents.py --catalog "$H/catalog.sqlite" --eidx target/release/eidx
 ```
 
-`run_eval.py` reads `$H/equivalents.json` when it exists. A query's `rank` is then its first result that is the target or a labelled near-duplicate; `rank_target` keeps the target-only rank. The baseline records the labels' SHA-256, and `--check` refuses a run scored with different labels. `--no-equivalents` scores the target only.
+`run_eval.py` reads `$H/equivalents.json` when it exists. A query's `rank` is then its first result that is the target, an exact byte-identical copy (`content_hash`), or a labelled near-duplicate; `rank_target` keeps the target-only rank. The baseline records the labels' SHA-256, and `--check` refuses a run scored with different labels. `--no-equivalents` scores the target only.
 
 ## 2. Generate the query set
 

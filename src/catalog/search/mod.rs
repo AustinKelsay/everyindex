@@ -25,7 +25,8 @@ use crate::interpreter::{
     TEXT_EMBEDDING_DIM, VisualEmbeddingInterpreter, l2_normalize_embedding,
     normalize_text_embedding,
 };
-use rusqlite::params;
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter};
 use semantic::DenseMatch;
 use std::collections::HashMap;
 
@@ -140,18 +141,17 @@ impl Catalog {
             Some(_) => self.active_text_chunk_count_for_source(query.source.as_deref())? > 0,
             None => false,
         };
+        let candidate_limit = (fetch_limit * 4).max(64);
         if active_in_scope == 0 && !semantic_in_scope {
             let hits = self.search_lexical_fts(
                 raw_text,
                 query.source.as_deref(),
-                fetch_limit,
+                candidate_limit,
                 max_snippet_chars,
                 false,
             )?;
-            return confident(self.apply_item_filters(hits, query, limit));
+            return confident(self.finalize_text_matches(hits, query, limit));
         }
-
-        let candidate_limit = (fetch_limit * 4).max(64);
 
         let (exact_lexical_hits, or_fallback_hits) = self.search_lexical_fts_tiered(
             raw_text,
@@ -184,9 +184,9 @@ impl Catalog {
                 exact_lexical_hits,
                 or_fallback_hits,
                 visual_hits,
-                fetch_limit,
+                candidate_limit,
             );
-            return confident(self.apply_item_filters(fused, query, limit));
+            return confident(self.finalize_text_matches(fused, query, limit));
         };
 
         // Semantic (dense) pass: max-sim over stored text chunks, fused after lexical + visual.
@@ -229,11 +229,60 @@ impl Catalog {
             && exact_n == 0
             && !dense_confident
             && visual_top < NO_MATCH_VISUAL_COSINE;
-        let fused = fuse_dense(base, dense_matches, fetch_limit);
+        let fused = fuse_dense(base, dense_matches, candidate_limit);
         Ok(SearchOutcome {
-            matches: self.apply_item_filters(fused, query, limit)?,
+            matches: self.finalize_text_matches(fused, query, limit)?,
             confident: !no_confident_match,
         })
+    }
+
+    /// Applies media and Decision filters, pushes exact byte-identical duplicate files behind
+    /// distinct results, and truncates to `limit`.
+    fn finalize_text_matches(
+        &self,
+        hits: Vec<Match>,
+        query: &SearchQuery,
+        limit: usize,
+    ) -> Result<Vec<Match>> {
+        let filtered = self.apply_item_filters(hits, query, usize::MAX)?;
+        let mut reordered = self.demote_exact_duplicate_files(filtered)?;
+        reordered.truncate(limit);
+        Ok(reordered)
+    }
+
+    /// Pushes later Items that share a non-empty `content_hash` with an earlier Item behind
+    /// distinct results while preserving relative order in both halves. Multiple Segments of the
+    /// same Item stay in place. Nothing is dropped before `limit` truncation.
+    fn demote_exact_duplicate_files(&self, matches: Vec<Match>) -> Result<Vec<Match>> {
+        if matches.len() <= 1 {
+            return Ok(matches);
+        }
+        let mut unique_ids: Vec<i64> = matches.iter().map(|m| m.item_id).collect();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+        let hashes = self.load_item_content_hashes(&unique_ids)?;
+        Ok(reorder_exact_duplicate_files(matches, &hashes))
+    }
+
+    fn load_item_content_hashes(&self, item_ids: &[i64]) -> Result<HashMap<i64, String>> {
+        const CHUNK_SIZE: usize = 500;
+        let mut hashes = HashMap::with_capacity(item_ids.len());
+        for chunk in item_ids.chunks(CHUNK_SIZE) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!("SELECT id, content_hash FROM items WHERE id IN ({placeholders})");
+            let mut stmt = self.conn.prepare(&sql)?;
+            let bound: Vec<Value> = chunk.iter().copied().map(Value::Integer).collect();
+            let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, hash) = row?;
+                if !hash.is_empty() {
+                    hashes.insert(id, hash);
+                }
+            }
+        }
+        Ok(hashes)
     }
 
     pub fn list_active_matches(
@@ -447,6 +496,34 @@ fn fuse_rrf(
     });
     ranked.truncate(limit);
     ranked
+}
+
+fn reorder_exact_duplicate_files(matches: Vec<Match>, hashes: &HashMap<i64, String>) -> Vec<Match> {
+    let mut distinct = Vec::with_capacity(matches.len());
+    let mut duplicates = Vec::new();
+    let mut seen_hashes: HashMap<&str, i64> = HashMap::new();
+
+    for m in matches {
+        let Some(hash) = hashes.get(&m.item_id).map(String::as_str) else {
+            distinct.push(m);
+            continue;
+        };
+        if hash.is_empty() {
+            distinct.push(m);
+            continue;
+        }
+        match seen_hashes.get(hash) {
+            Some(&first_item_id) if first_item_id != m.item_id => duplicates.push(m),
+            Some(_) => distinct.push(m),
+            None => {
+                seen_hashes.insert(hash, m.item_id);
+                distinct.push(m);
+            }
+        }
+    }
+
+    distinct.extend(duplicates);
+    distinct
 }
 
 fn confident(matches: Result<Vec<Match>>) -> Result<SearchOutcome> {
@@ -699,5 +776,81 @@ mod request_phrasing_tests {
         assert_eq!(strip("invoice i have"), "invoice i have");
         assert_eq!(strip("find all"), "");
         assert_eq!(strip("show"), "");
+    }
+}
+
+#[cfg(test)]
+mod exact_duplicate_pushdown_tests {
+    use super::*;
+
+    fn seg_match(item_id: i64, segment_id: Option<i64>) -> Match {
+        Match {
+            item_id,
+            segment_id,
+            segment_index: segment_id.map(|s| s as usize),
+            start_ms: None,
+            end_ms: None,
+            locator: format!("loc-{item_id}-{segment_id:?}"),
+            snippet: String::new(),
+            relative_path: format!("p-{item_id}"),
+            source_name: "s".to_string(),
+            media_kind: ItemMediaKind::Image,
+            interpretation_kind: "visual".to_string(),
+            score: 1.0,
+        }
+    }
+
+    #[test]
+    fn pushes_duplicate_hashes_behind_distinct_items_in_relative_order() {
+        let hashes = HashMap::from([
+            (1, "aaa".to_string()),
+            (2, "aaa".to_string()),
+            (3, "bbb".to_string()),
+            (4, "aaa".to_string()),
+            (5, "bbb".to_string()),
+            (6, "ccc".to_string()),
+        ]);
+        let input = vec![
+            seg_match(1, None),
+            seg_match(2, None),
+            seg_match(3, None),
+            seg_match(4, None),
+            seg_match(5, None),
+            seg_match(6, None),
+        ];
+        let out = reorder_exact_duplicate_files(input, &hashes);
+        let ids: Vec<i64> = out.iter().map(|m| m.item_id).collect();
+        assert_eq!(ids, vec![1, 3, 6, 2, 4, 5]);
+    }
+
+    #[test]
+    fn keeps_multiple_segments_of_the_same_item_in_place() {
+        let hashes = HashMap::from([
+            (10, "vidhash".to_string()),
+            (20, "vidhash".to_string()),
+            (30, "other".to_string()),
+        ]);
+        let input = vec![
+            seg_match(10, Some(1)),
+            seg_match(10, Some(2)),
+            seg_match(20, Some(1)),
+            seg_match(30, None),
+        ];
+        let out = reorder_exact_duplicate_files(input, &hashes);
+        let pairs: Vec<(i64, Option<i64>)> =
+            out.iter().map(|m| (m.item_id, m.segment_id)).collect();
+        assert_eq!(
+            pairs,
+            vec![(10, Some(1)), (10, Some(2)), (30, None), (20, Some(1))]
+        );
+    }
+
+    #[test]
+    fn empty_or_missing_hashes_are_never_treated_as_duplicates() {
+        let hashes = HashMap::from([(1, String::new()), (2, String::new())]);
+        let input = vec![seg_match(1, None), seg_match(2, None), seg_match(3, None)];
+        let out = reorder_exact_duplicate_files(input, &hashes);
+        let ids: Vec<i64> = out.iter().map(|m| m.item_id).collect();
+        assert_eq!(ids, vec![1, 2, 3]);
     }
 }

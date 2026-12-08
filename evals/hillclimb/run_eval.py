@@ -17,8 +17,9 @@ Result files keep per-query ranks with opaque ids and stay private. The committe
 baseline holds aggregates only (see evals/hillclimb/README.md).
 
 Near-duplicates: when $H/equivalents.json exists (written by label_equivalents.py), a query's
-rank is the first result that is its target OR a labelled near-duplicate of it (a burst shot,
-retake or edited copy). `rank_target` keeps the target-only rank. --no-equivalents turns it off.
+rank is the first result that is its target, an exact byte-identical copy (`content_hash`), or a
+labelled near-duplicate of it (a burst shot, retake or edited copy). `rank_target` keeps the
+target-only rank. --no-equivalents turns it off.
 """
 import argparse
 import hashlib
@@ -88,7 +89,14 @@ def run(args):
     if args.split != "all":
         qs = [q for q in qs if q["split"] == args.split]
     db = sqlite3.connect("file:%s?mode=ro" % cat, uri=True)
-    loc2id = {l: i for l, i in db.execute("select locator, id from items")}
+    loc2id = {}
+    id2hash = {}
+    hash2ids = {}
+    for iid, loc, chash, status in db.execute("select id, locator, content_hash, status from items"):
+        loc2id[loc] = iid
+        if status == "active" and chash:
+            id2hash[iid] = chash
+            hash2ids.setdefault(chash, set()).add(iid)
     equivalents, equivalents_sha = {}, None
     if args.equivalents and os.path.exists(args.equivalents):
         eq = json.load(open(args.equivalents))
@@ -118,7 +126,13 @@ def run(args):
     out, errors = [], 0
     for q in qs:
         target = {loc2id[l] for l in q["expected_locators"] if l in loc2id}
-        exp = target | {loc2id[l] for l in equivalents.get(q["id"], []) if l in loc2id}
+        exact_copies = set()
+        if args.equivalents:
+            for tid in target:
+                chash = id2hash.get(tid)
+                if chash:
+                    exact_copies.update(hash2ids.get(chash, ()))
+        exp = target | exact_copies | {loc2id[l] for l in equivalents.get(q["id"], []) if l in loc2id}
         t1 = time.time()
         try:
             res = srv.search(q["query"])
