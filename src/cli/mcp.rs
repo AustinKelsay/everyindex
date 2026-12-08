@@ -49,12 +49,11 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         args.push("--clipstral-preset".to_string());
         args.push(preset.clone());
     }
-    if cli.semantic {
-        args.push("--semantic".to_string());
-        if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
-            args.push("--semantic-model".to_string());
-            args.push(cli.semantic_model.clone());
-        }
+    if !cli.semantic_enabled() {
+        args.push("--no-semantic".to_string());
+    } else if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
+        args.push("--semantic-model".to_string());
+        args.push(cli.semantic_model.clone());
     }
     if cli.ollama_url != DEFAULT_OLLAMA_URL {
         args.push("--ollama-url".to_string());

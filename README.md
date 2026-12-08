@@ -59,7 +59,7 @@ eidx doctor
 
 Optional local models:
 - **Speech transcription:** `brew install whisper-cpp` + download a Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`) and pass `--whisper-model`.
-- **Semantic search:** Ollama with `ollama pull qwen3-embedding:0.6b`, then `--semantic` (see below).
+- **Semantic search (on by default):** Ollama with `ollama pull qwen3-embedding:0.6b` (see below). Without it, search stays lexical + visual.
 - **Decision triage:** Ollama with `ollama pull clef-flash` (9B default) or `ollama pull clef` (27B).
 
 The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Override it with `--catalog <PATH>` or `EIDX_CATALOG`.
@@ -100,19 +100,20 @@ eidx completions zsh > ~/.zfunc/_eidx
 
 `--visual` launches the bundled `helpers/clipstral/clipstral_embed.py` helper; point `--clipstral-helper` (or `EIDX_CLIPSTRAL_HELPER`) elsewhere if needed. Subsequent idle sync passes skip unchanged **Items** and already-probed empty stages via `interpreter_runs`, completing in milliseconds with `updated=0, errors=0`.
 
-#### Optional: semantic (dense text) search
+#### Semantic (dense text) search, on by default
 
-`--semantic` embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. It improves paraphrase and "what was that document about" queries (document recall@10 0.39 -> 0.97 on the private eval snapshot) and returns no **Matches** when nothing plausibly matches, but it can cost some screenshot and photo recall, so it is opt-in. Nothing leaves your Mac (ADR 0012).
+Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. Queries with no real match return no **Matches** (false-positive rate 1.00 -> 0.12), and screenshots and photos stay about even with lexical search. Nothing leaves your Mac (ADR 0012).
 
 ```bash
 ollama pull qwen3-embedding:0.6b
-# Embed stored text for every Item; first run backfills, later runs only embed new or changed Items
-eidx --semantic sync
+# Sync embeds stored text for every Item; the first run backfills, later runs only embed new or changed Items
+eidx sync
 # Backfill from stored text only, without rescanning any Source
-eidx --semantic sync --no-scan
-eidx --semantic search "that letter about the overdue bill"
-eidx --visual --semantic mcp serve
+eidx sync --no-scan
+eidx search "that letter about the overdue bill"
 ```
+
+Without Ollama or the model, `sync` prints one note and skips the step, and `search` stays lexical + visual. `eidx doctor` shows whether it is ready. Turn it off with `--no-semantic` (or `EIDX_SEMANTIC=0`). Passing `--semantic` explicitly makes an unavailable model a reported Sync error instead of a note.
 
 `--semantic-model` (or `EIDX_SEMANTIC_MODEL`) swaps the Ollama embedding model (1,024-dimensional output required) and `--ollama-url` points at a non-default Ollama host. Changing the model re-embeds once on the next Sync.
 

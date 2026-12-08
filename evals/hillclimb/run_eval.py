@@ -87,8 +87,8 @@ def run(args):
     loc2id = {l: i for l, i in db.execute("select locator, id from items")}
     helper = os.path.abspath(args.helper)
     cmd = [os.path.abspath(args.eidx), "--catalog", cat, "--visual", "--clipstral-helper", helper]
-    if args.semantic:
-        cmd.append("--semantic")
+    # Semantic search is on by default (ADR 0012); the lexical config turns it off explicitly.
+    cmd.append("--semantic" if args.semantic else "--no-semantic")
     cmd += ["mcp", "serve"]
     try:
         version = subprocess.run([cmd[0], "--version"], capture_output=True, text=True).stdout.strip()

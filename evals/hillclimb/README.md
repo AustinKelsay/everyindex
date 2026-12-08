@@ -6,7 +6,7 @@ The hill climb measures **search** quality on the Owner's real **Catalog**, wher
 | --- | --- | --- |
 | `generate_queries.py` | Builds the private known-item **Answer key** (`queries.json`) with local models only | repo |
 | `run_eval.py` | Runs the queries through `eidx mcp serve`, scores them, compares runs, gates against the baseline | repo |
-| `baseline.json` | Aggregate-only **Baseline** for each shipped config (`lexical`, `semantic`) | repo |
+| `baseline.json` | Aggregate-only **Baseline** for each shipped config: `lexical` (`--no-semantic`) and `semantic` (the default since 2026-12-08) | repo |
 | `ledgers/<date>-<topic>.md` | One **Ledger** per hill climb: every experiment, its metrics, its verdict | repo |
 | `catalog.sqlite`, `catalog_sem.sqlite` | Catalog snapshot, and a copy with text embeddings | `$H` (private) |
 | `queries.json`, `gen_cache.jsonl`, `judge_cache.jsonl`, `negatives.json` | The query set and the caches that reproduce it | `$H` (private) |

@@ -124,12 +124,11 @@ fn build_launchd_config_from_cli(
         program_arguments.push("--clipstral-preset".to_string());
         program_arguments.push(preset.clone());
     }
-    if cli.semantic {
-        program_arguments.push("--semantic".to_string());
-        if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
-            program_arguments.push("--semantic-model".to_string());
-            program_arguments.push(cli.semantic_model.clone());
-        }
+    if !cli.semantic_enabled() {
+        program_arguments.push("--no-semantic".to_string());
+    } else if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
+        program_arguments.push("--semantic-model".to_string());
+        program_arguments.push(cli.semantic_model.clone());
     }
     if let Some(ref speech_cmd) = cli.speech_cmd {
         program_arguments.push("--speech-cmd".to_string());
@@ -332,7 +331,10 @@ pub(crate) fn run_sync(
     let interpreters = build_sync_interpreters(cli, segment_window_secs)?;
     if no_scan {
         if interpreters.text_embedding().is_none() {
-            return Err("--no-scan only runs the text-embedding backfill; pass --semantic".into());
+            return Err(
+                "--no-scan only runs the semantic text-embedding backfill, which is off or unavailable (see `eidx doctor`)"
+                    .into(),
+            );
         }
         let reports = catalog.backfill_text_embeddings(source, &interpreters)?;
         if cli.json {

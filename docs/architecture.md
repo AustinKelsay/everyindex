@@ -79,7 +79,7 @@ flowchart TB
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
   - A cross-process advisory `<catalog>.mutation.lock` serializes Sync writes; reads stay concurrent.
   - `interpreter_runs (item_id, stage)` records each of the five backfillable stages (`pdf`, `ocr`, `visual`, `speech`, and the opt-in `text_embedding`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
-  - `text_embedding` (`--semantic`, ADR 0012) is computed only from stored Interpretations, after the per-Item Sync pass, so it never touches a Source. Chunks and vectors (`text_chunks`, `vec_text_chunks`, separate from Clipstral's `vec_embeddings`) are removed with their Item or Source and replaced when an Item's text changes or the Interpreter `version()` changes. `Catalog::backfill_text_embeddings` (`eidx sync --no-scan`) runs just this stage. Search fuses dense matches only when the best cosine is confident (0.55) and returns nothing when no lexical, dense, or visual signal clears its floor; an unreachable embedder at query time degrades to lexical + visual.
+  - `text_embedding` (semantic search, on by default; `--no-semantic` turns it off; ADR 0012) is computed only from stored Interpretations, after the per-Item Sync pass, so it never touches a Source. Chunks and vectors (`text_chunks`, `vec_text_chunks`, separate from Clipstral's `vec_embeddings`) are removed with their Item or Source and replaced when an Item's text changes or the Interpreter `version()` changes. `Catalog::backfill_text_embeddings` (`eidx sync --no-scan`) runs just this stage. Search fuses dense matches only when the best cosine is confident (0.55) and returns nothing when no lexical, dense, or visual signal clears its floor; an unreachable embedder at query time degrades to lexical + visual.
 - **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`, `wave4_cli_hygiene_e2e.rs`, `wave5_cli_ops_e2e.rs`, `semantic_search_e2e.rs`.
 
 ### Connector (`src/connector/`)
@@ -110,12 +110,12 @@ flowchart TB
   | `PdfInterpreter` | `PdftotextInterpreter` | Poppler `pdftotext` |
   | `VisualEmbeddingInterpreter` | `ClipstralSubprocessInterpreter` | `uv` + `mlx-vlm` helper (`helpers/clipstral/`), 1024-d, default preset `8bit` |
   | `SpeechInterpreter` | `WhisperCliSpeechInterpreter`, `CommandSpeechInterpreter` | `whisper-cli` (whisper.cpp) with `-mc 0 -sns`, or any JSON-span command |
-  | `TextEmbeddingInterpreter` | `OllamaTextEmbeddingInterpreter` | Local Ollama `/api/embed`, default `qwen3-embedding:0.6b` (1,024-d), enabled with `--semantic` (`--semantic-model` to swap) |
+  | `TextEmbeddingInterpreter` | `OllamaTextEmbeddingInterpreter` | Local Ollama `/api/embed`, default `qwen3-embedding:0.6b` (1,024-d), on by default (`--no-semantic` / `EIDX_SEMANTIC=0` to turn off, `--semantic-model` to swap); when it is not explicitly requested, Sync probes it once and skips the stage with a note if it is unavailable |
   | `DecisionInterpreter` | `OllamaClefInterpreter` | Local Ollama `/v1/systemone`, default `clef-flash` (swap to `clef` 27B with `--clef-model`) |
 
   Plain text is read by `PlainTextInterpreter`. Tests supply fake Adapters for every Seam, which makes each one real.
 - **Video helpers** (`video/`, all re-exported as `interpreter::video::*`): Segment planning in `mod.rs` (`slice_video_segments`, default 15 s, max 60 s); `ffprobe` metadata in `probe.rs`; frame sampling in `frames.rs`; bounded JPEG keyframes and Decision images in `image.rs`.
-- **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`, `semantic_search_e2e.rs` (fake text-embedding Adapter), plus unit tests in `semantic.rs`.
+- **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`, `semantic_search_e2e.rs` (fake text-embedding Adapter), `semantic_default_cli_e2e.rs` (default-on CLI behaviour against a mock Ollama), plus unit tests in `semantic.rs`.
 
 ### Mcp (`src/mcp/`)
 

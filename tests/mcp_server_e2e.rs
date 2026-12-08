@@ -574,7 +574,10 @@ fn mcp_rejects_every_removed_mutating_tool_and_never_touches_disk() {
 }
 
 fn eidx_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_eidx"))
+    // Semantic search is on by default; keep tests off the developer's local Ollama.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
+    cmd.env("EIDX_SEMANTIC", "0");
+    cmd
 }
 
 #[test]
@@ -584,6 +587,8 @@ fn eidx_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet()
 
     // 1. Human-readable `eidx mcp setup`
     let human_out = eidx_bin()
+        // The default config (semantic on) carries no flags; `mcp setup` never calls Ollama.
+        .env_remove("EIDX_SEMANTIC")
         .args(["--catalog", catalog_path.to_str().unwrap(), "mcp", "setup"])
         .output()
         .unwrap();
@@ -619,6 +624,8 @@ fn eidx_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet()
 
     // 2. Machine-readable `eidx mcp setup --json`
     let json_out = eidx_bin()
+        // The default config (semantic on) carries no flags; `mcp setup` never calls Ollama.
+        .env_remove("EIDX_SEMANTIC")
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),

@@ -1,7 +1,7 @@
 //! `eidx doctor` — non-destructive local environment and Catalog diagnostics.
 //!
 //! Checks required and optional local tools, Apple Vision OCR support, Clipstral
-//! helper resolution, local Ollama / Clef reachability, Apple Photos Full Disk
+//! helper resolution, local Ollama / Clef and semantic-search model reachability, Apple Photos Full Disk
 //! Access readability, and local Catalog stats without creating or modifying any
 //! files on disk.
 
@@ -145,62 +145,102 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
     }
 }
 
-fn check_ollama_and_clef(ollama_url: &str, clef_model: &str) -> DoctorCheck {
-    let base = ollama_url.trim_end_matches('/');
-    let tags_url = format!("{base}/api/tags");
+/// Lists the model names a local Ollama serves, or `None` when it is not reachable.
+fn ollama_models(base: &str) -> Option<Vec<String>> {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(2)))
         .build();
     let agent: ureq::Agent = config.into();
-    match agent.get(&tags_url).call() {
-        Ok(mut resp) => {
-            let body: serde_json::Value = resp
-                .body_mut()
-                .read_json()
-                .unwrap_or_else(|_| serde_json::json!({}));
-            let models: Vec<&str> = body
-                .get("models")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let has_clef = models.iter().any(|name| {
-                *name == clef_model
-                    || name
-                        .strip_prefix(clef_model)
-                        .is_some_and(|rest| rest.starts_with(':'))
-            });
-            if has_clef {
-                DoctorCheck {
-                    name: "ollama_clef".to_string(),
-                    status: CheckStatus::Ok,
-                    detail: format!("{base} reachable; model '{clef_model}' available"),
-                    hint: None,
-                }
-            } else {
-                DoctorCheck {
-                    name: "ollama_clef".to_string(),
-                    status: CheckStatus::Warn,
-                    detail: format!(
-                        "{base} reachable, but model '{clef_model}' is not pulled ({} local model(s))",
-                        models.len()
-                    ),
-                    hint: Some(format!(
-                        "Pull the Clef Decision model with `ollama pull {clef_model}` for `eidx triage`."
-                    )),
-                }
-            }
-        }
-        Err(_) => DoctorCheck {
+    let mut resp = agent.get(&format!("{base}/api/tags")).call().ok()?;
+    let body: serde_json::Value = resp
+        .body_mut()
+        .read_json()
+        .unwrap_or_else(|_| serde_json::json!({}));
+    Some(
+        body.get("models")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    )
+}
+
+/// `qwen3-embedding:0.6b` matches itself; a bare `clef-flash` also matches `clef-flash:<tag>`.
+fn has_model(models: &[String], wanted: &str) -> bool {
+    models.iter().any(|name| {
+        name == wanted
+            || name
+                .strip_prefix(wanted)
+                .is_some_and(|rest| rest.starts_with(':'))
+    })
+}
+
+fn check_ollama_and_clef(base: &str, models: Option<&[String]>, clef_model: &str) -> DoctorCheck {
+    match models {
+        Some(models) if has_model(models, clef_model) => DoctorCheck {
+            name: "ollama_clef".to_string(),
+            status: CheckStatus::Ok,
+            detail: format!("{base} reachable; model '{clef_model}' available"),
+            hint: None,
+        },
+        Some(models) => DoctorCheck {
+            name: "ollama_clef".to_string(),
+            status: CheckStatus::Warn,
+            detail: format!(
+                "{base} reachable, but model '{clef_model}' is not pulled ({} local model(s))",
+                models.len()
+            ),
+            hint: Some(format!(
+                "Pull the Clef Decision model with `ollama pull {clef_model}` for `eidx triage`."
+            )),
+        },
+        None => DoctorCheck {
             name: "ollama_clef".to_string(),
             status: CheckStatus::Warn,
             detail: format!("Ollama not reachable at {base}"),
             hint: Some(format!(
                 "Start Ollama (`ollama serve`) and pull `{clef_model}` if you want `eidx triage`."
             )),
+        },
+    }
+}
+
+fn check_semantic_model(cli: &Cli, base: &str, models: Option<&[String]>) -> DoctorCheck {
+    let model = &cli.semantic_model;
+    let name = "semantic_search".to_string();
+    if !cli.semantic_enabled() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "off (--no-semantic, --semantic=false, or EIDX_SEMANTIC=0)".to_string(),
+            hint: None,
+        };
+    }
+    let hint = Some(format!(
+        "Semantic search is on by default. Install Ollama and run `ollama pull {model}`, or pass --no-semantic to turn it off; until then Sync skips it and search stays lexical + visual."
+    ));
+    match models {
+        Some(models) if has_model(models, model) => DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: format!("on; embedding model '{model}' available at {base}"),
+            hint: None,
+        },
+        Some(_) => DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: format!("on, but embedding model '{model}' is not pulled at {base}"),
+            hint,
+        },
+        None => DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: format!("on, but Ollama is not reachable at {base}"),
+            hint,
         },
     }
 }
@@ -277,6 +317,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         .clone()
         .unwrap_or_else(|| Path::new("rclone").to_path_buf());
 
+    let ollama_base = cli.ollama_url.trim_end_matches('/');
+    let ollama = ollama_models(ollama_base);
     let mut checks = vec![
         check_apple_vision(),
         check_binary(
@@ -310,7 +352,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             &["--help"],
             "Optional: install whisper.cpp (`brew install whisper-cpp`) and pass --whisper-model for speech transcription.",
         ),
-        check_ollama_and_clef(&cli.ollama_url, &cli.clef_model),
+        check_ollama_and_clef(ollama_base, ollama.as_deref(), &cli.clef_model),
+        check_semantic_model(cli, ollama_base, ollama.as_deref()),
         check_binary(
             "rclone",
             &rclone_bin,

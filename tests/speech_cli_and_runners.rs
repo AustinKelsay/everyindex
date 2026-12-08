@@ -7,7 +7,10 @@ use std::process::Command;
 use tempfile::TempDir;
 
 fn eidx_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_eidx"))
+    // Semantic search is on by default; keep tests off the developer's local Ollama.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
+    cmd.env("EIDX_SEMANTIC", "0");
+    cmd
 }
 
 /// Generates a real 6s 3-tone MP4 with video + audio (0-2s 440Hz, 2-4s 880Hz, 4-6s 1320Hz).

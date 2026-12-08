@@ -41,3 +41,14 @@ Private snapshot (6,582 Items), 393 known-item queries, dev/test split (Ledger: 
 
 - Shipped in v0.2.0. The final config's metrics on both splits are pinned as the `semantic` config in `evals/hillclimb/baseline.json` (re-measured on v0.2.0, identical to the Ledger), next to the default `lexical` config. Later changes to these constants run `run_eval.py --check` against it (ADR 0013).
 - 2026-12-08: the query-side instruction is now "Retrieve the personal document that matches this description" (was the model card's generic search instruction). Private set: MRR@20 +0.011 on dev and +0.010 on test, Hit@1 +0.022 on both; one audio/video query in eight drops on test. Documents are embedded without an instruction, so no re-embed and no `version()` bump. The same climb rejected a relative-margin gate and `qwen3-embedding:4b` (Ledger `evals/hillclimb/ledgers/2026-12-08-semantic-gate.md`); the 0.55 gate and 0.21 floor are unchanged.
+- 2026-12-08: **on by default**, so the title's "opt-in" no longer holds.
+  - **Why.** Across the full private set, semantic vs lexical MRR@20 is −0.004 on screenshots and −0.008 on photos (2 photo queries lost to the no-match cutoff). Documents gain +0.44, audio/video +0.21, and the no-match false-positive rate falls from 1.00 to 0.12. A follow-up climb found no fusion change that closed the screenshot gap on test (Ledger `evals/hillclimb/ledgers/2026-12-08-semantic-default.md`), so the Owner chose to turn it on as is.
+  - **Turning it off.** `--no-semantic`, `--semantic=false`, or `EIDX_SEMANTIC=0`. `mcp setup` and launchd plists pass `--no-semantic` only when it is off.
+  - **When the model is unavailable.**
+    - By default, Sync probes the model once. If it is unreachable or not pulled, Sync skips the stage with one stderr note instead of a per-Source error.
+    - An explicit `--semantic` (or `EIDX_SEMANTIC=1`) keeps the old behaviour: the unavailable model is a reported Sync error.
+    - Search on a Catalog with no text chunks never calls the embedder. Search with chunks still degrades to lexical + visual on any embedder failure.
+  - **`eidx doctor`.** Gains a `semantic_search` check (off / model available / not pulled / Ollama unreachable).
+  - **Evals.**
+    - `eidx-eval` stays opt-in (`--semantic`), so the CI-gated `evals/baseline.json` keeps measuring the lexical + visual path.
+    - The hill climb's `lexical` config now passes `--no-semantic` explicitly.

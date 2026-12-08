@@ -4,7 +4,10 @@ use std::process::Command;
 use tempfile::TempDir;
 
 fn eidx_bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_eidx"))
+    // Semantic search is on by default; keep tests off the developer's local Ollama.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
+    cmd.env("EIDX_SEMANTIC", "0");
+    cmd
 }
 
 fn make_minimal_pdf(text: &str) -> Vec<u8> {

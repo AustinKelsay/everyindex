@@ -19,8 +19,8 @@ use everyindex::connector::SourceKind;
 use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
-    DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterSuite,
-    OllamaTextEmbeddingInterpreter, SpeechInterpreter, TextEmbeddingInterpreter,
+    DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterError,
+    InterpreterSuite, OllamaTextEmbeddingInterpreter, SpeechInterpreter, TextEmbeddingInterpreter,
     VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
 use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
@@ -103,10 +103,24 @@ pub struct Cli {
     )]
     pub clef_model: String,
 
-    /// Enable local semantic (dense text) search: embeds stored text with a local Ollama
-    /// model during Sync and fuses it into `search` (needs `ollama pull qwen3-embedding:0.6b`)
-    #[arg(long, global = true, env = "EIDX_SEMANTIC")]
-    pub semantic: bool,
+    /// Local semantic (dense text) search, on by default: Sync embeds stored text with a local
+    /// Ollama model (`ollama pull qwen3-embedding:0.6b`) and `search` fuses dense matches in.
+    /// Without that model, Sync skips the step and search stays lexical + visual.
+    /// Turn it off with --no-semantic, --semantic=false, or EIDX_SEMANTIC=0.
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_SEMANTIC",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub semantic: Option<bool>,
+
+    /// Turn off semantic search (same as EIDX_SEMANTIC=0)
+    #[arg(long, global = true)]
+    pub no_semantic: bool,
 
     /// Ollama embedding model used by --semantic
     #[arg(
@@ -525,8 +539,21 @@ pub(crate) fn build_visual_interpreter(
     Ok(None)
 }
 
+impl Cli {
+    /// Semantic search is on unless --no-semantic, --semantic=false, or EIDX_SEMANTIC=0.
+    pub(crate) fn semantic_enabled(&self) -> bool {
+        !self.no_semantic && self.semantic.unwrap_or(true)
+    }
+
+    /// The user asked for semantic search (--semantic or EIDX_SEMANTIC=1) rather than getting
+    /// the default, so an unavailable model is an error instead of a skipped step.
+    pub(crate) fn semantic_requested(&self) -> bool {
+        !self.no_semantic && self.semantic == Some(true)
+    }
+}
+
 pub(crate) fn build_text_interpreter(cli: &Cli) -> Option<Box<dyn TextEmbeddingInterpreter>> {
-    cli.semantic.then(|| {
+    cli.semantic_enabled().then(|| {
         Box::new(OllamaTextEmbeddingInterpreter::new(
             &cli.ollama_url,
             &cli.semantic_model,
@@ -564,7 +591,18 @@ pub(crate) fn build_sync_interpreters(
         interpreters = interpreters.with_speech(speech);
     }
     if let Some(text) = build_text_interpreter(cli) {
-        interpreters = interpreters.with_text_embedding(text);
+        if cli.semantic_requested() {
+            interpreters = interpreters.with_text_embedding(text);
+        } else {
+            // On by default: probe once so a Mac without Ollama or the model gets one note
+            // per Sync instead of a per-Source error.
+            match text.embed_query("everyindex") {
+                Err(InterpreterError::TextEmbeddingUnavailable { message }) => eprintln!(
+                    "note: semantic search skipped for this sync: {message}. Pass --no-semantic (or set EIDX_SEMANTIC=0) to turn it off."
+                ),
+                _ => interpreters = interpreters.with_text_embedding(text),
+            }
+        }
     }
     Ok(interpreters)
 }

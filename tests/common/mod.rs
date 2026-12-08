@@ -30,9 +30,13 @@ pub fn eidx_bin_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_eidx"))
 }
 
-/// Fresh [`Command`] invoking the compiled `eidx` binary.
+/// Fresh [`Command`] invoking the compiled `eidx` binary, with semantic search off
+/// (`EIDX_SEMANTIC=0`) so results never depend on a local Ollama.
 pub fn eidx_bin() -> Command {
-    Command::new(eidx_bin_path())
+    // Semantic search is on by default; keep tests off the developer's local Ollama.
+    let mut cmd = Command::new(eidx_bin_path());
+    cmd.env("EIDX_SEMANTIC", "0");
+    cmd
 }
 
 /// Path to the compiled `eidx-eval` binary (only available with `--features eval`).
