@@ -40,10 +40,11 @@ def log(*a): print(now(), *a, flush=True)
 class Llm:
     def __init__(self, url, model, key):
         self.url, self.model, self.key = url.rstrip("/"), model, key
-    def chat(self, text, image_b64=None, mime="image/jpeg", max_tokens=300, temperature=0.7):
+    def chat(self, text, image_b64=None, mime="image/jpeg", max_tokens=300, temperature=0.7, images=()):
+        """`images` adds further (base64, mime) pairs after `image_b64`, in order."""
         content = [{"type": "text", "text": text}]
-        if image_b64:
-            content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}})
+        for b64, m in ([(image_b64, mime)] if image_b64 else []) + list(images):
+            content.append({"type": "image_url", "image_url": {"url": f"data:{m};base64,{b64}"}})
         body = {"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
                 "chat_template_kwargs": {"enable_thinking": False},
                 "messages": [{"role": "user", "content": content}]}

@@ -15,6 +15,10 @@ this script never prints query text, locators, or paths.
 
 Result files keep per-query ranks with opaque ids and stay private. The committed
 baseline holds aggregates only (see evals/hillclimb/README.md).
+
+Near-duplicates: when $H/equivalents.json exists (written by label_equivalents.py), a query's
+rank is the first result that is its target OR a labelled near-duplicate of it (a burst shot,
+retake or edited copy). `rank_target` keeps the target-only rank. --no-equivalents turns it off.
 """
 import argparse
 import hashlib
@@ -85,6 +89,13 @@ def run(args):
         qs = [q for q in qs if q["split"] == args.split]
     db = sqlite3.connect("file:%s?mode=ro" % cat, uri=True)
     loc2id = {l: i for l, i in db.execute("select locator, id from items")}
+    equivalents, equivalents_sha = {}, None
+    if args.equivalents and os.path.exists(args.equivalents):
+        eq = json.load(open(args.equivalents))
+        if eq.get("queries_sha256") != file_sha256(args.queries):
+            sys.exit("equivalents were labelled for a different queries file; re-run label_equivalents.py")
+        equivalents = eq["equivalent_locators"]
+        equivalents_sha = file_sha256(args.equivalents)
     helper = os.path.abspath(args.helper)
     cmd = [os.path.abspath(args.eidx), "--catalog", cat, "--visual", "--clipstral-helper", helper]
     # Semantic search is on by default (ADR 0012); the lexical config turns it off explicitly.
@@ -106,7 +117,8 @@ def run(args):
     warm = time.time() - tw
     out, errors = [], 0
     for q in qs:
-        exp = {loc2id[l] for l in q["expected_locators"] if l in loc2id}
+        target = {loc2id[l] for l in q["expected_locators"] if l in loc2id}
+        exp = target | {loc2id[l] for l in equivalents.get(q["id"], []) if l in loc2id}
         t1 = time.time()
         try:
             res = srv.search(q["query"])
@@ -121,11 +133,12 @@ def run(args):
             if m["item_id"] not in ids:
                 ids.append(m["item_id"])
         rank = next((i + 1 for i, x in enumerate(ids[:LIMIT]) if x in exp), None)
+        rank_target = next((i + 1 for i, x in enumerate(ids[:LIMIT]) if x in target), None)
         out.append({"id": q["id"], "modality": q["modality"], "style": q["style"],
                     "split": q["split"], "latency_ms": round(lat, 1), "n_results": len(ms),
                     "ranked_item_ids": ids, "top_score": ms[0]["score"] if ms else 0.0,
                     "top_is_visual": bool(ms) and ms[0].get("interpretation_kind") in ("visual", "hybrid"),
-                    "rank": rank, "error": err,
+                    "rank": rank, "rank_target": rank_target, "error": err,
                     # `confident: false` (eidx >= the broad-query climb) marks closest candidates
                     # returned when nothing cleared a floor; older servers omit it.
                     "confident": bool(res.get("confident", True))})
@@ -134,7 +147,8 @@ def run(args):
                     "semantic": bool(args.semantic), "split": args.split, "n_queries": len(out),
                     "wall_s": round(time.time() - t0, 1), "warmup_s": round(warm, 1),
                     "queries_file": os.path.basename(args.queries),
-                    "queries_sha256": file_sha256(args.queries)}, "queries": out}
+                    "queries_sha256": file_sha256(args.queries),
+                    "equivalents_sha256": equivalents_sha}, "queries": out}
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         json.dump(res, open(args.out, "w"))
@@ -189,7 +203,9 @@ def buckets(qs):
 
 def report(res):
     mt = res["meta"]
-    print("split=%s n=%d wall_s=%s warmup_s=%s" % (mt["split"], mt["n_queries"], mt["wall_s"], mt["warmup_s"]))
+    print("split=%s n=%d wall_s=%s warmup_s=%s near-duplicates=%s" % (
+        mt["split"], mt["n_queries"], mt["wall_s"], mt["warmup_s"],
+        "counted" if mt.get("equivalents_sha256") else "not counted"))
     for sp in ("dev", "test", "all"):
         qs = [q for q in res["queries"] if sp == "all" or q["split"] == sp]
         if not qs:
@@ -253,7 +269,7 @@ def aggregates(res):
 
 
 def write_baseline(path, sources):
-    configs, fingerprints = {}, set()
+    configs, fingerprints, eq_fingerprints = {}, set(), set()
     for spec in sources:
         name, _, result_path = spec.partition("=")
         if not name or not result_path:
@@ -262,12 +278,15 @@ def write_baseline(path, sources):
         if res["meta"].get("split") != "all":
             sys.exit("baseline results must cover --split all")
         fingerprints.add(res["meta"].get("queries_sha256"))
+        eq_fingerprints.add(res["meta"].get("equivalents_sha256"))
         configs[name] = {"eidx_version": res["meta"].get("eidx_version"),
                          "git_sha": res["meta"].get("git_sha"),
                          "semantic": res["meta"].get("semantic"),
                          "metrics": aggregates(res)}
     if len(fingerprints) != 1 or None in fingerprints:
         sys.exit("all baseline results must come from the same queries file (queries_sha256)")
+    if len(eq_fingerprints) != 1:
+        sys.exit("all baseline results must use the same equivalents file (or none)")
     counts = {}
     for spec in sources[:1]:
         res = json.load(open(spec.partition("=")[2]))
@@ -277,7 +296,8 @@ def write_baseline(path, sources):
     baseline = {"schema": 1,
                 "description": "Aggregate-only hill-climb baseline. No query text, paths or ids. "
                                "Regenerate with run_eval.py --write-baseline; see evals/hillclimb/README.md.",
-                "queries_sha256": fingerprints.pop(), "query_counts": dict(sorted(counts.items())),
+                "queries_sha256": fingerprints.pop(), "equivalents_sha256": eq_fingerprints.pop(),
+                "query_counts": dict(sorted(counts.items())),
                 "gate": {"buckets": GATED, "metrics": GATED_KEYS + ["neg_fp"],
                          "rule": "regression when a metric moves the wrong way by more than one query (1/n)"},
                 "configs": configs}
@@ -295,6 +315,9 @@ def check(res, baseline_path, config):
         return 2
     if res["meta"].get("queries_sha256") != base["queries_sha256"]:
         print("CHECK ERROR: queries file differs from the baseline's query set; regenerate the baseline")
+        return 2
+    if "equivalents_sha256" in base and res["meta"].get("equivalents_sha256") != base["equivalents_sha256"]:
+        print("CHECK ERROR: near-duplicate labels differ from the baseline's; regenerate the baseline")
         return 2
     want = base["configs"][config]["metrics"]
     got = aggregates(res)
@@ -331,6 +354,10 @@ def main():
     ap.add_argument("--helper", default="helpers/clipstral/clipstral_embed.py")
     ap.add_argument("--split", choices=["dev", "test", "all"], default="all")
     ap.add_argument("--semantic", action="store_true", help="pass --semantic (dense text search) to eidx")
+    ap.add_argument("--equivalents", default=os.path.join(DATA, "equivalents.json"),
+                    help="near-duplicate labels from label_equivalents.py (used when the file exists)")
+    ap.add_argument("--no-equivalents", dest="equivalents", action="store_const", const=None,
+                    help="count only the target itself")
     ap.add_argument("--out")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"))
     ap.add_argument("--check", metavar="BASELINE", help="gate this run against a committed baseline")

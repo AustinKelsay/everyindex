@@ -7,10 +7,13 @@ The hill climb measures **search** quality on the Owner's real **Catalog**, wher
 | `generate_queries.py` | Builds the private known-item **Answer key** (`queries.json`) with local models only | repo |
 | `run_eval.py` | Runs the queries through `eidx mcp serve`, scores them, compares runs, gates against the baseline | repo |
 | `baseline.json` | Aggregate-only **Baseline** for each shipped config: `lexical` (`--no-semantic`) and `semantic` (the default since 2026-12-08) | repo |
+| `label_equivalents.py` | Labels near-duplicates of each image target (same shot or screen) with a local vision model, so `run_eval.py` counts them as hits | repo |
 | `set_eval.py` | Set-retrieval eval for Owner-written "find all X" requests, judged by a local model | repo |
 | `ledgers/<date>-<topic>.md` | One **Ledger** per hill climb: every experiment, its metrics, its verdict | repo |
 | `catalog.sqlite`, `catalog_sem.sqlite` | Catalog snapshot, and a copy with text embeddings | `$H` (private) |
 | `queries.json`, `gen_cache.jsonl`, `judge_cache.jsonl`, `negatives.json` | The query set and the caches that reproduce it | `$H` (private) |
+| `equivalents.json`, `equivalents_cache.jsonl` | Near-duplicate labels per query, and the pair verdicts behind them | `$H` (private) |
+| `snapshots/<date>/` | Retired snapshots, kept so older Ledgers can be re-run | `$H` (private) |
 | `results/*.json` | Per-run **Scorecards** (per-query ranks with opaque ids) | `$H` (private) |
 
 `$H` is `~/.local/share/everyindex/hillclimb` (override with `EIDX_HILLCLIMB_DATA`).
@@ -42,7 +45,17 @@ cp "$H/catalog.sqlite" "$H/catalog_sem.sqlite"
 ./target/release/eidx --catalog "$H/catalog_sem.sqlite" sync --semantic --no-scan
 ```
 
-A new snapshot changes what the queries can find, so it starts a new query set and a new baseline (step 2 and step 6).
+A new snapshot changes what the queries can find. Either start a new query set (step 2), or keep the current one: label near-duplicates on the new snapshot (step 1b), then write a new baseline (step 6). Move the old snapshot to `$H/snapshots/<date>/` first.
+
+## 1b. Label near-duplicates
+
+A known-item query names one Item, but a library often holds a burst shot, a retake, an edited copy, or a second capture of the same screen. Returning that copy first is not a search failure. For every photo and screenshot target, `label_equivalents.py` takes up to 15 look-alikes with a Clipstral cosine of at least 0.80. It shows each target–candidate pair to the local vision model and asks whether the candidate is the same shot or screen. Verdicts are cached, so re-labelling a new snapshot only judges new pairs:
+
+```bash
+uv run --with numpy evals/hillclimb/label_equivalents.py --catalog "$H/catalog.sqlite" --eidx target/release/eidx
+```
+
+`run_eval.py` reads `$H/equivalents.json` when it exists. A query's `rank` is then its first result that is the target or a labelled near-duplicate; `rank_target` keeps the target-only rank. The baseline records the labels' SHA-256, and `--check` refuses a run scored with different labels. `--no-equivalents` scores the target only.
 
 ## 2. Generate the query set
 
@@ -130,6 +143,8 @@ The 2026-12-08 climbs shipped a better query instruction (`ledgers/2026-12-08-se
 - the no-match cutoff costs two photo queries;
 - near-duplicate screenshots could be grouped as one result instead of re-ranked;
 - a query set written by people rather than the local model would give a second view of the screenshot gap.
+
+Counting near-duplicates (`ledgers/2026-12-08-near-duplicates.md`) showed that most of the screenshot gap was duplicate screenshots scored as misses: on the same runs, test screenshot hit@1 is 0.70, not 0.48 (semantic config).
 
 The broad-query climb (`ledgers/2026-12-08-broad-queries.md`) replaced empty no-match results with flagged closest Matches and strips request phrasing. The biggest remaining losses on the Owner's set queries are indexing gaps, not ranking:
 - Photos videos have no visual embedding or transcript;
