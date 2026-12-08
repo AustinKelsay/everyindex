@@ -156,14 +156,20 @@ pub enum Commands {
         #[arg(long)]
         segment_window_secs: Option<u64>,
     },
-    /// Continuously sync registered Sources incrementally in the background on a fixed interval
+    /// Keep the Catalog fresh: sync changed Sources within seconds via filesystem events (FSEvents), with a periodic full pass as fallback
     Watch {
         /// Watch only the named Source
         #[arg(long)]
         source: Option<String>,
-        /// Delay in seconds between incremental sync passes (default: 60)
-        #[arg(long, default_value_t = 60)]
-        interval_secs: u64,
+        /// Seconds between full fallback passes (default: 300 with events, 60 with --poll; 0 disables the fallback with events)
+        #[arg(long)]
+        interval_secs: Option<u64>,
+        /// Ignore filesystem events and sync every --interval-secs instead
+        #[arg(long)]
+        poll: bool,
+        /// Quiet period in milliseconds after the last change before syncing a Source
+        #[arg(long, default_value_t = 2000)]
+        debounce_ms: u64,
         /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
         #[arg(long)]
         segment_window_secs: Option<u64>,
@@ -607,15 +613,22 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Watch {
             source,
             interval_secs,
+            poll,
+            debounce_ms,
             segment_window_secs,
             max_runs,
         } => source::run_watch(
             &cli,
             &mut catalog,
-            source.as_deref(),
-            *interval_secs,
-            *segment_window_secs,
-            *max_runs,
+            &catalog_path,
+            source::WatchOptions {
+                source: source.as_deref(),
+                interval_secs: *interval_secs,
+                poll: *poll,
+                debounce_ms: *debounce_ms,
+                segment_window_secs: *segment_window_secs,
+                max_runs: *max_runs,
+            },
         ),
         Commands::Launchd { command } => {
             source::run_launchd_with_catalog(&cli, &catalog, &catalog_path, command)

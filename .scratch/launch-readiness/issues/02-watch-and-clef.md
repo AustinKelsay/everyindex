@@ -1,6 +1,6 @@
 # 02 — Event-Driven `watch` and Clef Triage Hill-Climb
 
-**Status:** ready
+**Status:** done
 
 ## Requirements
 

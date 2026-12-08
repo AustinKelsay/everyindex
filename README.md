@@ -115,8 +115,12 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.85 --source s
 Keep the local **Catalog** automatically fresh as new screenshots, PDFs, or recordings land:
 
 ```bash
-# Foreground polling loop (keeps Clipstral warm across ticks)
-eidx --visual watch --interval-secs 60
+# Foreground, event-driven: FSEvents syncs only the changed Source ~2 s after a change,
+# with a full fallback pass every 5 min (covers Apple Photos and rclone). Clipstral stays warm.
+eidx --visual watch
+
+# Or the old fixed-interval loop
+eidx --visual watch --poll --interval-secs 60
 
 # Or install a macOS LaunchAgent (WatchPaths + StartInterval + Homebrew PATH)
 eidx --visual \

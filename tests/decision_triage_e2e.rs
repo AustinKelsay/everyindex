@@ -418,6 +418,61 @@ fn stub_interpreters() -> InterpreterSuite {
 }
 
 #[test]
+fn decision_input_labels_file_folder_media_kind_and_interpretation_sections() {
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join("Screens");
+    std::fs::create_dir_all(folder.join("nested")).unwrap();
+    let png_fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png");
+    std::fs::copy(&png_fixture, folder.join("nested/debug_clutter.png")).unwrap();
+    std::fs::write(folder.join("note.txt"), "plain note body").unwrap();
+
+    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    catalog
+        .register_local_source(&folder, Some("screens"))
+        .unwrap();
+    catalog.sync_all_sources(&stub_interpreters()).unwrap();
+
+    let captured: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&captured);
+    let stub = DeterministicDecisionStub::new("clef-flash", move |input, q| {
+        sink.lock()
+            .unwrap()
+            .push(input.text.clone().unwrap_or_default());
+        DecisionResult::noul(&q.key, &q.schema_version, "clef-flash", 0.5)
+    });
+    let q = DecisionQuestion::noul("clutter", "Is this clutter?");
+
+    let image_loc = catalog
+        .search(&SearchQuery::new("DEBUG TRACE"))
+        .unwrap()
+        .remove(0)
+        .locator;
+    catalog
+        .evaluate_item_decisions(&image_loc, None, std::slice::from_ref(&q), &stub)
+        .unwrap();
+    let note_loc = catalog
+        .search(&SearchQuery::new("plain note body"))
+        .unwrap()
+        .remove(0)
+        .locator;
+    catalog
+        .evaluate_item_decisions(&note_loc, None, std::slice::from_ref(&q), &stub)
+        .unwrap();
+
+    let texts = captured.lock().unwrap();
+    assert_eq!(
+        texts[0],
+        "File name: debug_clutter.png\nFolder: nested\nMedia kind: image\n\n\
+         Text visible in the image (OCR):\nDEBUG TRACE console.log temp error 0xdeadbeef"
+    );
+    assert_eq!(
+        texts[1],
+        "File name: note.txt\nMedia kind: text\n\nFile contents:\nplain note body"
+    );
+}
+
+#[test]
 fn versioned_decisions_upsert_cleanly_in_sqlite_and_appear_in_peek_decisions_view() {
     let tmp = TempDir::new().unwrap();
     let catalog_path = tmp.path().join("catalog.sqlite");
@@ -970,7 +1025,10 @@ fn cli_end_to_end_triage_decision_search_and_peek_decisions() {
     assert_eq!(decisions[0]["question_key"], "clutter");
     assert_eq!(decisions[0]["outcome"], "yes");
     assert_eq!(decisions[0]["model_id"], "clef-flash");
-    assert_eq!(decisions[0]["schema_version"], "1");
+    assert_eq!(
+        decisions[0]["schema_version"],
+        everyindex::interpreter::DEFAULT_DECISION_SCHEMA_VERSION
+    );
 
     // 5. eidx triage --messages <jsonl_file> (message-list triage filtering)
     let jsonl_path = tmp.path().join("messages.jsonl");
@@ -1102,7 +1160,10 @@ fn opening_legacy_catalog_migrates_decisions_table_idempotently() {
         .evaluate_item_decisions(note_path.to_str().unwrap(), None, &[q], &stub)
         .unwrap();
     assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].schema_version, "1");
+    assert_eq!(
+        stored[0].schema_version,
+        everyindex::interpreter::DEFAULT_DECISION_SCHEMA_VERSION
+    );
 
     let hits = catalog
         .search(&SearchQuery::by_decision(

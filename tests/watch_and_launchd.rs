@@ -98,6 +98,7 @@ fn eidx_watch_runs_bounded_incremental_ticks_and_indexes_items() {
             catalog_path.to_str().unwrap(),
             "--json",
             "watch",
+            "--poll",
             "--interval-secs",
             "0",
             "--max-runs",

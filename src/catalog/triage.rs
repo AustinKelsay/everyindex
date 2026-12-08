@@ -26,6 +26,36 @@ use std::path::Path;
 /// Maximum raw image size (10 MiB) read as a fallback when bounded JPEG transcoding fails.
 const MAX_RAW_DECISION_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
+/// Structured Decision input header: file name, containing folder, and media kind on
+/// separate labelled lines so the Decision model can weigh them independently.
+fn decision_input_header(relative_path: &str, media_kind: ItemMediaKind) -> String {
+    let (folder, name) = match relative_path.rsplit_once('/') {
+        Some((folder, name)) => (Some(folder), name),
+        None => (None, relative_path),
+    };
+    let mut header = format!("File name: {name}\n");
+    if let Some(folder) = folder {
+        header.push_str(&format!("Folder: {folder}\n"));
+    }
+    header.push_str(&format!("Media kind: {media_kind}"));
+    header
+}
+
+/// Human-readable label for a stored Interpretation kind, so OCR, PDF text, file contents,
+/// and transcripts are not fused into one unlabelled blob.
+fn interpretation_section_label(kind: &str) -> &'static str {
+    [
+        (InterpretationKind::Ocr, "Text visible in the image (OCR)"),
+        (InterpretationKind::PdfText, "PDF text"),
+        (InterpretationKind::Text, "File contents"),
+        (InterpretationKind::Transcript, "Spoken transcript"),
+        (InterpretationKind::LocatorSummary, "Summary"),
+    ]
+    .into_iter()
+    .find(|(k, _)| k.as_str() == kind)
+    .map_or("Summary", |(_, label)| label)
+}
+
 impl Catalog {
     pub fn store_decision(
         &self,
@@ -215,19 +245,23 @@ impl Catalog {
         drop(stmt);
 
         let mut input = DecisionInput::default();
-        let header = format!("File: {} ({})", item.relative_path, item.media_kind);
         let mut has_extracted_text = false;
-        let mut non_empty_texts = Vec::with_capacity(rows.len());
-        for (kind, content) in rows {
+        let mut sections = Vec::with_capacity(rows.len());
+        for (kind, content) in &rows {
             let trimmed = content.trim();
-            if !trimmed.is_empty() {
-                if kind != InterpretationKind::LocatorSummary.as_str() {
-                    has_extracted_text = true;
-                }
-                non_empty_texts.push(trimmed.to_string());
+            if trimmed.is_empty() {
+                continue;
             }
+            if kind != InterpretationKind::LocatorSummary.as_str() {
+                has_extracted_text = true;
+            }
+            sections.push(format!(
+                "{}:\n{trimmed}",
+                interpretation_section_label(kind)
+            ));
         }
-        let joined_text = non_empty_texts.join("\n\n");
+        let header = decision_input_header(&item.relative_path, item.media_kind);
+        let joined_text = sections.join("\n\n");
 
         if joined_text.is_empty() {
             input = input.with_text(header);

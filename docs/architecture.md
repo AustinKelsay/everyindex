@@ -48,7 +48,7 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the five always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the six always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
 
 ## Module map
 
@@ -134,9 +134,9 @@ flowchart TB
 - **Interface:** `LaunchdConfig`, `validate_launchd_label`, `render_launchd_plist`, `write_launchd_plist` / `remove_launchd_plist`, `launchd_load` / `launchd_unload` / `launchd_status` (`LaunchdStatus`), `default_plist_path`, `default_log_paths_for_catalog`, `default_launchd_path_env`. Defaults: label `com.everyindex.sync` (`DEFAULT_LAUNCHD_LABEL`), `StartInterval` 300 s, `ThrottleInterval` 30 s.
 - **Implementation:**
   - The plist uses `WatchPaths` for local/iCloud Sources and `StartInterval` as a fallback. Arguments are strictly XML-escaped and forward the Owner's Interpreter flags. Logs go to `<catalog_dir>/logs/`.
-  - `eidx watch` is an interval loop (default 60 s) over the same incremental Sync. It builds the `InterpreterSuite` once, so the Clipstral helper stays warm across ticks. There is no separate pipeline.
-- **Test seams:** `--plist-path` + `--no-load`, and `eidx watch --max-runs N --interval-secs 0`.
-- **Tests:** `watch_and_launchd.rs`, `cli_e2e.rs`.
+  - `eidx watch` runs the same incremental Sync, triggered by filesystem events. `src/watch.rs` holds the pure `WatchScheduler`: it maps changed paths to Sources (the longest root wins), ignores the Catalog file, its sidecars, and its `logs/`, and debounces (default 2 s, capped at `max_delay` so files that keep changing still sync). It also fires a fallback full pass (default 300 s) that covers Apple Photos, `rclone`, and missed events. `FsEventWatcher` is the thin `notify` Adapter (FSEvents on macOS); a root that cannot be watched is skipped with a notice. `run_watch_loop` owns the orchestration (initial pass, event and fallback passes, polling fallback), and `src/cli/source.rs` only runs and prints each `WatchPass`. `--poll` keeps the fixed-interval loop (default 60 s), and `eidx watch` falls back to polling when no Source root can emit events. It builds the `InterpreterSuite` once, so the Clipstral helper stays warm across passes. There is no separate pipeline. Each `--json` tick carries `trigger` (`initial`, `events`, or `interval`).
+- **Test seams:** `--plist-path` + `--no-load`, `eidx watch --max-runs N` (with `--poll --interval-secs 0`, or `--debounce-ms` for short event windows), and `WatchScheduler`'s injected `Instant`s.
+- **Tests:** `watch_and_launchd.rs`, `wave6_watch_events_e2e.rs`, `cli_e2e.rs`, `watch::tests`.
 
 ### Eval (`src/eval/`, binary `src/bin/eidx_eval.rs`, feature `eval`)
 

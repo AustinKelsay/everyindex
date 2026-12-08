@@ -36,3 +36,4 @@ pub mod interpreter;
 pub mod launchd;
 pub mod mcp;
 pub(crate) mod subprocess;
+pub mod watch;

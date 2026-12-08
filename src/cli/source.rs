@@ -6,6 +6,7 @@ use super::{
 };
 use everyindex::catalog::Catalog;
 use everyindex::connector::{ApplePhotosConnector, IcloudDriveConnector, Source, SourceKind};
+use everyindex::interpreter::InterpreterSuite;
 use everyindex::interpreter::{DEFAULT_CLIPSTRAL_MODEL, DEFAULT_WHISPER_BIN};
 use everyindex::launchd::{
     DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS, LaunchdConfig, default_launchd_path_env,
@@ -13,6 +14,7 @@ use everyindex::launchd::{
     launchd_unload, remove_launchd_plist, render_launchd_plist, validate_launchd_label,
     write_launchd_plist,
 };
+use everyindex::watch::{WatchLoopOptions, WatchPass, run_watch_loop};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -347,103 +349,126 @@ pub(crate) fn run_sync(
     Ok(())
 }
 
+/// Options for `eidx watch`.
+pub(crate) struct WatchOptions<'a> {
+    pub source: Option<&'a str>,
+    pub interval_secs: Option<u64>,
+    pub poll: bool,
+    pub debounce_ms: u64,
+    pub segment_window_secs: Option<u64>,
+    pub max_runs: Option<usize>,
+}
+
 pub(crate) fn run_watch(
     cli: &Cli,
     catalog: &mut Catalog,
-    source: Option<&str>,
-    interval_secs: u64,
-    segment_window_secs: Option<u64>,
-    max_runs: Option<usize>,
+    catalog_path: &Path,
+    opts: WatchOptions<'_>,
 ) -> CliResult {
-    ensure_registered_source(catalog, source)?;
-    if max_runs == Some(0) {
+    let sources = ensure_registered_source(catalog, opts.source)?;
+    if opts.max_runs == Some(0) {
         return Ok(());
     }
-    let interpreters = build_sync_interpreters(cli, segment_window_secs)?;
-    let mut tick: usize = 0;
-    loop {
-        tick += 1;
-        let mut had_error = false;
-        let target_names: Vec<String> = match source {
-            Some(name) => vec![name.to_string()],
-            None => match catalog.list_sources() {
-                Ok(sources) => sources.into_iter().map(|s| s.name).collect(),
-                Err(err) => {
-                    had_error = true;
-                    if cli.json {
-                        eprintln!(
-                            "{}",
-                            serde_json::to_string(&serde_json::json!({
-                                "tick": tick,
-                                "error": err.to_string(),
-                            }))?
-                        );
-                    } else {
-                        eprintln!(
-                            "[watch #{tick}] transient catalog error listing sources (will retry): {err}"
-                        );
-                    }
-                    Vec::new()
-                }
-            },
-        };
+    let interpreters = build_sync_interpreters(cli, opts.segment_window_secs)?;
+    let resolved_catalog = absolutize_path(catalog_path);
+    let loop_opts = WatchLoopOptions {
+        poll: opts.poll,
+        interval: opts.interval_secs.map(Duration::from_secs),
+        debounce: Duration::from_millis(opts.debounce_ms),
+        max_runs: opts.max_runs,
+        ignore: vec![
+            resolved_catalog.clone(),
+            resolved_catalog.with_file_name("logs"),
+        ],
+    };
+    run_watch_loop(
+        &sources,
+        opts.source,
+        &loop_opts,
+        |msg| eprintln!("watch: {msg}"),
+        |pass| watch_pass(cli, catalog, &interpreters, opts.source, pass),
+    )
+}
 
-        let mut reports = Vec::with_capacity(target_names.len());
-        for name in &target_names {
-            match catalog.sync_source(name, &interpreters) {
-                Ok(report) => reports.push(report),
-                Err(err) => {
-                    had_error = true;
-                    if cli.json {
-                        eprintln!(
-                            "{}",
-                            serde_json::to_string(&serde_json::json!({
-                                "tick": tick,
-                                "source": name,
-                                "error": err.to_string(),
-                            }))?
-                        );
-                    } else {
-                        eprintln!(
-                            "[watch #{tick}] transient sync error for '{name}' (will retry): {err}"
-                        );
-                    }
-                }
+/// Runs one incremental Sync pass and prints its tick. Sync failures are reported and
+/// retried on the next pass rather than ending the watch.
+fn watch_pass(
+    cli: &Cli,
+    catalog: &mut Catalog,
+    interpreters: &InterpreterSuite,
+    source: Option<&str>,
+    pass: &WatchPass,
+) -> CliResult {
+    let tick = pass.tick;
+    let mut had_error = false;
+    let target_names: Vec<String> = match (&pass.sources, source) {
+        (Some(names), _) => names.clone(),
+        (None, Some(name)) => vec![name.to_string()],
+        (None, None) => match catalog.list_sources() {
+            Ok(sources) => sources.into_iter().map(|s| s.name).collect(),
+            Err(err) => {
+                had_error = true;
+                report_watch_error(cli, tick, None, &err.to_string())?;
+                Vec::new()
+            }
+        },
+    };
+
+    let mut reports = Vec::with_capacity(target_names.len());
+    for name in &target_names {
+        match catalog.sync_source(name, interpreters) {
+            Ok(report) => reports.push(report),
+            Err(err) => {
+                had_error = true;
+                report_watch_error(cli, tick, Some(name), &err.to_string())?;
             }
         }
+    }
 
-        if !reports.is_empty() || !had_error {
-            if cli.json {
+    if !reports.is_empty() || !had_error {
+        if cli.json {
+            println!(
+                "{}",
+                serde_json::to_string(&serde_json::json!({
+                    "tick": tick,
+                    "trigger": pass.trigger.as_str(),
+                    "reports": reports,
+                }))?
+            );
+        } else {
+            for r in &reports {
                 println!(
-                    "{}",
-                    serde_json::to_string(&serde_json::json!({
-                        "tick": tick,
-                        "reports": reports,
-                    }))?
+                    "[watch #{tick} {}] '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
+                    pass.trigger.as_str(),
+                    r.source_name,
+                    r.indexed,
+                    r.updated,
+                    r.skipped,
+                    r.marked_stale,
+                    r.errors.len()
                 );
-            } else {
-                for r in &reports {
-                    println!(
-                        "[watch #{tick}] '{}': indexed={}, updated={}, skipped={}, stale={}, errors={}",
-                        r.source_name,
-                        r.indexed,
-                        r.updated,
-                        r.skipped,
-                        r.marked_stale,
-                        r.errors.len()
-                    );
-                    for err in &r.errors {
-                        eprintln!("  error [{}]: {}", err.locator, err.message);
-                    }
+                for err in &r.errors {
+                    eprintln!("  error [{}]: {}", err.locator, err.message);
                 }
             }
         }
-        if max_runs.is_some_and(|limit| tick >= limit) {
-            break;
+    }
+    Ok(())
+}
+
+fn report_watch_error(cli: &Cli, tick: usize, source: Option<&str>, message: &str) -> CliResult {
+    if cli.json {
+        let mut payload = serde_json::json!({ "tick": tick, "error": message });
+        if let Some(name) = source {
+            payload["source"] = serde_json::json!(name);
         }
-        if interval_secs > 0 {
-            std::thread::sleep(Duration::from_secs(interval_secs));
-        }
+        eprintln!("{}", serde_json::to_string(&payload)?);
+    } else if let Some(name) = source {
+        eprintln!("[watch #{tick}] transient sync error for '{name}' (will retry): {message}");
+    } else {
+        eprintln!(
+            "[watch #{tick}] transient catalog error listing sources (will retry): {message}"
+        );
     }
     Ok(())
 }

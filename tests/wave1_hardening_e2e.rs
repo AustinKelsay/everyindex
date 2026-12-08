@@ -689,9 +689,9 @@ fn icloud_eviction_preserves_item_id_and_decisions_and_clears_video_segments_and
     // Newer conflicting `is_keeper` (ts=500 -> 'yes') + unique `is_starred` Decision on legacy row.
     raw.execute(
         "INSERT INTO decisions (item_id, segment_id, model_name, question_key, schema_version, decision_type, answer, confidence, probabilities_json, created_at_ms)
-         VALUES (?1, NULL, 'stub-clef', 'is_keeper', '1', 'noul', 'yes', 0.99, '{}', 500),
-                (?1, NULL, 'stub-clef', 'is_starred', '1', 'noul', 'yes', 0.91, '{}', 300)",
-        [legacy_dup_id],
+         VALUES (?1, NULL, 'stub-clef', 'is_keeper', ?2, 'noul', 'yes', 0.99, '{}', 500),
+                (?1, NULL, 'stub-clef', 'is_starred', ?2, 'noul', 'yes', 0.91, '{}', 300)",
+        rusqlite::params![legacy_dup_id, everyindex::interpreter::DEFAULT_DECISION_SCHEMA_VERSION],
     )
     .unwrap();
     drop(raw);

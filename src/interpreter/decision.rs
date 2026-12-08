@@ -15,7 +15,7 @@ use std::time::Duration;
 
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 pub const DEFAULT_CLEF_MODEL: &str = "clef-flash";
-pub const DEFAULT_DECISION_SCHEMA_VERSION: &str = "1";
+pub const DEFAULT_DECISION_SCHEMA_VERSION: &str = "2";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
