@@ -68,6 +68,19 @@ eidx --visual \
   sync
 ```
 
+Check what is indexed and keep the Catalog lean:
+
+```bash
+# Catalog totals plus a per-Source table (Items, Segments, Embeddings, Decisions, last Sync)
+eidx status
+
+# Reclaim space after `source remove` or months of Sync (FTS5 optimize + VACUUM + WAL truncate)
+eidx compact
+
+# Shell completions (bash, zsh, fish, elvish, powershell)
+eidx completions zsh > ~/.zfunc/_eidx
+```
+
 `--visual` launches the bundled `helpers/clipstral/clipstral_embed.py` helper; point `--clipstral-helper` (or `EIDX_CLIPSTRAL_HELPER`) elsewhere if needed. Subsequent idle sync passes skip unchanged **Items** and already-probed empty stages via `interpreter_runs`, completing in milliseconds with `updated=0, errors=0`.
 
 ### 2. Two-Stage Search & Peek

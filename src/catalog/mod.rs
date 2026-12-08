@@ -27,6 +27,7 @@
 mod backfill;
 mod interpretations;
 mod items;
+mod maintenance;
 mod peek;
 mod schema;
 mod search;
@@ -35,6 +36,7 @@ mod sync;
 mod triage;
 mod types;
 
+pub use maintenance::{CompactReport, SourceStats};
 pub use triage::triage_texts;
 pub use types::*;
 
@@ -671,6 +673,7 @@ impl Catalog {
             interpretations,
             embeddings,
             decisions,
+            per_source: maintenance::query_source_stats(conn)?,
         })
     }
 

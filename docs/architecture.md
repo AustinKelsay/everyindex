@@ -48,14 +48,14 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `mcp.rs`, `doctor.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the five always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the five always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
 
 ## Module map
 
 ### Catalog (`src/catalog/`)
 
-- **Interface:** `Catalog::open(path)`, `register_local_source` / `register_icloud_source` / `register_apple_photos_source` / `register_rclone_source` / `register_source`, `list_sources`, `remove_source`, `stats`, `sync_source` / `sync_all_sources`, `search(&SearchQuery) -> Vec<Match>`, `peek(&PeekRequest) -> PeekResult`, `list_segments`, `match_for_locator`, `list_active_matches`, and the **Decision** methods `store_decision` / `list_decisions` / `evaluate_item_decisions` / `triage` / `triage_matches` (plus the free function `triage_texts`). Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter` with `parse_shorthand`, `TriageCandidates`, `TriageOptions`). Defaults: `DEFAULT_SEARCH_LIMIT = 10`, `DEFAULT_MAX_SNIPPET_CHARS = 180`, `DEFAULT_PEEK_MAX_CHARS = 1000`, `DEFAULT_PEEK_KEYFRAME_MAX_DIM = 512`, `DEFAULT_TEXT_MIN_VISUAL_SIMILARITY = 0.18`.
-- **Implementation:** `mod.rs` holds `Catalog::open`, configuration, and Source registration. Ten private submodules hold the types and add methods to `Catalog`:
+- **Interface:** `Catalog::open(path)`, `register_local_source` / `register_icloud_source` / `register_apple_photos_source` / `register_rclone_source` / `register_source`, `list_sources`, `remove_source`, `stats` (with a per-Source `SourceStats` breakdown), `compact`, `sync_source` / `sync_all_sources`, `search(&SearchQuery) -> Vec<Match>`, `peek(&PeekRequest) -> PeekResult`, `list_segments`, `match_for_locator`, `list_active_matches`, and the **Decision** methods `store_decision` / `list_decisions` / `evaluate_item_decisions` / `triage` / `triage_matches` (plus the free function `triage_texts`). Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter` with `parse_shorthand`, `TriageCandidates`, `TriageOptions`). Defaults: `DEFAULT_SEARCH_LIMIT = 10`, `DEFAULT_MAX_SNIPPET_CHARS = 180`, `DEFAULT_PEEK_MAX_CHARS = 1000`, `DEFAULT_PEEK_KEYFRAME_MAX_DIM = 512`, `DEFAULT_TEXT_MIN_VISUAL_SIMILARITY = 0.18`.
+- **Implementation:** `mod.rs` holds `Catalog::open`, configuration, and Source registration. Eleven private submodules hold the types and add methods to `Catalog`:
 
   | File | Responsibility |
   | --- | --- |
@@ -69,6 +69,7 @@ flowchart TB
   | `peek.rs` | Bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`) |
   | `triage.rs` | Decision model evaluation, Decision persistence, triage ranking |
   | `snippet.rs` | Bounded text shaping for snippets and excerpts |
+  | `maintenance.rs` | Per-Source `SourceStats` for `eidx status`, and `compact` (FTS5 optimize, `VACUUM`, WAL truncate) for `eidx compact` |
 
 - **Seams:** `Connector` (internal, via `Catalog::connector_for_source` in `items.rs`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries (`with_visual_interpreter`), `with_rclone_bin` for a fake `rclone`.
 - **Invariants:**
@@ -76,7 +77,7 @@ flowchart TB
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
   - A cross-process advisory `<catalog>.mutation.lock` serializes Sync writes; reads stay concurrent.
   - `interpreter_runs (item_id, stage)` records each of the four backfillable stages (`pdf`, `ocr`, `visual`, `speech`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
-- **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`, `wave4_cli_hygiene_e2e.rs`.
+- **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`, `wave4_cli_hygiene_e2e.rs`, `wave5_cli_ops_e2e.rs`.
 
 ### Connector (`src/connector/`)
 

@@ -5,7 +5,7 @@
 //! Access readability, and local Catalog stats without creating or modifying any
 //! files on disk.
 
-use super::{Cli, CliResult, absolutize_path, default_catalog_path, resolve_default_helper_script};
+use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
 use everyindex::connector::ApplePhotosConnector;
 use serde::Serialize;
@@ -320,7 +320,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_apple_photos_access(),
     ];
 
-    let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
+    let catalog_path = cli.catalog_path();
     let catalog_exists = catalog_path.is_file();
     let (catalog_stats, catalog_error) = if catalog_exists {
         match Catalog::open_readonly(&catalog_path).and_then(|c| c.stats()) {

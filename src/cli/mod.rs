@@ -5,11 +5,12 @@
 //! in the `everyindex` library.
 
 mod doctor;
+mod maintenance;
 mod mcp;
 mod query;
 mod source;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use everyindex::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
     DEFAULT_SEARCH_LIMIT,
@@ -188,6 +189,16 @@ pub enum Commands {
     },
     /// Inspect local dependencies, model helper resolution, permissions, and Catalog health
     Doctor,
+    /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
+    Status,
+    /// Reclaim Catalog space: optimize FTS5, VACUUM, and truncate the WAL (Source files are never touched)
+    Compact,
+    /// Print a shell completion script to stdout (e.g. `eidx completions zsh > ~/.zfunc/_eidx`)
+    Completions {
+        /// Target shell
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -399,6 +410,13 @@ pub enum SourceCommands {
     },
 }
 
+impl Cli {
+    /// The Catalog path from `--catalog` / `EIDX_CATALOG`, or the default location.
+    pub(crate) fn catalog_path(&self) -> PathBuf {
+        self.catalog.clone().unwrap_or_else(default_catalog_path)
+    }
+}
+
 pub(crate) fn default_catalog_path() -> PathBuf {
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
@@ -539,6 +557,12 @@ pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
         Commands::Doctor => return doctor::run_doctor(&cli),
+        Commands::Status => return maintenance::run_status(&cli),
+        Commands::Compact => return maintenance::run_compact(&cli),
+        Commands::Completions { shell } => {
+            clap_complete::generate(*shell, &mut Cli::command(), "eidx", &mut std::io::stdout());
+            return Ok(());
+        }
         Commands::Mcp {
             command: McpCommands::Setup,
         } => return mcp::run_mcp_setup(&cli),
@@ -568,7 +592,7 @@ pub fn run(cli: Cli) -> CliResult {
         _ => {}
     }
 
-    let catalog_path = cli.catalog.clone().unwrap_or_else(default_catalog_path);
+    let catalog_path = cli.catalog_path();
     let mut catalog = Catalog::open(&catalog_path)?;
     if let Some(ref rclone_bin) = cli.rclone_bin {
         catalog.set_rclone_bin(Some(rclone_bin.clone()));
@@ -600,6 +624,8 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
-        Commands::Doctor => unreachable!("handled prior to opening Catalog"),
+        Commands::Doctor | Commands::Status | Commands::Compact | Commands::Completions { .. } => {
+            unreachable!("handled prior to opening Catalog")
+        }
     }
 }

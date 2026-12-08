@@ -90,7 +90,8 @@ pub struct RemoveSourceReport {
     pub removed_decisions: usize,
 }
 
-/// Read-only summary of local **Catalog** health and row counts for `eidx doctor`.
+/// Read-only summary of local **Catalog** health and row counts for `eidx doctor`
+/// and `eidx status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogStats {
     pub schema_version: i64,
@@ -102,6 +103,9 @@ pub struct CatalogStats {
     pub interpretations: usize,
     pub embeddings: usize,
     pub decisions: usize,
+    /// Per-**Source** breakdown in registration order.
+    #[serde(default)]
+    pub per_source: Vec<super::SourceStats>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
