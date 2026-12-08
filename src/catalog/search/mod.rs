@@ -11,14 +11,19 @@
 mod decisions;
 mod lexical;
 mod reference_image;
+mod semantic;
 mod visual;
 
 use super::snippet::{format_compact_snippet, truncate_chars};
 use super::{Catalog, CatalogError, Match, PeekRequest, Result, SearchQuery};
 
 use crate::connector::ItemMediaKind;
-use crate::interpreter::{VisualEmbeddingInterpreter, l2_normalize_embedding};
+use crate::interpreter::{
+    TEXT_EMBEDDING_DIM, VisualEmbeddingInterpreter, l2_normalize_embedding,
+    normalize_text_embedding,
+};
 use rusqlite::params;
+use semantic::DenseMatch;
 use std::collections::HashMap;
 
 impl Catalog {
@@ -95,13 +100,17 @@ impl Catalog {
             return Ok(Vec::new());
         };
 
-        // 3. Check whether we can run hybrid lexical + visual RRF search for the requested Source.
+        // 3. Check whether we can run hybrid lexical + visual (+ semantic) search for the Source.
         let active_in_scope = if visual.is_some() {
             self.active_embedding_count_for_source(query.source.as_deref())?
         } else {
             0
         };
-        if active_in_scope == 0 {
+        let semantic_in_scope = match self.text_interpreter.as_deref() {
+            Some(_) => self.active_text_chunk_count_for_source(query.source.as_deref())? > 0,
+            None => false,
+        };
+        if active_in_scope == 0 && !semantic_in_scope {
             let hits = self.search_lexical_fts(
                 raw_text,
                 query.source.as_deref(),
@@ -112,7 +121,6 @@ impl Catalog {
             return self.apply_decision_filters_to_matches(hits, &query.decision_filters, limit);
         }
 
-        let visual = visual.expect("checked is_some above");
         let candidate_limit = (fetch_limit * 4).max(64);
 
         let (exact_lexical_hits, or_fallback_hits) = self.search_lexical_fts_tiered(
@@ -122,22 +130,79 @@ impl Catalog {
             max_snippet_chars,
         )?;
 
-        let raw_text_emb = visual.embed_text(raw_text)?;
-        let normalized_text_emb = l2_normalize_embedding(raw_text_emb, visual.dimension())?;
-        let visual_hits = self.search_visual_knn(
-            &normalized_text_emb,
-            query.source.as_deref(),
-            candidate_limit,
-            max_snippet_chars,
-            query.min_visual_similarity,
-        )?;
+        let visual_hits = match visual {
+            Some(visual) if active_in_scope > 0 => {
+                let raw_text_emb = visual.embed_text(raw_text)?;
+                let normalized_text_emb = l2_normalize_embedding(raw_text_emb, visual.dimension())?;
+                self.search_visual_knn(
+                    &normalized_text_emb,
+                    query.source.as_deref(),
+                    candidate_limit,
+                    max_snippet_chars,
+                    query.min_visual_similarity,
+                )?
+            }
+            _ => Vec::new(),
+        };
 
-        let fused = fuse_rrf(
+        let Some(text_interpreter) = self
+            .text_interpreter
+            .as_deref()
+            .filter(|_| semantic_in_scope)
+        else {
+            let fused = fuse_rrf(
+                exact_lexical_hits,
+                or_fallback_hits,
+                visual_hits,
+                fetch_limit,
+            );
+            return self.apply_decision_filters_to_matches(fused, &query.decision_filters, limit);
+        };
+
+        // Semantic (dense) pass: max-sim over stored text chunks, fused after lexical + visual.
+        // Any embedding failure (backend down, 5xx, malformed JSON, wrong dimension, zero-norm
+        // vector, timeout) degrades to lexical + visual instead of failing the search.
+        let query_embedding = if text_interpreter.dimension() == TEXT_EMBEDDING_DIM {
+            text_interpreter
+                .embed_query(raw_text)
+                .and_then(|raw| normalize_text_embedding(raw, TEXT_EMBEDDING_DIM))
+                .ok()
+        } else {
+            None
+        };
+        let (dense_matches, dense_available) = match query_embedding {
+            Some(normalized_query_emb) => {
+                let matches = self.search_semantic_knn(
+                    &normalized_query_emb,
+                    query.source.as_deref(),
+                    SEMANTIC_DENSE_DEPTH,
+                    max_snippet_chars,
+                )?;
+                (matches, true)
+            }
+            None => (Vec::new(), false),
+        };
+        let exact_n = exact_lexical_hits.len();
+        let visual_consulted = active_in_scope > 0;
+        let visual_top = visual_hits.first().map(|m| m.score).unwrap_or(0.0);
+        let base = fuse_rrf(
             exact_lexical_hits,
             or_fallback_hits,
             visual_hits,
-            fetch_limit,
+            candidate_limit,
         );
+        let dense_confident = dense_matches
+            .first()
+            .is_some_and(|h| h.cosine >= SEMANTIC_CONFIDENT_COSINE);
+        if visual_consulted
+            && dense_available
+            && exact_n == 0
+            && !dense_confident
+            && visual_top < NO_MATCH_VISUAL_COSINE
+        {
+            return Ok(Vec::new());
+        }
+        let fused = fuse_dense(base, dense_matches, fetch_limit);
         self.apply_decision_filters_to_matches(fused, &query.decision_filters, limit)
     }
 
@@ -352,4 +417,134 @@ fn fuse_rrf(
     });
     ranked.truncate(limit);
     ranked
+}
+
+/// RRF constant for the second (dense) fusion stage; small so the top few ranks dominate.
+const SEMANTIC_RRF_K: f64 = 10.0;
+/// Dense weight when the best chunk cosine clears [`SEMANTIC_CONFIDENT_COSINE`]; below it the
+/// dense ranking is ignored (it was noise for photo and visual-description queries).
+const SEMANTIC_CONFIDENT_WEIGHT: f64 = 1.5;
+/// Best-chunk cosine at which the dense ranking is trusted. Calibrated on
+/// `qwen3-embedding:0.6b` (ADR 0012): document positives sit above it, unmatched queries below.
+const SEMANTIC_CONFIDENT_COSINE: f64 = 0.55;
+/// How many Items the dense pass contributes to fusion.
+const SEMANTIC_DENSE_DEPTH: usize = 20;
+/// No-match cutoff: with no exact lexical match, no confident dense match, and no visual match
+/// at or above this Clipstral text-to-image cosine, the query has no real match.
+const NO_MATCH_VISUAL_COSINE: f64 = 0.21;
+
+/// Second-stage RRF: the lexical + visual ranking (weight 1) plus the dense Item ranking,
+/// which only counts when its top cosine is confident (a gated fusion; ADR 0012). Each dense
+/// match must also clear the cosine gate itself, and image Items (screenshots, photos) are only
+/// re-ranked when the lexical + visual stage already returned them: dense-only image Items
+/// (OCR or caption near-matches) are never inserted, because they displaced the correct
+/// visual match. Document Items may still be inserted.
+fn fuse_dense(base: Vec<Match>, dense: Vec<DenseMatch>, limit: usize) -> Vec<Match> {
+    let confident = dense
+        .first()
+        .is_some_and(|h| h.cosine >= SEMANTIC_CONFIDENT_COSINE);
+    if !confident {
+        let mut base = base;
+        base.truncate(limit);
+        return base;
+    }
+
+    let mut scored: Vec<(f64, usize, Match)> = Vec::with_capacity(base.len() + dense.len());
+    let mut first_of_item: HashMap<i64, usize> = HashMap::new();
+    for (pos, m) in base.into_iter().enumerate() {
+        first_of_item.entry(m.item_id).or_insert(scored.len());
+        scored.push((1.0 / (SEMANTIC_RRF_K + pos as f64 + 1.0), pos, m));
+    }
+    let base_len = scored.len();
+    for (rank, dm) in dense.into_iter().enumerate() {
+        if dm.cosine < SEMANTIC_CONFIDENT_COSINE {
+            continue;
+        }
+        let contribution = SEMANTIC_CONFIDENT_WEIGHT / (SEMANTIC_RRF_K + rank as f64 + 1.0);
+        match first_of_item.get(&dm.item.item_id) {
+            Some(&idx) => {
+                scored[idx].0 += contribution;
+                if scored[idx].2.interpretation_kind == "visual" {
+                    scored[idx].2.interpretation_kind = "hybrid".to_string();
+                }
+            }
+            None if dm.item.media_kind == ItemMediaKind::Image => {}
+            None => scored.push((contribution, base_len + rank, dm.item)),
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.truncate(limit);
+    scored
+        .into_iter()
+        .map(|(score, _, mut m)| {
+            m.score = score;
+            m
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod fuse_dense_tests {
+    use super::*;
+
+    fn item(id: i64, media_kind: ItemMediaKind) -> Match {
+        Match {
+            item_id: id,
+            segment_id: None,
+            segment_index: None,
+            start_ms: None,
+            end_ms: None,
+            locator: format!("loc-{id}"),
+            snippet: String::new(),
+            relative_path: format!("p-{id}"),
+            source_name: "s".to_string(),
+            media_kind,
+            interpretation_kind: "visual".to_string(),
+            score: 0.0,
+        }
+    }
+
+    fn dense(id: i64, media_kind: ItemMediaKind, cosine: f64) -> DenseMatch {
+        DenseMatch {
+            item: item(id, media_kind),
+            cosine,
+            chunk_index: 0,
+        }
+    }
+
+    fn ids(matches: &[Match]) -> Vec<i64> {
+        matches.iter().map(|m| m.item_id).collect()
+    }
+
+    #[test]
+    fn dense_only_image_items_are_not_inserted_but_documents_are() {
+        let base = vec![item(1, ItemMediaKind::Image), item(2, ItemMediaKind::Image)];
+        let dense_matches = vec![
+            dense(10, ItemMediaKind::Image, 0.9),
+            dense(11, ItemMediaKind::Pdf, 0.8),
+        ];
+        let fused = fuse_dense(base, dense_matches, 20);
+        assert!(!ids(&fused).contains(&10));
+        assert!(ids(&fused).contains(&11));
+    }
+
+    #[test]
+    fn dense_still_reranks_image_items_already_in_the_base_list() {
+        let base = vec![item(1, ItemMediaKind::Image), item(2, ItemMediaKind::Image)];
+        let dense_matches = vec![dense(2, ItemMediaKind::Image, 0.9)];
+        let fused = fuse_dense(base, dense_matches, 20);
+        assert_eq!(ids(&fused), vec![2, 1]);
+    }
+
+    #[test]
+    fn dense_matches_below_the_cosine_gate_do_not_contribute() {
+        let base = vec![item(1, ItemMediaKind::Image), item(2, ItemMediaKind::Image)];
+        let dense_matches = vec![
+            dense(9, ItemMediaKind::Pdf, 0.9),
+            dense(2, ItemMediaKind::Image, 0.4),
+        ];
+        let fused = fuse_dense(base, dense_matches, 20);
+        assert_eq!(ids(&fused)[0], 9);
+        assert_eq!(&ids(&fused)[1..], &[1, 2]);
+    }
 }

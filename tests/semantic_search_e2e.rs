@@ -1,0 +1,662 @@
+//! `--semantic` (dense text search) behaviour through Module Interfaces with a fake
+//! text-embedding Adapter: the `text_embedding` stage backfills from stored Interpretations
+//! exactly once, cleans up with its Items, fuses into search, and never writes to a Source.
+
+mod common;
+
+use common::{NoopOcr, NoopPdf};
+use everyindex::catalog::{Catalog, SearchQuery};
+use everyindex::interpreter::{
+    InterpreterError, InterpreterSuite, TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter,
+    normalize_text_embedding,
+};
+use rusqlite::Connection;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tempfile::TempDir;
+
+/// Concept groups: words in one group embed onto the same axis, so a paraphrase query shares
+/// a vector direction with a document it shares no literal word with.
+const CONCEPTS: &[&[&str]] = &[
+    &["invoice", "bill", "payment", "owed"],
+    &["flight", "airline", "boarding", "plane"],
+    &["recipe", "cooking", "ingredients", "dish"],
+];
+
+struct FakeTextEmbedder {
+    version: String,
+    document_texts: Arc<AtomicUsize>,
+    query_calls: Arc<AtomicUsize>,
+}
+
+impl FakeTextEmbedder {
+    fn new(version: &str) -> (Self, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let docs = Arc::new(AtomicUsize::new(0));
+        let queries = Arc::new(AtomicUsize::new(0));
+        (
+            Self {
+                version: version.to_string(),
+                document_texts: Arc::clone(&docs),
+                query_calls: Arc::clone(&queries),
+            },
+            docs,
+            queries,
+        )
+    }
+}
+
+fn embed_words(text: &str) -> Vec<f32> {
+    let mut v = vec![0.0f32; TEXT_EMBEDDING_DIM];
+    for word in text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        let axis = CONCEPTS
+            .iter()
+            .position(|group| group.contains(&word))
+            .unwrap_or_else(|| {
+                let h = word
+                    .bytes()
+                    .fold(7usize, |acc, b| acc.wrapping_mul(31) + usize::from(b));
+                CONCEPTS.len() + h % (TEXT_EMBEDDING_DIM - CONCEPTS.len())
+            });
+        v[axis] += 1.0;
+    }
+    if v.iter().all(|x| *x == 0.0) {
+        v[TEXT_EMBEDDING_DIM - 1] = 1.0;
+    }
+    normalize_text_embedding(v, TEXT_EMBEDDING_DIM).unwrap()
+}
+
+impl TextEmbeddingInterpreter for FakeTextEmbedder {
+    fn name(&self) -> &str {
+        "fake_text_embed"
+    }
+
+    fn version(&self) -> &str {
+        &self.version
+    }
+
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        self.document_texts.fetch_add(texts.len(), Ordering::SeqCst);
+        Ok(texts.iter().map(|t| embed_words(t)).collect())
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>, InterpreterError> {
+        self.query_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(embed_words(query))
+    }
+}
+
+fn suite(embedder: Option<FakeTextEmbedder>) -> InterpreterSuite {
+    let base = InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf));
+    match embedder {
+        Some(e) => base.with_text_embedding(Box::new(e)),
+        None => base,
+    }
+}
+
+struct Fixture {
+    _tmp: TempDir,
+    root: std::path::PathBuf,
+    catalog_path: std::path::PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("Docs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("taxes.txt"),
+        "The invoice for consulting is overdue, payment due Friday",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("trip.txt"),
+        "Your flight departs early, boarding starts at dawn",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pasta.txt"),
+        "Simmer tomatoes slowly, cooking takes an hour",
+    )
+    .unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    Fixture {
+        _tmp: tmp,
+        root,
+        catalog_path,
+    }
+}
+
+fn raw_count(catalog_path: &Path, sql: &str) -> i64 {
+    let conn = Connection::open(catalog_path).unwrap();
+    conn.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+fn vec_rows(catalog_path: &Path) -> i64 {
+    // `vec0` keeps one row per vector in its `_rowids` shadow table.
+    raw_count(catalog_path, "SELECT COUNT(*) FROM vec_text_chunks_rowids")
+}
+
+fn stage_markers(catalog_path: &Path) -> i64 {
+    raw_count(
+        catalog_path,
+        "SELECT COUNT(*) FROM interpreter_runs WHERE stage = 'text_embedding'",
+    )
+}
+
+fn snapshot_dir(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = walkdir_files(dir)
+        .into_iter()
+        .map(|p| {
+            (
+                p.strip_prefix(dir).unwrap().to_string_lossy().into_owned(),
+                std::fs::read(&p).unwrap(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn walkdir_files(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(walkdir_files(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn sync_populates_chunks_once_and_idle_sync_does_not_re_embed() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, docs_embedded, _) = FakeTextEmbedder::new("v1");
+    let suite = suite(Some(embedder));
+
+    let first = catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(first.indexed, 3);
+    assert!(first.errors.is_empty());
+    // One head entry + one chunk per short document.
+    assert_eq!(catalog.text_chunk_count().unwrap(), 6);
+    assert_eq!(vec_rows(&fx.catalog_path), 6);
+    assert_eq!(stage_markers(&fx.catalog_path), 3);
+    assert_eq!(docs_embedded.load(Ordering::SeqCst), 6);
+
+    let idle = catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(idle.indexed + idle.updated + idle.marked_stale, 0);
+    assert_eq!(catalog.text_chunk_count().unwrap(), 6);
+    assert_eq!(
+        docs_embedded.load(Ordering::SeqCst),
+        6,
+        "idle Sync must not call the embedder"
+    );
+}
+
+#[test]
+fn enabling_semantic_on_an_existing_catalog_backfills_without_rescanning_or_reinterpreting() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    catalog.sync_source("docs", &suite(None)).unwrap();
+    assert_eq!(catalog.text_chunk_count().unwrap(), 0);
+    let interpretations_before =
+        raw_count(&fx.catalog_path, "SELECT COUNT(*) FROM interpretations");
+    let max_id_before = raw_count(&fx.catalog_path, "SELECT MAX(id) FROM interpretations");
+
+    // Even with the Source folder gone, `--no-scan`-style backfill works from stored text.
+    let moved = fx.root.with_file_name("Docs_moved");
+    std::fs::rename(&fx.root, &moved).unwrap();
+    let (embedder, docs_embedded, _) = FakeTextEmbedder::new("v1");
+    let reports = catalog
+        .backfill_text_embeddings(None, &suite(Some(embedder)))
+        .unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].embedded_items, 3);
+    assert_eq!(reports[0].chunks, 6);
+    assert!(reports[0].errors.is_empty());
+    assert_eq!(docs_embedded.load(Ordering::SeqCst), 6);
+    assert_eq!(
+        raw_count(&fx.catalog_path, "SELECT COUNT(*) FROM interpretations"),
+        interpretations_before
+    );
+    assert_eq!(
+        raw_count(&fx.catalog_path, "SELECT MAX(id) FROM interpretations"),
+        max_id_before
+    );
+
+    // A second backfill is a no-op.
+    let (embedder2, docs2, _) = FakeTextEmbedder::new("v1");
+    let again = catalog
+        .backfill_text_embeddings(Some("docs"), &suite(Some(embedder2)))
+        .unwrap();
+    assert_eq!(again[0].embedded_items, 0);
+    assert_eq!(docs2.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn version_bump_re_embeds_once_and_replaces_chunks() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (v1, _, _) = FakeTextEmbedder::new("v1");
+    catalog.sync_source("docs", &suite(Some(v1))).unwrap();
+    assert_eq!(catalog.text_chunk_count().unwrap(), 6);
+
+    let (v2, docs_v2, _) = FakeTextEmbedder::new("v2");
+    let v2_suite = suite(Some(v2));
+    catalog.sync_source("docs", &v2_suite).unwrap();
+    assert_eq!(docs_v2.load(Ordering::SeqCst), 6);
+    assert_eq!(
+        catalog.text_chunk_count().unwrap(),
+        6,
+        "no duplicate chunks"
+    );
+    assert_eq!(vec_rows(&fx.catalog_path), 6);
+    assert_eq!(
+        raw_count(
+            &fx.catalog_path,
+            "SELECT COUNT(*) FROM text_chunks WHERE interpreter_version = 'v2'"
+        ),
+        6
+    );
+
+    catalog.sync_source("docs", &v2_suite).unwrap();
+    assert_eq!(docs_v2.load(Ordering::SeqCst), 6, "second v2 Sync is idle");
+}
+
+#[test]
+fn changed_content_re_embeds_and_removals_and_source_removal_clean_up() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, docs_embedded, _) = FakeTextEmbedder::new("v1");
+    let suite = suite(Some(embedder));
+    catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(docs_embedded.load(Ordering::SeqCst), 6);
+
+    // Changed content: the Item is re-embedded and its stale chunks replaced.
+    std::fs::write(
+        fx.root.join("pasta.txt"),
+        "A completely different note about garden tools and a long walk",
+    )
+    .unwrap();
+    catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(docs_embedded.load(Ordering::SeqCst), 8);
+    assert_eq!(catalog.text_chunk_count().unwrap(), 6);
+    assert_eq!(vec_rows(&fx.catalog_path), 6);
+    assert_eq!(stage_markers(&fx.catalog_path), 3);
+
+    // Removing the Source drops every chunk, vector, and marker.
+    catalog.remove_source("docs").unwrap();
+    assert_eq!(catalog.text_chunk_count().unwrap(), 0);
+    assert_eq!(vec_rows(&fx.catalog_path), 0);
+    assert_eq!(stage_markers(&fx.catalog_path), 0);
+}
+
+#[test]
+fn paraphrase_query_finds_document_that_lexical_search_misses() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, query_calls) = FakeTextEmbedder::new("v1");
+    catalog.sync_source("docs", &suite(Some(embedder))).unwrap();
+
+    // "bill owed" shares no literal word with the invoice note.
+    let query = SearchQuery::new("bill owed").with_limit(3);
+    let lexical_only = catalog.search(&query).unwrap();
+    assert!(
+        lexical_only.is_empty(),
+        "lexical search must miss the paraphrase"
+    );
+    assert_eq!(query_calls.load(Ordering::SeqCst), 0);
+
+    let (query_embedder, _, query_calls) = FakeTextEmbedder::new("v1");
+    catalog.set_text_interpreter(Some(Box::new(query_embedder)));
+    let hits = catalog.search(&query).unwrap();
+    assert_eq!(query_calls.load(Ordering::SeqCst), 1);
+    assert!(!hits.is_empty());
+    assert!(hits[0].relative_path.ends_with("taxes.txt"));
+}
+
+#[test]
+fn semantic_disabled_search_is_unchanged_by_stored_chunks() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    catalog.sync_source("docs", &suite(None)).unwrap();
+    let query = SearchQuery::new("flight boarding").with_limit(5);
+    let before = catalog.search(&query).unwrap();
+
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.sync_source("docs", &suite(Some(embedder))).unwrap();
+    assert_eq!(catalog.text_chunk_count().unwrap(), 6);
+
+    // No text interpreter configured on the Catalog: results are byte-identical.
+    let after = catalog.search(&query).unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn semantic_search_respects_the_source_filter() {
+    let fx = fixture();
+    let other_root = fx.root.with_file_name("Other");
+    std::fs::create_dir_all(&other_root).unwrap();
+    std::fs::write(
+        other_root.join("ledger.txt"),
+        "Outstanding payment, the bill is owed to the vendor",
+    )
+    .unwrap();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    catalog
+        .register_local_source(&other_root, Some("other"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.sync_all_sources(&suite(Some(embedder))).unwrap();
+    let (query_embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.set_text_interpreter(Some(Box::new(query_embedder)));
+
+    let mut q = SearchQuery::new("invoice payment bill").with_limit(10);
+    q.source = Some("other".to_string());
+    let hits = catalog.search(&q).unwrap();
+    assert!(!hits.is_empty());
+    assert!(hits.iter().all(|m| m.source_name == "other"));
+
+    q.source = Some("docs".to_string());
+    let hits = catalog.search(&q).unwrap();
+    assert!(!hits.is_empty());
+    assert!(hits.iter().all(|m| m.source_name == "docs"));
+}
+
+#[test]
+fn text_embedding_never_writes_to_sources() {
+    let fx = fixture();
+    let before = snapshot_dir(&fx.root);
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    let suite = suite(Some(embedder));
+    catalog.sync_source("docs", &suite).unwrap();
+    catalog.backfill_text_embeddings(None, &suite).unwrap();
+    assert_eq!(snapshot_dir(&fx.root), before);
+}
+
+#[test]
+fn unavailable_backend_stops_the_pass_and_retries_on_the_next_sync() {
+    struct Down;
+    impl TextEmbeddingInterpreter for Down {
+        fn name(&self) -> &str {
+            "down"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn embed_documents(&self, _: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+            Err(InterpreterError::TextEmbeddingUnavailable {
+                message: "connection refused".to_string(),
+            })
+        }
+        fn embed_query(&self, _: &str) -> Result<Vec<f32>, InterpreterError> {
+            unreachable!()
+        }
+    }
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let down = InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf))
+        .with_text_embedding(Box::new(Down));
+    let report = catalog.sync_source("docs", &down).unwrap();
+    assert_eq!(report.indexed, 3);
+    assert_eq!(
+        report.errors.len(),
+        1,
+        "pass stops at the first unavailable error"
+    );
+    assert_eq!(stage_markers(&fx.catalog_path), 0);
+
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    let ok = catalog.sync_source("docs", &suite(Some(embedder))).unwrap();
+    assert!(ok.errors.is_empty());
+    assert_eq!(stage_markers(&fx.catalog_path), 3);
+}
+
+#[test]
+fn stale_items_drop_out_of_semantic_results() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    let suite = suite(Some(embedder));
+    catalog.sync_source("docs", &suite).unwrap();
+    let (query_embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.set_text_interpreter(Some(Box::new(query_embedder)));
+
+    let query = SearchQuery::new("airline plane").with_limit(5);
+    assert!(
+        catalog.search(&query).unwrap()[0]
+            .relative_path
+            .ends_with("trip.txt")
+    );
+
+    std::fs::remove_file(fx.root.join("trip.txt")).unwrap();
+    let report = catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(report.marked_stale, 1);
+    assert!(
+        catalog
+            .search(&query)
+            .unwrap()
+            .iter()
+            .all(|m| !m.relative_path.ends_with("trip.txt"))
+    );
+}
+
+/// Query-side embedder whose `embed_query` misbehaves in a configurable way.
+type QueryReply = fn() -> Result<Vec<f32>, InterpreterError>;
+
+struct BrokenQuery {
+    reply: QueryReply,
+    dim: usize,
+}
+
+impl TextEmbeddingInterpreter for BrokenQuery {
+    fn name(&self) -> &str {
+        "broken_query"
+    }
+    fn version(&self) -> &str {
+        "v1"
+    }
+    fn dimension(&self) -> usize {
+        self.dim
+    }
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        Ok(texts.iter().map(|t| embed_words(t)).collect())
+    }
+    fn embed_query(&self, _: &str) -> Result<Vec<f32>, InterpreterError> {
+        (self.reply)()
+    }
+}
+
+#[test]
+fn any_query_time_embedding_failure_degrades_to_lexical_search() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.sync_source("docs", &suite(Some(embedder))).unwrap();
+
+    let query = SearchQuery::new("invoice consulting").with_limit(5);
+    let cases: Vec<(&str, QueryReply, usize)> = vec![
+        (
+            "http 5xx / malformed JSON",
+            || {
+                Err(InterpreterError::TextEmbedding {
+                    message: "invalid Ollama embed response (HTTP 500)".to_string(),
+                })
+            },
+            TEXT_EMBEDDING_DIM,
+        ),
+        (
+            "timeout / unreachable",
+            || {
+                Err(InterpreterError::TextEmbeddingUnavailable {
+                    message: "timed out".to_string(),
+                })
+            },
+            TEXT_EMBEDDING_DIM,
+        ),
+        (
+            "wrong-dimension vector",
+            || Ok(vec![1.0; 7]),
+            TEXT_EMBEDDING_DIM,
+        ),
+        (
+            "zero-norm vector",
+            || Ok(vec![0.0; TEXT_EMBEDDING_DIM]),
+            TEXT_EMBEDDING_DIM,
+        ),
+        (
+            "non-finite vector",
+            || Ok(vec![f32::NAN; TEXT_EMBEDDING_DIM]),
+            TEXT_EMBEDDING_DIM,
+        ),
+        (
+            "model dimension differs from the table",
+            || Ok(vec![1.0; 768]),
+            768,
+        ),
+    ];
+    for (label, reply, dim) in cases {
+        catalog.set_text_interpreter(Some(Box::new(BrokenQuery { reply, dim })));
+        let matches = catalog
+            .search(&query)
+            .unwrap_or_else(|err| panic!("{label}: search must degrade, got {err}"));
+        assert!(
+            matches
+                .first()
+                .is_some_and(|m| m.relative_path.ends_with("taxes.txt")),
+            "{label}: lexical match must survive"
+        );
+    }
+}
+
+#[test]
+fn stale_items_lose_their_chunk_vector_and_marker_rows() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    let suite = suite(Some(embedder));
+    catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(vec_rows(&fx.catalog_path), 6);
+
+    std::fs::remove_file(fx.root.join("trip.txt")).unwrap();
+    let report = catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(report.marked_stale, 1);
+    assert_eq!(catalog.text_chunk_count().unwrap(), 4);
+    assert_eq!(vec_rows(&fx.catalog_path), 4);
+    assert_eq!(
+        raw_count(
+            &fx.catalog_path,
+            "SELECT COUNT(*) FROM text_chunks
+             JOIN items ON items.id = text_chunks.item_id WHERE items.status <> 'active'"
+        ),
+        0
+    );
+    assert_eq!(stage_markers(&fx.catalog_path), 2);
+}
+
+#[test]
+fn model_dimension_mismatch_fails_the_stage_with_an_actionable_error() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let wrong = InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf)).with_text_embedding(
+        Box::new(BrokenQuery {
+            reply: || Ok(vec![1.0; 768]),
+            dim: 768,
+        }),
+    );
+    let report = catalog.sync_source("docs", &wrong).unwrap();
+    assert_eq!(report.indexed, 3, "the scan itself still succeeds");
+    assert_eq!(report.errors.len(), 1);
+    let message = &report.errors[0].message;
+    assert!(
+        message.contains("broken_query"),
+        "names the model: {message}"
+    );
+    assert!(
+        message.contains("768") && message.contains("1024"),
+        "{message}"
+    );
+    assert_eq!(catalog.text_chunk_count().unwrap(), 0);
+    assert_eq!(stage_markers(&fx.catalog_path), 0);
+}
+
+#[test]
+fn dense_match_snippet_comes_from_the_best_matching_chunk() {
+    let fx = fixture();
+    let mut long = String::new();
+    for i in 0..400 {
+        long.push_str(&format!("filler{i} "));
+    }
+    long.push_str("the invoice shows payment owed marker-zq");
+    std::fs::write(fx.root.join("long.txt"), &long).unwrap();
+
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.sync_source("docs", &suite(Some(embedder))).unwrap();
+    let (query_embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.set_text_interpreter(Some(Box::new(query_embedder)));
+
+    let mut query = SearchQuery::new("bill owed").with_limit(5);
+    query.max_snippet_chars = 600;
+    let matches = catalog.search(&query).unwrap();
+    let long_match = matches
+        .iter()
+        .find(|m| m.relative_path.ends_with("long.txt"))
+        .expect("long document surfaces through the dense pass");
+    assert!(
+        long_match.snippet.contains("marker-zq"),
+        "snippet must come from the best chunk, not the document head"
+    );
+    assert!(!long_match.snippet.contains("filler0 "));
+}

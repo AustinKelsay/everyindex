@@ -19,7 +19,8 @@ use everyindex::connector::SourceKind;
 use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
-    DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterSuite, SpeechInterpreter,
+    DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterSuite,
+    OllamaTextEmbeddingInterpreter, SpeechInterpreter, TextEmbeddingInterpreter,
     VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
 use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
@@ -102,6 +103,20 @@ pub struct Cli {
     )]
     pub clef_model: String,
 
+    /// Enable local semantic (dense text) search: embeds stored text with a local Ollama
+    /// model during Sync and fuses it into `search` (needs `ollama pull qwen3-embedding:0.6b`)
+    #[arg(long, global = true, env = "EIDX_SEMANTIC")]
+    pub semantic: bool,
+
+    /// Ollama embedding model used by --semantic
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_SEMANTIC_MODEL",
+        default_value = DEFAULT_SEMANTIC_MODEL
+    )]
+    pub semantic_model: String,
+
     /// Path or executable name for local `rclone` binary used by `--kind rclone` Sources
     #[arg(long, global = true, env = "EIDX_RCLONE_BIN")]
     pub rclone_bin: Option<PathBuf>,
@@ -155,6 +170,9 @@ pub enum Commands {
         /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
         #[arg(long)]
         segment_window_secs: Option<u64>,
+        /// Skip scanning Sources: only run the --semantic text-embedding backfill from stored Interpretations
+        #[arg(long)]
+        no_scan: bool,
     },
     /// Keep the Catalog fresh: sync changed Sources within seconds via filesystem events (FSEvents), with a periodic full pass as fallback
     Watch {
@@ -507,6 +525,15 @@ pub(crate) fn build_visual_interpreter(
     Ok(None)
 }
 
+pub(crate) fn build_text_interpreter(cli: &Cli) -> Option<Box<dyn TextEmbeddingInterpreter>> {
+    cli.semantic.then(|| {
+        Box::new(OllamaTextEmbeddingInterpreter::new(
+            &cli.ollama_url,
+            &cli.semantic_model,
+        )) as Box<dyn TextEmbeddingInterpreter>
+    })
+}
+
 pub(crate) fn build_speech_interpreter(cli: &Cli) -> CliResult<Option<Box<dyn SpeechInterpreter>>> {
     if let Some(ref cmd) = cli.speech_cmd {
         let interp = CommandSpeechInterpreter::from_command_line(cmd)?;
@@ -535,6 +562,9 @@ pub(crate) fn build_sync_interpreters(
     }
     if let Some(speech) = build_speech_interpreter(cli)? {
         interpreters = interpreters.with_speech(speech);
+    }
+    if let Some(text) = build_text_interpreter(cli) {
+        interpreters = interpreters.with_text_embedding(text);
     }
     Ok(interpreters)
 }
@@ -616,7 +646,14 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Sync {
             source,
             segment_window_secs,
-        } => source::run_sync(&cli, &mut catalog, source.as_deref(), *segment_window_secs),
+            no_scan,
+        } => source::run_sync(
+            &cli,
+            &mut catalog,
+            source.as_deref(),
+            *segment_window_secs,
+            *no_scan,
+        ),
         Commands::Watch {
             source,
             interval_secs,

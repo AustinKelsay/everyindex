@@ -7,7 +7,9 @@ use super::{
 use everyindex::catalog::Catalog;
 use everyindex::connector::{ApplePhotosConnector, IcloudDriveConnector, Source, SourceKind};
 use everyindex::interpreter::InterpreterSuite;
-use everyindex::interpreter::{DEFAULT_CLIPSTRAL_MODEL, DEFAULT_WHISPER_BIN};
+use everyindex::interpreter::{
+    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_SEMANTIC_MODEL, DEFAULT_WHISPER_BIN,
+};
 use everyindex::launchd::{
     DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS, LaunchdConfig, default_launchd_path_env,
     default_log_paths_for_catalog, default_plist_path, launchd_load, launchd_status,
@@ -121,6 +123,13 @@ fn build_launchd_config_from_cli(
     if let Some(ref preset) = cli.clipstral_preset {
         program_arguments.push("--clipstral-preset".to_string());
         program_arguments.push(preset.clone());
+    }
+    if cli.semantic {
+        program_arguments.push("--semantic".to_string());
+        if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
+            program_arguments.push("--semantic-model".to_string());
+            program_arguments.push(cli.semantic_model.clone());
+        }
     }
     if let Some(ref speech_cmd) = cli.speech_cmd {
         program_arguments.push("--speech-cmd".to_string());
@@ -318,8 +327,32 @@ pub(crate) fn run_sync(
     catalog: &mut Catalog,
     source: Option<&str>,
     segment_window_secs: Option<u64>,
+    no_scan: bool,
 ) -> CliResult {
     let interpreters = build_sync_interpreters(cli, segment_window_secs)?;
+    if no_scan {
+        if interpreters.text_embedding().is_none() {
+            return Err("--no-scan only runs the text-embedding backfill; pass --semantic".into());
+        }
+        let reports = catalog.backfill_text_embeddings(source, &interpreters)?;
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&reports)?);
+        } else {
+            for r in reports {
+                println!(
+                    "Embedded '{}': items={}, chunks={}, errors={}",
+                    r.source_name,
+                    r.embedded_items,
+                    r.chunks,
+                    r.errors.len()
+                );
+                for err in &r.errors {
+                    eprintln!("  error [{}]: {}", err.locator, err.message);
+                }
+            }
+        }
+        return Ok(());
+    }
     let reports = match source {
         Some(name) => vec![catalog.sync_source(name, &interpreters)?],
         None => catalog.sync_all_sources(&interpreters)?,

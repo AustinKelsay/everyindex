@@ -1,7 +1,8 @@
 //! `eidx search`, `eidx peek`, and `eidx triage` subcommand handlers.
 
 use super::{
-    Cli, CliDecisionKind, CliResult, PeekArgs, SearchArgs, TriageArgs, build_visual_interpreter,
+    Cli, CliDecisionKind, CliResult, PeekArgs, SearchArgs, TriageArgs, build_text_interpreter,
+    build_visual_interpreter,
 };
 use everyindex::catalog::{
     Catalog, DecisionFilter, PeekRequest, SearchQuery, TriageCandidates, TriageOptions,
@@ -93,6 +94,7 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
     if let Some(visual) = build_visual_interpreter(cli)? {
         catalog.set_visual_interpreter(Some(visual));
     }
+    catalog.set_text_interpreter(build_text_interpreter(cli));
     let mut decision_filters = Vec::with_capacity(args.decision.len());
     for raw in &args.decision {
         decision_filters.push(parse_decision_filter_arg(
@@ -298,6 +300,7 @@ pub(crate) fn run_triage_catalog(cli: &Cli, catalog: &mut Catalog, args: &Triage
     if let Some(visual) = build_visual_interpreter(cli)? {
         catalog.set_visual_interpreter(Some(visual));
     }
+    catalog.set_text_interpreter(build_text_interpreter(cli));
     let q = build_cli_decision_question(
         &args.question,
         &args.instructions,

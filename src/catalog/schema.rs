@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -99,6 +99,24 @@ CREATE TABLE IF NOT EXISTS embeddings (
 CREATE INDEX IF NOT EXISTS idx_embeddings_item_segment ON embeddings(item_id, segment_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS vec_embeddings USING vec0(
+    embedding float[1024]
+);
+
+-- Semantic (dense) text search, opt-in via `--semantic`: one row per embedded text chunk
+-- (`chunk_index` -1 is the Item head entry). Kept apart from the Clipstral `vec_embeddings`
+-- space (ADR 0012); derived from stored Interpretations, never from Source bytes.
+CREATE TABLE IF NOT EXISTS text_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    interpreter_name TEXT NOT NULL,
+    interpreter_version TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_text_chunks_item ON text_chunks(item_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS vec_text_chunks USING vec0(
     embedding float[1024]
 );
 

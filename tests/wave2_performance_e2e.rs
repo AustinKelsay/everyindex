@@ -451,13 +451,13 @@ fn schema_pragmas_index_legacy_marker_backfill_small_source_knn_and_sql_decision
     assert_eq!(clutter_matches[0].relative_path, "s_2.png");
     drop(catalog);
 
-    // 3. Verify user_version == 2, composite index exists, and deleting `interpreter_runs`
+    // 3. Verify user_version == 3, composite index exists, and deleting `interpreter_runs`
     //    gets cleanly backfilled on the next idle sync.
     let raw = Connection::open(&db_path).unwrap();
     let uv: i64 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(uv, 2);
+    assert_eq!(uv, 3);
     let has_idx: bool = raw
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_interpretations_item_kind_seg')",

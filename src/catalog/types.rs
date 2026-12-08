@@ -75,6 +75,17 @@ pub struct SyncReport {
     pub errors: Vec<SyncItemError>,
 }
 
+/// Outcome of the opt-in `text_embedding` stage for one Source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextEmbeddingReport {
+    pub source_name: String,
+    /// Items that gained text chunks in this run.
+    pub embedded_items: usize,
+    /// Chunk vectors written (Item head entries included).
+    pub chunks: usize,
+    pub errors: Vec<SyncItemError>,
+}
+
 /// Summary returned by [`crate::catalog::Catalog::remove_source`].
 ///
 /// Removing a **Source** deletes only its entries from the local **Catalog**;

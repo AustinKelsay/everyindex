@@ -15,6 +15,7 @@ use super::interpretations::{
     compute_visual_embeddings_for_item, replace_item_embeddings, replace_item_interpretation,
     replace_item_segment_ocr, replace_item_segments, replace_item_transcripts,
 };
+use super::text_embedding::{clear_item_text_chunks, invalidate_item_text_embedding};
 use super::{Catalog, CatalogError, Result, SyncItemError, SyncReport, now_epoch_ms};
 
 use crate::connector::{
@@ -194,6 +195,7 @@ impl Catalog {
                         now,
                     )?;
                     clear_item_embeddings(&tx, existing.id)?;
+                    clear_item_text_chunks(&tx, existing.id)?;
                     clear_item_interpreter_runs(&tx, existing.id)?;
                     tx.commit()?;
                     report.updated += 1;
@@ -419,8 +421,14 @@ impl Catalog {
         }
         if !stale_ids.is_empty() {
             let mut stmt = tx.prepare_cached("UPDATE items SET status = 'stale' WHERE id = ?1")?;
-            for item_id in stale_ids {
+            for &item_id in &stale_ids {
                 stmt.execute(params![item_id])?;
+            }
+            drop(stmt);
+            // Stale Items drop out of search, so their dense chunks and vectors (and the
+            // stage marker, so a reactivated Item re-embeds) go with them.
+            for item_id in stale_ids {
+                invalidate_item_text_embedding(&tx, item_id)?;
             }
         }
         if !runs_cache.pending_markers.is_empty() {
@@ -438,6 +446,10 @@ impl Catalog {
             params![now, source.id],
         )?;
         tx.commit()?;
+
+        // Opt-in `--semantic` stage: embeds stored text only, so it needs no Connector.
+        let embedded = self.run_text_embedding_stage(source.id, &source.name, interpreters)?;
+        report.errors.extend(embedded.errors);
 
         Ok(report)
     }
@@ -547,6 +559,7 @@ impl Catalog {
                     clear_item_level_interpretations(&tx, legacy_id)?;
                     replace_item_segments(&tx, legacy_id, &[])?;
                     clear_item_embeddings(&tx, legacy_id)?;
+                    clear_item_text_chunks(&tx, legacy_id)?;
                     clear_item_interpreter_runs(&tx, legacy_id)?;
                     tx.execute("DELETE FROM items WHERE id = ?1", params![legacy_id])?;
                 }
@@ -879,6 +892,7 @@ fn persist_item_outputs(
         clear_item_embeddings(tx, item_id)?;
     }
     if is_update {
+        clear_item_text_chunks(tx, item_id)?;
         clear_item_interpreter_runs(tx, item_id)?;
     }
     record_completed_interpreter_runs(tx, item_id, scanned.media_kind, interpreters, now)?;
@@ -899,6 +913,7 @@ pub(super) enum InterpreterStage {
     Ocr,
     Visual,
     Speech,
+    TextEmbedding,
 }
 
 impl InterpreterStage {
@@ -908,6 +923,7 @@ impl InterpreterStage {
             InterpreterStage::Ocr => "ocr",
             InterpreterStage::Visual => "visual",
             InterpreterStage::Speech => "speech",
+            InterpreterStage::TextEmbedding => "text_embedding",
         }
     }
 
@@ -917,6 +933,7 @@ impl InterpreterStage {
             "ocr" => Some(InterpreterStage::Ocr),
             "visual" => Some(InterpreterStage::Visual),
             "speech" => Some(InterpreterStage::Speech),
+            "text_embedding" => Some(InterpreterStage::TextEmbedding),
             _ => None,
         }
     }

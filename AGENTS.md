@@ -21,10 +21,10 @@
 - **Index in place** (ADR 0002): the **Catalog** holds locators, **Interpretations**, and **Decisions** only. Cloud bytes are materialized temporarily and dropped.
 - **Keep retrieval two-stage and bounded** (ADR 0004): `search` returns compact **Matches**, and `peek` returns capped detail.
 - **Keep the Privacy boundary explicit** (ADR 0006). Repo files carry only synthetic data: no host paths, real filenames, or private **Answer keys** (ADR 0010).
-- **Version Interpreter changes**: for the four `interpreter_runs` stages (`pdf`, `ocr`, `visual`, `speech`), bump `version()` so the next Sync re-runs that stage and replaces the stale completion marker once it succeeds; for `DecisionInterpreter`, version via `model_id()` and `schema_version`. A/B changes with `eidx-eval compare`.
+- **Version Interpreter changes**: for the five `interpreter_runs` stages (`pdf`, `ocr`, `visual`, `speech`, and the opt-in `text_embedding`), bump `version()` so the next Sync re-runs that stage and replaces the stale completion marker once it succeeds; for `DecisionInterpreter`, version via `model_id()` and `schema_version`. A/B changes with `eidx-eval compare`.
 
 ## Workflow
 
 - Branch off `main` for every change.
 - Build test-first with `/tdd` through Module Interfaces. Integration tests in `tests/` exercise external behaviour and invariants using fake Adapters at the Seams.
-- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, `for f in install.sh scripts/*.sh; do bash -n "$f"; done`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15` plus cross-platform compile checks on `ubuntu-latest`.
+- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py evals/hillclimb/*.py`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, `for f in install.sh scripts/*.sh; do bash -n "$f"; done`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15` plus cross-platform compile checks on `ubuntu-latest`.

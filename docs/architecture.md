@@ -29,6 +29,7 @@ flowchart TB
         OCR[AppleVisionOcrInterpreter]
         VIS[ClipstralSubprocessInterpreter]
         SPK[WhisperCliSpeechInterpreter]
+        TXE[OllamaTextEmbeddingInterpreter]
         DEC[OllamaClefInterpreter]
     end
     subgraph L3["3 · Catalog (single-file SQLite + FTS5 + sqlite-vec)"]
@@ -55,7 +56,7 @@ flowchart TB
 ### Catalog (`src/catalog/`)
 
 - **Interface:** `Catalog::open(path)`, `register_local_source` / `register_icloud_source` / `register_apple_photos_source` / `register_rclone_source` / `register_source`, `list_sources`, `remove_source`, `stats` (with a per-Source `SourceStats` breakdown), `compact`, `sync_source` / `sync_all_sources`, `search(&SearchQuery) -> Vec<Match>`, `peek(&PeekRequest) -> PeekResult`, `list_segments`, `match_for_locator`, `list_active_matches`, and the **Decision** methods `store_decision` / `list_decisions` / `evaluate_item_decisions` / `triage` / `triage_matches` (plus the free function `triage_texts`). Queries are built with value-type builders (`SearchQuery`, `PeekRequest`, `DecisionFilter` with `parse_shorthand`, `TriageCandidates`, `TriageOptions`). Defaults: `DEFAULT_SEARCH_LIMIT = 10`, `DEFAULT_MAX_SNIPPET_CHARS = 180`, `DEFAULT_PEEK_MAX_CHARS = 1000`, `DEFAULT_PEEK_KEYFRAME_MAX_DIM = 512`, `DEFAULT_TEXT_MIN_VISUAL_SIMILARITY = 0.18`.
-- **Implementation:** `mod.rs` holds `Catalog::open`, configuration, and Source registration. Eleven private submodules hold the types and add methods to `Catalog`:
+- **Implementation:** `mod.rs` holds `Catalog::open`, configuration, and Source registration. Twelve private submodules hold the types and add methods to `Catalog`:
 
   | File | Responsibility |
   | --- | --- |
@@ -65,19 +66,21 @@ flowchart TB
   | `sync.rs` | Source Sync, change detection, the `interpreter_runs` ledger |
   | `backfill.rs` | Interpretation upgrades for unchanged Items |
   | `interpretations.rs` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
-  | `search/` | `search` entry point, Reciprocal Rank Fusion, `list_active_matches` / `match_for_locator` (`mod.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
+  | `text_embedding.rs` | Opt-in `text_embedding` stage: chunks an Item's stored text, embeds it, and stores vectors in `text_chunks` + `vec_text_chunks` (no Connector, no re-run of OCR/PDF/speech) |
+  | `search/` | `search` entry point, Reciprocal Rank Fusion, gated dense fusion and the no-match cutoff, `list_active_matches` / `match_for_locator` (`mod.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); `sqlite-vec` text-chunk kNN with max-sim per Item (`semantic.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
   | `peek.rs` | Bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`) |
   | `triage.rs` | Decision model evaluation, Decision persistence, triage ranking |
   | `snippet.rs` | Bounded text shaping for snippets and excerpts |
   | `maintenance.rs` | Per-Source `SourceStats` for `eidx status`, and `compact` (FTS5 optimize, `VACUUM`, WAL truncate) for `eidx compact` |
 
-- **Seams:** `Connector` (internal, via `Catalog::connector_for_source` in `items.rs`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries (`with_visual_interpreter`), `with_rclone_bin` for a fake `rclone`.
+- **Seams:** `Connector` (internal, via `Catalog::connector_for_source` in `items.rs`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries (`with_visual_interpreter`), `TextEmbeddingInterpreter` for dense text queries (`with_text_interpreter`), `with_rclone_bin` for a fake `rclone`.
 - **Invariants:**
   - Index-in-place: only locators, **Segment** timestamps, **Interpretations**, embeddings, and **Decisions** are stored; no source bytes (ADR 0002). The **Catalog** is the only thing Everyindex ever writes.
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
   - A cross-process advisory `<catalog>.mutation.lock` serializes Sync writes; reads stay concurrent.
-  - `interpreter_runs (item_id, stage)` records each of the four backfillable stages (`pdf`, `ocr`, `visual`, `speech`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
-- **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`, `wave4_cli_hygiene_e2e.rs`, `wave5_cli_ops_e2e.rs`.
+  - `interpreter_runs (item_id, stage)` records each of the five backfillable stages (`pdf`, `ocr`, `visual`, `speech`, and the opt-in `text_embedding`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
+  - `text_embedding` (`--semantic`, ADR 0012) is computed only from stored Interpretations, after the per-Item Sync pass, so it never touches a Source. Chunks and vectors (`text_chunks`, `vec_text_chunks`, separate from Clipstral's `vec_embeddings`) are removed with their Item or Source and replaced when an Item's text changes or the Interpreter `version()` changes. `Catalog::backfill_text_embeddings` (`eidx sync --no-scan`) runs just this stage. Search fuses dense matches only when the best cosine is confident (0.55) and returns nothing when no lexical, dense, or visual signal clears its floor; an unreachable embedder at query time degrades to lexical + visual.
+- **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`, `wave4_cli_hygiene_e2e.rs`, `wave5_cli_ops_e2e.rs`, `semantic_search_e2e.rs`.
 
 ### Connector (`src/connector/`)
 
@@ -98,7 +101,7 @@ flowchart TB
 
 ### Interpreter (`src/interpreter/`)
 
-- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_visual`, `with_speech`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The four Sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
+- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_visual`, `with_speech`, `with_text_embedding`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The Sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`, and the opt-in `TextEmbeddingInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
 - **Seams and Adapters:**
 
   | Seam (trait) | Production Adapter | Runtime |
@@ -107,11 +110,12 @@ flowchart TB
   | `PdfInterpreter` | `PdftotextInterpreter` | Poppler `pdftotext` |
   | `VisualEmbeddingInterpreter` | `ClipstralSubprocessInterpreter` | `uv` + `mlx-vlm` helper (`helpers/clipstral/`), 1024-d, default preset `8bit` |
   | `SpeechInterpreter` | `WhisperCliSpeechInterpreter`, `CommandSpeechInterpreter` | `whisper-cli` (whisper.cpp) with `-mc 0 -sns`, or any JSON-span command |
+  | `TextEmbeddingInterpreter` | `OllamaTextEmbeddingInterpreter` | Local Ollama `/api/embed`, default `qwen3-embedding:0.6b` (1,024-d), enabled with `--semantic` (`--semantic-model` to swap) |
   | `DecisionInterpreter` | `OllamaClefInterpreter` | Local Ollama `/v1/systemone`, default `clef-flash` (swap to `clef` 27B with `--clef-model`) |
 
   Plain text is read by `PlainTextInterpreter`. Tests supply fake Adapters for every Seam, which makes each one real.
 - **Video helpers** (`video/`, all re-exported as `interpreter::video::*`): Segment planning in `mod.rs` (`slice_video_segments`, default 15 s, max 60 s); `ffprobe` metadata in `probe.rs`; frame sampling in `frames.rs`; bounded JPEG keyframes and Decision images in `image.rs`.
-- **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`.
+- **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`, `semantic_search_e2e.rs` (fake text-embedding Adapter), plus unit tests in `semantic.rs`.
 
 ### Mcp (`src/mcp/`)
 

@@ -4,6 +4,7 @@ pub mod clipstral;
 pub mod decision;
 pub mod ocr;
 pub mod pdf;
+pub mod semantic;
 pub mod speech;
 pub mod text;
 pub mod video;
@@ -19,6 +20,11 @@ pub use decision::{
 };
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
+pub use semantic::{
+    CHUNK_CHARS, CHUNK_OVERLAP_CHARS, DEFAULT_SEMANTIC_MODEL, HEAD_TEXT_CHARS, MAX_CHUNKS_PER_ITEM,
+    OllamaTextEmbeddingInterpreter, TEXT_CHUNKING_VERSION, TEXT_EMBEDDING_DIM,
+    TextEmbeddingInterpreter, chunk_text_for_embedding, head_entry_text, normalize_text_embedding,
+};
 pub use speech::{
     AlignedSegmentTranscript, CommandSpeechInterpreter, DEFAULT_WHISPER_BIN, ExtractedAudio,
     SpeechInterpreter, TranscriptSpan, WhisperCliSpeechInterpreter, align_transcript_to_segments,
@@ -92,6 +98,11 @@ pub enum InterpreterError {
     VideoProcessing { path: String, message: String },
     #[error("visual embedding failed: {message}")]
     VisualEmbedding { message: String },
+    #[error("text embedding failed: {message}")]
+    TextEmbedding { message: String },
+    /// The embedding backend is unreachable or the model is missing; callers stop the pass.
+    #[error("text embedding backend unavailable: {message}")]
+    TextEmbeddingUnavailable { message: String },
     #[error("speech transcription failed for '{path}': {message}")]
     SpeechTranscription { path: String, message: String },
     #[error("decision evaluation failed: {message}")]
@@ -121,6 +132,7 @@ pub struct InterpreterSuite {
     pdf: Box<dyn PdfInterpreter>,
     visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
     speech: Option<Box<dyn SpeechInterpreter>>,
+    text_embedding: Option<Box<dyn TextEmbeddingInterpreter>>,
     video_segment_window_ms: i64,
 }
 
@@ -139,6 +151,7 @@ impl InterpreterSuite {
             pdf,
             visual: None,
             speech: None,
+            text_embedding: None,
             video_segment_window_ms: DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
         }
     }
@@ -167,6 +180,16 @@ impl InterpreterSuite {
 
     pub fn speech(&self) -> Option<&dyn SpeechInterpreter> {
         self.speech.as_deref()
+    }
+
+    /// Enables the opt-in `text_embedding` stage (`--semantic`).
+    pub fn with_text_embedding(mut self, text: Box<dyn TextEmbeddingInterpreter>) -> Self {
+        self.text_embedding = Some(text);
+        self
+    }
+
+    pub fn text_embedding(&self) -> Option<&dyn TextEmbeddingInterpreter> {
+        self.text_embedding.as_deref()
     }
 
     pub fn with_video_segment_window_ms(mut self, window_ms: i64) -> Self {

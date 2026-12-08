@@ -19,6 +19,7 @@
 //! | `sync` | Source sync, change detection, `interpreter_runs` ledger |
 //! | `backfill` | Interpretation upgrades for unchanged Items |
 //! | `interpretations` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
+//! | `text_embedding` | Opt-in `text_embedding` stage: chunk stored text, embed, store dense vectors |
 //! | `search` | FTS5 lexical + sqlite-vec visual retrieval, RRF fusion, Decision filters |
 //! | `peek` | Bounded Peek views of one Match |
 //! | `triage` | Decision model evaluation, Decision persistence, triage ranking |
@@ -33,6 +34,7 @@ mod schema;
 mod search;
 mod snippet;
 mod sync;
+mod text_embedding;
 mod triage;
 mod types;
 
@@ -43,7 +45,7 @@ pub use types::*;
 use schema::initialize_schema_if_needed;
 
 use crate::connector::{ApplePhotosConnector, RcloneConnector, Source, SourceKind};
-use crate::interpreter::VisualEmbeddingInterpreter;
+use crate::interpreter::{TextEmbeddingInterpreter, VisualEmbeddingInterpreter};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::sync::Once;
@@ -91,6 +93,7 @@ pub struct Catalog {
     readonly_resolved_path: Option<PathBuf>,
     readonly_immutable: Option<ImmutableReadonlyState>,
     visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
+    text_interpreter: Option<Box<dyn TextEmbeddingInterpreter>>,
     rclone_bin: Option<PathBuf>,
 }
 
@@ -113,6 +116,7 @@ impl Catalog {
             readonly_resolved_path: None,
             readonly_immutable: None,
             visual_interpreter: None,
+            text_interpreter: None,
             rclone_bin: None,
         })
     }
@@ -162,6 +166,7 @@ impl Catalog {
             readonly_resolved_path: Some(resolved),
             readonly_immutable,
             visual_interpreter: None,
+            text_interpreter: None,
             rclone_bin: None,
         })
     }
@@ -209,6 +214,16 @@ impl Catalog {
     pub fn with_visual_interpreter(mut self, visual: Box<dyn VisualEmbeddingInterpreter>) -> Self {
         self.visual_interpreter = Some(visual);
         self
+    }
+
+    /// Enables semantic (dense text) retrieval at query time (`--semantic`).
+    pub fn with_text_interpreter(mut self, text: Box<dyn TextEmbeddingInterpreter>) -> Self {
+        self.text_interpreter = Some(text);
+        self
+    }
+
+    pub fn set_text_interpreter(&mut self, text: Option<Box<dyn TextEmbeddingInterpreter>>) {
+        self.text_interpreter = text;
     }
 
     pub fn set_visual_interpreter(&mut self, visual: Option<Box<dyn VisualEmbeddingInterpreter>>) {
@@ -541,6 +556,14 @@ impl Catalog {
             "DELETE FROM vec_embeddings
              WHERE rowid IN (
                  SELECT id FROM embeddings
+                 WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)
+             )",
+            params![source.id],
+        )?;
+        tx.execute(
+            "DELETE FROM vec_text_chunks
+             WHERE rowid IN (
+                 SELECT id FROM text_chunks
                  WHERE item_id IN (SELECT id FROM items WHERE source_id = ?1)
              )",
             params![source.id],

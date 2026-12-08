@@ -15,6 +15,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0009](0009-native-macos-apple-and-rclone-external-connectors.md) ✎ | Accepted | Native macOS **Connectors** for iCloud Drive and Apple Photos. `rclone` for external clouds. | `src/connector/`, `docs/cloud-smoke-checks.md` |
 | [0010](0010-two-tier-synthetic-and-private-eval-harness.md) ✎ | Accepted | `eidx-eval` grades real local models against a committed synthetic corpus plus an off-repo private **Answer key**. | `src/eval/`, `src/bin/eidx_eval.rs`, `evals/` |
 | [0011](0011-everyindex-read-only-multimodal-index.md) | Accepted | Rename to **Everyindex** (`eidx`) and delete the **Action** layer: a strictly read-only, local, multimodal index. File changes are left to the **Agent**'s own tools. | `src/lib.rs`, `src/connector/mod.rs`, `src/mcp/mod.rs`, `src/eval/agent.rs` |
+| [0012](0012-local-semantic-text-search-opt-in.md) | Accepted | Opt-in `--semantic`: a local Ollama text-embedding Interpreter (`text_embedding` stage over stored Interpretations), a separate sqlite-vec table, gated fusion, and a no-match cutoff. | `src/interpreter/semantic.rs`, `src/catalog/text_embedding.rs`, `src/catalog/search/` |
 
 ✎ = has an Amendments / Current State section.
 

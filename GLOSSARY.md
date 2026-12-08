@@ -47,7 +47,7 @@ _Avoid_: Store, vault, archive, database, locker
 ### Understanding & Retrieval
 
 **Interpreter**:
-A specialized local model or extractor—such as visual embedding (Clipstral), OCR, speech-to-text, a **Decision model**, or an optional summarizer—that produces **Interpretations** for an **Item** or **Segment**.
+A specialized local model or extractor—such as visual embedding (Clipstral), text embedding for semantic search, OCR, speech-to-text, a **Decision model**, or an optional summarizer—that produces **Interpretations** for an **Item** or **Segment**.
 _Avoid_: Enricher, extractor, worker, processor
 
 **Interpretation**:

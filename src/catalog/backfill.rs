@@ -16,6 +16,7 @@ use super::interpretations::{
 use super::sync::{
     InterpreterRunCache, InterpreterStage, effective_stage_version, record_interpreter_run,
 };
+use super::text_embedding::invalidate_item_text_embedding;
 use super::{Catalog, Result, SyncItemError};
 
 use crate::connector::{Connector, ItemMediaKind, MaterializedItem, ScannedItem};
@@ -505,6 +506,8 @@ impl Catalog {
         }
 
         if any_updated {
+            // Stored text changed, so any `text_embedding` for this Item is stale.
+            invalidate_item_text_embedding(&tx, item_id)?;
             tx.execute(
                 "UPDATE items SET last_seen_at_ms = ?1, indexed_at_ms = ?1 WHERE id = ?2",
                 params![now_ms, item_id],

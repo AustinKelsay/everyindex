@@ -25,7 +25,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib
 cargo test --all-features --quiet
 
 # Script syntax checks
-python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py
+python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py evals/hillclimb/*.py
 node --check guide/build.mjs
 node --check guide/src/capture.mjs
 ```
