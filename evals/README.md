@@ -7,6 +7,7 @@ Key files in this directory:
 - `evals/corpus/` — committed, non-private synthetic **Eval corpus** (25 **Items**, `< 5 MB` total: PDFs, markdown/text notes, rendered screenshots including macOS `U+202F` narrow no-break space filenames, text-free visual photos/art, 45s/36s multi-scene screen recordings, and a spoken audio-only `.mp4`)
 - `evals/answer_key.json` — the `everyindex-synthetic-v1` **Answer key**: expected retrieval **Matches**, video **Segment** timestamp windows, Clef **Decisions**, and read-only **Agent** tasks
 - `evals/baseline.json` — pinned **Baseline** **Scorecard** that every synthetic run diffs against
+- `evals/answer_key_semantic.json` + `evals/baseline_semantic.json` — the `everyindex-synthetic-semantic-v1` **Answer key** and **Baseline** for `--semantic` (section 8)
 - `evals/results/` — gitignored timestamped **Scorecard** JSON files (`scorecard-<timestamp>.json`)
 - `evals/build_corpus.py` — deterministic script that regenerates `evals/corpus/`
 - `evals/hillclimb/` — the private known-item search **Hill climb** on your own Catalog, with its committed aggregate-only baseline and **Ledgers**. See [`evals/hillclimb/README.md`](hillclimb/README.md); use it for ranking and fusion changes the 25-Item synthetic corpus is too small to show.
@@ -250,3 +251,29 @@ python3 evals/build_corpus.py
 ```
 
 (Requires `pillow` and `ffmpeg`, or use `uv run evals/build_corpus.py` to auto-provision `pillow` from the script's inline dependencies.) Keep the generated corpus compact (`< 5 MB` total; verified automatically by `cargo test`).
+
+---
+
+## 8. Semantic Search Eval (`--semantic`)
+
+`--semantic` (ADR 0012) has its own **Answer key** and **Baseline** so the default run above stays exactly as it was and needs no Ollama embedding model. `evals/answer_key_semantic.json` holds six `semantic` paraphrase queries over the same corpus, worded to share no distinctive word with their target, plus exact-text, visual, and negative controls copied verbatim from `evals/answer_key.json` (a test keeps the copies in sync). The controls catch semantic fusion pushing out a lexical or visual match, which is the known cost on real data.
+
+```bash
+ollama pull qwen3-embedding:0.6b
+./target/release/eidx-eval run \
+  --suite retrieval \
+  --answer-key evals/answer_key_semantic.json \
+  --baseline evals/baseline_semantic.json \
+  --visual \
+  --clipstral-helper helpers/clipstral/clipstral_embed.py \
+  --semantic
+```
+
+- `semantic` queries are skipped unless `--semantic` is set, just as `visual` queries need `--visual`. With `--semantic`, the same local embedder indexes the scratch Catalog and serves query-time search, like `eidx --semantic`.
+- Scorecards record `semantic_enabled` and `semantic_model` (the Interpreter version: model plus chunking tag). Dropping `--semantic` against a Baseline that had it is a coverage regression. Scorecards from runs without it keep their previous JSON shape.
+- The `agent` suite does not pass `--semantic` to the `eidx` it launches.
+
+**Current result, and why it is low.** The pinned Baseline scores `semantic` Hit@1 1/6 and Recall@5 2/6, with every control at 100% and no negative false positives. A direct probe shows `qwen3-embedding:0.6b` ranks the right document first for all six paraphrases, but at cosine 0.33 to 0.56. Most of those fall below the 0.55 confidence gate calibrated on the private hill climb (ADR 0012), so search drops the dense ranking and the no-match cutoff returns nothing. That gap between short abstract paraphrases and the gate is the measured starting point for the next ranking **Hill climb**. It is not a reason to reword the queries.
+
+For ranking changes, the synthetic corpus is too small to be the only measure: also run the private hill climb in `evals/hillclimb/` against its baseline before merging.
+

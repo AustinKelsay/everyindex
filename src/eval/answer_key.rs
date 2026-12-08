@@ -25,6 +25,9 @@ pub enum RetrievalCategory {
     Visual,
     ImageSimilarity,
     Negative,
+    /// Paraphrase queries that share no rare words with their target; evaluated only
+    /// with `--semantic` (ADR 0012).
+    Semantic,
 }
 
 impl RetrievalCategory {
@@ -35,6 +38,7 @@ impl RetrievalCategory {
             RetrievalCategory::Visual => "visual",
             RetrievalCategory::ImageSimilarity => "image_similarity",
             RetrievalCategory::Negative => "negative",
+            RetrievalCategory::Semantic => "semantic",
         }
     }
 }
@@ -175,7 +179,8 @@ impl AnswerKey {
             match q.category {
                 RetrievalCategory::ExactText
                 | RetrievalCategory::SpeechTranscript
-                | RetrievalCategory::Visual => {
+                | RetrievalCategory::Visual
+                | RetrievalCategory::Semantic => {
                     if q.query.as_deref().map(str::trim).unwrap_or("").is_empty() {
                         return Err(EvalError::InvalidAnswerKey {
                             path: path_str,
@@ -353,6 +358,13 @@ pub struct EvalConfig {
     pub visual_enabled: bool,
     #[serde(default)]
     pub speech_enabled: bool,
+    /// `--semantic` dense text search was on (ADR 0012). Omitted from JSON when off, so
+    /// Scorecards from runs without it are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub semantic_enabled: bool,
+    /// The text-embedding Interpreter version (model + chunking tag) when `semantic_enabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clipstral_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -863,6 +863,8 @@ fn eval_hard_gates_and_symlink_containment_work() {
             private_mode: false,
             visual_enabled: false,
             speech_enabled: false,
+            semantic_enabled: false,
+            semantic_model: None,
             segment_window_secs: 15,
             max_regression: 0.05,
             clipstral_model: None,

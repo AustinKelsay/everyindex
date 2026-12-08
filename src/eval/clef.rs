@@ -532,6 +532,10 @@ pub fn run_clef_eval(
             private_mode: opts.private_mode,
             visual_enabled: interpreters.visual().is_some(),
             speech_enabled: interpreters.speech().is_some(),
+            semantic_enabled: interpreters.text_embedding().is_some(),
+            semantic_model: interpreters
+                .text_embedding()
+                .map(|t| t.version().to_string()),
             clipstral_model: None,
             clipstral_preset: None,
             segment_window_secs,

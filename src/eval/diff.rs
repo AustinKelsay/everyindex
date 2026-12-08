@@ -280,6 +280,14 @@ pub fn diff_scorecards(
         coverage_mismatches
             .push("speech_enabled changed from false (baseline) to true (candidate)".to_string());
     }
+    if baseline.config.semantic_enabled && !current.config.semantic_enabled {
+        let msg = "semantic_enabled dropped from true (baseline) to false (candidate)".to_string();
+        coverage_mismatches.push(msg.clone());
+        regressions.push(msg);
+    } else if !baseline.config.semantic_enabled && current.config.semantic_enabled {
+        coverage_mismatches
+            .push("semantic_enabled changed from false (baseline) to true (candidate)".to_string());
+    }
     if current.config.segment_window_secs != baseline.config.segment_window_secs {
         coverage_mismatches.push(format!(
             "segment_window_secs differs: candidate {}s vs baseline {}s",

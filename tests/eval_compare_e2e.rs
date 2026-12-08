@@ -70,6 +70,8 @@ fn full_scorecard_a() -> Scorecard {
             private_mode: false,
             visual_enabled: true,
             speech_enabled: false,
+            semantic_enabled: false,
+            semantic_model: None,
             clipstral_model: Some("mlx-community/clipstral-v1".to_string()),
             clipstral_preset: Some("4bit".to_string()),
             segment_window_secs: 30,

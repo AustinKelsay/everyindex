@@ -455,6 +455,8 @@ pub fn run_agent_eval_scorecard(
             private_mode: opts.private_mode,
             visual_enabled,
             speech_enabled,
+            semantic_enabled: false,
+            semantic_model: None,
             clipstral_model: if visual_enabled {
                 opts.clipstral_model.clone()
             } else {

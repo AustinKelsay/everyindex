@@ -809,6 +809,10 @@ pub(crate) fn open_and_sync_temp_catalog(
 
     let sync_start = Instant::now();
     let reports = catalog.sync_all_sources(interpreters)?;
+    // `--semantic`: search with the same embedder that indexed the Catalog.
+    if let Some(text) = interpreters.shared_text_embedding() {
+        catalog.set_text_interpreter(Some(Box::new(text)));
+    }
     let sync_elapsed_ms = sync_start.elapsed().as_millis() as u64;
     let catalog_bytes = sqlite_footprint_bytes(&catalog_path);
     let referenced = collect_referenced_locators(answer_key, &resolved_sources);
@@ -847,6 +851,10 @@ fn evaluate_retrieval_on_catalog(
         if (q.category == RetrievalCategory::SpeechTranscript || q.requires_speech)
             && speech.is_none()
         {
+            query_results.push(QueryEvalResult::skipped(q));
+            continue;
+        }
+        if q.category == RetrievalCategory::Semantic && interpreters.text_embedding().is_none() {
             query_results.push(QueryEvalResult::skipped(q));
             continue;
         }
@@ -908,6 +916,10 @@ pub fn run_retrieval_eval(
             private_mode: opts.private_mode,
             visual_enabled: visual.is_some(),
             speech_enabled,
+            semantic_enabled: interpreters.text_embedding().is_some(),
+            semantic_model: interpreters
+                .text_embedding()
+                .map(|t| t.version().to_string()),
             clipstral_model: if visual.is_some() {
                 opts.clipstral_model.clone()
             } else {
@@ -994,6 +1006,10 @@ pub fn run_retrieval_and_clef_eval(
             private_mode: retrieval_opts.private_mode,
             visual_enabled: visual.is_some(),
             speech_enabled,
+            semantic_enabled: interpreters.text_embedding().is_some(),
+            semantic_model: interpreters
+                .text_embedding()
+                .map(|t| t.version().to_string()),
             clipstral_model: if visual.is_some() {
                 retrieval_opts.clipstral_model.clone()
             } else {
@@ -1117,6 +1133,7 @@ pub(crate) fn aggregate_retrieval_scorecard(
         RetrievalCategory::Visual,
         RetrievalCategory::ImageSimilarity,
         RetrievalCategory::Negative,
+        RetrievalCategory::Semantic,
     ] {
         let cat_all: Vec<&QueryEvalResult> =
             query_results.iter().filter(|r| r.category == cat).collect();
@@ -1216,7 +1233,8 @@ fn build_search_query(
         RetrievalCategory::Negative
         | RetrievalCategory::ExactText
         | RetrievalCategory::SpeechTranscript
-        | RetrievalCategory::Visual => {
+        | RetrievalCategory::Visual
+        | RetrievalCategory::Semantic => {
             let text = q.query.as_deref().unwrap_or_default();
             let mut sq = SearchQuery::new(text).with_limit(top_k);
             if let Some(ms) = q.min_visual_similarity {

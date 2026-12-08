@@ -102,3 +102,7 @@ Say in the PR body which metrics moved and link the Ledger. A new snapshot or qu
 - Queries come from one local model and one judge, so they share that model's style. The test split guards against overfitting the tuning, not against the generator's blind spots.
 - The baseline is machine-specific in latency and Catalog-specific in everything else; the gate ignores latency.
 - CI cannot run this (it needs the private data and local models), so the check runs locally before merge. The synthetic `eidx-eval` gate in `evals/README.md` still runs as before.
+
+## Next climb
+
+The synthetic `--semantic` eval (`evals/README.md`, section 8) shows the dense model ranking the right document first for six short paraphrases at cosine 0.33 to 0.56, mostly under the 0.55 gate, so only one is found. Recovering those without giving back photo and screenshot recall is the obvious next hill climb: for example, a relative gate (top-1 margin) in place of the absolute cosine. Judge it by both baselines.

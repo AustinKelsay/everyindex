@@ -405,6 +405,8 @@ fn sample_scorecard(
             private_mode: false,
             visual_enabled: false,
             speech_enabled: false,
+            semantic_enabled: false,
+            semantic_model: None,
             clipstral_model: None,
             clipstral_preset: None,
             segment_window_secs: 30,

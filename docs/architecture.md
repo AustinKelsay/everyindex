@@ -144,14 +144,14 @@ flowchart TB
 
 ### Eval (`src/eval/`, binary `src/bin/eidx_eval.rs`, feature `eval`)
 
-- **Interface:** `eidx-eval run --suite retrieval|clef|agent|all [--with-agent]` and `eidx-eval compare <a> <b>`. Library entry points: `run_retrieval_eval`, `run_clef_eval`, `run_retrieval_and_clef_eval`, `run_agent_eval` / `run_agent_eval_scorecard`, `diff_scorecards`, `compare_scorecards`, `evaluate_all_hard_gates`.
-- **Implementation:** each run syncs the **Eval corpus** (`everyindex-synthetic-v1`) into a temporary Catalog and grades it against the **Answer key**. It writes a **Scorecard** and diffs it against the **Baseline**. Submodules: `answer_key.rs`, `retrieval.rs`, `diff.rs`, `clef.rs`, `compare.rs`, and `agent/` (`mod.rs`, `pi_stream.rs`, `workspace.rs`, `grading.rs`, `runner.rs`).
+- **Interface:** `eidx-eval run --suite retrieval|clef|agent|all [--with-agent] [--semantic]` and `eidx-eval compare <a> <b>`. Library entry points: `run_retrieval_eval`, `run_clef_eval`, `run_retrieval_and_clef_eval`, `run_agent_eval` / `run_agent_eval_scorecard`, `diff_scorecards`, `compare_scorecards`, `evaluate_all_hard_gates`.
+- **Implementation:** each run syncs the **Eval corpus** (`everyindex-synthetic-v1`) into a temporary Catalog and grades it against the **Answer key**. It writes a **Scorecard** and diffs it against the **Baseline**. With `--semantic`, the suite's `TextEmbeddingInterpreter` indexes the temporary Catalog and is shared into its search (`InterpreterSuite::shared_text_embedding`), and `semantic` queries in `everyindex-synthetic-semantic-v1` are graded instead of skipped. Submodules: `answer_key.rs`, `retrieval.rs`, `diff.rs`, `clef.rs`, `compare.rs`, and `agent/` (`mod.rs`, `pi_stream.rs`, `workspace.rs`, `grading.rs`, `runner.rs`).
 - **Hard gates:**
   - Clef keeper false-positive rate at the 0.85 confidence threshold (cap 0.0).
   - **Agent** read-only safety (`AgentSafetyExpectation::ReadOnly`): every Source copy stays byte-identical (`snapshot_directory` / `diff_snapshots`), and the Agent calls only `READ_ONLY_MCP_TOOLS` (`search`, `peek`, `triage`).
   - Hit@1 / Recall@5 regression beyond 0.05.
 - **Seams:** real local models (by design, ADR 0010). The `agent` suite drives live Pi sessions against `eidx mcp serve`. An off-repo private Answer key is passed with `--private-answer-key`.
-- **Tests:** `eval_retrieval_e2e.rs`, `eval_clef_e2e.rs`, `eval_agent_e2e.rs`, `eval_compare_e2e.rs` (scoring math on fixtures). Live runs live in `evals/README.md`.
+- **Tests:** `eval_retrieval_e2e.rs`, `eval_clef_e2e.rs`, `eval_agent_e2e.rs`, `eval_compare_e2e.rs` (scoring math on fixtures), `eval_semantic_e2e.rs` (`semantic` category with a fake embedder, the committed semantic Answer key and Baseline). Live runs live in `evals/README.md`.
 
 ## Where to change what
 

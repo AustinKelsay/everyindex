@@ -17,9 +17,9 @@ use everyindex::eval::{
 };
 use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
-    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER_BIN,
-    InterpreterSuite, OllamaClefInterpreter, SpeechInterpreter, VisualEmbeddingInterpreter,
-    WhisperCliSpeechInterpreter,
+    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET, DEFAULT_OLLAMA_URL, DEFAULT_SEMANTIC_MODEL,
+    DEFAULT_WHISPER_BIN, InterpreterSuite, OllamaClefInterpreter, OllamaTextEmbeddingInterpreter,
+    SpeechInterpreter, VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
 use everyindex::mcp::privacy_boundary_notice;
 use std::path::{Path, PathBuf};
@@ -132,6 +132,15 @@ struct RunArgs {
     /// Local Ollama base URL for Clef /v1/systemone decision evaluation
     #[arg(long, env = "EIDX_OLLAMA_URL", default_value = DEFAULT_OLLAMA_URL)]
     ollama_url: String,
+
+    /// Enable local semantic (dense text) search (ADR 0012): embeds the corpus with the Ollama
+    /// model at --ollama-url, searches with it, and evaluates `semantic` queries
+    #[arg(long, env = "EIDX_SEMANTIC")]
+    semantic: bool,
+
+    /// Ollama embedding model used by --semantic
+    #[arg(long, env = "EIDX_SEMANTIC_MODEL", default_value = DEFAULT_SEMANTIC_MODEL)]
+    semantic_model: String,
 
     /// Ollama Clef decision model ID (default: clef-flash; e.g. clef for 27B)
     #[arg(long, env = "EIDX_CLEF_MODEL", default_value = DEFAULT_CLEF_MODEL)]
@@ -392,6 +401,8 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 whisper_bin,
                 segment_window_secs,
                 ollama_url,
+                semantic,
+                semantic_model,
                 clef_model,
                 clef_threshold,
                 max_keeper_fp_rate,
@@ -523,6 +534,11 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 &whisper_bin,
             )? {
                 interpreters = interpreters.with_speech(speech);
+            }
+            if semantic {
+                interpreters = interpreters.with_text_embedding(Box::new(
+                    OllamaTextEmbeddingInterpreter::new(&ollama_url, &semantic_model),
+                ));
             }
 
             let run_agent = matches!(suite, EvalSuite::Agent) || with_agent;

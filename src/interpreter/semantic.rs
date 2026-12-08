@@ -56,6 +56,30 @@ pub trait TextEmbeddingInterpreter: Send + Sync {
     fn embed_query(&self, query: &str) -> Result<Vec<f32>, InterpreterError>;
 }
 
+/// Lets one embedder serve both Sync (via [`crate::interpreter::InterpreterSuite`]) and
+/// query-time search (via the Catalog) without loading the model twice.
+impl<T: TextEmbeddingInterpreter + ?Sized> TextEmbeddingInterpreter for std::sync::Arc<T> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn version(&self) -> &str {
+        (**self).version()
+    }
+
+    fn dimension(&self) -> usize {
+        (**self).dimension()
+    }
+
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        (**self).embed_documents(texts)
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>, InterpreterError> {
+        (**self).embed_query(query)
+    }
+}
+
 /// Validates dimensionality and finiteness and returns an L2-normalized unit vector.
 pub fn normalize_text_embedding(
     mut vec: Vec<f32>,

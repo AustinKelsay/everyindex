@@ -48,6 +48,7 @@ use crate::connector::ItemMediaKind;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +133,7 @@ pub struct InterpreterSuite {
     pdf: Box<dyn PdfInterpreter>,
     visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
     speech: Option<Box<dyn SpeechInterpreter>>,
-    text_embedding: Option<Box<dyn TextEmbeddingInterpreter>>,
+    text_embedding: Option<Arc<dyn TextEmbeddingInterpreter>>,
     video_segment_window_ms: i64,
 }
 
@@ -184,12 +185,18 @@ impl InterpreterSuite {
 
     /// Enables the opt-in `text_embedding` stage (`--semantic`).
     pub fn with_text_embedding(mut self, text: Box<dyn TextEmbeddingInterpreter>) -> Self {
-        self.text_embedding = Some(text);
+        self.text_embedding = Some(Arc::from(text));
         self
     }
 
     pub fn text_embedding(&self) -> Option<&dyn TextEmbeddingInterpreter> {
         self.text_embedding.as_deref()
+    }
+
+    /// A shared handle to the `text_embedding` Interpreter, for wiring the same embedder
+    /// into query-time search (`Catalog::with_text_interpreter`).
+    pub fn shared_text_embedding(&self) -> Option<Arc<dyn TextEmbeddingInterpreter>> {
+        self.text_embedding.clone()
     }
 
     pub fn with_video_segment_window_ms(mut self, window_ms: i64) -> Self {
