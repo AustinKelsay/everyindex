@@ -1,0 +1,104 @@
+# Search hill climb (private known-item eval)
+
+The hill climb measures **search** quality on the Owner's real **Catalog**, where the synthetic **Eval corpus** (`evals/README.md`) is too small to show ranking changes. It is how `--semantic` was found and tuned (ADR 0012), and it is the gate for any later change to ranking, fusion, or a text or visual **Interpreter**. ADR 0013 records why it works this way.
+
+| File | What it is | Where |
+| --- | --- | --- |
+| `generate_queries.py` | Builds the private known-item **Answer key** (`queries.json`) with local models only | repo |
+| `run_eval.py` | Runs the queries through `eidx mcp serve`, scores them, compares runs, gates against the baseline | repo |
+| `baseline.json` | Aggregate-only **Baseline** for each shipped config (`lexical`, `semantic`) | repo |
+| `ledgers/<date>-<topic>.md` | One **Ledger** per hill climb: every experiment, its metrics, its verdict | repo |
+| `catalog.sqlite`, `catalog_sem.sqlite` | Catalog snapshot, and a copy with text embeddings | `$H` (private) |
+| `queries.json`, `gen_cache.jsonl`, `judge_cache.jsonl`, `negatives.json` | The query set and the caches that reproduce it | `$H` (private) |
+| `results/*.json` | Per-run **Scorecards** (per-query ranks with opaque ids) | `$H` (private) |
+
+`$H` is `~/.local/share/everyindex/hillclimb` (override with `EIDX_HILLCLIMB_DATA`).
+
+## Privacy rules
+
+These rules hold for people, scripts, and any agent working on a hill climb.
+
+- Private content (query text, file contents, OCR, transcripts, filenames, paths, images) is read only by local models: oMLX or Ollama on `127.0.0.1`. Never send it to a cloud model, paste it into an issue, or put it in a log someone else reads.
+- The scripts print counts and metrics only. Don't add output that echoes a query, a locator, or a snippet.
+- Nothing under `$H` enters git. `generate_queries.py` refuses an `--out-dir` inside the repo, and both scripts refuse the live Catalog.
+- The repo gets aggregates only: metrics, counts, config descriptions, and the query file's SHA-256.
+
+## Prerequisites
+
+- A release build: `cargo build --release --bin eidx`.
+- `uv` (for the Clipstral helper and the generator's `numpy`).
+- For `--semantic` runs: Ollama with `ollama pull qwen3-embedding:0.6b`.
+- To generate a new query set only: a local OpenAI-compatible vision model server. The current set used oMLX serving `Qwen3.6-35B-A3B-8bit` on `127.0.0.1:8000`; the key comes from `OMLX_API_KEY` or oMLX's own settings file.
+
+## 1. Snapshot the Catalog
+
+Never run experiments against the live Catalog. Take a consistent copy, then build the semantic copy from stored text (no Source is rescanned):
+
+```bash
+H=~/.local/share/everyindex/hillclimb; mkdir -p "$H/results"
+sqlite3 ~/.local/share/everyindex/catalog.sqlite ".backup '$H/catalog.sqlite'"
+cp "$H/catalog.sqlite" "$H/catalog_sem.sqlite"
+./target/release/eidx --catalog "$H/catalog_sem.sqlite" sync --semantic --no-scan
+```
+
+A new snapshot changes what the queries can find, so it starts a new query set and a new baseline (step 2 and step 6).
+
+## 2. Generate the query set
+
+```bash
+uv run --with numpy evals/hillclimb/generate_queries.py \
+    --catalog "$H/catalog.sqlite" --out-dir "$H" --eidx target/release/eidx
+```
+
+It picks candidate Items per modality (documents, screenshots, photos, audio/video), asks the local model for one query per Item in a rotating style (`question`, `partial_memory`, `short_keywords`, `visual_description`, `vague_paraphrase`), drops queries that copy the filename or the text, and keeps only those a local judge rates as matching and specific. It then adds 25 negatives (things the Owner almost certainly doesn't have), splits everything 50/50 into `dev` and `test` per modality and style, and writes `$H/queries.json`. Near-duplicate photos count as extra correct answers.
+
+Every model output is cached. Re-running with the same seed and the caches in `$H` reproduces `queries.json` byte for byte without calling the model. The current set (393 queries, seed `20261207`) was verified this way, and its SHA-256 is pinned in `baseline.json`.
+
+## 3. Run and compare
+
+```bash
+python3 evals/hillclimb/run_eval.py --split dev --out "$H/results/<name>.json"
+python3 evals/hillclimb/run_eval.py --semantic --catalog "$H/catalog_sem.sqlite" --split dev --out "$H/results/<name>.json"
+python3 evals/hillclimb/run_eval.py --compare "$H/results/A.json" "$H/results/B.json"
+```
+
+Metrics are per split and bucket (all positives, each modality, each style): `hit@1`, `R@5`, `R@10`, `MRR@20`, latency p50/p95, and for negatives `neg_fp` (share of no-match queries that still return results). `--compare` adds a per-query win/loss/tie count.
+
+## 4. Climb on dev, confirm on test
+
+- Change one thing per experiment and run it on `--split dev` only.
+- **Keep rule:** keep a change only when dev `MRR@20` improves, no modality's `R@10` drops by more than 0.02 (audio/video: at most one query), and `neg_fp` does not rise.
+- Run the `test` split once per finalist config, never to choose between configs. Record every look at `test` in the Ledger.
+- Search-time experiment knobs (environment variables and the like) stay on a throwaway branch. Only the winning values are committed, as named constants.
+
+## 5. Keep a Ledger
+
+Each hill climb gets `ledgers/<YYYY-MM-DD>-<topic>.md`. It records the eval design, the baseline, then one row per experiment (config, dev metrics, verdict), the test-split results, and the costs, stated plainly. Aggregates only. The first one is [`ledgers/2026-12-07-semantic-search.md`](ledgers/2026-12-07-semantic-search.md).
+
+## 6. Gate changes against the baseline
+
+Before merging a change to ranking, fusion, or a text or visual Interpreter, run both shipped configs on the full set against `baseline.json`:
+
+```bash
+python3 evals/hillclimb/run_eval.py --split all --check evals/hillclimb/baseline.json --config lexical --out "$H/results/check-lexical.json"
+python3 evals/hillclimb/run_eval.py --semantic --catalog "$H/catalog_sem.sqlite" --split all \
+    --check evals/hillclimb/baseline.json --config semantic --out "$H/results/check-semantic.json"
+```
+
+The check fails (exit 1) when `hit@1`, `R@10`, or `MRR@20` falls, or `neg_fp` rises, by more than one query's worth (1/n) in any split for all positives or any modality. It errors (exit 2) when the query file is not the one the baseline was built from. `--check-result <file>` gates an existing result without re-running. This is a regression gate, not the keep rule: it catches harm, while the keep rule decides whether an experiment was a win.
+
+Update the baseline only in the PR that intentionally moves the numbers, generated from that PR's result files and never edited by hand:
+
+```bash
+python3 evals/hillclimb/run_eval.py --write-baseline evals/hillclimb/baseline.json \
+    --from lexical="$H/results/check-lexical.json" semantic="$H/results/check-semantic.json"
+```
+
+Say in the PR body which metrics moved and link the Ledger. A new snapshot or query set also needs a fresh baseline for both configs.
+
+## Limits
+
+- One Owner's Catalog, about 6.6k Items, mostly photos. Small buckets (audio/video, negatives) move a lot per query.
+- Queries come from one local model and one judge, so they share that model's style. The test split guards against overfitting the tuning, not against the generator's blind spots.
+- The baseline is machine-specific in latency and Catalog-specific in everything else; the gate ignores latency.
+- CI cannot run this (it needs the private data and local models), so the check runs locally before merge. The synthetic `eidx-eval` gate in `evals/README.md` still runs as before.

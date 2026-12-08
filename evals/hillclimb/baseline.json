@@ -1,0 +1,489 @@
+{
+  "schema": 1,
+  "description": "Aggregate-only hill-climb baseline. No query text, paths or ids. Regenerate with run_eval.py --write-baseline; see evals/hillclimb/README.md.",
+  "queries_sha256": "53e614c0d5915bd986feedbed242fba542bb019a85a0eeef3bf0e9f0729544bf",
+  "query_counts": {
+    "dev/av": 10,
+    "dev/doc": 65,
+    "dev/negative": 13,
+    "dev/photo": 56,
+    "dev/screenshot": 56,
+    "test/av": 8,
+    "test/doc": 65,
+    "test/negative": 12,
+    "test/photo": 54,
+    "test/screenshot": 54
+  },
+  "gate": {
+    "buckets": [
+      "all_positive",
+      "mod:doc",
+      "mod:screenshot",
+      "mod:photo",
+      "mod:av"
+    ],
+    "metrics": [
+      "hit@1",
+      "R@10",
+      "MRR@20",
+      "neg_fp"
+    ],
+    "rule": "regression when a metric moves the wrong way by more than one query (1/n)"
+  },
+  "configs": {
+    "lexical": {
+      "eidx_version": "eidx 0.2.0",
+      "git_sha": "5813e5e",
+      "semantic": false,
+      "metrics": {
+        "dev": {
+          "all_positive": {
+            "n": 187,
+            "hit@1": 0.3957,
+            "R@5": 0.6684,
+            "R@10": 0.7059,
+            "MRR@20": 0.5116,
+            "p50_ms": 162.2,
+            "p95_ms": 348.4,
+            "errors": 0
+          },
+          "mod:doc": {
+            "n": 65,
+            "hit@1": 0.2,
+            "R@5": 0.3538,
+            "R@10": 0.4154,
+            "MRR@20": 0.2614,
+            "p50_ms": 173.3,
+            "p95_ms": 333.8,
+            "errors": 0
+          },
+          "mod:screenshot": {
+            "n": 56,
+            "hit@1": 0.4107,
+            "R@5": 0.8571,
+            "R@10": 0.9107,
+            "MRR@20": 0.5938,
+            "p50_ms": 157.2,
+            "p95_ms": 244.4,
+            "errors": 0
+          },
+          "mod:photo": {
+            "n": 56,
+            "hit@1": 0.6429,
+            "R@5": 0.9286,
+            "R@10": 0.9286,
+            "MRR@20": 0.7739,
+            "p50_ms": 166.3,
+            "p95_ms": 527.3,
+            "errors": 0
+          },
+          "mod:av": {
+            "n": 10,
+            "hit@1": 0.2,
+            "R@5": 0.2,
+            "R@10": 0.2,
+            "MRR@20": 0.2091,
+            "p50_ms": 162.4,
+            "p95_ms": 243.9,
+            "errors": 0
+          },
+          "mod:negative": {
+            "n": 13,
+            "neg_fp": 1.0,
+            "neg_top_visual": 0.3846,
+            "p50_ms": 153.7,
+            "p95_ms": 161.6,
+            "errors": 0
+          },
+          "style:question": {
+            "n": 48,
+            "hit@1": 0.2708,
+            "R@5": 0.5417,
+            "R@10": 0.5625,
+            "MRR@20": 0.3996,
+            "p50_ms": 216.1,
+            "p95_ms": 527.3,
+            "errors": 0
+          },
+          "style:partial_memory": {
+            "n": 47,
+            "hit@1": 0.3191,
+            "R@5": 0.6596,
+            "R@10": 0.6596,
+            "MRR@20": 0.4568,
+            "p50_ms": 169.4,
+            "p95_ms": 470.2,
+            "errors": 0
+          },
+          "style:short_keywords": {
+            "n": 45,
+            "hit@1": 0.5333,
+            "R@5": 0.8,
+            "R@10": 0.8444,
+            "MRR@20": 0.6363,
+            "p50_ms": 152.0,
+            "p95_ms": 256.7,
+            "errors": 0
+          },
+          "style:visual_description": {
+            "n": 26,
+            "hit@1": 0.7308,
+            "R@5": 1.0,
+            "R@10": 1.0,
+            "MRR@20": 0.8346,
+            "p50_ms": 156.3,
+            "p95_ms": 244.4,
+            "errors": 0
+          },
+          "style:vague_paraphrase": {
+            "n": 21,
+            "hit@1": 0.1429,
+            "R@5": 0.2857,
+            "R@10": 0.4762,
+            "MRR@20": 0.2235,
+            "p50_ms": 161.1,
+            "p95_ms": 209.5,
+            "errors": 0
+          }
+        },
+        "test": {
+          "all_positive": {
+            "n": 181,
+            "hit@1": 0.5028,
+            "R@5": 0.7017,
+            "R@10": 0.7459,
+            "MRR@20": 0.5875,
+            "p50_ms": 163.5,
+            "p95_ms": 344.8,
+            "errors": 0
+          },
+          "mod:doc": {
+            "n": 65,
+            "hit@1": 0.3231,
+            "R@5": 0.3538,
+            "R@10": 0.3846,
+            "MRR@20": 0.3418,
+            "p50_ms": 169.2,
+            "p95_ms": 353.0,
+            "errors": 0
+          },
+          "mod:screenshot": {
+            "n": 54,
+            "hit@1": 0.5556,
+            "R@5": 0.9074,
+            "R@10": 0.9815,
+            "MRR@20": 0.7,
+            "p50_ms": 159.4,
+            "p95_ms": 253.1,
+            "errors": 0
+          },
+          "mod:photo": {
+            "n": 54,
+            "hit@1": 0.6852,
+            "R@5": 0.9259,
+            "R@10": 0.963,
+            "MRR@20": 0.7824,
+            "p50_ms": 162.7,
+            "p95_ms": 347.0,
+            "errors": 0
+          },
+          "mod:av": {
+            "n": 8,
+            "hit@1": 0.375,
+            "R@5": 0.625,
+            "R@10": 0.625,
+            "MRR@20": 0.5096,
+            "p50_ms": 173.9,
+            "p95_ms": 325.0,
+            "errors": 0
+          },
+          "mod:negative": {
+            "n": 12,
+            "neg_fp": 1.0,
+            "neg_top_visual": 0.4167,
+            "p50_ms": 154.6,
+            "p95_ms": 167.2,
+            "errors": 0
+          },
+          "style:question": {
+            "n": 46,
+            "hit@1": 0.413,
+            "R@5": 0.6522,
+            "R@10": 0.6522,
+            "MRR@20": 0.5025,
+            "p50_ms": 189.7,
+            "p95_ms": 396.1,
+            "errors": 0
+          },
+          "style:partial_memory": {
+            "n": 47,
+            "hit@1": 0.383,
+            "R@5": 0.617,
+            "R@10": 0.6596,
+            "MRR@20": 0.4859,
+            "p50_ms": 173.8,
+            "p95_ms": 353.0,
+            "errors": 0
+          },
+          "style:short_keywords": {
+            "n": 43,
+            "hit@1": 0.7442,
+            "R@5": 0.9302,
+            "R@10": 0.9767,
+            "MRR@20": 0.823,
+            "p50_ms": 152.5,
+            "p95_ms": 166.0,
+            "errors": 0
+          },
+          "style:visual_description": {
+            "n": 25,
+            "hit@1": 0.76,
+            "R@5": 0.96,
+            "R@10": 1.0,
+            "MRR@20": 0.836,
+            "p50_ms": 162.1,
+            "p95_ms": 288.5,
+            "errors": 0
+          },
+          "style:vague_paraphrase": {
+            "n": 20,
+            "hit@1": 0.15,
+            "R@5": 0.2,
+            "R@10": 0.35,
+            "MRR@20": 0.2051,
+            "p50_ms": 159.4,
+            "p95_ms": 268.1,
+            "errors": 0
+          }
+        }
+      }
+    },
+    "semantic": {
+      "eidx_version": "eidx 0.2.0",
+      "git_sha": "5813e5e",
+      "semantic": true,
+      "metrics": {
+        "dev": {
+          "all_positive": {
+            "n": 187,
+            "hit@1": 0.5561,
+            "R@5": 0.8503,
+            "R@10": 0.9037,
+            "MRR@20": 0.6831,
+            "p50_ms": 191.6,
+            "p95_ms": 373.0,
+            "errors": 0
+          },
+          "mod:doc": {
+            "n": 65,
+            "hit@1": 0.6,
+            "R@5": 0.8462,
+            "R@10": 0.9231,
+            "MRR@20": 0.704,
+            "p50_ms": 205.4,
+            "p95_ms": 357.6,
+            "errors": 0
+          },
+          "mod:screenshot": {
+            "n": 56,
+            "hit@1": 0.4821,
+            "R@5": 0.8571,
+            "R@10": 0.9464,
+            "MRR@20": 0.6456,
+            "p50_ms": 186.4,
+            "p95_ms": 267.0,
+            "errors": 0
+          },
+          "mod:photo": {
+            "n": 56,
+            "hit@1": 0.625,
+            "R@5": 0.9107,
+            "R@10": 0.9107,
+            "MRR@20": 0.7501,
+            "p50_ms": 195.1,
+            "p95_ms": 540.8,
+            "errors": 0
+          },
+          "mod:av": {
+            "n": 10,
+            "hit@1": 0.3,
+            "R@5": 0.5,
+            "R@10": 0.5,
+            "MRR@20": 0.3833,
+            "p50_ms": 189.5,
+            "p95_ms": 280.2,
+            "errors": 0
+          },
+          "mod:negative": {
+            "n": 13,
+            "neg_fp": 0.0769,
+            "neg_top_visual": 0.0769,
+            "p50_ms": 177.7,
+            "p95_ms": 190.2,
+            "errors": 0
+          },
+          "style:question": {
+            "n": 48,
+            "hit@1": 0.4792,
+            "R@5": 0.875,
+            "R@10": 0.8958,
+            "MRR@20": 0.6331,
+            "p50_ms": 241.8,
+            "p95_ms": 540.8,
+            "errors": 0
+          },
+          "style:partial_memory": {
+            "n": 47,
+            "hit@1": 0.5532,
+            "R@5": 0.8723,
+            "R@10": 0.9149,
+            "MRR@20": 0.6927,
+            "p50_ms": 197.6,
+            "p95_ms": 495.6,
+            "errors": 0
+          },
+          "style:short_keywords": {
+            "n": 45,
+            "hit@1": 0.5556,
+            "R@5": 0.8,
+            "R@10": 0.8889,
+            "MRR@20": 0.6641,
+            "p50_ms": 179.6,
+            "p95_ms": 287.3,
+            "errors": 0
+          },
+          "style:visual_description": {
+            "n": 26,
+            "hit@1": 0.6923,
+            "R@5": 0.8846,
+            "R@10": 0.9231,
+            "MRR@20": 0.7811,
+            "p50_ms": 183.5,
+            "p95_ms": 267.0,
+            "errors": 0
+          },
+          "style:vague_paraphrase": {
+            "n": 21,
+            "hit@1": 0.5714,
+            "R@5": 0.8095,
+            "R@10": 0.9048,
+            "MRR@20": 0.6958,
+            "p50_ms": 190.1,
+            "p95_ms": 230.2,
+            "errors": 0
+          }
+        },
+        "test": {
+          "all_positive": {
+            "n": 181,
+            "hit@1": 0.5912,
+            "R@5": 0.8785,
+            "R@10": 0.9558,
+            "MRR@20": 0.72,
+            "p50_ms": 192.9,
+            "p95_ms": 376.3,
+            "errors": 0
+          },
+          "mod:doc": {
+            "n": 65,
+            "hit@1": 0.6462,
+            "R@5": 0.8923,
+            "R@10": 0.9692,
+            "MRR@20": 0.7511,
+            "p50_ms": 197.1,
+            "p95_ms": 381.2,
+            "errors": 0
+          },
+          "mod:screenshot": {
+            "n": 54,
+            "hit@1": 0.4444,
+            "R@5": 0.8333,
+            "R@10": 0.9444,
+            "MRR@20": 0.6271,
+            "p50_ms": 187.9,
+            "p95_ms": 278.9,
+            "errors": 0
+          },
+          "mod:photo": {
+            "n": 54,
+            "hit@1": 0.6481,
+            "R@5": 0.8889,
+            "R@10": 0.9444,
+            "MRR@20": 0.7523,
+            "p50_ms": 191.3,
+            "p95_ms": 376.3,
+            "errors": 0
+          },
+          "mod:av": {
+            "n": 8,
+            "hit@1": 0.75,
+            "R@5": 1.0,
+            "R@10": 1.0,
+            "MRR@20": 0.875,
+            "p50_ms": 210.6,
+            "p95_ms": 349.8,
+            "errors": 0
+          },
+          "mod:negative": {
+            "n": 12,
+            "neg_fp": 0.1667,
+            "neg_top_visual": 0.1667,
+            "p50_ms": 189.3,
+            "p95_ms": 197.0,
+            "errors": 0
+          },
+          "style:question": {
+            "n": 46,
+            "hit@1": 0.6522,
+            "R@5": 0.8913,
+            "R@10": 0.9565,
+            "MRR@20": 0.7569,
+            "p50_ms": 219.6,
+            "p95_ms": 414.4,
+            "errors": 0
+          },
+          "style:partial_memory": {
+            "n": 47,
+            "hit@1": 0.5532,
+            "R@5": 0.9149,
+            "R@10": 0.9787,
+            "MRR@20": 0.7076,
+            "p50_ms": 201.6,
+            "p95_ms": 381.2,
+            "errors": 0
+          },
+          "style:short_keywords": {
+            "n": 43,
+            "hit@1": 0.6744,
+            "R@5": 0.9302,
+            "R@10": 0.9767,
+            "MRR@20": 0.7949,
+            "p50_ms": 178.8,
+            "p95_ms": 196.7,
+            "errors": 0
+          },
+          "style:visual_description": {
+            "n": 25,
+            "hit@1": 0.64,
+            "R@5": 0.84,
+            "R@10": 0.96,
+            "MRR@20": 0.746,
+            "p50_ms": 189.9,
+            "p95_ms": 330.3,
+            "errors": 0
+          },
+          "style:vague_paraphrase": {
+            "n": 20,
+            "hit@1": 0.3,
+            "R@5": 0.7,
+            "R@10": 0.85,
+            "MRR@20": 0.4705,
+            "p50_ms": 192.9,
+            "p95_ms": 289.5,
+            "errors": 0
+          }
+        }
+      }
+    }
+  }
+}

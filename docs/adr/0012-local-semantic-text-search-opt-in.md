@@ -6,7 +6,7 @@ At query time, an Item's dense score is its best chunk's cosine. Fusion is gated
 
 ## Evidence
 
-Private snapshot (6,582 Items), 393 known-item queries, dev/test split (ledger: `.scratch/search-hill-climb/ledger.md`). The keep rule was applied on dev only; the test split was then run once per config and not used for tuning.
+Private snapshot (6,582 Items), 393 known-item queries, dev/test split (Ledger: `evals/hillclimb/ledgers/2026-12-07-semantic-search.md`; method: ADR 0013). The keep rule was applied on dev only; the test split was then run once per config and not used for tuning.
 
 - Offline: doc recall@10 0.385 -> 0.954 dense-only. Plain RRF diluted the gain; the gate kept most of it.
 - Final config, held-out test split: all-positive recall@10 0.746 -> 0.956 and MRR@20 0.588 -> 0.720; doc recall@10 0.385 -> 0.969; negatives returning results 1.00 -> 0.17 (dev 1.00 -> 0.08). From the earlier f614538 config: av 0.625 -> 1.000, vague-paraphrase 0.350 -> 0.850.
@@ -27,7 +27,7 @@ Private snapshot (6,582 Items), 393 known-item queries, dev/test split (ledger: 
 - Opt-in (`--semantic` / `EIDX_SEMANTIC`, `--semantic-model`); default behaviour and the synthetic eval gate are unchanged. `eidx sync --no-scan` runs only the stage from stored text.
 - `version()` includes the model and a chunking tag (`TEXT_CHUNKING_VERSION`); bump either and the next Sync re-embeds once (ADR 0003 invariant, now five stages).
 - The vector column is fixed at 1,024 dimensions. A different dimension needs a new table and a schema bump (current schema version 3).
-- The gate (0.55) and no-match floor (0.21) are calibrated on one embedding model and one visual model; re-measure with `eidx-eval compare` or the hill-climb harness before swapping either.
+- The gate (0.55) and no-match floor (0.21) are calibrated on one embedding model and one visual model; re-measure with `eidx-eval compare` or the hill climb (`evals/hillclimb/README.md`) before swapping either.
 - The no-match cutoff is only measured with a visual Interpreter configured, and was tuned on 13 dev negatives; treat it as a conservative default.
 - Items matched only semantically show the best-matching chunk as the snippet (recomputed from stored text), falling back to the first text-kind Interpretation (`pdf_text`, `text`, `ocr`, `transcript`).
 - Dense-only image Items (screenshots, photos) are never inserted into the ranking: a paraphrase cannot surface a screenshot through its OCR text alone. Image Items appear only when lexical + visual already returned them; documents can be inserted by the dense pass.
@@ -36,3 +36,7 @@ Private snapshot (6,582 Items), 393 known-item queries, dev/test split (ledger: 
 - Stale Items drop their chunks, vectors, and stage marker in the same transaction that marks them stale.
 - Scope additions, and why: `eidx sync --no-scan` backfills an existing Catalog from stored text without rescanning Sources; `EIDX_SEMANTIC` / `EIDX_SEMANTIC_MODEL` let MCP and service launches enable it like the other global flags; `eidx triage` is wired with the text interpreter because it selects candidates through `search` and must rank like `eidx search`.
 - Read-only toward Sources (ADR 0011) is unchanged: the stage reads the **Catalog** and writes only the **Catalog**.
+
+## Amendments / Current State
+
+- Shipped in v0.2.0. The final config's metrics on both splits are pinned as the `semantic` config in `evals/hillclimb/baseline.json` (re-measured on v0.2.0, identical to the Ledger), next to the default `lexical` config. Later changes to these constants run `run_eval.py --check` against it (ADR 0013).

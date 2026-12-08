@@ -88,6 +88,14 @@ _Avoid_: Report, metrics dump, log
 The pinned **Scorecard** that every new eval run diffs against to catch regressions and verify model or code improvements.
 _Avoid_: Control, incumbent, reference
 
+**Hill climb**:
+An experiment loop that improves **search** quality against a private known-item **Answer key** built from the **Owner**'s **Catalog**: one change at a time, kept only when the `dev` split improves under the keep rule, then confirmed once on the held-out `test` split (ADR 0013).
+_Avoid_: Tuning run, sweep, optimization pass
+
+**Ledger**:
+The committed, aggregate-only record of one **Hill climb**: eval design, **Baseline**, every experiment with its metrics and verdict, and the held-out results.
+_Avoid_: Lab notebook, experiment log, results dump
+
 ## Retired terms
 
 **Action**, **Action plan**, **Approval policy**, and **Action journal** named the mutation layer of the former Organize Everything (`oe`) design. ADR 0011 deleted that layer; ADR 0005 keeps them as history. Don't use them for current behaviour.

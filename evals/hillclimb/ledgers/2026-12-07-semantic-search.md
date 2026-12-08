@@ -1,5 +1,7 @@
 # Search hill-climb ledger (branch `hillclimb/fuzzy-search`)
 
+> Moved from `.scratch/search-hill-climb/ledger.md` when the hill climb became a standing eval (ADR 0013, workflow in `evals/hillclimb/README.md`). The queries in this Ledger are reproduced byte for byte by `generate_queries.py` with its default arguments and the cached generations. The shipped result (PR #11, v0.2.0) is pinned in `evals/hillclimb/baseline.json` as the `lexical` and `semantic` configs. Re-measured on v0.2.0, both match the baseline and final-config numbers below exactly.
+
 ## Eval design
 - 393 known-item queries over the owner's private Catalog snapshot (~6.6k Items): doc 130, screenshot 110, photo 110, av 18, negative 25.
 - Split: dev 200 / test 193. Styles: question, partial_memory, short_keywords, visual_description, vague_paraphrase, negative.

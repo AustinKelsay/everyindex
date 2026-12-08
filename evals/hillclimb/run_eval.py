@@ -9,8 +9,15 @@ this script never prints query text, locators, or paths.
   run_eval.py --eidx target/release/eidx --split all --out results/x.json
   run_eval.py --semantic --catalog <copy with text chunks> --split dev --out results/y.json
   run_eval.py --compare A.json B.json
+  run_eval.py --semantic --catalog <copy> --check evals/hillclimb/baseline.json --config semantic
+  run_eval.py --check-result results/y.json --check evals/hillclimb/baseline.json --config semantic
+  run_eval.py --write-baseline evals/hillclimb/baseline.json --from lexical=A.json semantic=B.json
+
+Result files keep per-query ranks with opaque ids and stay private. The committed
+baseline holds aggregates only (see evals/hillclimb/README.md).
 """
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -20,7 +27,7 @@ import sys
 import time
 
 HOME = os.path.expanduser("~")
-# Private-eval convention (see evals/README.md); override with EIDX_HILLCLIMB_DATA or the flags.
+# Private-eval convention (see evals/hillclimb/README.md); override with EIDX_HILLCLIMB_DATA or the flags.
 DATA = os.environ.get("EIDX_HILLCLIMB_DATA") or os.path.join(HOME, ".local/share/everyindex/hillclimb")
 FORBIDDEN = os.path.realpath(os.path.join(HOME, ".local/share/everyindex/catalog.sqlite"))
 LIMIT = 20
@@ -83,6 +90,15 @@ def run(args):
     if args.semantic:
         cmd.append("--semantic")
     cmd += ["mcp", "serve"]
+    try:
+        version = subprocess.run([cmd[0], "--version"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        version = ""
+    try:
+        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                             cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
+    except OSError:
+        sha = ""
     t0 = time.time()
     srv = Mcp(cmd)
     tw = time.time()
@@ -111,13 +127,25 @@ def run(args):
                     "top_is_visual": bool(ms) and ms[0].get("interpretation_kind") in ("visual", "hybrid"),
                     "rank": rank, "error": err})
     srv.close()
-    res = {"meta": {"eidx": args.eidx, "split": args.split, "n_queries": len(out),
+    res = {"meta": {"eidx": args.eidx, "eidx_version": version, "git_sha": sha,
+                    "semantic": bool(args.semantic), "split": args.split, "n_queries": len(out),
                     "wall_s": round(time.time() - t0, 1), "warmup_s": round(warm, 1),
-                    "queries_file": os.path.basename(args.queries)}, "queries": out}
+                    "queries_file": os.path.basename(args.queries),
+                    "queries_sha256": file_sha256(args.queries)}, "queries": out}
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         json.dump(res, open(args.out, "w"))
     report(res)
+    if args.check:
+        sys.exit(check(res, args.check, args.config))
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
 
 def pct(xs, p):
@@ -205,6 +233,92 @@ def compare(a_path, b_path):
         print("  per-query (positives, by rank): win=%d loss=%d tie=%d" % (win, loss, tie))
 
 
+GATED = ["all_positive"] + ["mod:" + m for m in MODALITIES]
+GATED_KEYS = ["hit@1", "R@10", "MRR@20"]
+
+
+def aggregates(res):
+    """Aggregate-only view of a result file: split -> bucket -> metrics. Safe to commit."""
+    out = {}
+    for sp in ("dev", "test"):
+        qs = [q for q in res["queries"] if q["split"] == sp]
+        if qs:
+            out[sp] = {name: {k: (round(v, 4) if isinstance(v, float) else v) for k, v in metrics(bq).items()}
+                       for name, bq in buckets(qs).items()}
+    return out
+
+
+def write_baseline(path, sources):
+    configs, fingerprints = {}, set()
+    for spec in sources:
+        name, _, result_path = spec.partition("=")
+        if not name or not result_path:
+            sys.exit("--from expects NAME=RESULT.json")
+        res = json.load(open(result_path))
+        if res["meta"].get("split") != "all":
+            sys.exit("baseline results must cover --split all")
+        fingerprints.add(res["meta"].get("queries_sha256"))
+        configs[name] = {"eidx_version": res["meta"].get("eidx_version"),
+                         "git_sha": res["meta"].get("git_sha"),
+                         "semantic": res["meta"].get("semantic"),
+                         "metrics": aggregates(res)}
+    if len(fingerprints) != 1 or None in fingerprints:
+        sys.exit("all baseline results must come from the same queries file (queries_sha256)")
+    counts = {}
+    for spec in sources[:1]:
+        res = json.load(open(spec.partition("=")[2]))
+        for q in res["queries"]:
+            key = "%s/%s" % (q["split"], q["modality"])
+            counts[key] = counts.get(key, 0) + 1
+    baseline = {"schema": 1,
+                "description": "Aggregate-only hill-climb baseline. No query text, paths or ids. "
+                               "Regenerate with run_eval.py --write-baseline; see evals/hillclimb/README.md.",
+                "queries_sha256": fingerprints.pop(), "query_counts": dict(sorted(counts.items())),
+                "gate": {"buckets": GATED, "metrics": GATED_KEYS + ["neg_fp"],
+                         "rule": "regression when a metric moves the wrong way by more than one query (1/n)"},
+                "configs": configs}
+    with open(path, "w") as f:
+        json.dump(baseline, f, indent=2, sort_keys=False)
+        f.write("\n")
+    print("wrote %s (%s)" % (path, ", ".join(configs)))
+
+
+def check(res, baseline_path, config):
+    """Gate a run against the committed baseline. Returns a process exit code."""
+    base = json.load(open(baseline_path))
+    if config not in base["configs"]:
+        print("CHECK ERROR: config %r not in baseline (have: %s)" % (config, ", ".join(base["configs"])))
+        return 2
+    if res["meta"].get("queries_sha256") != base["queries_sha256"]:
+        print("CHECK ERROR: queries file differs from the baseline's query set; regenerate the baseline")
+        return 2
+    want = base["configs"][config]["metrics"]
+    got = aggregates(res)
+    regressions = []
+    print("== check vs baseline config=%s" % config)
+    for sp in ("dev", "test"):
+        if sp not in got:
+            continue
+        for name in GATED + ["mod:negative"]:
+            b, g = want.get(sp, {}).get(name), got[sp].get(name)
+            if not b or not g:
+                continue
+            noise = 1.0 / max(1, g["n"])
+            keys = ["neg_fp"] if name == "mod:negative" else GATED_KEYS
+            for k in keys:
+                delta = g[k] - b[k]
+                worse = delta > noise + 1e-9 if k == "neg_fp" else -delta > noise + 1e-9
+                flag = "REGRESSION" if worse else "ok"
+                print("  %-5s %-16s %-7s %.3f -> %.3f (%+.3f) %s" % (sp, name, k, b[k], g[k], delta, flag))
+                if worse:
+                    regressions.append((sp, name, k))
+    if regressions:
+        print("CHECK FAIL: %d regression(s)" % len(regressions))
+        return 1
+    print("CHECK PASS")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--eidx", default="target/release/eidx")
@@ -215,9 +329,24 @@ def main():
     ap.add_argument("--semantic", action="store_true", help="pass --semantic (dense text search) to eidx")
     ap.add_argument("--out")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"))
+    ap.add_argument("--check", metavar="BASELINE", help="gate this run against a committed baseline")
+    ap.add_argument("--config", help="baseline config to gate against (e.g. lexical, semantic)")
+    ap.add_argument("--check-result", metavar="RESULT", help="gate an existing result file instead of running")
+    ap.add_argument("--write-baseline", metavar="PATH")
+    ap.add_argument("--from", dest="sources", nargs="+", metavar="NAME=RESULT")
     args = ap.parse_args()
+    if args.check and not args.config:
+        ap.error("--check needs --config")
     if args.compare:
         compare(*args.compare)
+    elif args.write_baseline:
+        if not args.sources:
+            ap.error("--write-baseline needs --from NAME=RESULT.json ...")
+        write_baseline(args.write_baseline, args.sources)
+    elif args.check_result:
+        if not args.check:
+            ap.error("--check-result needs --check BASELINE --config NAME")
+        sys.exit(check(json.load(open(args.check_result)), args.check, args.config))
     else:
         run(args)
 

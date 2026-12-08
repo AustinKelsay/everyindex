@@ -228,6 +228,7 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow
+- [`evals/hillclimb/README.md`](./evals/hillclimb/README.md) — Search-quality **Hill climb** on your own Catalog: query generation, **Ledgers**, and the aggregate-only baseline gate
 - [`.scratch/`](./.scratch/) — Feature specs, wayfinder maps, and vertical-slice tickets
 
 ## Privacy Boundary

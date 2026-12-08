@@ -9,6 +9,7 @@ Key files in this directory:
 - `evals/baseline.json` — pinned **Baseline** **Scorecard** that every synthetic run diffs against
 - `evals/results/` — gitignored timestamped **Scorecard** JSON files (`scorecard-<timestamp>.json`)
 - `evals/build_corpus.py` — deterministic script that regenerates `evals/corpus/`
+- `evals/hillclimb/` — the private known-item search **Hill climb** on your own Catalog, with its committed aggregate-only baseline and **Ledgers**. See [`evals/hillclimb/README.md`](hillclimb/README.md); use it for ranking and fusion changes the 25-Item synthetic corpus is too small to show.
 
 ---
 

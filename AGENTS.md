@@ -10,6 +10,7 @@
 - **Filing, triaging, or closing work**: `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`. Work lives in `.scratch/<feature>/` (`spec.md` plus `issues/NN-*.md`). Wayfinder maps live in `.scratch/<effort>/map.md`.
 - **Editing `GLOSSARY.md` or an ADR**: `docs/agents/domain.md`.
 - **Measuring model, ranking, or Clef quality**: `evals/README.md` (`eidx-eval run`, `eidx-eval compare`, **Baseline**).
+- **Changing search ranking, fusion, or a text or visual Interpreter**: `evals/hillclimb/README.md` (private known-item **Hill climb**, **Ledgers**, `run_eval.py --check` against `evals/hillclimb/baseline.json`; ADR 0013). Private content goes only to local models; agents see aggregates only.
 - **Verifying live iCloud, Apple Photos, or `rclone` Connectors** before a release: `docs/cloud-smoke-checks.md`.
 - **Owner-facing usage**: `README.md` for the quick start, `guide/GUIDE.md` for the full guide.
 - **Packaging or cutting a release** (`install.sh`, `Formula/eidx.rb`, `scripts/package-release.sh`, `.github/workflows/release.yml`): `RELEASING.md`.
