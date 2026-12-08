@@ -450,9 +450,16 @@ pub(crate) fn resolve_default_helper_script() -> PathBuf {
         }
         for base in bases {
             for ancestor in base.ancestors().skip(1).take(4) {
-                let candidate = ancestor.join("helpers/clipstral/clipstral_embed.py");
-                if candidate.is_file() {
-                    return candidate;
+                // Repo checkouts (`helpers/...`) and installed prefixes such as the release
+                // tarball, `install.sh`, or Homebrew (`<prefix>/share/everyindex/helpers/...`).
+                for rel in [
+                    "helpers/clipstral/clipstral_embed.py",
+                    "share/everyindex/helpers/clipstral/clipstral_embed.py",
+                ] {
+                    let candidate = ancestor.join(rel);
+                    if candidate.is_file() {
+                        return candidate;
+                    }
                 }
             }
         }

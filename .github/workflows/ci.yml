@@ -55,6 +55,19 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --all-features --bin eidx --bin eidx-eval
 
+      - name: Smoke-test release packaging and install.sh
+        run: |
+          for f in install.sh scripts/*.sh; do bash -n "$f"; done
+          ruby -c Formula/eidx.rb
+          tmp="$(cd "$RUNNER_TEMP" && pwd -P)"
+          scripts/package-release.sh --out "$tmp/dist"
+          prefix="$tmp/prefix"
+          HOME="$tmp/home" ./install.sh --tarball "$tmp"/dist/eidx-*.tar.gz --prefix "$prefix"
+          "$prefix/bin/eidx" --version
+          (cd "$tmp" && HOME="$tmp/home" "$prefix/bin/eidx" --visual --json mcp setup) \
+            | grep -F "$prefix/share/everyindex/helpers/clipstral/clipstral_embed.py"
+          bash -s -- --help < install.sh | grep -q "Usage: install.sh"
+
   linux-check:
     name: Cross-Platform Compile Check (Linux)
     runs-on: ubuntu-latest

@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish macOS release
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches Cargo.toml version
+        run: |
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [ "${GITHUB_REF_NAME}" != "v${cargo_version}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${cargo_version}" >&2
+            exit 1
+          fi
+
+      - name: Build release binary
+        run: cargo build --release --locked --bin eidx
+
+      - name: Package tarball and checksum
+        run: scripts/package-release.sh --out dist
+
+      - name: Smoke-test the packaged install
+        run: |
+          prefix="$RUNNER_TEMP/prefix"
+          HOME="$RUNNER_TEMP/home" ./install.sh --tarball dist/eidx-*-aarch64-apple-darwin.tar.gz --prefix "$prefix"
+          "$prefix/bin/eidx" --version
+          "$prefix/bin/eidx" --catalog "$RUNNER_TEMP/c.sqlite" status
+          test ! -e "$RUNNER_TEMP/c.sqlite"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "Everyindex ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag

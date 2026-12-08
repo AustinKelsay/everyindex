@@ -166,11 +166,11 @@
     <p>Index every file, photo, screenshot, and recording in place. Find anything by words, visuals, speech, or Clef Decisions. Strictly read-only.</p>
     <div class="actions">
       <a class="btn btn-primary" href="#video">Watch the walkthrough</a>
-      <a class="btn btn-ghost" href="everyindex-guide.pdf">Widescreen PDF</a>
+      <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">Widescreen PDF</a>
       <a class="btn btn-ghost" href="GUIDE.md">Markdown</a>
     </div>
-    <div class="pills"><a href="#part-1">Part 1: Connect &amp; Index in Place</a><a href="#part-2">Part 2: Hybrid Search, Bounded Peek &amp; Clef Triage</a><a href="#part-3">Part 3: Always-On Background Sync &amp; Read-Only MCP</a></div>
-    <p class="captured">Every plate is real <code>eidx</code> output, captured on 2026-12-07 against the synthetic <code>evals/corpus/</code> in a throwaway Catalog.</p>
+    <div class="pills"><a href="#part-1">Part 1: Connect &amp; Index in Place</a><a href="#part-2">Part 2: Hybrid Search, Bounded Peek &amp; Clef Triage</a><a href="#part-3">Part 3: Always-On Sync, Upkeep &amp; Read-Only MCP</a></div>
+    <p class="captured">Every plate is real <code>eidx</code> output, captured on 2026-12-08 against the synthetic <code>evals/corpus/</code> in a throwaway Catalog.</p>
   </div>
 </section>
 <main>
@@ -186,7 +186,7 @@
             <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
             <div class="vm-banner" role="status">
               <strong>Video not rendered yet.</strong>
-              <span>The walkthrough MP4 (about 24 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+              <span>The walkthrough MP4 is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
             </div>
           </div>
         </div>
@@ -211,10 +211,10 @@
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 1</div>
+          <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 2</div>
           <h3>Register Sources, then sync</h3>
           <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 5.7 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 13 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 4.4 MB.</span></li></ul>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 9.9 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 13 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 4.4 MB.</span></li></ul>
           <div class="note"><strong>More Sources:</strong> iCloud Drive, Apple Photos, and rclone remotes work the same way with <code>--kind icloud-drive</code>, <code>--kind apple-photos</code>, or <code>--kind rclone</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
@@ -225,6 +225,27 @@ eidx --visual \
 eidx --visual \
   --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   sync</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-2">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check health, then read the totals" aria-label="Enlarge Check health, then read the totals">
+            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor checks local tools and Catalog health, and eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 2</div>
+          <h3>Check health, then read the totals</h3>
+          <p><code>eidx doctor</code> checks local tools, permissions, the helper lockfile, and Catalog health without creating a Catalog. A missing optional tool is a warning with a hint.</p><p><code>eidx status</code> prints Catalog totals, a per-Source table, and each Source root. It only reads.</p>
+          <ul class="facts"><li><strong>Doctor</strong><span>2 optional warnings here (rclone and an Apple Photos library), every required tool OK</span></li><li><strong>Status</strong><span>4 Sources, 25 active Items, 0 stale</span></li></ul>
+          <div class="note"><strong>Per Source:</strong> ITEMS, STALE, INDEXED, SEGMENTS, INTERPRETATIONS, EMBEDDINGS, DECISIONS, and LAST SYNC.</div>
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx doctor
+eidx status">Copy</button></div>
+            <pre><code>eidx doctor
+eidx status</code></pre>
           </div>
         </div>
       </article></div>
@@ -243,15 +264,15 @@ eidx --visual \
       <h2>Hybrid Search, Bounded Peek &amp; Clef Triage</h2>
       <p class="lead">Your Agent looks in two steps. <strong>Search</strong> returns small <strong>Matches</strong>. <strong>Peek</strong> opens one Match with a bounded view. <strong>Triage</strong> adds calibrated Decisions you can filter by.</p>
       <div class="stack">
-      <article class="card" id="step-2">
+      <article class="card" id="step-3">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="2. Search words, visuals, and speech at once" aria-label="Enlarge Search words, visuals, and speech at once">
+          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="3. Search words, visuals, and speech at once" aria-label="Enlarge Search words, visuals, and speech at once">
             <img src="annotated/02-hybrid-search.png" loading="lazy" width="1440" height="900" alt="eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">02</span> Part 2 · Step 1 of 3</div>
+          <div class="kicker"><span class="num">03</span> Part 2 · Step 1 of 3</div>
           <h3>Search words, visuals, and speech at once</h3>
           <p>With <code>--visual</code>, <code>eidx search</code> fuses text and Clipstral visual rankings. One query can match OCR, PDF text, a transcript, or a picture with no words.</p><p>Video hits come back as <strong>Segments</strong>. The locator carries the time range, like <code>#15000-30000</code>.</p>
           <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse art with no matching words</span></li><li><strong>Speech</strong><span>A Whisper transcript Match with its exact range</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
@@ -264,15 +285,15 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
           </div>
         </div>
       </article>
-      <article class="card" id="step-3">
+      <article class="card" id="step-4">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="3. Peek at one Match, not the whole file" aria-label="Enlarge Peek at one Match, not the whole file">
+          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="4. Peek at one Match, not the whole file" aria-label="Enlarge Peek at one Match, not the whole file">
             <img src="annotated/03-bounded-peek.png" loading="lazy" width="1440" height="900" alt="eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">03</span> Part 2 · Step 2 of 3</div>
+          <div class="kicker"><span class="num">04</span> Part 2 · Step 2 of 3</div>
           <h3>Peek at one Match, not the whole file</h3>
           <p>Pass any Match locator to <code>eidx peek</code>. Add <code>--keyframe</code> for one JPEG frame or <code>--transcript</code> for a transcript window.</p><p>Every view is bounded. Excerpts cap at 1000 characters by default and page with <code>--offset</code>. Keyframes default to 512 px.</p>
           <ul class="facts"><li><strong>This Segment</strong><span>109 OCR characters and one 17 KB frame</span></li><li><strong>Over MCP</strong><span>Keyframes arrive as native image blocks your Agent can see</span></li></ul>
@@ -283,15 +304,15 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
           </div>
         </div>
       </article>
-      <article class="card" id="step-4">
+      <article class="card" id="step-5">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/04-clef-triage.png" data-cap="4. Triage with calibrated Clef Decisions" aria-label="Enlarge Triage with calibrated Clef Decisions">
+          <button class="zoom" type="button" data-src="annotated/04-clef-triage.png" data-cap="5. Triage with calibrated Clef Decisions" aria-label="Enlarge Triage with calibrated Clef Decisions">
             <img src="annotated/04-clef-triage.png" loading="lazy" width="1440" height="900" alt="Clef triage scores every screenshot with a calibrated yes or no Decision, 1 of 12 clear the synthetic 0.80 demo bar, and eidx search --decision filters Matches by that stored Decision.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">04</span> Part 2 · Step 3 of 3</div>
+          <div class="kicker"><span class="num">05</span> Part 2 · Step 3 of 3</div>
           <h3>Triage with calibrated Clef Decisions</h3>
           <p><code>eidx triage</code> asks Clef a typed question: <code>noul</code> for yes or no, <code>choice</code> for one of your options, <code>score</code> for a number.</p><p>Each <strong>Decision</strong> stores its outcome, probabilities, and confidence in the Catalog. <code>eidx search --decision</code> filters Matches by it. Decisions never change Items.</p><p>The 0.80 bar is a synthetic demo threshold. The Clef eval suite grades at 0.85.</p>
           <ul class="facts"><li><strong>Clutter</strong><span>1 of 12 screenshots cleared the 0.80 demo bar</span></li><li><strong>Keepers</strong><span>The tax summary came back no at 0.99 confidence</span></li><li><strong>Choice</strong><span>The hotel receipt landed in receipt at 0.96 probability</span></li></ul>
@@ -322,39 +343,68 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
     </section>
     <section class="part" id="part-3">
       <div class="part-kicker">Part 3 of 3</div>
-      <h2>Always-On Background Sync &amp; Read-Only MCP</h2>
+      <h2>Always-On Sync, Upkeep &amp; Read-Only MCP</h2>
       <p class="lead">Keep the Catalog fresh without thinking about it, then hand it to your Agent through MCP. Every tool reads. None can change a file.</p>
       <div class="stack">
-      <article class="card" id="step-5">
+      <article class="card" id="step-6">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/05-watch-and-launchd.png" data-cap="5. Keep the Catalog fresh on its own" aria-label="Enlarge Keep the Catalog fresh on its own">
-            <img src="annotated/05-watch-and-launchd.png" loading="lazy" width="1440" height="900" alt="A new screenshot lands, one eidx watch tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.">
+          <button class="zoom" type="button" data-src="annotated/05-watch-and-launchd.png" data-cap="6. Keep the Catalog fresh on its own" aria-label="Enlarge Keep the Catalog fresh on its own">
+            <img src="annotated/05-watch-and-launchd.png" loading="lazy" width="1440" height="900" alt="eidx watch listens for filesystem events, a new screenshot lands, one events tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">05</span> Part 3 · Step 1 of 2</div>
+          <div class="kicker"><span class="num">06</span> Part 3 · Step 1 of 3</div>
           <h3>Keep the Catalog fresh on its own</h3>
-          <p><code>eidx watch</code> runs an incremental sync on an interval. Here one tick picked up a new screenshot and skipped everything else.</p><p><code>eidx launchd install</code> writes a macOS LaunchAgent that syncs when a Source folder changes (<code>WatchPaths</code>), with a 300 s fallback (<code>StartInterval</code>). <code>--no-load</code> only writes the plist. Drop it to start syncing right away.</p>
-          <ul class="facts"><li><strong>New file</strong><span>indexed=1 on the first watch tick, every other Item skipped</span></li><li><strong>LaunchAgent</strong><span><code>com.everyindex.sync</code> watches all 4 Source folders</span></li></ul>
-          <div class="note"><strong>Manage it:</strong> <code>eidx launchd status</code> checks it, and <code>eidx launchd uninstall</code> removes it. Logs live beside the Catalog.</div>
+          <p><code>eidx watch</code> listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A 300 s full pass covers Apple Photos and rclone.</p><p>Here it runs in the background while a screenshot is copied in. <code>--max-runs</code> bounds the loop, <code>--debounce-ms</code> tunes the quiet period, and <code>--poll --interval-secs N</code> keeps the old timed loop.</p><p><code>eidx launchd install</code> writes a LaunchAgent that syncs on <code>WatchPaths</code> changes with a 300 s <code>StartInterval</code> fallback. <code>--no-load</code> only writes the plist. <code>launchd status</code> and <code>uninstall</code> manage it.</p>
+          <ul class="facts"><li><strong>Listening</strong><span>4 Source roots, an <code>initial</code> tick skips all 25 Items</span></li><li><strong>New file</strong><span>The <code>events</code> tick synced only <code>screens</code>: indexed=1</span></li><li><strong>LaunchAgent</strong><span><code>com.everyindex.sync</code> watches all 4 Source folders</span></li></ul>
+
           <div class="cli">
-            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --visual watch --interval-secs 2 --max-runs 1
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --visual watch --max-runs 2 &amp;
+sleep 3
+cp ~/Pictures/Art/qr_code_terminal_demo.png ~/&quot;Desktop/Screens/Screenshot 2026-12-06 at 9.15.02 AM.png&quot;
+wait
 eidx --visual launchd install --no-load">Copy</button></div>
-            <pre><code>eidx --visual watch --interval-secs 2 --max-runs 1
+            <pre><code>eidx --visual watch --max-runs 2 &amp;
+sleep 3
+cp ~/Pictures/Art/qr_code_terminal_demo.png ~/&quot;Desktop/Screens/Screenshot 2026-12-06 at 9.15.02 AM.png&quot;
+wait
 eidx --visual launchd install --no-load</code></pre>
           </div>
         </div>
       </article>
-      <article class="card" id="step-6">
+      <article class="card" id="step-7">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/06-mcp-and-privacy.png" data-cap="6. Hand the Catalog to your Agent, read-only" aria-label="Enlarge Hand the Catalog to your Agent, read-only">
+          <button class="zoom" type="button" data-src="annotated/08-maintenance.png" data-cap="7. Remove a Source, compact the Catalog, add completions" aria-label="Enlarge Remove a Source, compact the Catalog, add completions">
+            <img src="annotated/08-maintenance.png" loading="lazy" width="1440" height="900" alt="eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 20.0 KB of Catalog space, and eidx completions prints a zsh completion script.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">07</span> Part 3 · Step 2 of 3</div>
+          <h3>Remove a Source, compact the Catalog, add completions</h3>
+          <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>20.0 KB (4.2 MB to 4.2 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.1.0</code></span></li></ul>
+          <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch
+eidx compact
+eidx completions zsh | head -n 6">Copy</button></div>
+            <pre><code>eidx source remove scratch
+eidx compact
+eidx completions zsh | head -n 6</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-8">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/06-mcp-and-privacy.png" data-cap="8. Hand the Catalog to your Agent, read-only" aria-label="Enlarge Hand the Catalog to your Agent, read-only">
             <img src="annotated/06-mcp-and-privacy.png" loading="lazy" width="1440" height="900" alt="eidx mcp setup prints the Privacy boundary warning and a client config, and a real tools/list call over stdio shows only search, peek, and triage, with no tool that changes files.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">06</span> Part 3 · Step 2 of 2</div>
+          <div class="kicker"><span class="num">08</span> Part 3 · Step 3 of 3</div>
           <h3>Hand the Catalog to your Agent, read-only</h3>
           <p><code>eidx mcp setup</code> prints the <strong>Privacy boundary</strong> warning and a ready MCP client config.</p><p><code>eidx mcp serve</code> speaks standard MCP over stdio and lists exactly 3 tools: <code>search</code>, <code>peek</code>, <code>triage</code>. None can move, rename, delete, or write a Source file. <code>triage</code> only stores Decisions in the Catalog.</p>
           <ul class="facts"><li><strong>Read-only</strong><span><code>search</code> and <code>peek</code> carry <code>readOnlyHint: true</code></span></li><li><strong>Destructive</strong><span><code>destructiveHint: false</code> on every tool</span></li></ul>
@@ -372,7 +422,7 @@ eidx mcp serve</code></pre>
         <h3>Always-on and MCP at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
-          <tbody><tr><td><code>eidx watch</code></td><td>Incremental sync on an interval. <code>--max-runs</code> stops after N ticks for scripts.</td></tr><tr><td><code>eidx launchd install</code></td><td>A LaunchAgent with WatchPaths and a timed fallback. Also <code>status</code> and <code>uninstall</code>.</td></tr><tr><td><code>eidx mcp setup</code></td><td>The Privacy boundary warning plus a copy-paste client config</td></tr><tr><td><code>eidx mcp serve</code></td><td>Three MCP tools over stdio: search, peek, and triage</td></tr><tr><td><strong>Source Items</strong></td><td>Indexed in place. Never copied, moved, renamed, or modified.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. An Agent provider sees only what tools return.</td></tr></tbody>
+          <tbody><tr><td><code>eidx watch</code></td><td>Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. <code>--poll</code>, <code>--debounce-ms</code>, and <code>--max-runs</code> tune it.</td></tr><tr><td><code>eidx launchd install</code></td><td>A LaunchAgent with WatchPaths and a timed fallback. Also <code>status</code> and <code>uninstall</code>.</td></tr><tr><td><code>eidx doctor</code>, <code>eidx status</code></td><td>Environment and Catalog health, then totals per Source. Both read-only.</td></tr><tr><td><code>eidx source remove &lt;NAME&gt;</code></td><td>Drops a Source from the Catalog. Files on disk stay.</td></tr><tr><td><code>eidx compact</code>, <code>eidx completions &lt;shell&gt;</code></td><td>Reclaim Catalog space, or print a shell completion script</td></tr><tr><td><code>eidx mcp setup</code></td><td>The Privacy boundary warning plus a copy-paste client config</td></tr><tr><td><code>eidx mcp serve</code></td><td>Three MCP tools over stdio: search, peek, and triage</td></tr><tr><td><strong>Source Items</strong></td><td>Indexed in place. Never copied, moved, renamed, or modified.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. An Agent provider sees only what tools return.</td></tr></tbody>
         </table></div>
         <p class="ref-foot">MCP tools: search, peek, triage. No tool changes a file.</p>
       </div>
@@ -435,7 +485,7 @@ eidx mcp serve</code></pre>
     </div>
   </div>
 </section>
-<footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
+<footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
 <dialog id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
 <script>
   const lb = document.getElementById('lb');

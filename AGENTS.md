@@ -12,6 +12,7 @@
 - **Measuring model, ranking, or Clef quality**: `evals/README.md` (`eidx-eval run`, `eidx-eval compare`, **Baseline**).
 - **Verifying live iCloud, Apple Photos, or `rclone` Connectors** before a release: `docs/cloud-smoke-checks.md`.
 - **Owner-facing usage**: `README.md` for the quick start, `guide/GUIDE.md` for the full guide.
+- **Packaging or cutting a release** (`install.sh`, `Formula/eidx.rb`, `scripts/package-release.sh`, `.github/workflows/release.yml`): `RELEASING.md`.
 - **Demo video and marketing render**: `marketing/`.
 
 ## Invariants
@@ -26,4 +27,4 @@
 
 - Branch off `main` for every change.
 - Build test-first with `/tdd` through Module Interfaces. Integration tests in `tests/` exercise external behaviour and invariants using fake Adapters at the Seams.
-- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15` plus cross-platform compile checks on `ubuntu-latest`.
+- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, `for f in install.sh scripts/*.sh; do bash -n "$f"; done`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15` plus cross-platform compile checks on `ubuntu-latest`.

@@ -32,3 +32,6 @@ venv/
 node_modules/
 dist/
 target/
+
+# Widescreen guide PDF ships as a GitHub release asset (see RELEASING.md)
+guide/everyindex-guide.pdf

@@ -1,0 +1,36 @@
+# Releasing Everyindex
+
+Releases are tag-driven. `.github/workflows/release.yml` builds `eidx` on `macos-15`
+(Apple Silicon), packages it with `scripts/package-release.sh`, smoke-tests `install.sh`
+against the tarball, and publishes the GitHub release with the tarball and its `.sha256`.
+
+1. Bump `version` in `Cargo.toml` (and `Cargo.lock` via `cargo check`) on a branch, merge it.
+2. Tag `main` and push the tag:
+
+   ```bash
+   git tag -a v0.1.0 -m "Everyindex v0.1.0" && git push origin v0.1.0
+   ```
+
+3. When the Release workflow is green, attach the widescreen guide PDF (built locally;
+   it is not committed):
+
+   ```bash
+   node guide/build.mjs
+   gh release upload v0.1.0 guide/everyindex-guide.pdf
+   ```
+
+4. Point the Homebrew formula at the new tarball and open a PR with the change:
+
+   ```bash
+   scripts/update-formula.sh v0.1.0
+   ```
+
+5. Verify an install from the published assets:
+
+   ```bash
+   ./install.sh --version v0.1.0 --prefix "$(mktemp -d)"
+   brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex && brew install eidx
+   ```
+
+Install paths, while the repository is private: `install.sh` downloads through an
+authenticated `gh`. Homebrew and anonymous `curl` downloads work once the repository is public.

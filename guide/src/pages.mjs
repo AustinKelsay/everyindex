@@ -15,7 +15,7 @@ export function buildMarkdown(spec) {
   L.push(`# ${spec.title}`, '');
   L.push(`**${spec.subtitle}**`, '');
   const v = spec.video;
-  L.push('Open the interactive version at [`index.html`](index.html) or the widescreen PDF at [`everyindex-guide.pdf`](everyindex-guide.pdf).', '');
+  L.push('Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).', '');
   L.push(`> ${spec.audience}. ${spec.capturedNote}`, '');
   if (v.chapters.length) {
     L.push('## Walkthrough video', '');
@@ -299,7 +299,7 @@ export function buildHtml(spec) {
     <p>${esc(spec.subtitle)}</p>
     <div class="actions">
       ${v.chapters.length || v.exists ? '<a class="btn btn-primary" href="#video">Watch the walkthrough</a>' : '<a class="btn btn-primary" href="#part-1">Start reading</a>'}
-      <a class="btn btn-ghost" href="everyindex-guide.pdf">Widescreen PDF</a>
+      <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">Widescreen PDF</a>
       <a class="btn btn-ghost" href="GUIDE.md">Markdown</a>
     </div>
     <div class="pills">${spec.parts.map((p, i) => `<a href="#part-${i + 1}">Part ${i + 1}: ${esc(p.title)}</a>`).join('')}</div>
@@ -322,7 +322,7 @@ export function buildHtml(spec) {
     </div>
   </div>
 </section>
-<footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
+<footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
 <dialog id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
 <script>
   const lb = document.getElementById('lb');
@@ -550,7 +550,7 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
   .table-head h2 { font-family: "Space Grotesk", sans-serif; font-size: 34px; font-weight: 600; letter-spacing: -0.025em; }
   .table-surface { width: 100%; max-width: 1100px; border-radius: 18px; overflow: hidden; background: linear-gradient(150deg, rgba(255,255,255,0.065), rgba(255,255,255,0.01)), rgba(20,28,27,0.9); border: 1px solid rgba(222,236,216,0.2); box-shadow: 0 22px 56px rgba(0,0,0,0.4); }
   .table-surface table { width: 100%; border-collapse: collapse; }
-  .table-surface th, .table-surface td { text-align: left; padding: 12px 18px; border-bottom: 1px solid rgba(222,236,216,0.12); vertical-align: top; }
+  .table-surface th, .table-surface td { text-align: left; padding: 9px 18px; border-bottom: 1px solid rgba(222,236,216,0.12); vertical-align: top; }
   .table-surface tr:last-child td { border-bottom: 0; }
   .table-surface th { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; color: #afc58e; background: rgba(175,197,142,0.08); }
   .table-surface td { font-size: 14px; line-height: 1.45; color: #cfd8cc; }

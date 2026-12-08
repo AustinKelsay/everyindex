@@ -1,6 +1,6 @@
 # 03 — Release Packaging, Install Paths, and Guide Refresh
 
-**Status:** ready
+**Status:** done
 
 ## Requirements
 
@@ -10,3 +10,8 @@
 4. Helper resolution also finds Homebrew's `<prefix>/share/everyindex/helpers/clipstral/`.
 5. Guide refresh: regenerate `guide/GUIDE.md`, `guide/index.html`, and captures so they cover `doctor`, `status`, `compact`, `source remove`, `completions`, and event-driven `watch`. Stop tracking `guide/everyindex-guide.pdf` (ship it as a release asset).
 6. GitHub repo metadata: topics and homepage.
+
+## Comments
+
+- The guide PDF is attached to each release manually (`RELEASING.md` step 3) rather than built in the release workflow, because the build needs Chrome and the captured session; the workflow publishes the tarball and checksum.
+- Repo topics are set. The homepage is left empty until a public page exists (the repository is private; GitHub Pages on a private repo needs a paid plan).

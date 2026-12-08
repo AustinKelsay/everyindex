@@ -137,7 +137,7 @@ async function main() {
       log(`  ${p.id}.png  rings=${rects.length}  fonts=${fit.map((f) => f.font).join('/')}`);
     }
     fs.writeFileSync(path.join(ANNOTATED, 'spots.json'), JSON.stringify(spots, null, 2) + '\n');
-    // Drop plates from earlier guide versions so only the current six ship.
+    // Drop plates from earlier guide versions so only the current plates ship.
     for (const f of fs.readdirSync(ANNOTATED)) {
       if (f.endsWith('.png') && !spots[f.slice(0, -4)]) { fs.rmSync(path.join(ANNOTATED, f)); log(`  removed stale plate ${f}`); }
     }

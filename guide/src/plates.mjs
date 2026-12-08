@@ -267,6 +267,19 @@ const SYNC_CSS = `
   .sync-rows .kr { grid-template-columns: 7.6em 1fr; }
 `;
 
+function maintCard(session) {
+  const f = session.facts;
+  const rows = [
+    ['Removed', `${f.removedItems} Items from the Catalog`, 'gone'],
+    ['Source files', `${f.scratchFileKept ? 'still on disk' : 'GONE'}, untouched`, 'gone'],
+    ['Reclaimed', `${f.compactReclaimed} by compact`, 'cmp'],
+    ['Catalog', `${f.catalogBefore} to ${f.catalogAfter}, still one SQLite file`, ''],
+    ['Completions', 'zsh, bash, fish, elvish, PowerShell', ''],
+  ];
+  return win('what each command touches · temp HOME', `
+    <div class="kf-rows fit sync-rows" data-max="17">${rows.map(([a, b, sp]) => `<div class="kr"${sp ? ` data-spot="${sp}"` : ''}><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`, { style: 'flex: 1 1 auto;' });
+}
+
 function toolsCard(session) {
   const writes = { search: 'nothing', peek: 'nothing', triage: 'Catalog Decisions only' };
   const rows = session.mcp.tools.map((t) => `
@@ -372,11 +385,10 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '05-watch-and-launchd',
-      alt: 'A new screenshot lands, one eidx watch tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.',
+      alt: 'eidx watch listens for filesystem events, a new screenshot lands, one events tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.',
       html: page(`
         <div class="col" style="flex: 1.08;">${term(T, [
-          block(S.drop_new, {}, { took: false }),
-          block(S.watch, { watch: { match: /\[watch #1\] 'screens'/ } }),
+          block(S.watch, { listen: { match: /^watch: listening/ }, drop: { cmdMatch: /^cp / }, watch: { match: /^\[watch #2 events\]/ } }),
           block(S.launchd, { ld: { match: /^Installed LaunchAgent/ } }),
         ], { style: 'flex: 1;', font: 14 })}</div>
         <div class="col" style="flex: 1;">${plistCard(session)}</div>`, PLIST_CSS),
@@ -391,6 +403,25 @@ export function plateSpecs(session, captureDir) {
         <div class="col" style="flex: 1.08;">${term(T, [
           block(S.mcp_serve, { list: { match: /^\{"name"/ } }),
         ], { style: 'flex: 1;', font: 13 })}${toolsCard(session)}</div>`, BOARD_CSS + TOOLS_CSS),
+    },
+    {
+      id: '07-doctor-and-status',
+      alt: `eidx doctor checks local tools and Catalog health, and eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
+      html: page(term(T, [
+        block(S.doctor, { warn: { match: /^\[WARN|^\s+hint:/ }, cat: { match: /^Catalog:|^\s+Sources:/ } }),
+        block(S.status, { tbl: { match: /^(SOURCE|screens|notes|recordings|art) / }, roots: { match: /^Roots|^  [a-z]+ +~\// } }),
+      ], { style: 'flex: 1;', font: 14 })),
+    },
+    {
+      id: '08-maintenance',
+      alt: `eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims ${f.compactReclaimed} of Catalog space, and eidx completions prints a zsh completion script.`,
+      html: page(`
+        <div class="col" style="flex: 1.55;">${term(T, [
+          block(S.source_remove, { rm: { match: 'all' } }),
+          block(S.compact, { cp: { match: 'all' } }),
+          block(S.completions),
+        ], { style: 'flex: 1;', font: 14 })}</div>
+        <div class="col" style="flex: 1;">${maintCard(session)}</div>`, KF_CSS + SYNC_CSS),
     },
   ];
 }

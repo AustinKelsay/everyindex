@@ -4,7 +4,7 @@
 
 [![Walkthrough Video Poster](marketing/out/poster.png)](./guide/GUIDE.md)
 
-> **Explore visually:** [Interactive Visual Guide (`guide/index.html`)](./guide/index.html) · [Widescreen PDF Guide (`guide/everyindex-guide.pdf`)](./guide/everyindex-guide.pdf) · [Markdown Guide (`guide/GUIDE.md`)](./guide/GUIDE.md) · [Video Contact Sheet](./marketing/out/video-contact-sheet.png) · [Chapters (`chapters.json`)](./marketing/out/chapters.json)
+> **Explore visually:** [Interactive Visual Guide (`guide/index.html`)](./guide/index.html) · [Widescreen PDF Guide (release asset)](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown Guide (`guide/GUIDE.md`)](./guide/GUIDE.md) · [Video Contact Sheet](./marketing/out/video-contact-sheet.png) · [Chapters (`chapters.json`)](./marketing/out/chapters.json)
 
 Instead of copying files into another vault, Everyindex keeps a lightweight single-file SQLite **Catalog** (`FTS5` + `sqlite-vec`) of *where* your **Items** live and *what's inside* them. **Agents** get bounded, two-stage **Search** & **Peek** plus calibrated Clef **Decision** triage. Everyindex is strictly read-only: it never moves, renames, copies, tags, exports, or deletes a file. When an Agent needs to change a file, it uses its own shell or `rclone` tools.
 
@@ -23,7 +23,23 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 
 ## Quick Start
 
-### Prerequisites & Setup (macOS Apple Silicon)
+### Install (macOS Apple Silicon)
+
+Pick one. Each installs `eidx`, the bundled Clipstral helper, and shell completions.
+
+```bash
+# Homebrew (also installs ffmpeg, poppler, and uv)
+brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex
+brew install eidx
+
+# Or the prebuilt release tarball into ~/.local (checksum-verified; uses `gh` for private access)
+curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
+brew install ffmpeg poppler uv
+
+eidx doctor
+```
+
+### Build from Source (macOS Apple Silicon)
 
 ```bash
 # 1. Install local media, PDF, and Python helper tools
@@ -179,7 +195,7 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |
 | Interactive HTML Visual Guide | [guide/index.html](./guide/index.html) | `node guide/build.mjs` (`--capture` to re-run `eidx`) |
-| 16:9 Widescreen PDF Guide | [guide/everyindex-guide.pdf](./guide/everyindex-guide.pdf) | `node guide/build.mjs` |
+| 16:9 Widescreen PDF Guide (GitHub release asset, not committed) | [everyindex-guide.pdf](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) | `node guide/build.mjs` |
 | Markdown Guide Companion | [guide/GUIDE.md](./guide/GUIDE.md) | `node guide/build.mjs` |
 | 1080p Walkthrough Video (generated locally, not committed) | `marketing/out/everyindex-explainer.mp4` | `bun marketing/render.ts` |
 | Video Poster, Contact Sheet & Chapters | [poster.png](./marketing/out/poster.png) · [video-contact-sheet.png](./marketing/out/video-contact-sheet.png) · [chapters.json](./marketing/out/chapters.json) | `bun marketing/render.ts` |

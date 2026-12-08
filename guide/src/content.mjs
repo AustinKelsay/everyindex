@@ -110,6 +110,20 @@ export function guideSpec(session, video) {
             note: { kicker: 'More Sources', text: 'iCloud Drive, Apple Photos, and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.' },
             cli: [S.add_screens.display, S.sync1.display].join('\n'),
           },
+          {
+            plate: '07-doctor-and-status',
+            title: 'Check health, then read the totals',
+            paragraphs: [
+              '`eidx doctor` checks local tools, permissions, the helper lockfile, and Catalog health without creating a Catalog. A missing optional tool is a warning with a hint.',
+              '`eidx status` prints Catalog totals, a per-Source table, and each Source root. It only reads.',
+            ],
+            bullets: [
+              { label: 'Doctor', desc: `${f.doctorWarnings} optional warnings here (rclone and an Apple Photos library), every required tool OK` },
+              { label: 'Status', desc: `${f.sources} Sources, ${f.itemsIndexed} active Items, 0 stale` },
+            ],
+            note: { kicker: 'Per Source', text: 'ITEMS, STALE, INDEXED, SEGMENTS, INTERPRETATIONS, EMBEDDINGS, DECISIONS, and LAST SYNC.' },
+            cli: [S.doctor.display, S.status.display].join('\n'),
+          },
         ],
         table: {
           title: 'Interpreters at a glance',
@@ -194,23 +208,39 @@ export function guideSpec(session, video) {
       },
       {
         nav: 'Always-on',
-        title: 'Always-On Background Sync & Read-Only MCP',
-        short: 'watch, launchd, and three read-only MCP tools',
+        title: 'Always-On Sync, Upkeep & Read-Only MCP',
+        short: 'Event-driven watch, launchd, upkeep, and three read-only MCP tools',
         lead: 'Keep the Catalog fresh without thinking about it, then hand it to your Agent through MCP. Every tool reads. None can change a file.',
         steps: [
           {
             plate: '05-watch-and-launchd',
             title: 'Keep the Catalog fresh on its own',
             paragraphs: [
-              '`eidx watch` runs an incremental sync on an interval. Here one tick picked up a new screenshot and skipped everything else.',
-              '`eidx launchd install` writes a macOS LaunchAgent that syncs when a Source folder changes (`WatchPaths`), with a 300 s fallback (`StartInterval`). `--no-load` only writes the plist. Drop it to start syncing right away.',
+              '`eidx watch` listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A 300 s full pass covers Apple Photos and rclone.',
+              'Here it runs in the background while a screenshot is copied in. `--max-runs` bounds the loop, `--debounce-ms` tunes the quiet period, and `--poll --interval-secs N` keeps the old timed loop.',
+              '`eidx launchd install` writes a LaunchAgent that syncs on `WatchPaths` changes with a 300 s `StartInterval` fallback. `--no-load` only writes the plist. `launchd status` and `uninstall` manage it.',
             ],
             bullets: [
-              { label: 'New file', desc: `indexed=${f.watchIndexed} on the first watch tick, every other Item skipped` },
+              { label: 'Listening', desc: `${f.sources} Source roots, an \`initial\` tick skips all ${f.idleSkipped} Items` },
+              { label: 'New file', desc: `The \`events\` tick synced only \`screens\`: indexed=${f.watchIndexed}` },
               { label: 'LaunchAgent', desc: `\`com.everyindex.sync\` watches all ${f.sources} Source folders` },
             ],
-            note: { kicker: 'Manage it', text: '`eidx launchd status` checks it, and `eidx launchd uninstall` removes it. Logs live beside the Catalog.' },
             cli: [S.watch.display, S.launchd.display].join('\n'),
+          },
+          {
+            plate: '08-maintenance',
+            title: 'Remove a Source, compact the Catalog, add completions',
+            paragraphs: [
+              '`eidx source remove <NAME>` drops a Source and its Catalog entries. Your files are never touched. Here a throwaway `scratch` Source was added just for this step.',
+              '`eidx compact` runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. `eidx completions <shell>` prints a completion script for bash, elvish, fish, powershell, or zsh.',
+            ],
+            bullets: [
+              { label: 'Removed', desc: `${f.removedItems} Items cleared from the Catalog, and the scratch file was still on disk afterward` },
+              { label: 'Reclaimed', desc: `${f.compactReclaimed} (${f.catalogBefore} to ${f.catalogAfter})` },
+              { label: 'Version', desc: `\`eidx --version\` prints \`${f.version}\`` },
+            ],
+            note: { kicker: 'Install completions', text: 'Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.' },
+            cli: [S.source_remove.display, S.compact.display, S.completions.display].join('\n'),
           },
           {
             plate: '06-mcp-and-privacy',
@@ -231,8 +261,11 @@ export function guideSpec(session, video) {
           title: 'Always-on and MCP at a glance',
           headers: ['Piece', 'What it does'],
           rows: [
-            ['`eidx watch`', 'Incremental sync on an interval. `--max-runs` stops after N ticks for scripts.'],
+            ['`eidx watch`', 'Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. `--poll`, `--debounce-ms`, and `--max-runs` tune it.'],
             ['`eidx launchd install`', 'A LaunchAgent with WatchPaths and a timed fallback. Also `status` and `uninstall`.'],
+            ['`eidx doctor`, `eidx status`', 'Environment and Catalog health, then totals per Source. Both read-only.'],
+            ['`eidx source remove <NAME>`', 'Drops a Source from the Catalog. Files on disk stay.'],
+            ['`eidx compact`, `eidx completions <shell>`', 'Reclaim Catalog space, or print a shell completion script'],
             ['`eidx mcp setup`', 'The Privacy boundary warning plus a copy-paste client config'],
             ['`eidx mcp serve`', 'Three MCP tools over stdio: search, peek, and triage'],
             ['**Source Items**', 'Indexed in place. Never copied, moved, renamed, or modified.'],

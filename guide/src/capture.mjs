@@ -7,7 +7,7 @@
 //   Whisper GGML model  EIDX_GUIDE_WHISPER_MODEL or ~/.cache/eidx-guide/whisper/ggml-large-v3-turbo-q5_0.bin
 //   uv cache + Pythons  ~/.cache/eidx-guide/uv-cache and ~/.cache/eidx-guide/uv-python, so the
 //                       Clipstral helper's PEP 723 script env never runs a Python from ~/.local/share
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -154,7 +154,7 @@ export function runCapture({ repo, outDir }) {
       let r;
       const t0 = performance.now();
       if (shell) {
-        r = spawnSync('/bin/sh', ['-c', `{\n${display}\n} 2>&1`], { cwd: H, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        r = spawnSync('/bin/sh', ['-c', `{\n${display}\n} 2>&1`], { cwd: repo, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       } else {
         const argv = parseCommand(display, H);
         const bin = argv[0] === 'eidx' ? path.join(H, '.local/bin/eidx') : argv[0] === 'cp' ? '/bin/cp' : null;
@@ -187,6 +187,10 @@ export function runCapture({ repo, outDir }) {
     const filesCopied = catalogFiles().filter((f) => corpusHashes.has(sha1(f))).length;
     const catalogBytes = fs.statSync(path.join(dataDir, 'catalog.sqlite')).size;
     const corpusBytes = Object.keys(before).reduce((a, rel) => a + fs.statSync(path.join(H, rel)).size, 0);
+
+    // Health and totals, read-only: doctor never creates a Catalog, status only reads it.
+    run('doctor', 'eidx doctor', { allowFail: true });
+    run('status', 'eidx status');
 
     // 3. Hybrid search (human output for the plate, JSON for locators).
     run('search_text', 'eidx --visual search "canary 503" --limit 4');
@@ -225,15 +229,25 @@ export function runCapture({ repo, outDir }) {
     const afterTriage = fingerprint(H);
     const triageUnchanged = JSON.stringify(after) === JSON.stringify(afterTriage);
 
-    // 6. Always-on: a new screenshot lands, one watch tick indexes it, launchd keeps it fresh.
-    run('drop_new', `cp ~/Pictures/Art/qr_code_terminal_demo.png ~/"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02${NNBSP}AM.png"`);
+    // 6. Always-on: an event-driven watch notices a new screenshot and syncs only that Source.
+    // The displayed shell IS the executed shell. A watchdog outside the displayed command
+    // kills a stuck watch so the capture can never hang.
     const beforeWatch = fingerprint(H);
-    run('watch', 'eidx --visual watch --interval-secs 2 --max-runs 1');
+    const dog = spawn('/bin/sh', ['-c', `sleep 240; pkill -f '[e]idx --visual watch --max-runs 2' 2>/dev/null`], { detached: true, stdio: 'ignore' });
+    run('watch', `eidx --visual watch --max-runs 2 &
+sleep 3
+cp ~/Pictures/Art/qr_code_terminal_demo.png ~/"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02${NNBSP}AM.png"
+wait`, { shell: true });
+    if (!/^\[watch #2 events\] 'screens': indexed=1,/m.test(steps.watch.out)) throw new Error(`[capture] watch did not index the new screenshot from a filesystem event:\n${steps.watch.out}`);
+    try { process.kill(-dog.pid); } catch { try { dog.kill(); } catch { /* already gone */ } }
     run('launchd', 'eidx --visual launchd install --no-load');
     const plistPath = path.join(H, 'Library/LaunchAgents/com.everyindex.sync.plist');
     if (!fs.existsSync(plistPath)) throw new Error('[capture] launchd install wrote no plist');
     const plist = scrub(fs.readFileSync(plistPath, 'utf8'));
-    const watchUnchanged = JSON.stringify(beforeWatch) === JSON.stringify(fingerprint(H));
+    // Only the one file the guide itself copied in may differ.
+    const afterWatch = fingerprint(H);
+    const watchAdded = Object.keys(afterWatch).filter((k) => !(k in beforeWatch));
+    const watchUnchanged = watchAdded.length === 1 && Object.keys(beforeWatch).every((k) => beforeWatch[k] === afterWatch[k]);
 
     // 7. Read-only MCP.
     run('mcp_setup', 'eidx mcp setup');
@@ -265,6 +279,23 @@ EOF`, { shell: true });
     if (mcpTools.some((t) => t.destructive)) throw new Error('[capture] an MCP tool is annotated destructive');
     if (!mcpTools.filter((t) => t.name !== 'triage').every((t) => t.readOnly)) throw new Error('[capture] search or peek is not annotated read-only');
 
+    // 8. Maintenance on a throwaway extra Source, so the other plates stay intact.
+    // Its file is created and removed inside the temp HOME; no corpus Source is touched.
+    const scratchDir = path.join(H, 'Documents/Scratch');
+    fs.mkdirSync(scratchDir, { recursive: true });
+    fs.writeFileSync(path.join(scratchDir, 'scratch-note.txt'), 'Throwaway note used only to show eidx source remove.\n');
+    // Copies of the demo screenshots give the scratch Source real Interpretations and
+    // Embeddings, so removing it leaves space for compact to reclaim.
+    for (const f of fs.readdirSync(path.join(H, 'Desktop/Screens'))) fs.copyFileSync(path.join(H, 'Desktop/Screens', f), path.join(scratchDir, `scratch-${f}`));
+    run('add_scratch', 'eidx source add ~/Documents/Scratch --name scratch', { hidden: true });
+    run('sync_scratch', `eidx --visual${whisperFlag} sync --source scratch`, { hidden: true });
+    run('source_remove', 'eidx source remove scratch');
+    const scratchStillThere = fs.existsSync(path.join(scratchDir, 'scratch-note.txt'));
+    if (!scratchStillThere) throw new Error('[capture] source remove deleted a file on disk');
+    run('compact', 'eidx compact');
+    const versionOut = run('version', 'eidx --version', { hidden: true }).trim();
+    run('completions', 'eidx completions zsh | head -n 6', { shell: true });
+    run('status_final', 'eidx status', { hidden: true });
     const final = fingerprint(H);
     const sumField = (txt, f) => [...txt.matchAll(new RegExp(`${f}=(\\d+)`, 'g'))].reduce((a, m) => a + Number(m[1]), 0);
     const session = {
@@ -295,6 +326,14 @@ EOF`, { shell: true });
         clutterSelected,
         screensEvaluated: all.evaluated,
         watchIndexed: sumField(steps.watch.out, 'indexed'),
+        scratchFileKept: scratchStillThere,
+        version: versionOut.replace(/^eidx\s+/, ''),
+        removedItems: Number(steps.source_remove.out.match(/: (\d+) item\(s\)/)?.[1]),
+        catalogBefore: steps.compact.out.match(/: ([\d.]+ [KMG]?B) ->/)?.[1],
+        catalogAfter: steps.compact.out.match(/-> ([\d.]+ [KMG]?B)/)?.[1],
+        compactReclaimed: steps.compact.out.match(/\(([\d.]+ [KMG]?B) reclaimed\)/)?.[1],
+        watchEvents: steps.watch.out.split('\n').filter((l) => /^\[watch #\d+ events\]/.test(l)).length,
+        doctorWarnings: (steps.doctor.out.match(/^\[WARN/gm) || []).length,
         sourceFilesAfter: Object.keys(final).length,
       },
     };
