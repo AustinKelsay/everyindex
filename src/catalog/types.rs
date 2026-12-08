@@ -344,6 +344,16 @@ pub struct Match {
     pub snippet: String,
 }
 
+/// [`Match`]es plus whether they are a confident answer (see [`crate::catalog::Catalog::search_closest`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchOutcome {
+    pub matches: Vec<Match>,
+    /// `false` when no signal cleared its floor (no exact lexical match, no confident dense
+    /// match, no visual match at or above the no-match floor): `matches` are only the closest
+    /// candidates, and a strict search returns nothing.
+    pub confident: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeekView {

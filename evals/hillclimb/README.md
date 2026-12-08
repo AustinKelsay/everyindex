@@ -7,6 +7,7 @@ The hill climb measures **search** quality on the Owner's real **Catalog**, wher
 | `generate_queries.py` | Builds the private known-item **Answer key** (`queries.json`) with local models only | repo |
 | `run_eval.py` | Runs the queries through `eidx mcp serve`, scores them, compares runs, gates against the baseline | repo |
 | `baseline.json` | Aggregate-only **Baseline** for each shipped config: `lexical` (`--no-semantic`) and `semantic` (the default since 2026-12-08) | repo |
+| `set_eval.py` | Set-retrieval eval for Owner-written "find all X" requests, judged by a local model | repo |
 | `ledgers/<date>-<topic>.md` | One **Ledger** per hill climb: every experiment, its metrics, its verdict | repo |
 | `catalog.sqlite`, `catalog_sem.sqlite` | Catalog snapshot, and a copy with text embeddings | `$H` (private) |
 | `queries.json`, `gen_cache.jsonl`, `judge_cache.jsonl`, `negatives.json` | The query set and the caches that reproduce it | `$H` (private) |
@@ -96,6 +97,25 @@ python3 evals/hillclimb/run_eval.py --write-baseline evals/hillclimb/baseline.js
 
 Say in the PR body which metrics moved and link the Ledger. A new snapshot or query set also needs a fresh baseline for both configs.
 
+## 7. Set queries ("find all X")
+
+Known-item queries have one right answer. Requests like "find all beach photos" have many, and they behave differently: they score lower, and they surfaced the empty-result bug fixed in `ledgers/2026-12-08-broad-queries.md`. The Owner writes them by hand into `$H/human/set_queries.json` (`{"queries": [{"id": "h01", "target": "photo", "query": "..."}]}`). Then run:
+
+```bash
+python3 evals/hillclimb/set_eval.py            # all queries; or list ids to run a subset
+```
+
+- **What it does:**
+  - Searches each request (top 50) in the semantic and lexical configs.
+  - Pools the returned Items across every run file, including earlier builds and `SET_VARIANT` runs.
+  - Asks the local oMLX model whether each pooled Item belongs in the answer.
+- **What it prints:** per request, relevant Items at 10, 20 and 50 and recall against the pool, as counts only.
+- **Caching:** search runs and verdicts are cached under `$H/human/`, so a new build only judges Items it hasn't seen.
+- **Ollama:** it refuses to run when Ollama is down, because the semantic config would quietly fall back to lexical.
+- **Limits:** recall is relative to the pool, not the whole library, and the judge can't hear audio or measure image size.
+
+`neg_fp` in `run_eval.py` counts a no-match query only when it returns confident Matches (`"confident": true` from MCP `search`). Results from servers that predate the flag read as confident.
+
 ## Limits
 
 - One Owner's Catalog, about 6.6k Items, mostly photos. Small buckets (audio/video, negatives) move a lot per query.
@@ -110,4 +130,10 @@ The 2026-12-08 climbs shipped a better query instruction (`ledgers/2026-12-08-se
 - near-duplicate screenshots could be grouped as one result instead of re-ranked;
 - a query set written by people rather than the local model would give a second view of the screenshot gap.
 
-Judge every change against both baselines.
+The broad-query climb (`ledgers/2026-12-08-broad-queries.md`) replaced empty no-match results with flagged closest Matches and strips request phrasing. The biggest remaining losses on the Owner's set queries are indexing gaps, not ranking:
+- Photos videos have no visual embedding or transcript;
+- about 40% of Photos images lack visual embeddings;
+- iCloud Drive Items are uninterpreted;
+- there is no has-audio, dimension or format metadata.
+
+Judge every change against both baselines and the set queries.

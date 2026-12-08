@@ -15,7 +15,7 @@ mod semantic;
 mod visual;
 
 use super::snippet::{format_compact_snippet, truncate_chars};
-use super::{Catalog, CatalogError, Match, PeekRequest, Result, SearchQuery};
+use super::{Catalog, CatalogError, Match, PeekRequest, Result, SearchOutcome, SearchQuery};
 
 use crate::connector::ItemMediaKind;
 use crate::interpreter::{
@@ -27,7 +27,18 @@ use semantic::DenseMatch;
 use std::collections::HashMap;
 
 impl Catalog {
+    /// Strict search: returns no Matches when nothing clears a confidence floor.
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<Match>> {
+        Ok(self
+            .search_inner(query, self.visual_interpreter.as_deref())?
+            .strict())
+    }
+
+    /// Like [`Catalog::search`], but when no signal is confident it still returns the closest
+    /// candidates, marked `confident: false`, instead of nothing. Broad requests ("nature
+    /// photos") often score like a query with no answer, so the CLI and MCP show the closest
+    /// results with that flag rather than an empty list.
+    pub fn search_closest(&self, query: &SearchQuery) -> Result<SearchOutcome> {
         self.search_inner(query, self.visual_interpreter.as_deref())
     }
 
@@ -36,14 +47,14 @@ impl Catalog {
         query: &SearchQuery,
         visual: &dyn VisualEmbeddingInterpreter,
     ) -> Result<Vec<Match>> {
-        self.search_inner(query, Some(visual))
+        Ok(self.search_inner(query, Some(visual))?.strict())
     }
 
     fn search_inner(
         &self,
         query: &SearchQuery,
         visual: Option<&dyn VisualEmbeddingInterpreter>,
-    ) -> Result<Vec<Match>> {
+    ) -> Result<SearchOutcome> {
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
         let has_decision_filters = !query.decision_filters.is_empty();
@@ -78,7 +89,11 @@ impl Catalog {
                 hits.retain(|m| m.item_id != excluded_id);
             }
             hits.truncate(fetch_limit);
-            return self.apply_decision_filters_to_matches(hits, &query.decision_filters, limit);
+            return confident(self.apply_decision_filters_to_matches(
+                hits,
+                &query.decision_filters,
+                limit,
+            ));
         }
 
         let trimmed_text = query
@@ -90,14 +105,20 @@ impl Catalog {
         // 2. Decision-only search without a text or image query.
         let Some(raw_text) = trimmed_text else {
             if has_decision_filters {
-                return self.search_by_decisions(
+                return confident(self.search_by_decisions(
                     &query.decision_filters,
                     query.source.as_deref(),
                     limit,
                     max_snippet_chars,
-                );
+                ));
             }
-            return Ok(Vec::new());
+            return confident(Ok(Vec::new()));
+        };
+        let stripped = strip_request_phrasing(raw_text);
+        let raw_text = if stripped.is_empty() {
+            raw_text
+        } else {
+            stripped
         };
 
         // 3. Check whether we can run hybrid lexical + visual (+ semantic) search for the Source.
@@ -118,7 +139,11 @@ impl Catalog {
                 max_snippet_chars,
                 false,
             )?;
-            return self.apply_decision_filters_to_matches(hits, &query.decision_filters, limit);
+            return confident(self.apply_decision_filters_to_matches(
+                hits,
+                &query.decision_filters,
+                limit,
+            ));
         }
 
         let candidate_limit = (fetch_limit * 4).max(64);
@@ -156,7 +181,11 @@ impl Catalog {
                 visual_hits,
                 fetch_limit,
             );
-            return self.apply_decision_filters_to_matches(fused, &query.decision_filters, limit);
+            return confident(self.apply_decision_filters_to_matches(
+                fused,
+                &query.decision_filters,
+                limit,
+            ));
         };
 
         // Semantic (dense) pass: max-sim over stored text chunks, fused after lexical + visual.
@@ -194,16 +223,20 @@ impl Catalog {
         let dense_confident = dense_matches
             .first()
             .is_some_and(|h| h.cosine >= SEMANTIC_CONFIDENT_COSINE);
-        if visual_consulted
+        let no_confident_match = visual_consulted
             && dense_available
             && exact_n == 0
             && !dense_confident
-            && visual_top < NO_MATCH_VISUAL_COSINE
-        {
-            return Ok(Vec::new());
-        }
+            && visual_top < NO_MATCH_VISUAL_COSINE;
         let fused = fuse_dense(base, dense_matches, fetch_limit);
-        self.apply_decision_filters_to_matches(fused, &query.decision_filters, limit)
+        Ok(SearchOutcome {
+            matches: self.apply_decision_filters_to_matches(
+                fused,
+                &query.decision_filters,
+                limit,
+            )?,
+            confident: !no_confident_match,
+        })
     }
 
     pub fn list_active_matches(
@@ -419,6 +452,83 @@ fn fuse_rrf(
     ranked
 }
 
+fn confident(matches: Result<Vec<Match>>) -> Result<SearchOutcome> {
+    Ok(SearchOutcome {
+        matches: matches?,
+        confident: true,
+    })
+}
+
+impl SearchOutcome {
+    /// The strict reading: no Matches unless the outcome is confident.
+    fn strict(self) -> Vec<Match> {
+        if self.confident {
+            self.matches
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// Words that open a request rather than describe what is wanted ("find me all", "list out
+/// any", "show me the"). Each group is optional and matched in order.
+const REQUEST_VERBS: &[&str] = &[
+    "find", "show", "list", "get", "give", "search", "look", "fetch", "pull",
+];
+const REQUEST_GROUPS: &[&[&str]] = &[
+    &["out", "up", "for"],
+    &["me", "my"],
+    &["all", "any", "every"],
+    &["of"],
+    &["the", "my"],
+];
+const REQUEST_KINDS: &[&str] = &["kinds", "kind", "sorts", "sort", "types", "type"];
+
+/// Strips request phrasing from a natural-language search ("find me all beach photos i have"
+/// becomes "beach photos"). Leaves any query that does not open with a request verb unchanged.
+/// Chosen by the 2026-12-08 broad-query hill climb (`evals/hillclimb/ledgers/`).
+pub(crate) fn strip_request_phrasing(text: &str) -> &str {
+    let words: Vec<(usize, &str)> = text
+        .split_whitespace()
+        .map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w))
+        .collect();
+    let lower = |i: usize| words.get(i).map(|(_, w)| w.to_lowercase());
+    let mut i = 0;
+    if lower(i).as_deref() == Some("please") {
+        i += 1;
+    }
+    if matches!(lower(i).as_deref(), Some("can" | "could" | "would"))
+        && lower(i + 1).as_deref() == Some("you")
+    {
+        i += 2;
+    }
+    if !lower(i).is_some_and(|w| REQUEST_VERBS.contains(&w.as_str())) {
+        return text;
+    }
+    i += 1;
+    for group in REQUEST_GROUPS {
+        if lower(i).is_some_and(|w| group.contains(&w.as_str())) {
+            i += 1;
+        }
+    }
+    if lower(i).is_some_and(|w| REQUEST_KINDS.contains(&w.as_str()))
+        && lower(i + 1).as_deref() == Some("of")
+    {
+        i += 2;
+    }
+    let Some(&(start, _)) = words.get(i) else {
+        return "";
+    };
+    let rest = &text[start..];
+    let lowered = rest.to_lowercase();
+    for tail in [" that i have", " which i have", " i have"] {
+        if lowered.len() == rest.len() && lowered.ends_with(tail) && lowered.len() > tail.len() {
+            return rest[..rest.len() - tail.len()].trim_end();
+        }
+    }
+    rest
+}
+
 /// RRF constant for the second (dense) fusion stage; small so the top few ranks dominate.
 const SEMANTIC_RRF_K: f64 = 10.0;
 /// Dense weight when the best chunk cosine clears [`SEMANTIC_CONFIDENT_COSINE`]; below it the
@@ -546,5 +656,51 @@ mod fuse_dense_tests {
         let fused = fuse_dense(base, dense_matches, 20);
         assert_eq!(ids(&fused)[0], 9);
         assert_eq!(&ids(&fused)[1..], &[1, 2]);
+    }
+}
+
+#[cfg(test)]
+mod request_phrasing_tests {
+    use super::strip_request_phrasing as strip;
+
+    #[test]
+    fn strips_request_openers_and_trailing_ownership() {
+        assert_eq!(strip("find all beach photos"), "beach photos");
+        assert_eq!(
+            strip("Find me all photos with a red bike"),
+            "photos with a red bike"
+        );
+        assert_eq!(
+            strip("list out all receipts from march"),
+            "receipts from march"
+        );
+        assert_eq!(
+            strip("find me any kinds of files about rent"),
+            "files about rent"
+        );
+        assert_eq!(
+            strip("find all of the sunset photos i have"),
+            "sunset photos"
+        );
+        assert_eq!(
+            strip("please show me the lease agreement"),
+            "lease agreement"
+        );
+        assert_eq!(
+            strip("can you search for slack screenshots"),
+            "slack screenshots"
+        );
+    }
+
+    #[test]
+    fn leaves_descriptions_and_bare_requests_alone() {
+        assert_eq!(
+            strip("photo of my cat on the couch"),
+            "photo of my cat on the couch"
+        );
+        assert_eq!(strip("finding nemo poster"), "finding nemo poster");
+        assert_eq!(strip("invoice i have"), "invoice i have");
+        assert_eq!(strip("find all"), "");
+        assert_eq!(strip("show"), "");
     }
 }

@@ -693,3 +693,82 @@ fn ollama_query_embedding_uses_the_personal_document_instruction_and_documents_d
     );
     assert_eq!(bodies[1]["input"][0], "plain document text");
 }
+
+/// Visual stub: every image sits on axis 0 and every text query at cosine 0.19 to it, which
+/// clears the 0.18 text-query visual floor but not the 0.21 no-match floor.
+struct WeakVisual;
+
+impl everyindex::interpreter::VisualEmbeddingInterpreter for WeakVisual {
+    fn name(&self) -> &str {
+        "weak-visual"
+    }
+    fn version(&self) -> &str {
+        "1"
+    }
+    fn embed_image(&self, _path: &Path) -> Result<Vec<f32>, InterpreterError> {
+        let mut v = vec![0.0f32; everyindex::interpreter::CLIPSTRAL_EMBEDDING_DIM];
+        v[0] = 1.0;
+        Ok(v)
+    }
+    fn embed_text(&self, _query: &str) -> Result<Vec<f32>, InterpreterError> {
+        let mut v = vec![0.0f32; everyindex::interpreter::CLIPSTRAL_EMBEDDING_DIM];
+        v[0] = 0.19;
+        v[1] = (1.0f32 - 0.19 * 0.19).sqrt();
+        Ok(v)
+    }
+    fn embed_video_frames(
+        &self,
+        _frames: &[std::path::PathBuf],
+    ) -> Result<Vec<f32>, InterpreterError> {
+        self.embed_image(Path::new("frame"))
+    }
+}
+
+/// A 1x1 PNG.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+#[test]
+fn unconfident_queries_return_nothing_strictly_but_the_closest_matches_flagged() {
+    let fx = fixture();
+    std::fs::write(fx.root.join("sunset.png"), TINY_PNG).unwrap();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog
+        .sync_source(
+            "docs",
+            &suite(Some(embedder)).with_visual(Box::new(WeakVisual)),
+        )
+        .unwrap();
+    let (query_embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog.set_text_interpreter(Some(Box::new(query_embedder)));
+    catalog.set_visual_interpreter(Some(Box::new(WeakVisual)));
+
+    // No exact lexical match, no confident dense match, visual below the 0.21 floor.
+    let broad = SearchQuery::new("zebra quantum").with_limit(5);
+    assert!(catalog.search(&broad).unwrap().is_empty());
+    let closest = catalog.search_closest(&broad).unwrap();
+    assert!(!closest.confident);
+    assert!(
+        closest
+            .matches
+            .iter()
+            .any(|m| m.relative_path == "sunset.png"),
+        "{:?}",
+        closest.matches
+    );
+
+    // An exact lexical match is confident, and strict search agrees with it.
+    let exact = SearchQuery::new("boarding").with_limit(5);
+    let outcome = catalog.search_closest(&exact).unwrap();
+    assert!(outcome.confident);
+    assert_eq!(outcome.matches, catalog.search(&exact).unwrap());
+}

@@ -102,7 +102,7 @@ eidx completions zsh > ~/.zfunc/_eidx
 
 #### Semantic (dense text) search, on by default
 
-Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. Queries with no real match return no **Matches** (false-positive rate 1.00 -> 0.12), and screenshots and photos stay about even with lexical search. Nothing leaves your Mac (ADR 0012).
+Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged (false-positive rate 1.00 -> 0.12) while broad requests like "find all beach photos" still return results. Request phrasing such as "find me all" is ignored. and screenshots and photos stay about even with lexical search. Nothing leaves your Mac (ADR 0012).
 
 ```bash
 ollama pull qwen3-embedding:0.6b

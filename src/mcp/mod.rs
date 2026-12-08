@@ -283,11 +283,15 @@ impl McpServer {
             sq = sq.with_source(trimmed);
         }
 
-        let matches = self.catalog.search(&sq).map_err(|e| e.to_string())?;
-        let count = matches.len();
+        let outcome = self
+            .catalog
+            .search_closest(&sq)
+            .map_err(|e| e.to_string())?;
+        let count = outcome.matches.len();
         Ok(json!({
-            "matches": matches,
+            "matches": outcome.matches,
             "count": count,
+            "confident": outcome.confident,
             "applied_limit": applied_limit,
             "applied_max_snippet_chars": applied_max_snippet_chars,
             "clamped": clamped,
@@ -715,7 +719,7 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "search",
-            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source and Decision filters.",
+            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source and Decision filters. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

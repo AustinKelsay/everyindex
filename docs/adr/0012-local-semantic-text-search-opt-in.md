@@ -52,3 +52,9 @@ Private snapshot (6,582 Items), 393 known-item queries, dev/test split (Ledger: 
   - **Evals.**
     - `eidx-eval` stays opt-in (`--semantic`), so the CI-gated `evals/baseline.json` keeps measuring the lexical + visual path.
     - The hill climb's `lexical` config now passes `--no-semantic` explicitly.
+- 2026-12-08: **the no-match cutoff flags instead of emptying**, and request phrasing is stripped (Ledger `evals/hillclimb/ledgers/2026-12-08-broad-queries.md`).
+  - **Why.** On 20 "find all X" requests the Owner wrote (wording kept private), the cutoff returned nothing for 9 with semantic on. Broad photo categories score like requests with no answer (top Clipstral cosine 0.18–0.20 vs the negatives' median of 0.17 and 95th percentile of 0.21), so no floor separates them.
+  - **Search APIs.** `Catalog::search` stays strict (nothing when not confident). The new `Catalog::search_closest` returns `SearchOutcome { matches, confident }`.
+  - **CLI and MCP.** CLI `search` shows the closest Matches with a stderr note. MCP `search` returns them with `"confident": false`.
+  - **Request phrasing.** `strip_request_phrasing` drops openers like "find me all" and "list out any" plus a trailing "i have" before every pass.
+  - **Results.** Relevant Items in the top 50 across the 20 requests rose from 209 to 338, and none returns empty. Private known-item `semantic` metrics rose slightly (test photo +0.019 on hit@1, R@10 and MRR), `lexical` is unchanged, and `neg_fp` is unchanged because it now counts only confident results. Both synthetic Baselines are unchanged.

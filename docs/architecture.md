@@ -67,7 +67,7 @@ flowchart TB
   | `backfill.rs` | Interpretation upgrades for unchanged Items |
   | `interpretations.rs` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
   | `text_embedding.rs` | Opt-in `text_embedding` stage: chunks an Item's stored text, embeds it, and stores vectors in `text_chunks` + `vec_text_chunks` (no Connector, no re-run of OCR/PDF/speech) |
-  | `search/` | `search` entry point, Reciprocal Rank Fusion, gated dense fusion and the no-match cutoff, `list_active_matches` / `match_for_locator` (`mod.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); `sqlite-vec` text-chunk kNN with max-sim per Item (`semantic.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
+  | `search/` | `search` entry point, Reciprocal Rank Fusion, gated dense fusion, the no-match confidence flag (`search` strict, `search_closest` returns `SearchOutcome`), request-phrasing stripping, `list_active_matches` / `match_for_locator` (`mod.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); `sqlite-vec` text-chunk kNN with max-sim per Item (`semantic.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
   | `peek.rs` | Bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`) |
   | `triage.rs` | Decision model evaluation, Decision persistence, triage ranking |
   | `snippet.rs` | Bounded text shaping for snippets and excerpts |

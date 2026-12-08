@@ -141,7 +141,11 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         q = q.with_source(src);
     }
 
-    let matches = catalog.search(&q)?;
+    let outcome = catalog.search_closest(&q)?;
+    let matches = outcome.matches;
+    if !outcome.confident && !matches.is_empty() {
+        eprintln!("note: no confident match; showing the closest results");
+    }
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&matches)?);
     } else if matches.is_empty() {

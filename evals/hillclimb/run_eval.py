@@ -125,7 +125,10 @@ def run(args):
                     "split": q["split"], "latency_ms": round(lat, 1), "n_results": len(ms),
                     "ranked_item_ids": ids, "top_score": ms[0]["score"] if ms else 0.0,
                     "top_is_visual": bool(ms) and ms[0].get("interpretation_kind") in ("visual", "hybrid"),
-                    "rank": rank, "error": err})
+                    "rank": rank, "error": err,
+                    # `confident: false` (eidx >= the broad-query climb) marks closest candidates
+                    # returned when nothing cleared a floor; older servers omit it.
+                    "confident": bool(res.get("confident", True))})
     srv.close()
     res = {"meta": {"eidx": args.eidx, "eidx_version": version, "git_sha": sha,
                     "semantic": bool(args.semantic), "split": args.split, "n_queries": len(out),
@@ -164,7 +167,8 @@ def metrics(qs):
         m["R@10"] = sum(q["rank"] is not None and q["rank"] <= 10 for q in pos) / n
         m["MRR@20"] = sum(1 / q["rank"] for q in pos if q["rank"]) / n
     if neg:
-        m["neg_fp"] = sum(q["n_results"] > 0 for q in neg) / len(neg)
+        # A no-match query is a false positive only when it returns confident Matches.
+        m["neg_fp"] = sum(q["n_results"] > 0 and q.get("confident", True) for q in neg) / len(neg)
         m["neg_top_visual"] = sum(q["top_is_visual"] for q in neg) / len(neg)
     lat = [q["latency_ms"] for q in qs]
     if lat:
