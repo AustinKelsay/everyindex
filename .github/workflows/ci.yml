@@ -67,6 +67,10 @@ jobs:
           (cd "$tmp" && HOME="$tmp/home" "$prefix/bin/eidx" --visual --json mcp setup) \
             | grep -F "$prefix/share/everyindex/helpers/clipstral/clipstral_embed.py"
           bash -s -- --help < install.sh | grep -q "Usage: install.sh"
+          # Relative --out, exactly as the Release workflow calls it.
+          scripts/package-release.sh --out dist
+          test -s dist/eidx-*-aarch64-apple-darwin.tar.gz
+          (cd dist && shasum -a 256 -c eidx-*.tar.gz.sha256)
 
   linux-check:
     name: Cross-Platform Compile Check (Linux)

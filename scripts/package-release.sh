@@ -51,6 +51,8 @@ done
 install -m 0644 "$repo/LICENSE" "$repo/README.md" "$root/"
 
 mkdir -p "$out"
+# Absolute, because tar runs from inside the staging directory below.
+out="$(cd "$out" && pwd -P)"
 tarball="$out/$name.tar.gz"
 # Root-owned entries; COPYFILE_DISABLE keeps macOS AppleDouble (._*) files out.
 (cd "$stage" && COPYFILE_DISABLE=1 tar -czf "$tarball" --uid 0 --gid 0 "$name")
