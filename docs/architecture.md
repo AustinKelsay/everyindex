@@ -65,7 +65,7 @@ flowchart TB
   | `sync.rs` | Source Sync, change detection, the `interpreter_runs` ledger |
   | `backfill.rs` | Interpretation upgrades for unchanged Items |
   | `interpretations.rs` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
-  | `search.rs` | FTS5 BM25 lexical + `sqlite-vec` visual retrieval, Reciprocal Rank Fusion, Decision filters |
+  | `search/` | `search` entry point, Reciprocal Rank Fusion, `list_active_matches` / `match_for_locator` (`mod.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
   | `peek.rs` | Bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`) |
   | `triage.rs` | Decision model evaluation, Decision persistence, triage ranking |
   | `snippet.rs` | Bounded text shaping for snippets and excerpts |
@@ -88,7 +88,7 @@ flowchart TB
   | --- | --- | --- |
   | `LocalFolderConnector` | absolute path | Walks the folder in place. |
   | `IcloudDriveConnector` | absolute path | Evicted (`SF_DATALESS` / `.<name>.icloud`) placeholders are scanned as `cloud_only` and never downloaded; materializing one fails with `CloudOnlyItem`. |
-  | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only with a 5 s `busy_timeout`, caches schema queries and stat-fingerprint-validated hex derivative bucket listings across `scan()` and `materialize()`, and filters derivatives by media-kind-compatible extension at a clean `<uuid>` boundary. |
+  | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only with a 5 s `busy_timeout`, caches schema queries and stat-fingerprint-validated hex derivative bucket listings across `scan()` and `materialize()`, and filters derivatives by media-kind-compatible extension at a clean `<uuid>` boundary. Local media and preview resolution lives in `apple_photos/media.rs`. |
   | `RcloneConnector` | `rclone://<remote>/<path>` | Wraps local `rclone` (`lsjson --hash`). Items are materialized into a temp dir that is deleted on drop. |
 
 - **Invariants:**
@@ -110,7 +110,7 @@ flowchart TB
   | `DecisionInterpreter` | `OllamaClefInterpreter` | Local Ollama `/v1/systemone`, default `clef-flash` (swap to `clef` 27B with `--clef-model`) |
 
   Plain text is read by `PlainTextInterpreter`. Tests supply fake Adapters for every Seam, which makes each one real.
-- **Video helpers:** `slice_video_segments` (default 15 s, max 60 s), keyframe and frame sampling via `ffmpeg`/`ffprobe`.
+- **Video helpers** (`video/`, all re-exported as `interpreter::video::*`): Segment planning in `mod.rs` (`slice_video_segments`, default 15 s, max 60 s); `ffprobe` metadata in `probe.rs`; frame sampling in `frames.rs`; bounded JPEG keyframes and Decision images in `image.rs`.
 - **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`.
 
 ### Mcp (`src/mcp/`)
