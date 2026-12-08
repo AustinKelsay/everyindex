@@ -220,16 +220,12 @@ impl Catalog {
                 .ok_or_else(|| CatalogError::SourceNotFound(result.source_name.clone()))?;
             let connector = self.connector_for_source(&source)?;
             let materialized = connector.materialize(&result.locator)?;
-            let extracted = match result.media_kind {
-                ItemMediaKind::Image => {
-                    render_bounded_image_jpeg(materialized.path(), request.keyframe_max_dim)?
-                }
-                ItemMediaKind::Video => extract_keyframe_jpeg(
-                    materialized.path(),
-                    timestamp_ms,
-                    request.keyframe_max_dim,
-                )?,
-                _ => unreachable!("guarded by media_kind match above"),
+            // A video whose only local media is a still preview renders that image.
+            let still = crate::connector::is_still_image_path(materialized.path());
+            let extracted = if result.media_kind == ItemMediaKind::Image || still {
+                render_bounded_image_jpeg(materialized.path(), request.keyframe_max_dim)?
+            } else {
+                extract_keyframe_jpeg(materialized.path(), timestamp_ms, request.keyframe_max_dim)?
             };
             drop(materialized);
             let byte_len = extracted.bytes.len();

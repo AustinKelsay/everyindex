@@ -91,7 +91,7 @@ flowchart TB
   | --- | --- | --- |
   | `LocalFolderConnector` | absolute path | Walks the folder in place. |
   | `IcloudDriveConnector` | absolute path | Evicted (`SF_DATALESS` / `.<name>.icloud`) placeholders are scanned as `cloud_only` and never downloaded; materializing one fails with `CloudOnlyItem`. |
-  | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only with a 5 s `busy_timeout`, caches schema queries and stat-fingerprint-validated hex derivative bucket listings across `scan()` and `materialize()`, and filters derivatives by media-kind-compatible extension at a clean `<uuid>` boundary. Local media and preview resolution lives in `apple_photos/media.rs`. |
+  | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only with a 5 s `busy_timeout`, caches schema queries and stat-fingerprint-validated hex derivative bucket listings across `scan()` and `materialize()`, and filters derivatives by media-kind-compatible extension at a clean `<uuid>` boundary. Local media and preview resolution lives in `apple_photos/media.rs`; the small `derivatives/masters/<bucket>` thumbnails are an Image's last local resort. A Video whose original is only in iCloud scans with `still_preview: true` when a still is local (its `masters` poster, else the middle `derivatives/cvt/<bucket>/<uuid>/` frame): `materialize` returns that image, Sync interprets it as an Image via `ScannedItem::for_interpretation` (OCR and visual embedding, no speech), the Item keeps `media_kind = video`, and `peek --keyframe` renders the still. |
   | `RcloneConnector` | `rclone://<remote>/<path>` | Wraps local `rclone` (`lsjson --hash`). Items are materialized into a temp dir that is deleted on drop. |
 
 - **Invariants:**

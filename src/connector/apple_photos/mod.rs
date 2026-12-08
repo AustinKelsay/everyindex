@@ -19,7 +19,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 mod media;
 
-use media::{CachedPreviewDir, resolve_local_media_in_root};
+use media::{CachedPreviewDir, resolve_local_media_in_root, resolve_still_preview_in_root};
 
 /// Seconds between Unix epoch (1970-01-01T00:00:00Z) and Apple Core Data epoch (2001-01-01T00:00:00Z).
 const CORE_DATA_EPOCH_OFFSET_SECS: f64 = 978_307_200.0;
@@ -409,9 +409,14 @@ impl Connector for ApplePhotosConnector {
                     format!("{}.{ext}", item.uuid)
                 });
 
-            if let Some((_local_path, meta)) =
+            let local =
                 resolve_local_media_in_root(&canonical_root, &item, Some(&mut preview_cache))
-            {
+                    .map(|found| (found, false))
+                    .or_else(|| {
+                        resolve_still_preview_in_root(&canonical_root, &item)
+                            .map(|found| (found, true))
+                    });
+            if let Some(((_local_path, meta), still_preview)) = local {
                 let size_bytes = meta.len();
                 let modified_ns = if item.date_created_ns > 0 {
                     item.date_created_ns
@@ -422,10 +427,17 @@ impl Connector for ApplePhotosConnector {
                         .map(|d| d.as_nanos() as i64)
                         .unwrap_or(0)
                 };
-                let metadata_note = format!(
-                    "Apple Photos item: {display_name} (uuid={}, kind={})",
-                    item.uuid, item.media_kind
-                );
+                let metadata_note = if still_preview {
+                    format!(
+                        "Apple Photos item: {display_name} (uuid={}, kind={}; only a still preview is local)",
+                        item.uuid, item.media_kind
+                    )
+                } else {
+                    format!(
+                        "Apple Photos item: {display_name} (uuid={}, kind={})",
+                        item.uuid, item.media_kind
+                    )
+                };
                 items.push(ScannedItem {
                     locator,
                     relative_path: display_name,
@@ -435,6 +447,7 @@ impl Connector for ApplePhotosConnector {
                     cloud_only: false,
                     metadata_note: Some(metadata_note),
                     content_hash_hint: None,
+                    still_preview,
                 });
             } else {
                 let size_bytes = item.original_file_size.unwrap_or(0);
@@ -456,6 +469,7 @@ impl Connector for ApplePhotosConnector {
                     cloud_only: true,
                     metadata_note: Some(metadata_note),
                     content_hash_hint: Some(hash_hint),
+                    still_preview: false,
                 });
             }
         }
@@ -480,7 +494,11 @@ impl Connector for ApplePhotosConnector {
             .next()
             .ok_or_else(|| ConnectorError::SourceMissing(locator.to_string()))?;
 
-        let Some(local_path) = self.resolve_local_media_path(&asset) else {
+        let local_path = self.resolve_local_media_path(&asset).or_else(|| {
+            let root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+            resolve_still_preview_in_root(&root, &asset).map(|(path, _)| path)
+        });
+        let Some(local_path) = local_path else {
             return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
         };
         Ok(MaterializedItem::borrowed(local_path))
@@ -784,5 +802,135 @@ mod tests {
             connector.materialize(&locator),
             Err(ConnectorError::SourceMissing(_))
         ));
+    }
+
+    #[test]
+    fn masters_thumbnails_and_video_stills_stand_in_when_no_original_is_local() {
+        let tmp = TempDir::new().unwrap();
+        let lib = tmp.path().join("Stills.photoslibrary");
+        let db_dir = lib.join("database");
+        let masters_b = lib.join("resources/derivatives/masters/B");
+        let cvt_b = lib.join("resources/derivatives/cvt/B");
+        let orig_b = lib.join("originals/B");
+        for dir in [&db_dir, &masters_b, &cvt_b, &orig_b] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        // 1. Image whose only local file is a small masters thumbnail.
+        let img = "B1111111-1111-1111-1111-111111111111";
+        let img_thumb = masters_b.join(format!("{img}_4_5005_c.jpeg"));
+        std::fs::write(&img_thumb, b"thumb").unwrap();
+        // 2. Video with a masters poster and timed frames: the poster wins.
+        let vid_poster = "B2222222-2222-2222-2222-222222222222";
+        let poster = masters_b.join(format!("{vid_poster}_4_5005_c.jpeg"));
+        std::fs::write(&poster, b"poster").unwrap();
+        let frames_2 = cvt_b.join(vid_poster);
+        std::fs::create_dir_all(&frames_2).unwrap();
+        std::fs::write(frames_2.join(format!("{vid_poster}_cvt_t0000.jpeg")), b"f0").unwrap();
+        // 3. Video with only timed frames: the middle one stands in.
+        let vid_frames = "B3333333-3333-3333-3333-333333333333";
+        let frames_3 = cvt_b.join(vid_frames);
+        std::fs::create_dir_all(&frames_3).unwrap();
+        for t in ["0000", "0005", "0010"] {
+            std::fs::write(
+                frames_3.join(format!("{vid_frames}_cvt_t{t}.jpeg")),
+                b"frame",
+            )
+            .unwrap();
+        }
+        // 4. Video with nothing local stays cloud_only.
+        let vid_none = "B4444444-4444-4444-4444-444444444444";
+        // 5. Video whose original is local: the original wins over its poster.
+        let vid_local = "B5555555-5555-5555-5555-555555555555";
+        let original = orig_b.join(format!("{vid_local}.mov"));
+        std::fs::write(&original, b"full-video").unwrap();
+        std::fs::write(
+            masters_b.join(format!("{vid_local}_4_5005_c.jpeg")),
+            b"poster",
+        )
+        .unwrap();
+
+        let conn = Connection::open(db_dir.join("Photos.sqlite")).unwrap();
+        conn.execute_batch(&format!(
+            r#"
+            CREATE TABLE ZASSET (
+                Z_PK INTEGER PRIMARY KEY,
+                ZUUID TEXT NOT NULL,
+                ZDIRECTORY TEXT,
+                ZFILENAME TEXT,
+                ZKIND INTEGER NOT NULL,
+                ZDATECREATED REAL,
+                ZTRASHEDSTATE INTEGER DEFAULT 0
+            );
+            INSERT INTO ZASSET VALUES
+                (1, '{img}', 'B', '{img}.heic', 0, 760000000.0, 0),
+                (2, '{vid_poster}', 'B', '{vid_poster}.mov', 1, 760000100.0, 0),
+                (3, '{vid_frames}', 'B', '{vid_frames}.mov', 1, 760000200.0, 0),
+                (4, '{vid_none}', 'B', '{vid_none}.mov', 1, 760000300.0, 0),
+                (5, '{vid_local}', 'B', '{vid_local}.mov', 1, 760000400.0, 0);
+            "#
+        ))
+        .unwrap();
+        drop(conn);
+
+        let photos = ApplePhotosConnector::new(&lib);
+        let scanned = photos.scan().unwrap();
+        assert_eq!(scanned.len(), 5);
+        let check = |uuid: &str, expect: Option<(&Path, bool)>| {
+            let locator = format!("photos://Stills/{uuid}");
+            let item = scanned.iter().find(|i| i.locator == locator).unwrap();
+            match expect {
+                Some((path, still)) => {
+                    assert!(!item.cloud_only, "{uuid}");
+                    assert_eq!(item.still_preview, still, "{uuid}");
+                    assert_eq!(
+                        item.size_bytes,
+                        std::fs::metadata(path).unwrap().len(),
+                        "{uuid}"
+                    );
+                    assert_eq!(
+                        std::fs::canonicalize(photos.materialize(&locator).unwrap().path())
+                            .unwrap(),
+                        std::fs::canonicalize(path).unwrap(),
+                        "{uuid}"
+                    );
+                }
+                None => {
+                    assert!(item.cloud_only && !item.still_preview, "{uuid}");
+                    assert!(matches!(
+                        photos.materialize(&locator),
+                        Err(ConnectorError::CloudOnlyItem(_))
+                    ));
+                }
+            }
+        };
+        check(img, Some((&img_thumb, false)));
+        check(vid_poster, Some((&poster, true)));
+        check(
+            vid_frames,
+            Some((&frames_3.join(format!("{vid_frames}_cvt_t0005.jpeg")), true)),
+        );
+        check(vid_none, None);
+        check(vid_local, Some((&original, false)));
+
+        // A still preview keeps its Item's media kind but is interpreted as an Image.
+        let still = scanned
+            .iter()
+            .find(|i| i.locator.ends_with(vid_poster))
+            .unwrap();
+        assert_eq!(still.media_kind, ItemMediaKind::Video);
+        assert_eq!(still.for_interpretation().media_kind, ItemMediaKind::Image);
+        assert!(
+            still
+                .metadata_note
+                .as_deref()
+                .unwrap()
+                .contains("only a still preview is local")
+        );
+        let full = scanned
+            .iter()
+            .find(|i| i.locator.ends_with(vid_local))
+            .unwrap();
+        assert_eq!(full.for_interpretation().media_kind, ItemMediaKind::Video);
     }
 }

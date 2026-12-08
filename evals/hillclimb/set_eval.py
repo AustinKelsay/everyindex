@@ -6,6 +6,8 @@ across every run file, and asks the local oMLX model whether each pooled Item be
 answer. Search runs are cached in $H/human/set_runs[_<variant>].json and verdicts in
 $H/human/set_judge_cache.jsonl, so re-runs only judge new Items. SET_VARIANT=<name> searches with
 each query's optional "search_<name>" text instead (still judged against the original request).
+SET_CATALOG_SEM / SET_CATALOG_LEX point the two configs at other Catalog copies (for example a
+re-synced one); Item ids must come from the same Catalog lineage for cached verdicts to apply.
 
 Privacy: everything stays under $H and on local models. Output is ids, counts, and metrics only.
 """
@@ -23,9 +25,11 @@ EIDX = os.path.join(REPO, "target/release/eidx")
 HELPER = os.path.join(REPO, "helpers/clipstral/clipstral_embed.py")
 re_.LIMIT = 50
 
+SEM_CAT = os.environ.get("SET_CATALOG_SEM") or os.path.join(H, "catalog_sem.sqlite")
+LEX_CAT = os.environ.get("SET_CATALOG_LEX") or os.path.join(H, "catalog.sqlite")
 CONFIGS = {
-    "semantic": [EIDX, "--catalog", os.path.join(H, "catalog_sem.sqlite"), "--visual", "--clipstral-helper", HELPER, "mcp", "serve"],
-    "lexical": [EIDX, "--catalog", os.path.join(H, "catalog.sqlite"), "--visual", "--clipstral-helper", HELPER, "--no-semantic", "mcp", "serve"],
+    "semantic": [EIDX, "--catalog", SEM_CAT, "--visual", "--clipstral-helper", HELPER, "mcp", "serve"],
+    "lexical": [EIDX, "--catalog", LEX_CAT, "--visual", "--clipstral-helper", HELPER, "--no-semantic", "mcp", "serve"],
 }
 
 
@@ -77,7 +81,7 @@ def main():
         json.dump(runs, open(runs_path, "w"))
     gq.log("search done")
 
-    db = sqlite3.connect("file:%s?mode=ro" % os.path.join(H, "catalog_sem.sqlite"), uri=True, check_same_thread=False)
+    db = sqlite3.connect("file:%s?mode=ro" % SEM_CAT, uri=True, check_same_thread=False)
     items = {i: (k, rel, sk) for i, k, rel, sk in db.execute(
         "select i.id, i.media_kind, i.relative_path, s.kind from items i join sources s on s.id = i.source_id")}
     def text_of(iid, kinds, n):
@@ -86,7 +90,7 @@ def main():
         return " ".join(r[0] for r in rows)[:n]
 
     llm = gq.Llm("http://127.0.0.1:8000/v1", "Qwen3.6-35B-A3B-8bit", gq.api_key("OMLX_API_KEY"))
-    peek = gq.Mcp(EIDX, os.path.join(H, "catalog_sem.sqlite"))
+    peek = gq.Mcp(EIDX, SEM_CAT)
     cache_path = os.path.join(D, "set_judge_cache.jsonl")
     cache = {}
     if os.path.exists(cache_path):

@@ -121,6 +121,16 @@ pub(super) fn resolve_local_media_in_root(
                 .join("renders")
                 .join(bucket),
         );
+        // Smaller (~480-780 px) master thumbnails: the only local copy of many iCloud-optimized
+        // photos, so they are the last resort for Images.
+        push_unique(
+            &mut preview_dirs,
+            canonical_root
+                .join("resources")
+                .join("derivatives")
+                .join("masters")
+                .join(bucket),
+        );
     }
 
     let simple_stem = !item.uuid.is_empty() && !item.uuid.contains(['.', '_']);
@@ -189,6 +199,44 @@ pub(super) fn resolve_local_media_in_root(
     }
 
     None
+}
+
+/// A still image standing in for a Video whose original is not local: the poster thumbnail
+/// (`resources/derivatives/masters/<bucket>/<uuid>_*.jpeg`), else the middle of the timed video
+/// thumbnails (`resources/derivatives/cvt/<bucket>/<uuid>/<uuid>_cvt_t*.jpeg`). Never returns
+/// dataless files.
+pub(super) fn resolve_still_preview_in_root(
+    canonical_root: &Path,
+    item: &PhotosItemRow,
+) -> Option<(PathBuf, std::fs::Metadata)> {
+    if item.media_kind != ItemMediaKind::Video || item.uuid.is_empty() {
+        return None;
+    }
+    let bucket = item.uuid.chars().next()?.to_ascii_uppercase().to_string();
+    let derivatives = canonical_root.join("resources").join("derivatives");
+    let images_in = |dir: &Path| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| matches_item_uuid(n, &item.uuid))
+                    && classify_preview_media_kind(p) == Some(ItemMediaKind::Image)
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let poster = images_in(&derivatives.join("masters").join(&bucket));
+    let frames = images_in(&derivatives.join("cvt").join(&bucket).join(&item.uuid));
+    let middle = frames.get(frames.len() / 2).cloned();
+    poster
+        .into_iter()
+        .chain(middle)
+        .find_map(|p| materialized_regular_metadata(&p).map(|meta| (p, meta)))
 }
 
 fn materialized_regular_metadata(path: &Path) -> Option<std::fs::Metadata> {

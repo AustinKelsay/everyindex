@@ -147,6 +147,32 @@ pub struct ScannedItem {
     pub metadata_note: Option<String>,
     /// Optional deterministic hash/fingerprint computed without downloading remote bytes.
     pub content_hash_hint: Option<String>,
+    /// Only a still preview image is local (an Apple Photos video whose original is in iCloud):
+    /// `materialize` returns that image, Interpreters treat it as an Image, and the Item keeps
+    /// its own `media_kind`.
+    pub still_preview: bool,
+}
+
+impl ScannedItem {
+    /// The view Interpreters work from: a still preview is interpreted as an Image.
+    pub fn for_interpretation(&self) -> ScannedItem {
+        let mut view = self.clone();
+        if self.still_preview {
+            view.media_kind = ItemMediaKind::Image;
+        }
+        view
+    }
+}
+
+/// True when `path` has a still-image extension (used for video Items whose only local media
+/// is a preview image).
+pub fn is_still_image_path(path: &Path) -> bool {
+    const IMAGE_EXTS: &[&str] = &[
+        "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp", "tif", "tiff",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| IMAGE_EXTS.iter().any(|c| ext.eq_ignore_ascii_case(c)))
 }
 
 /// Guard holding a local path for an Item so Interpreters and `peek` can inspect cloud Items

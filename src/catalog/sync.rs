@@ -233,6 +233,8 @@ impl Catalog {
             }
 
             let existing = existing_items.get(&scanned.locator);
+            // Interpreters see a still preview as an Image; the Item row keeps `scanned`.
+            let interp_scanned = scanned.for_interpretation();
             if let Some(existing) = existing {
                 let unchanged_stat = existing.status == ItemStatus::Active
                     && existing.size_bytes == scanned.size_bytes
@@ -251,7 +253,7 @@ impl Catalog {
                     }
                     let outcome = self.backfill_unchanged_active_item(
                         existing.id,
-                        &scanned,
+                        &interp_scanned,
                         None,
                         connector.as_ref(),
                         interpreters,
@@ -302,7 +304,7 @@ impl Catalog {
                 // Hand the already-materialized copy into backfill so we materialize at most once.
                 let outcome = self.backfill_unchanged_active_item(
                     existing.id,
-                    &scanned,
+                    &interp_scanned,
                     Some(materialized),
                     connector.as_ref(),
                     interpreters,
@@ -318,9 +320,12 @@ impl Catalog {
                 continue;
             }
 
-            let Some(outputs) =
-                compute_item_outputs(local_path, &scanned, interpreters, &mut report.errors)
-            else {
+            let Some(outputs) = compute_item_outputs(
+                local_path,
+                &interp_scanned,
+                interpreters,
+                &mut report.errors,
+            ) else {
                 continue;
             };
             // Release any temporary cloud copy immediately after Interpreters finish (ADR 0002).
@@ -352,7 +357,7 @@ impl Catalog {
                 persist_item_outputs(
                     &tx,
                     existing.id,
-                    &scanned,
+                    &interp_scanned,
                     &outputs,
                     interpreters,
                     now,
@@ -379,7 +384,15 @@ impl Catalog {
                     ],
                 )?;
                 let item_id = tx.last_insert_rowid();
-                persist_item_outputs(&tx, item_id, &scanned, &outputs, interpreters, now, false)?;
+                persist_item_outputs(
+                    &tx,
+                    item_id,
+                    &interp_scanned,
+                    &outputs,
+                    interpreters,
+                    now,
+                    false,
+                )?;
                 tx.commit()?;
                 report.indexed += 1;
             }

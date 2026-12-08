@@ -3,8 +3,8 @@ mod common;
 use common::{create_fixture_photos_library, eidx_bin};
 use everyindex::catalog::{Catalog, PeekRequest, SearchQuery};
 use everyindex::connector::{
-    ApplePhotosConnector, Connector, ConnectorError, IcloudDriveConnector, RcloneConnector,
-    SourceKind,
+    ApplePhotosConnector, Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind,
+    RcloneConnector, SourceKind,
 };
 use everyindex::interpreter::InterpreterSuite;
 use rusqlite::Connection;
@@ -496,6 +496,80 @@ fn apple_photos_ignores_non_media_sidecars_and_image_thumbnails_for_videos() {
     assert_eq!(pass2[0].updated, 0);
     assert_eq!(pass2[0].skipped, 5);
     assert!(pass2[0].errors.is_empty());
+}
+
+/// A Photos video whose original is only in iCloud is analysed through its local still
+/// preview (a `masters` poster), keeps `media_kind = video`, and peeks as that image.
+#[test]
+fn apple_photos_video_with_only_a_still_preview_is_interpreted_as_an_image() {
+    let tmp = TempDir::new().unwrap();
+    let catalog_path = tmp.path().join("catalog.sqlite");
+    let library_dir = tmp.path().join("Stills.photoslibrary");
+    let db_dir = library_dir.join("database");
+    let masters = library_dir.join("resources/derivatives/masters/0");
+    for d in [&db_dir, &masters] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let uuid = "0A1B2C3D-9371-458D-8292-8AA41B46A795";
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/receipt_sample.png"),
+        masters.join(format!("{uuid}_4_5005_c.png")),
+    )
+    .unwrap();
+    let conn = Connection::open(db_dir.join("Photos.sqlite")).unwrap();
+    conn.execute_batch(&format!(
+        r#"
+        CREATE TABLE ZASSET (
+            Z_PK INTEGER PRIMARY KEY,
+            ZUUID TEXT NOT NULL,
+            ZDIRECTORY TEXT,
+            ZFILENAME TEXT,
+            ZKIND INTEGER NOT NULL,
+            ZDATECREATED REAL,
+            ZTRASHEDSTATE INTEGER DEFAULT 0
+        );
+        INSERT INTO ZASSET VALUES (1, '{uuid}', '0', '{uuid}.mov', 1, 760000000.0, 0);
+        "#
+    ))
+    .unwrap();
+    drop(conn);
+    let before = snapshot_tree(&library_dir);
+
+    let mut catalog = Catalog::open(&catalog_path).unwrap();
+    catalog
+        .register_source(
+            SourceKind::ApplePhotos,
+            library_dir.to_str().unwrap(),
+            Some("stills"),
+        )
+        .unwrap();
+    let suite = InterpreterSuite::native();
+    let pass1 = catalog.sync_all_sources(&suite).unwrap();
+    assert_eq!(pass1[0].indexed, 1);
+    assert!(pass1[0].errors.is_empty(), "{:?}", pass1[0].errors);
+
+    // OCR ran on the still, and the hit is still the video Item.
+    let locator = format!("photos://Stills/{uuid}");
+    let hits = catalog
+        .search(&SearchQuery::new("INVOICE 4821").with_source("stills"))
+        .unwrap();
+    assert!(hits.iter().any(|m| m.locator == locator), "{hits:?}");
+
+    let peeked = catalog
+        .peek(&PeekRequest::new(&locator).with_keyframe())
+        .unwrap();
+    assert_eq!(peeked.media_kind, ItemMediaKind::Video);
+    let keyframe = peeked.keyframe.expect("keyframe from the still preview");
+    assert_eq!(keyframe.mime_type, "image/jpeg");
+    assert!(keyframe.byte_len > 0);
+
+    let pass2 = catalog.sync_all_sources(&suite).unwrap();
+    assert_eq!((pass2[0].updated, pass2[0].skipped), (0, 1));
+    assert_eq!(
+        snapshot_tree(&library_dir),
+        before,
+        "never mutate the library"
+    );
 }
 
 fn write_fake_rclone_script(script_path: &Path, remotes_root: &Path, trace_log: &Path) {

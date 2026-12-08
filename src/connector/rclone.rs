@@ -312,6 +312,7 @@ impl Connector for RcloneConnector {
                 cloud_only: false,
                 metadata_note: None,
                 content_hash_hint,
+                still_preview: false,
             });
         }
 

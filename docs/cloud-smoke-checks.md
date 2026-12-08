@@ -62,6 +62,7 @@ Goal: Verify read-only `Photos.sqlite` indexing, OCR/keyframe peek, and that the
    ```
    - **Verify:** Sync completes without modifying any file inside `.photoslibrary` (`Photos.sqlite` is opened `SQLITE_OPEN_READ_ONLY`).
    - **Verify (iCloud-optimized libraries):** The sync report shows zero errors for videos that have only `.THM`/`.jpeg` poster derivatives locally, or images with `.plist` adjustment renders. Incompatible derivatives are skipped rather than handed to `ffprobe` or Apple Vision.
+   - **Verify (iCloud-only videos):** A video whose original is not downloaded but has a `masters` poster or `cvt` frame is indexed from that still (`eidx peek <locator> --keyframe` returns it, `media_kind` stays `video`), and nothing is downloaded.
 2. Search and peek a known photo locator (`photos://<LibraryName>/<UUID>`):
    ```bash
    eidx search "<word-from-a-known-photo-or-filename>" --source photos-smoke

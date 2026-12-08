@@ -213,6 +213,7 @@ impl Connector for IcloudDriveConnector {
                     cloud_only: true,
                     metadata_note: Some(metadata_note),
                     content_hash_hint: Some(hash_hint),
+                    still_preview: false,
                 });
                 continue;
             }
@@ -243,6 +244,7 @@ impl Connector for IcloudDriveConnector {
                     cloud_only: true,
                     metadata_note: Some(metadata_note),
                     content_hash_hint: Some(hash_hint),
+                    still_preview: false,
                 }
             } else {
                 ScannedItem {
@@ -254,6 +256,7 @@ impl Connector for IcloudDriveConnector {
                     cloud_only: false,
                     metadata_note: None,
                     content_hash_hint: None,
+                    still_preview: false,
                 }
             };
             // Materialized entries take precedence over any concurrent `.name.icloud` stub.

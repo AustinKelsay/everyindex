@@ -113,6 +113,7 @@ python3 evals/hillclimb/set_eval.py            # all queries; or list ids to run
 - **Caching:** search runs and verdicts are cached under `$H/human/`, so a new build only judges Items it hasn't seen.
 - **Ollama:** it refuses to run when Ollama is down, because the semantic config would quietly fall back to lexical.
 - **Limits:** recall is relative to the pool, not the whole library, and the judge can't hear audio or measure image size.
+- **Other Catalogs:** `SET_CATALOG_SEM` / `SET_CATALOG_LEX` point the configs at another copy, such as a re-synced one, with `SET_VARIANT` naming its run file. Item ids must share the Catalog's lineage, or cached verdicts attach to the wrong Items.
 
 `neg_fp` in `run_eval.py` counts a no-match query only when it returns confident Matches (`"confident": true` from MCP `search`). Results from servers that predate the flag read as confident.
 
@@ -135,5 +136,7 @@ The broad-query climb (`ledgers/2026-12-08-broad-queries.md`) replaced empty no-
 - about 40% of Photos images lack visual embeddings;
 - iCloud Drive Items are uninterpreted;
 - there is no has-audio, dimension or format metadata.
+
+The Photos coverage change (`ledgers/2026-12-08-photos-coverage.md`) closed the first two: local `masters` thumbnails and video stills now get visual embeddings and OCR. On a re-synced copy the known-item gate drops on photo queries, because newly searchable similar shots outrank the single labelled target (median Clipstral cosine 0.78 to it). The gate's baseline stays on its fixed snapshot until the Owner decides how near-duplicates should count. iCloud Drive stays unanalysed by design; metadata and filters are next.
 
 Judge every change against both baselines and the set queries.
