@@ -75,7 +75,7 @@ A bounded, targeted inspection of a specific **Match**—such as a keyframe, sho
 _Avoid_: Fetch, open, dump, read
 
 **Query log**:
-An opt-in, local-only file (`query_log.jsonl`, beside the **Catalog**) recording the **Owner**'s real searches and **Peeks** as query text plus **Item** and **Segment** ids, never snippets, contents, or paths. It exists so a **Hill climb** can use real queries (ADR 0015).
+An opt-in, local-only file (`query_log.jsonl`, beside the **Catalog**) recording the **Owner**'s real searches, **Peeks**, and `eidx mark` choices as query text plus **Item** and **Segment** ids, never snippets, contents, or paths. It exists so a **Hill climb** can use real queries (ADR 0015).
 _Avoid_: History, telemetry, analytics
 
 ### Evaluation

@@ -314,6 +314,293 @@ fn doctor_reports_whether_the_log_is_on_and_its_size() {
     assert!(off["hint"].as_str().unwrap().contains("query-log clear"));
 }
 
+// `eidx mark` (ADR 0015 amendment): the Owner says which Match of the last search was right.
+
+/// The exact line `eidx search` prints to stderr after its Matches when the log is on.
+const MARK_HINT: &str = "right one? eidx mark <n>  |  nothing right? eidx mark none";
+
+fn mark_keys() -> Vec<&'static str> {
+    let mut keys = vec![
+        "event",
+        "item_id",
+        "rank",
+        "search_ts_ms",
+        "segment_id",
+        "surface",
+        "ts_ms",
+        "v",
+    ];
+    keys.sort_unstable();
+    keys
+}
+
+fn sorted_keys(event: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = event
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn mark_n_records_the_nth_match_of_the_last_search() {
+    let f = Fixture::new();
+    let matches = f.search(ON, "ledger");
+    assert!(matches.len() >= 2);
+    let out = f.eidx(ON, &["mark", "2"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let events = f.events();
+    assert_eq!(events.len(), 2, "one search line and one mark line");
+    let mark = &events[1];
+    assert_eq!(sorted_keys(mark), mark_keys());
+    assert_eq!(mark["v"], 1);
+    assert_eq!(mark["event"], "mark");
+    assert_eq!(mark["surface"], "cli");
+    assert!(mark["ts_ms"].as_i64().unwrap() >= events[0]["ts_ms"].as_i64().unwrap());
+    assert_eq!(mark["search_ts_ms"], events[0]["ts_ms"]);
+    assert_eq!(mark["rank"], 2);
+    assert_eq!(mark["item_id"], matches[1]["item_id"]);
+    assert_eq!(mark["segment_id"], matches[1]["segment_id"]);
+}
+
+#[test]
+fn mark_none_records_a_miss_with_null_ids() {
+    let f = Fixture::new();
+    f.search(ON, "ledger");
+    let out = f.eidx(ON, &["mark", "none"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let events = f.events();
+    let mark = &events[1];
+    assert_eq!(sorted_keys(mark), mark_keys());
+    assert_eq!(mark["event"], "mark");
+    assert_eq!(mark["search_ts_ms"], events[0]["ts_ms"]);
+    assert_eq!(mark["rank"], Value::Null);
+    assert_eq!(mark["item_id"], Value::Null);
+    assert_eq!(mark["segment_id"], Value::Null);
+}
+
+#[test]
+fn mark_refers_to_the_most_recent_search_and_skips_peeks() {
+    let f = Fixture::new();
+    let first = f.search(ON, "ledger");
+    assert!(first.len() >= 2);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let second = f.eidx(ON, &["--json", "search", "orchard", "--limit", "1"]);
+    assert!(second.status.success());
+    let second: Vec<Value> = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second.len(), 1);
+    let locator = first[0]["locator"].as_str().unwrap();
+    assert!(f.eidx(ON, &["peek", locator]).status.success());
+
+    // The last search had one Match, so 2 is out of range even though an earlier one had more.
+    assert!(!f.eidx(ON, &["mark", "2"]).status.success());
+    assert!(f.eidx(ON, &["mark", "1"]).status.success());
+    let events = f.events();
+    let mark = events.last().unwrap();
+    assert_eq!(mark["event"], "mark");
+    assert_eq!(mark["search_ts_ms"], events[1]["ts_ms"]);
+    assert_eq!(mark["item_id"], second[0]["item_id"]);
+}
+
+/// Strings that must never show up in a mark event or in an error from `eidx mark`.
+fn private_strings(f: &Fixture) -> Vec<String> {
+    vec![
+        "ledger".into(),
+        BODY_SENTINEL.into(),
+        FILE_STEM.into(),
+        "other.txt".into(),
+        f.tmp.path().to_str().unwrap().into(),
+    ]
+}
+
+#[test]
+fn mark_errors_exit_non_zero_without_echoing_a_query_or_path() {
+    let f = Fixture::new();
+    let private = private_strings(&f);
+    let check = |out: &Output, needles: &[&str]| {
+        assert!(!out.status.success(), "expected a failure");
+        let err = stderr(out);
+        for needle in needles {
+            assert!(err.contains(needle), "`{needle}` missing from: {err}");
+        }
+        for secret in &private {
+            assert!(!err.contains(secret.as_str()), "`{secret}` leaked: {err}");
+        }
+        assert!(out.stdout.is_empty(), "errors go to stderr only");
+    };
+
+    // Log off, even though a search exists in a log from an earlier opt-in.
+    f.search(ON, "ledger");
+    let before = std::fs::read_to_string(f.log()).unwrap();
+    check(
+        &f.eidx(&[], &["mark", "1"]),
+        &["query log is off", "--query-log", "EIDX_QUERY_LOG=1"],
+    );
+    check(&f.eidx(&[], &["mark", "none"]), &["--query-log"]);
+    // Out of range: say how many Matches the search had.
+    let count = f.events()[0]["results"].as_array().unwrap().len();
+    check(
+        &f.eidx(ON, &["mark", "99"]),
+        &["out of range", &format!("{count} Matches")],
+    );
+    // Numbers below 1 and non-numbers.
+    check(&f.eidx(ON, &["mark", "0"]), &["1 or higher"]);
+    check(&f.eidx(ON, &["mark", "-3"]), &["1 or higher"]);
+    check(&f.eidx(ON, &["mark", "banana"]), &["none"]);
+    assert_eq!(
+        std::fs::read_to_string(f.log()).unwrap(),
+        before,
+        "a failed mark appends nothing"
+    );
+}
+
+#[test]
+fn mark_with_no_logged_search_says_so() {
+    let f = Fixture::new();
+    let private = private_strings(&f);
+    let out = f.eidx(ON, &["mark", "1"]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("no logged search"), "{err}");
+    for secret in &private {
+        assert!(!err.contains(secret.as_str()), "`{secret}` leaked: {err}");
+    }
+    assert!(!f.log().exists(), "a failed mark creates no log");
+
+    // A log holding only a peek has no search to mark either.
+    let matches = f.search(&[("EIDX_QUERY_LOG", "0")], "ledger");
+    let locator = matches[0]["locator"].as_str().unwrap();
+    assert!(f.eidx(ON, &["peek", locator]).status.success());
+    let out = f.eidx(ON, &["mark", "none"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("no logged search"));
+}
+
+#[test]
+fn mark_after_an_mcp_search_targets_that_search() {
+    let f = Fixture::new();
+    let mut server = mcp_server(&f, false, false);
+    let found = call(&mut server, 1, "search", json!({"query": "ledger"}));
+    assert!(found["matches"].as_array().unwrap().len() >= 2);
+    let out = f.eidx(ON, &["mark", "2"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let events = f.events();
+    assert_eq!(events[0]["surface"], "mcp");
+    let mark = &events[1];
+    assert_eq!(mark["event"], "mark");
+    assert_eq!(mark["surface"], "cli", "the mark itself came from the CLI");
+    assert_eq!(mark["search_ts_ms"], events[0]["ts_ms"]);
+    assert_eq!(mark["rank"], 2);
+    assert_eq!(mark["item_id"], found["matches"][1]["item_id"]);
+}
+
+#[test]
+fn a_mark_line_holds_ids_only() {
+    let f = Fixture::new();
+    f.search(ON, "ledger");
+    assert!(f.eidx(ON, &["mark", "1"]).status.success());
+    assert!(f.eidx(ON, &["mark", "none"]).status.success());
+    let log = std::fs::read_to_string(f.log()).unwrap();
+    let marks: Vec<&str> = log.lines().filter(|l| l.contains("\"mark\"")).collect();
+    assert_eq!(marks.len(), 2);
+    for line in marks {
+        for secret in private_strings(&f).iter().map(String::as_str).chain([
+            "query",
+            "snippet",
+            "locator",
+            "relative_path",
+        ]) {
+            assert!(!line.contains(secret), "`{secret}` in a mark line: {line}");
+        }
+    }
+}
+
+#[test]
+fn mark_prints_a_confirmation_and_supports_json() {
+    let f = Fixture::new();
+    f.search(ON, "ledger");
+    let out = f.eidx(ON, &["mark", "1"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Marked Match 1"));
+    let out = f.eidx(ON, &["mark", "none"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no Match was right"));
+    let out = f.eidx(ON, &["--json", "mark", "2"]);
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["rank"], 2);
+}
+
+#[test]
+fn search_output_is_unchanged_when_the_log_is_off() {
+    let f = Fixture::new();
+    let matches = f.search(&[], "ledger");
+    assert!(matches.len() >= 2);
+    // The plain output as it was before the query log existed: one line per Match, no numbers.
+    let mut expected = String::new();
+    for m in &matches {
+        let ts = match (m["start_ms"].as_i64(), m["end_ms"].as_i64()) {
+            (Some(s), Some(e)) => format!(" [{s}ms..{e}ms]"),
+            _ => String::new(),
+        };
+        expected.push_str(&format!(
+            "[{:.4}] ({}:{}) {}{} — {}\n",
+            m["score"].as_f64().unwrap(),
+            m["source_name"].as_str().unwrap(),
+            m["interpretation_kind"].as_str().unwrap(),
+            m["locator"].as_str().unwrap(),
+            ts,
+            m["snippet"].as_str().unwrap(),
+        ));
+    }
+    for env in [&[][..], &[("EIDX_QUERY_LOG", "0")][..]] {
+        let out = f.eidx(env, &["search", "ledger"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        assert!(out.stderr.is_empty(), "no hint when off: {}", stderr(&out));
+    }
+    assert!(!f.log().exists());
+}
+
+#[test]
+fn search_numbers_its_lines_and_hints_at_mark_when_the_log_is_on() {
+    let f = Fixture::new();
+    let off = f.eidx(&[], &["search", "ledger"]);
+    let on = f.eidx(ON, &["search", "ledger"]);
+    assert!(on.status.success(), "{}", stderr(&on));
+    let off_lines: Vec<String> = String::from_utf8_lossy(&off.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let on_lines: Vec<String> = String::from_utf8_lossy(&on.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(off_lines.len() >= 2);
+    assert_eq!(on_lines.len(), off_lines.len());
+    for (i, (numbered, plain)) in on_lines.iter().zip(&off_lines).enumerate() {
+        assert_eq!(numbered, &format!("{}. {plain}", i + 1));
+    }
+    let err = stderr(&on);
+    assert_eq!(err.matches(MARK_HINT).count(), 1, "{err}");
+    assert!(
+        err.trim_end().ends_with(MARK_HINT),
+        "the hint comes after the results: {err}"
+    );
+}
+
+#[test]
+fn json_search_output_is_the_same_with_the_log_on_or_off() {
+    let f = Fixture::new();
+    let off = f.eidx(&[], &["--json", "search", "ledger"]);
+    let on = f.eidx(ON, &["--json", "search", "ledger"]);
+    assert_eq!(off.stdout, on.stdout);
+    assert!(!stderr(&on).contains("eidx mark"), "{}", stderr(&on));
+}
+
 fn mcp_server(f: &Fixture, semantic: bool, rerank: bool) -> McpServer {
     let catalog = Catalog::open(f.catalog()).unwrap();
     McpServer::new(catalog).with_query_log(QueryLog::beside_catalog(&f.catalog(), semantic, rerank))

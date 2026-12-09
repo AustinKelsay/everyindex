@@ -7,7 +7,8 @@
 //! peek line holds only the ids. Snippets, OCR, transcripts, file contents, and paths are never
 //! written, and nothing here leaves the machine. A peek that follows a search is the implicit
 //! "this was the one" signal that `evals/hillclimb/from_query_log.py` turns into real
-//! known-item queries.
+//! known-item queries. `eidx mark <n>` / `eidx mark none` is the explicit one: a `mark` line
+//! names the most recent logged search and the **Match** that was right, or none.
 //!
 //! A write failure never fails the search or peek: the line is dropped, with at most one
 //! stderr note per [`QueryLog`].
@@ -121,6 +122,92 @@ impl QueryLog {
         }));
     }
 
+    /// Records a mark on the most recent logged search, from any surface: result `rank`
+    /// (1-based) of that search, or `None` for "nothing was right". Ids only. Unlike a search or
+    /// peek, a mark the Owner asked for must not be lost silently, so a failure is returned.
+    pub fn log_mark(&self, rank: Option<usize>) -> Result<MarkRecord, MarkError> {
+        let search = self.last_search()?;
+        let (item_id, segment_id) = match rank {
+            None => (None, None),
+            Some(n) => {
+                let entry = search
+                    .results
+                    .iter()
+                    .find(|(_, _, r)| *r == n as i64)
+                    .ok_or(MarkError::OutOfRange {
+                        rank: n,
+                        count: search.results.len(),
+                    })?;
+                (Some(entry.0), entry.1)
+            }
+        };
+        let record = MarkRecord {
+            search_ts_ms: search.ts_ms,
+            rank,
+            item_id,
+            segment_id,
+        };
+        self.try_append(&json!({
+            "v": SCHEMA_VERSION,
+            "event": "mark",
+            "ts_ms": now_ms(),
+            "surface": QuerySurface::Cli.as_str(),
+            "search_ts_ms": record.search_ts_ms,
+            "rank": record.rank,
+            "item_id": record.item_id,
+            "segment_id": record.segment_id,
+        }))
+        .map_err(MarkError::Write)?;
+        Ok(record)
+    }
+
+    /// The most recent `search` line (latest `ts_ms`; the later line wins a tie), keeping only
+    /// its timestamp and result ids. Unreadable lines are skipped.
+    fn last_search(&self) -> Result<LoggedSearch, MarkError> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut bytes = Vec::new();
+        match options.open(&self.path) {
+            Ok(mut file) => {
+                std::io::Read::read_to_end(&mut file, &mut bytes).map_err(MarkError::Read)?
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(MarkError::NoSearch);
+            }
+            Err(err) => return Err(MarkError::Read(err)),
+        };
+        let mut last: Option<LoggedSearch> = None;
+        for line in bytes.split(|b| *b == b'\n') {
+            let Ok(event) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            if event["event"] != "search" {
+                continue;
+            }
+            let Some(ts_ms) = event["ts_ms"].as_i64() else {
+                continue;
+            };
+            if last.as_ref().is_some_and(|l| l.ts_ms > ts_ms) {
+                continue;
+            }
+            let results = event["results"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| Some((r[0].as_i64()?, r[1].as_i64(), r[2].as_i64()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            last = Some(LoggedSearch { ts_ms, results });
+        }
+        last.ok_or(MarkError::NoSearch)
+    }
+
     fn append(&self, event: &Value) {
         if let Err(err) = self.try_append(event)
             && !self.noted.swap(true, Ordering::Relaxed)
@@ -152,6 +239,61 @@ impl QueryLog {
         // One write call per line, so concurrent processes appending never interleave lines.
         file.write_all(line.as_bytes())
     }
+}
+
+/// What a `mark` line recorded: ids only.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MarkRecord {
+    pub search_ts_ms: i64,
+    pub rank: Option<usize>,
+    pub item_id: Option<i64>,
+    pub segment_id: Option<i64>,
+}
+
+/// Why `eidx mark` could not record a mark. No variant or message carries a query, path, or
+/// snippet.
+#[derive(Debug)]
+pub enum MarkError {
+    /// The log has no `search` line yet.
+    NoSearch,
+    /// `rank` is more than the `count` **Matches** the last search returned.
+    OutOfRange {
+        rank: usize,
+        count: usize,
+    },
+    Read(std::io::Error),
+    Write(std::io::Error),
+}
+
+impl std::fmt::Display for MarkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MarkError::NoSearch => write!(
+                f,
+                "no logged search to mark yet; run `eidx search` with the query log on first"
+            ),
+            MarkError::OutOfRange { rank, count: 0 } => write!(
+                f,
+                "Match {rank} is out of range: the last logged search had no Matches (use `eidx mark none` to record a miss)"
+            ),
+            MarkError::OutOfRange { rank, count } => write!(
+                f,
+                "Match {rank} is out of range: the last logged search had {count} {}",
+                if *count == 1 { "Match" } else { "Matches" }
+            ),
+            MarkError::Read(err) => write!(f, "query log not readable ({err})"),
+            MarkError::Write(err) => write!(f, "query log not written ({err})"),
+        }
+    }
+}
+
+impl std::error::Error for MarkError {}
+
+/// A logged search reduced to what a mark needs.
+struct LoggedSearch {
+    ts_ms: i64,
+    /// `(item_id, segment_id, rank)` per result.
+    results: Vec<(i64, Option<i64>, i64)>,
 }
 
 /// Size in bytes of the log at `path`, or `None` when there is none.

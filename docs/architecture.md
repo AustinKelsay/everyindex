@@ -138,11 +138,12 @@ flowchart TB
 
 ### Query log (`src/query_log.rs`)
 
-- **Interface:** `QueryLog::new(path, semantic, rerank)` / `QueryLog::beside_catalog(catalog_path, semantic, rerank)`, `log_search(QuerySurface, &SearchQuery, &SearchOutcome)`, `log_peek(QuerySurface, &PeekResult)`, `query_log_path`, `query_log_size`, `clear_query_log`, and `QUERY_LOG_FILE_NAME` (`query_log.jsonl`). `McpServer::with_query_log` attaches one to the server; the CLI builds one per `search` / `peek` when `--query-log` or `EIDX_QUERY_LOG=1` is set. Without it nothing is written.
-- **Implementation:** one JSON line per event, appended in a single write to `query_log.jsonl` beside the **Catalog**, created `0600` (an existing file is tightened). Search lines hold the query text, filters, flags, `confident`, and `[item_id, segment_id, rank]` results. Peek lines hold the ids. A write failure drops the line and prints at most one stderr note per `QueryLog`. `eidx doctor` reports it (`query_log` check) and `eidx query-log clear` deletes it. `eidx watch` ignores the file when the Catalog lives inside a Source root.
+- **Interface:** `QueryLog::new(path, semantic, rerank)` / `QueryLog::beside_catalog(catalog_path, semantic, rerank)`, `log_search(QuerySurface, &SearchQuery, &SearchOutcome)`, `log_peek(QuerySurface, &PeekResult)`, `log_mark(Option<usize>) -> Result<MarkRecord, MarkError>`, `query_log_path`, `query_log_size`, `clear_query_log`, and `QUERY_LOG_FILE_NAME` (`query_log.jsonl`). `McpServer::with_query_log` attaches one to the server; the CLI builds one per `search` / `peek` when `--query-log` or `EIDX_QUERY_LOG=1` is set. Without it nothing is written.
+- **Implementation:** one JSON line per event, appended in a single write to `query_log.jsonl` beside the **Catalog**, created `0600` (an existing file is tightened). Search lines hold the query text, filters, flags, `confident`, and `[item_id, segment_id, rank]` results. Peek lines hold the ids. `eidx mark <n>` / `eidx mark none` appends a `mark` line (`search_ts_ms`, `rank`, `item_id`, `segment_id`; ids only) for the latest logged search from either surface; it returns an error instead of dropping the line when it cannot read or write the log. A write failure of a search or peek drops the line and prints at most one stderr note per `QueryLog`. `eidx doctor` reports it (`query_log` check) and `eidx query-log clear` deletes it. `eidx watch` ignores the file when the Catalog lives inside a Source root.
 - **Invariants:**
   - Off by default, local-only, and never written with snippets, OCR, transcripts, contents, locators, or paths (ADR 0015).
   - A logging failure never fails a search or peek.
+  - No `mark` error or line carries query text, a path, or a snippet.
 - **Consumer:** `evals/hillclimb/from_query_log.py` (tests: `evals/hillclimb/test_from_query_log.py`).
 - **Tests:** `query_log_e2e.rs`.
 
