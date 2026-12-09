@@ -1,7 +1,7 @@
 //! `eidx query-log` and `eidx mark` subcommand handlers (ADR 0015).
 
 use super::{Cli, CliResult, MarkArgs};
-use everyindex::query_log::{clear_query_log, query_log_path};
+use everyindex::query_log::{QuerySurface, clear_query_log, query_log_path};
 
 /// `eidx query-log clear`: delete `query_log.jsonl` beside the Catalog. Needs no Catalog and
 /// works whether or not the log is currently turned on.
@@ -44,7 +44,7 @@ pub(crate) fn run_mark(cli: &Cli, args: &MarkArgs) -> CliResult {
     let Some(log) = cli.query_log() else {
         return Err("the query log is off, so there is no search to mark. Turn it on with --query-log or EIDX_QUERY_LOG=1, search, then run `eidx mark <n>`".into());
     };
-    let record = log.log_mark(rank)?;
+    let record = log.log_mark(QuerySurface::Cli, rank)?;
     if cli.json {
         println!("{}", serde_json::to_string(&record)?);
     } else if let Some(n) = record.rank {

@@ -123,7 +123,7 @@ flowchart TB
 ### Mcp (`src/mcp/`)
 
 - **Interface:** `McpServer::new(catalog)`, `with_decision_interpreter`, `serve_stdio`, `handle_message`, `tool_definitions()`, `build_mcp_client_config(command, catalog_path)` / `build_mcp_client_config_with_args(command, global_args)` (server name `everyindex`), `privacy_boundary_notice()` / `PRIVACY_BOUNDARY_NOTICE`, and `MCP_PROTOCOL_VERSION` (`2025-03-26`).
-- **Tools:** exactly three.
+- **Tools:** exactly three, plus `mark` only when the server has a query log (`with_query_log`, ADR 0015): `mark` takes `{"rank": n}` or `{"none": true}`, appends a `mark` event ids-only, and is `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`. `tools/list` is built per server, so `tool_definitions()` is the three base tools.
   - `search` and `peek` are annotated `readOnlyHint: true`.
   - `triage` is `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`. It persists **Decisions** to the **Catalog** only when called with `persist: true` (default `false`), and never touches a **Source**.
 - **Bounds** (the `MAX_MCP_*` / `MIN_MCP_*` constants), hard-clamped at the server; `search`, `peek`, and `triage` responses report `clamped`:

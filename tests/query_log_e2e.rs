@@ -741,3 +741,295 @@ fn eidx_mcp_serve_logs_with_the_flag_and_setup_forwards_it() {
         "`mcp setup --query-log` must forward the opt-in to the server config"
     );
 }
+
+// ---- the MCP `mark` tool ----
+
+/// A full JSON-RPC response to a `tools/call`, errors included.
+fn call_raw(server: &mut McpServer, id: i64, name: &str, arguments: Value) -> Value {
+    server
+        .handle_message(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }))
+        .unwrap()
+}
+
+/// The tools a server lists, by name.
+fn listed_tools(server: &mut McpServer) -> Vec<Value> {
+    let resp = server
+        .handle_message(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+        .unwrap();
+    resp["result"]["tools"].as_array().unwrap().clone()
+}
+
+fn tool<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
+    tools.iter().find(|t| t["name"] == name)
+}
+
+/// The message of a tool error, asserting it is one and that it leaks nothing private.
+fn tool_error(f: &Fixture, resp: &Value) -> String {
+    assert_eq!(resp["result"]["isError"], json!(true), "{resp}");
+    let text = resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for secret in private_strings(f) {
+        assert!(!text.contains(&secret), "`{secret}` leaked: {text}");
+    }
+    text
+}
+
+#[test]
+fn mcp_mark_records_a_rank_and_a_miss_on_the_latest_search() {
+    let f = Fixture::new();
+    let mut server = mcp_server(&f, false, false);
+    let found = call(&mut server, 1, "search", json!({"query": "ledger"}));
+    assert!(found["matches"].as_array().unwrap().len() >= 2);
+
+    let marked = call(&mut server, 2, "mark", json!({"rank": 2}));
+    assert_eq!(marked["rank"], 2);
+    assert_eq!(marked["item_id"], found["matches"][1]["item_id"]);
+    assert!(marked["search_ts_ms"].is_i64());
+
+    // `none: false` alongside a rank is the same as leaving `none` out.
+    call(&mut server, 3, "mark", json!({"rank": 1, "none": false}));
+    let miss = call(&mut server, 4, "mark", json!({"none": true}));
+    assert_eq!(miss["rank"], Value::Null);
+    assert_eq!(miss["item_id"], Value::Null);
+
+    let events = f.events();
+    assert_eq!(events.len(), 4, "one search and three marks");
+    for mark in &events[1..] {
+        assert_eq!(mark["event"], "mark");
+        assert_eq!(mark["surface"], "mcp");
+        assert_eq!(mark["search_ts_ms"], events[0]["ts_ms"]);
+    }
+    assert_eq!(events[1]["rank"], 2);
+    assert_eq!(events[1]["item_id"], found["matches"][1]["item_id"]);
+    assert_eq!(events[2]["item_id"], found["matches"][0]["item_id"]);
+    assert_eq!(events[3]["rank"], Value::Null);
+    assert_eq!(events[3]["item_id"], Value::Null);
+}
+
+#[test]
+fn mcp_mark_matches_the_cli_json_shape() {
+    let f = Fixture::new();
+    f.search(ON, "ledger");
+    let cli: Value = serde_json::from_slice(&f.eidx(ON, &["--json", "mark", "1"]).stdout).unwrap();
+    let mut server = mcp_server(&f, false, false);
+    let mcp = call(&mut server, 1, "mark", json!({"rank": 1}));
+    let keys = |v: &Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+    assert_eq!(keys(&mcp), keys(&cli));
+    assert_eq!(mcp, cli, "both marked the same search and Match");
+}
+
+#[test]
+fn mcp_mark_needs_exactly_one_of_rank_or_none() {
+    let f = Fixture::new();
+    let mut server = mcp_server(&f, false, false);
+    call(&mut server, 1, "search", json!({"query": "ledger"}));
+    let before = std::fs::read_to_string(f.log()).unwrap();
+    for (n, args) in [
+        json!({}),
+        json!({"none": false}),
+        json!({"rank": 1, "none": true}),
+        json!({"rank": 0}),
+        json!({"rank": -2}),
+        json!({"rank": 1.5}),
+        json!({"rank": "1"}),
+        json!({"none": "yes"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let resp = call_raw(&mut server, 10 + n as i64, "mark", args.clone());
+        let text = tool_error(&f, &resp);
+        assert!(
+            text.contains("rank") || text.contains("none"),
+            "{args}: {text}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(f.log()).unwrap(), before);
+}
+
+#[test]
+fn mcp_mark_errors_are_tool_errors_that_leak_nothing() {
+    let f = Fixture::new();
+
+    // Log off: the server says so and how to turn it on, whatever an earlier opt-in left behind.
+    f.search(ON, "ledger");
+    let mut off = McpServer::new(Catalog::open(f.catalog()).unwrap());
+    let before = std::fs::read_to_string(f.log()).unwrap();
+    for args in [json!({"rank": 1}), json!({"none": true})] {
+        let text = tool_error(&f, &call_raw(&mut off, 1, "mark", args));
+        assert!(text.contains("query log is off"), "{text}");
+        assert!(text.contains("eidx --query-log mcp serve"), "{text}");
+        assert!(text.contains("EIDX_QUERY_LOG=1"), "{text}");
+    }
+    assert_eq!(std::fs::read_to_string(f.log()).unwrap(), before);
+
+    // No logged search yet (a log holding only a peek has none either).
+    std::fs::remove_file(f.log()).unwrap();
+    let mut server = mcp_server(&f, false, false);
+    let text = tool_error(&f, &call_raw(&mut server, 2, "mark", json!({"rank": 1})));
+    assert!(text.contains("no logged search"), "{text}");
+    assert!(!f.log().exists(), "a failed mark creates no log");
+    call(&mut server, 3, "peek", json!({"item_id": 1}));
+    let text = tool_error(&f, &call_raw(&mut server, 4, "mark", json!({"none": true})));
+    assert!(text.contains("no logged search"), "{text}");
+
+    // Out of range: the count is the latest search's, not an earlier one's.
+    call(&mut server, 5, "search", json!({"query": "ledger"}));
+    let text = tool_error(&f, &call_raw(&mut server, 6, "mark", json!({"rank": 99})));
+    let count = f.events().last().unwrap()["results"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert!(text.contains("out of range"), "{text}");
+    assert!(
+        text.contains(&format!("returned {count} results")),
+        "{text}"
+    );
+    call(
+        &mut server,
+        7,
+        "search",
+        json!({"query": "ledger", "limit": 1}),
+    );
+    let text = tool_error(&f, &call_raw(&mut server, 8, "mark", json!({"rank": 2})));
+    assert!(text.contains("returned 1 result"), "{text}");
+    assert!(!text.contains("1 results"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_mark_reports_a_write_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let mut server = mcp_server(&f, false, false);
+    call(&mut server, 1, "search", json!({"query": "ledger"}));
+    std::fs::set_permissions(f.log(), std::fs::Permissions::from_mode(0o400)).unwrap();
+    if std::fs::OpenOptions::new()
+        .append(true)
+        .open(f.log())
+        .is_ok()
+    {
+        return; // running as a user the mode does not bind (root): cannot fail the write
+    }
+    let before = std::fs::read_to_string(f.log()).unwrap();
+    let text = tool_error(&f, &call_raw(&mut server, 2, "mark", json!({"rank": 1})));
+    assert!(text.contains("query log not written"), "{text}");
+    assert_eq!(std::fs::read_to_string(f.log()).unwrap(), before);
+}
+
+#[test]
+fn mark_is_listed_only_when_the_server_has_a_query_log() {
+    let f = Fixture::new();
+    let mut off = McpServer::new(Catalog::open(f.catalog()).unwrap());
+    let tools = listed_tools(&mut off);
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search", "peek", "triage"]);
+    let search_off = tool(&tools, "search").unwrap()["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!search_off.contains("mark"), "{search_off}");
+    assert_eq!(
+        search_off,
+        everyindex::mcp::tool_definitions()[0]["description"]
+            .as_str()
+            .unwrap(),
+        "the search description is unchanged when no log is configured"
+    );
+
+    let mut on = mcp_server(&f, false, false);
+    let tools = listed_tools(&mut on);
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search", "peek", "triage", "mark"]);
+    let search_on = tool(&tools, "search").unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert!(search_on.starts_with(&search_off), "{search_on}");
+    assert!(search_on.contains("`mark`"), "{search_on}");
+    assert!(
+        search_on.len() - search_off.len() < 100,
+        "one short sentence"
+    );
+
+    let mark = tool(&tools, "mark").unwrap();
+    let description = mark["description"].as_str().unwrap();
+    for needle in ["after", "`search`", "right or wrong", "1-based", "none"] {
+        assert!(description.contains(needle), "`{needle}`: {description}");
+    }
+    assert_eq!(mark["inputSchema"]["properties"]["rank"]["minimum"], 1);
+    assert_eq!(mark["annotations"]["destructiveHint"], false);
+    assert_eq!(mark["annotations"]["readOnlyHint"], false);
+}
+
+#[test]
+fn mcp_mark_event_holds_ids_only() {
+    let f = Fixture::new();
+    let mut server = mcp_server(&f, false, false);
+    call(&mut server, 1, "search", json!({"query": "ledger"}));
+    call(&mut server, 2, "mark", json!({"rank": 1}));
+    call(&mut server, 3, "mark", json!({"none": true}));
+    let log = std::fs::read_to_string(f.log()).unwrap();
+    let marks: Vec<&str> = log.lines().filter(|l| l.contains("\"mark\"")).collect();
+    assert_eq!(marks.len(), 2);
+    for line in marks {
+        let event: Value = serde_json::from_str(line).unwrap();
+        let mut keys: Vec<&str> = event
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "event",
+                "item_id",
+                "rank",
+                "search_ts_ms",
+                "segment_id",
+                "surface",
+                "ts_ms",
+                "v"
+            ]
+        );
+        for secret in private_strings(&f).iter().map(String::as_str).chain([
+            "query",
+            "snippet",
+            "locator",
+            "relative_path",
+        ]) {
+            assert!(!line.contains(secret), "`{secret}` in a mark line: {line}");
+        }
+    }
+}
+
+#[test]
+fn an_mcp_mark_after_a_cli_search_targets_that_search() {
+    let f = Fixture::new();
+    let matches = f.search(ON, "ledger");
+    assert!(matches.len() >= 2);
+    let mut server = mcp_server(&f, false, false);
+    let marked = call(&mut server, 1, "mark", json!({"rank": 2}));
+    assert_eq!(marked["item_id"], matches[1]["item_id"]);
+
+    let events = f.events();
+    assert_eq!(events[0]["event"], "search");
+    assert_eq!(events[0]["surface"], "cli");
+    let mark = &events[1];
+    assert_eq!(mark["surface"], "mcp");
+    assert_eq!(mark["search_ts_ms"], events[0]["ts_ms"]);
+    assert_eq!(mark["rank"], 2);
+    assert_eq!(mark["item_id"], matches[1]["item_id"]);
+
+    // The latest search wins, whichever surface wrote it.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let again = f.search(ON, "orchard");
+    let marked = call(&mut server, 2, "mark", json!({"rank": 1}));
+    assert_eq!(marked["item_id"], again[0]["item_id"]);
+}

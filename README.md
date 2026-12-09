@@ -168,7 +168,7 @@ eidx query-log clear             # deletes it
 
 Each `search` and `peek` (CLI and MCP), and each `mark`, appends one JSON line to `query_log.jsonl` beside the Catalog (mode 0600): your query text, filters, flags, and result **ids**. It never holds snippets, OCR, transcripts, file contents, or paths, and nothing leaves your Mac (ADR 0015). `evals/hillclimb/from_query_log.py` turns it into real known-item queries, preferring your marks over peeks; see `evals/hillclimb/README.md`.
 
-With the log on, `eidx search` numbers its results and hints at `eidx mark`: run `eidx mark 3` if the third Match was the right one, or `eidx mark none` if nothing was. The mark records the number and the Match's ids, never your query text or paths.
+With the log on, `eidx search` numbers its results and hints at `eidx mark`: run `eidx mark 3` if the third Match was the right one, or `eidx mark none` if nothing was. The mark records the number and the Match's ids, never your query text or paths. An MCP server started with the log on also lists a `mark` tool, so an Agent can record the same thing when you tell it a result was right or wrong; without the log the tool is not listed.
 
 ### 3. Calibrated Clef Triage
 
@@ -225,13 +225,14 @@ The LaunchAgent label is `com.everyindex.sync` (plist at `~/Library/LaunchAgents
 
 ## Read-Only MCP Server
 
-Expose exactly three tools over stdio MCP to any **Agent** (Pi, Claude, Codex, etc.):
+Expose exactly three tools over stdio MCP to any **Agent** (Pi, Claude, Codex, etc.), plus a fourth, `mark`, only when the opt-in query log is on:
 
 | Tool | Purpose | Bounds (hard-clamped at the server) |
 | --- | --- | --- |
 | `search` | Compact **Matches** by text, reference image, or **Decision** filter | `limit` 1–50 (default 10); `max_snippet_chars` 1–400 (default 180) |
 | `peek` | Bounded detail for one **Match**: excerpts, OCR, keyframe, transcript, **Decisions** | `max_chars` 1–4000 per **Interpretation** (default 1000); `keyframe_max_dim` 64–1024 px (default 512) |
 | `triage` | Clef **Decision** over **Matches** or a list of messages | `limit` 1–100 (default 50); persists **Decisions** only with `persist: true` |
+| `mark` | Only with the query log on (`eidx --query-log mcp serve`): record which result of the latest `search` was right | `{"rank": n}` (1-based) or `{"none": true}`; appends ids to the log, never touches the **Catalog** |
 
 ```bash
 # Print the Privacy boundary notice and copy-paste MCP client JSON
@@ -241,7 +242,7 @@ eidx mcp setup
 eidx --visual --clef-model clef mcp serve
 ```
 
-No MCP tool can move, rename, copy, or delete a file. `search` and `peek` are annotated `readOnlyHint: true`; `triage` can only write **Decisions** into the **Catalog**.
+No MCP tool can move, rename, copy, or delete a file. `search` and `peek` are annotated `readOnlyHint: true`; `triage` can only write **Decisions** into the **Catalog**, and `mark` only appends ids to the query log.
 
 ---
 
@@ -290,4 +291,4 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 The **Catalog** and all local **Interpreters** run strictly on your Mac. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
 
-The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is the one other file Everyindex writes. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it. `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.
+The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is the one other file Everyindex writes. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.

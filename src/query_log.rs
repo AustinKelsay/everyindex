@@ -122,10 +122,15 @@ impl QueryLog {
         }));
     }
 
-    /// Records a mark on the most recent logged search, from any surface: result `rank`
-    /// (1-based) of that search, or `None` for "nothing was right". Ids only. Unlike a search or
-    /// peek, a mark the Owner asked for must not be lost silently, so a failure is returned.
-    pub fn log_mark(&self, rank: Option<usize>) -> Result<MarkRecord, MarkError> {
+    /// Records a mark on the most recent logged search, whichever surface wrote it: result `rank`
+    /// (1-based) of that search, or `None` for "nothing was right". `surface` is where the mark
+    /// itself came from. Ids only. Unlike a search or peek, a mark the Owner asked for must not
+    /// be lost silently, so a failure is returned.
+    pub fn log_mark(
+        &self,
+        surface: QuerySurface,
+        rank: Option<usize>,
+    ) -> Result<MarkRecord, MarkError> {
         let search = self.last_search()?;
         let (item_id, segment_id) = match rank {
             None => (None, None),
@@ -151,7 +156,7 @@ impl QueryLog {
             "v": SCHEMA_VERSION,
             "event": "mark",
             "ts_ms": now_ms(),
-            "surface": QuerySurface::Cli.as_str(),
+            "surface": surface.as_str(),
             "search_ts_ms": record.search_ts_ms,
             "rank": record.rank,
             "item_id": record.item_id,
