@@ -97,8 +97,8 @@ impl McpServer {
         }
     }
 
-    /// Opt in to the local query log (ADR 0015): each `search` and `peek` is appended to it,
-    /// ids only. Off unless set.
+    /// Opt in to the local query log (ADR 0015): each `search` (query text and result ids) and
+    /// `peek` (ids) is appended to it. Off unless set.
     pub fn with_query_log(mut self, log: QueryLog) -> Self {
         self.query_log = Some(log);
         self

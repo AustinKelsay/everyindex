@@ -32,7 +32,7 @@ Pick one. Each installs `eidx`, the bundled Clipstral and optional reranking hel
 brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex
 brew install eidx
 
-# Or the prebuilt release tarball into ~/.local (checksum-verified; uses `gh` for private access)
+# Or the prebuilt release tarball into ~/.local (checksum-verified, no GitHub login needed)
 curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
 brew install ffmpeg poppler uv
 
@@ -102,7 +102,7 @@ eidx completions zsh > ~/.zfunc/_eidx
 
 #### Semantic (dense text) search, on by default
 
-Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged (false-positive rate 1.00 -> 0.12) while broad requests like "find all beach photos" still return results. Request phrasing such as "find me all" is ignored. and screenshots and photos stay about even with lexical search. Nothing leaves your Mac (ADR 0012).
+Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged while broad requests like "find all beach photos" still return results. On the private eval, confident answers to queries with no real match fall from 1.00 (lexical only) to 0.00. Request phrasing such as "find me all" is ignored, and screenshots and photos stay about even with lexical search. Nothing leaves your Mac (ADR 0012).
 
 ```bash
 ollama pull qwen3-embedding:0.6b

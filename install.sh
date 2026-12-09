@@ -12,7 +12,7 @@
 #
 # Only the files above are written. Your Catalog (~/.local/share/everyindex/catalog.sqlite)
 # and every indexed Source are left untouched. Downloads are verified against the
-# release's SHA-256 checksum. Uses `gh` when available (works for private repos),
+# release's SHA-256 checksum. Uses `gh` when available,
 # otherwise `curl`.
 set -euo pipefail
 
@@ -74,7 +74,7 @@ if [[ -z "$tarball" ]]; then
     if [[ "$version" == "latest" ]]; then
       version="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" \
         | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
-      [[ -n "$version" ]] || die "could not resolve the latest release (private repo? install and log in to gh)"
+      [[ -n "$version" ]] || die "could not resolve the latest release (check your network connection)"
     fi
     name="eidx-${version#v}-aarch64-apple-darwin.tar.gz"
     base="https://github.com/$repo/releases/download/$version"
