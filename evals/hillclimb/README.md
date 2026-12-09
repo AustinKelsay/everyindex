@@ -134,7 +134,7 @@ python3 evals/hillclimb/set_eval.py            # all queries; or list ids to run
 
 ## 8. Real queries from the query log
 
-Generated queries share one model's style. The Owner's own searches are the better signal. Turn on the query log (`EIDX_QUERY_LOG=1`, or `--query-log`; ADR 0015) and use `eidx search` and `eidx mcp serve` as usual. It is off by default, writes only `query_log.jsonl` beside the Catalog (mode 0600), and holds query text, filters, flags and result ids only: no snippets, contents or paths. `eidx doctor` shows whether it is on and its size; `eidx query-log clear` deletes it.
+Generated queries share one model's style. The Owner's own searches are the better signal. Turn on the query log (`EIDX_QUERY_LOG=1`, or `--query-log`; ADR 0015) and use `eidx search` and `eidx mcp serve` as usual. It is off by default, writes only `query_log.jsonl` beside the Catalog (mode 0600), and holds query text, filters, flags and result ids only: no snippets, contents or paths. With the log on, `eidx search` numbers its Matches; `eidx mark <n>` says Match _n_ of the last logged search (CLI or MCP) was the right one, and `eidx mark none` says none was. `eidx doctor` shows whether it is on and its size; `eidx query-log clear` deletes it.
 
 Then turn it into queries:
 
@@ -143,10 +143,11 @@ python3 evals/hillclimb/from_query_log.py                       # log beside the
 python3 evals/hillclimb/from_query_log.py LOG --catalog "$H/catalog.sqlite" --out OUT --window-minutes 10
 ```
 
-- **What counts:** a search with query text, followed within `--window-minutes` (default 10) by a `peek` of an Item that was in its results. The peek is the implicit "this was the one". Image-reference and filter-only searches are skipped, and so are peeks of Items that are no longer active in the Catalog.
-- **Deduplication:** the same query text, ignoring case and spacing, is one query. Its expected locators are every Item peeked after it, so a rank counts the first result matching any of them.
+- **What counts:** a search with query text that is either marked or followed within `--window-minutes` (default 10) by a `peek` of an Item that was in its results. The peek is the implicit "this was the one". Image-reference and filter-only searches are skipped, and so are peeks of Items that are no longer active in the Catalog.
+- **Marks:** `eidx mark <n>` makes Match _n_ the search's target. It beats peeks for that search and ignores the window, and the last mark on a search wins. `eidx mark none` is a miss: it is counted in `misses`, makes no query, and also stops peeks from crediting that search. A mark whose search is no longer in the log is ignored.
+- **Deduplication:** the same query text, ignoring case and spacing, is one query. Its expected locators are every Item marked or peeked for it, so a rank counts the first result matching any of them.
 - **Output:** the same schema as `queries.json`, with `style: "real"` and `split` set by a hash of the normalised query text (50/50 dev/test, stable as the log grows). The target's locator is read from the Catalog, which is opened read-only. Item ids come from the Catalog that was searched, so pass that Catalog or a snapshot of it (step 1) with `--catalog`.
-- **Printing:** counts only (events, pairs, queries, dev/test, modality). The script refuses an `--out` inside the repo.
+- **Printing:** counts only (events, marks, misses, pairs, queries, dev/test, modality). The script refuses an `--out` inside the repo.
 - **Using it:** `run_eval.py --queries "$H/queries_real.json" --no-equivalents ...` runs it like any query set. `--no-equivalents` is needed because `equivalents.json` was labelled for `queries.json`. The file's SHA-256 differs from the baseline's, so `--check` refuses it by design; use it to compare experiments, not to gate.
 
 Tests: `python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'` (synthetic log and Catalog only).

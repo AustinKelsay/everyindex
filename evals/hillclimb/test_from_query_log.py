@@ -32,6 +32,11 @@ def peek(ts, item_id, segment_id=None):
     return {"v": 1, "event": "peek", "ts_ms": ts, "surface": "mcp", "item_id": item_id, "segment_id": segment_id}
 
 
+def mark(ts, search_ts, rank, item_id=None, segment_id=None):
+    return {"v": 1, "event": "mark", "ts_ms": ts, "surface": "cli", "search_ts_ms": search_ts,
+            "rank": rank, "item_id": item_id, "segment_id": segment_id}
+
+
 class FromQueryLogTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -149,6 +154,74 @@ class FromQueryLogTest(unittest.TestCase):
         self.assertEqual(counts["unresolved_items"], 2)
         self.assertEqual(counts["unreadable_lines"], 2)
 
+    def test_a_mark_makes_that_result_the_target_without_a_peek(self):
+        doc, counts = self.build([search(T0, "Alpha Budget", [11, 10, 15]), mark(T0 + 3 * MIN, T0, 2, 10)])
+        (q,) = doc["queries"]
+        self.assertEqual((q["query"], q["expected_locators"]), ("Alpha Budget", ["loc/doc-a.txt"]))
+        self.assertEqual((counts["marks"], counts["misses"], counts["pairs"], counts["queries"]), (1, 0, 1, 1))
+
+    def test_a_mark_beats_peeks_of_other_results_and_ignores_the_window(self):
+        events = [
+            search(T0, "pick one", [10, 15, 11]),
+            peek(T0 + MIN, 15),                      # a peek of another result: overridden
+            mark(T0 + 45 * MIN, T0, 3, 11),          # long after the 10 minute window
+            peek(T0 + 46 * MIN, 10),                 # a later peek of another result: overridden too
+        ]
+        doc, counts = self.build(events)
+        (q,) = doc["queries"]
+        self.assertEqual(q["expected_locators"], ["loc/shot-b.png"])
+        self.assertEqual(counts["pairs"], 1)
+
+    def test_a_mark_does_not_stop_peeks_from_crediting_other_searches(self):
+        events = [
+            search(T0, "marked one", [10]), mark(T0 + 1, T0, 1, 10),
+            search(T0 + MIN, "peeked one", [15]), peek(T0 + 2 * MIN, 15),
+        ]
+        doc, _ = self.build(events)
+        self.assertEqual({q["query"]: q["expected_locators"] for q in doc["queries"]},
+                         {"marked one": ["loc/doc-a.txt"], "peeked one": ["loc/doc-f.pdf"]})
+        self.assertEqual([q["id"] for q in doc["queries"]], ["r0000", "r0001"])
+
+    def test_the_last_mark_on_a_search_wins(self):
+        events = [
+            search(T0, "changed my mind", [10, 15]),
+            mark(T0 + 1, T0, 1, 10), mark(T0 + 2, T0, 2, 15),
+        ]
+        doc, counts = self.build(events)
+        self.assertEqual(doc["queries"][0]["expected_locators"], ["loc/doc-f.pdf"])
+        self.assertEqual((counts["marks"], counts["pairs"]), (2, 1))
+        doc, counts = self.build(events + [mark(T0 + 3, T0, None)])
+        self.assertEqual((doc["queries"], counts["misses"], counts["pairs"]), ([], 1, 0))
+
+    def test_a_none_mark_is_a_miss_that_makes_no_query_and_silences_peeks(self):
+        events = [
+            search(T0, "nothing here", [10, 15]),
+            peek(T0 + MIN, 10),
+            mark(T0 + 2 * MIN, T0, None),
+            peek(T0 + 3 * MIN, 15),
+        ]
+        doc, counts = self.build(events)
+        self.assertEqual(doc["queries"], [])
+        self.assertEqual((counts["misses"], counts["marks"], counts["pairs"]), (1, 1, 0))
+
+    def test_marks_record_segments_and_resolve_like_peeks(self):
+        events = [
+            search(T0, "talk", [13]), mark(T0 + 1, T0, 1, 13, segment_id=5),
+            search(T0 + MIN, "gone", [14]), mark(T0 + MIN + 1, T0 + MIN, 1, 14),   # stale item
+            search(T0 + 2 * MIN, "no query", [10], image_query=True), mark(T0 + 2 * MIN + 1, T0 + 2 * MIN, 1, 10),
+        ]
+        doc, counts = self.build(events)
+        (q,) = doc["queries"]
+        self.assertEqual((q["query"], q["expected_segment_ids"], q["modality"]), ("talk", [5], "av"))
+        self.assertEqual(counts["unresolved_items"], 1)
+
+    def test_a_mark_without_its_search_is_ignored_and_a_bad_mark_is_unreadable(self):
+        events = [mark(T0 + 1, T0 - MIN, 1, 10), mark(T0 + 2, T0 - MIN, None)]
+        bad = [json.dumps(mark(T0 + 3, T0, 0, 10)), json.dumps(mark(T0 + 4, T0, 1, None)),
+               json.dumps({"event": "mark", "ts_ms": T0 + 5})]
+        doc, counts = self.build(events, extra_lines=bad)
+        self.assertEqual((doc["queries"], counts["misses"], counts["unreadable_lines"]), ([], 0, 3))
+
     def test_the_catalog_is_opened_read_only(self):
         before = os.stat(self.catalog).st_mtime_ns
         self.build([search(T0, "x", [10]), peek(T0 + 1, 10)])
@@ -156,14 +229,16 @@ class FromQueryLogTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.dir)), ["catalog.sqlite", "query_log.jsonl"])
 
     def test_command_line_writes_a_private_file_and_prints_counts_only(self):
-        self.write_log([search(T0, "needle phrase", [10]), peek(T0 + 1, 10)])
+        self.write_log([search(T0, "needle phrase", [10]), peek(T0 + 1, 10),
+                        search(T0 + MIN, "missed phrase", [10]), mark(T0 + MIN + 1, T0 + MIN, None)])
         out = os.path.join(self.dir, "out", "queries_real.json")
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             fql.main(["--catalog", self.catalog, "--out", out])  # log defaults to the one beside the catalog
         printed = buf.getvalue()
         self.assertIn("queries=1", printed)
-        for secret in ("needle", "loc/", "doc-a"):
+        self.assertIn("misses=1", printed)
+        for secret in ("needle", "missed", "loc/", "doc-a"):
             self.assertNotIn(secret, printed)
         with open(out) as f:
             self.assertEqual(json.load(f)["queries"][0]["query"], "needle phrase")
