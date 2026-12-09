@@ -4,7 +4,9 @@ pub mod clipstral;
 pub mod decision;
 pub mod ocr;
 pub mod pdf;
+pub mod rerank;
 pub mod semantic;
+pub use rerank::{DEFAULT_RERANK_MODEL, RerankInterpreter, RerankSubprocessInterpreter};
 pub mod speech;
 pub mod text;
 pub mod video;
@@ -99,6 +101,8 @@ pub enum InterpreterError {
     VideoProcessing { path: String, message: String },
     #[error("visual embedding failed: {message}")]
     VisualEmbedding { message: String },
+    #[error("local reranking failed: {message}")]
+    Rerank { message: String },
     #[error("text embedding failed: {message}")]
     TextEmbedding { message: String },
     /// The embedding backend is unreachable or the model is missing; callers stop the pass.

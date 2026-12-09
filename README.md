@@ -25,7 +25,7 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 
 ### Install (macOS Apple Silicon)
 
-Pick one. Each installs `eidx`, the bundled Clipstral helper, and shell completions.
+Pick one. Each installs `eidx`, the bundled Clipstral and optional reranking helpers, and shell completions.
 
 ```bash
 # Homebrew (also installs ffmpeg, poppler, and uv)
@@ -127,6 +127,22 @@ eidx --visual search --image ~/Desktop/Screens/sample.png
 # Inspect one Segment or Item without dumping the whole file
 eidx peek "/abs/path/to/recording.mov#15000-30000" --keyframe --transcript
 ```
+
+#### Optional local reranking
+
+`eidx --rerank search "quarterly budget notes"` (or `EIDX_RERANK=1`) adds a
+local Qwen3-Reranker-0.6B MLX 4-bit pass. It is off by default. Only text-bearing
+non-image slots in the fused top five can reorder, with up to three transcript
+candidates added; image positions and search confidence stay unchanged. Any helper
+failure silently returns the original Matches.
+
+Install `uv` on Apple Silicon. First use downloads about 335 MB of Apache-2.0
+weights to the Hugging Face cache. `EIDX_RERANK_MODEL_PATH` reuses an existing
+local model directory. `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER` overrides
+the helper; `eidx doctor` checks it. See [helper setup and caching](helpers/rerank/README.md).
+MCP search accepts `"rerank": true` or `false`, overriding the server's global
+flag; `eidx --rerank mcp setup` forwards the default and helper path. Sync and its
+LaunchAgent do not run the reranker.
 
 ### 3. Calibrated Clef Triage
 

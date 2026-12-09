@@ -231,6 +231,8 @@ impl DecisionFilter {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchQuery {
+    /// Overrides the Catalog default for conservative local reranking.
+    pub rerank: Option<bool>,
     pub text: Option<String>,
     pub image_path: Option<PathBuf>,
     pub source: Option<String>,
@@ -338,6 +340,7 @@ impl SearchQuery {
             exclude_self: false,
             restrict_reference_image_to_sources: false,
             media_filter: MediaFilter::default(),
+            rerank: None,
         }
     }
 
@@ -353,6 +356,7 @@ impl SearchQuery {
             exclude_self: true,
             restrict_reference_image_to_sources: false,
             media_filter: MediaFilter::default(),
+            rerank: None,
         }
     }
 
@@ -372,12 +376,18 @@ impl SearchQuery {
             exclude_self: false,
             restrict_reference_image_to_sources: false,
             media_filter: MediaFilter::default(),
+            rerank: None,
         }
     }
 
     /// A listing of every Item that passes `filter`, without a text or image query.
     pub fn from_media_filter(filter: MediaFilter) -> Self {
         Self::from_decisions(Vec::new()).with_media_filter(filter)
+    }
+
+    pub fn with_rerank(mut self, enabled: bool) -> Self {
+        self.rerank = Some(enabled);
+        self
     }
 
     pub fn with_source(mut self, source: impl Into<String>) -> Self {

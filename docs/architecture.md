@@ -68,13 +68,13 @@ flowchart TB
   | `interpretations.rs` | Computing and persisting Segments, text, OCR, transcripts, embeddings |
   | `text_embedding.rs` | Opt-in `text_embedding` stage: chunks an Item's stored text, embeds it, and stores vectors in `text_chunks` + `vec_text_chunks` (no Connector, no re-run of OCR/PDF/speech) |
   | `media_facts.rs` | `media_facts` stage at the end of every Sync: width, height, duration, has-audio and format per Item, from the Item's name, then `Connector::media_hints` (Apple Photos' own size and duration, iCloud-only Items included), then a local `ffprobe` / `sips` probe. Never downloads; `rclone` Items and still-only Photos videos keep unknowns as NULL |
-  | `search/` | `search` entry point, Reciprocal Rank Fusion, gated dense fusion, the no-match confidence flag (`search` strict, `search_closest` returns `SearchOutcome`), request-phrasing stripping, `list_active_matches` / `match_for_locator` (`mod.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); `sqlite-vec` text-chunk kNN with max-sim per Item (`semantic.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
+  | `search/` | `search` entry point, Reciprocal Rank Fusion, gated dense fusion, the no-match confidence flag (`search` strict, `search_closest` returns `SearchOutcome`), request-phrasing stripping, `list_active_matches` / `match_for_locator` (`mod.rs`); conservative top-five non-image text reranking and transcript OR candidates (`rerank.rs`); tiered FTS5 BM25 lexical (`lexical.rs`); `sqlite-vec` visual kNN (`visual.rs`); `sqlite-vec` text-chunk kNN with max-sim per Item (`semantic.rs`); image-query resolution confined to Source roots (`reference_image.rs`); Decision-only queries and Decision filters (`decisions.rs`) |
   | `peek.rs` | Bounded **Peek** views (`Metadata`, `Excerpts`, `Ocr`, `Keyframe`, `Transcript`, `Decisions`) |
   | `triage.rs` | Decision model evaluation, Decision persistence, triage ranking |
   | `snippet.rs` | Bounded text shaping for snippets and excerpts |
   | `maintenance.rs` | Per-Source `SourceStats` for `eidx status`, and `compact` (FTS5 optimize, `VACUUM`, WAL truncate) for `eidx compact` |
 
-- **Seams:** `Connector` (internal, via `Catalog::connector_for_source` in `items.rs`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries (`with_visual_interpreter`), `TextEmbeddingInterpreter` for dense text queries (`with_text_interpreter`), `with_rclone_bin` for a fake `rclone`.
+- **Seams:** `RerankInterpreter` (`with_reranker` / `set_reranker`, per-query `with_rerank` override; `rerank_search_e2e.rs`, `rerank_helper_and_cli.rs`), `Connector` (internal, via `Catalog::connector_for_source` in `items.rs`), `InterpreterSuite` passed into Sync, `VisualEmbeddingInterpreter` for text-to-image queries (`with_visual_interpreter`), `TextEmbeddingInterpreter` for dense text queries (`with_text_interpreter`), `with_rclone_bin` for a fake `rclone`.
 - **Invariants:**
   - Index-in-place: only locators, **Segment** timestamps, **Interpretations**, embeddings, and **Decisions** are stored; no source bytes (ADR 0002). The **Catalog** is the only thing Everyindex ever writes.
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
@@ -113,6 +113,7 @@ flowchart TB
   | `VisualEmbeddingInterpreter` | `ClipstralSubprocessInterpreter` | `uv` + `mlx-vlm` helper (`helpers/clipstral/`), 1024-d, default preset `8bit` |
   | `SpeechInterpreter` | `WhisperCliSpeechInterpreter`, `CommandSpeechInterpreter` | `whisper-cli` (whisper.cpp) with `-mc 0 -sns`, or any JSON-span command |
   | `TextEmbeddingInterpreter` | `OllamaTextEmbeddingInterpreter` | Local Ollama `/api/embed`, default `qwen3-embedding:0.6b` (1,024-d), on by default (`--no-semantic` / `EIDX_SEMANTIC=0` to turn off, `--semantic-model` to swap); when it is not explicitly requested, Sync probes it once and skips the stage with a note if it is unavailable |
+  | `RerankInterpreter` | `RerankSubprocessInterpreter` | Opt-in search-time Qwen3-Reranker-0.6B MLX 4-bit helper; persistent locked NDJSON, silent fallback, no Sync stage (ADR 0014) |
   | `DecisionInterpreter` | `OllamaClefInterpreter` | Local Ollama `/v1/systemone`, default `clef-flash` (swap to `clef` 27B with `--clef-model`) |
 
   Plain text is read by `PlainTextInterpreter`. Tests supply fake Adapters for every Seam, which makes each one real.

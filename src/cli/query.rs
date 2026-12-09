@@ -95,6 +95,9 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         catalog.set_visual_interpreter(Some(visual));
     }
     catalog.set_text_interpreter(build_text_interpreter(cli));
+    if cli.rerank {
+        catalog.set_reranker(super::build_reranker(cli), true);
+    }
     let mut decision_filters = Vec::with_capacity(args.decision.len());
     for raw in &args.decision {
         decision_filters.push(parse_decision_filter_arg(

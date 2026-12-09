@@ -8,6 +8,7 @@
 #   eidx-<version>-<target>/
 #     bin/eidx
 #     share/everyindex/helpers/clipstral/{clipstral_embed.py,pyproject.toml,uv.lock,README.md}
+#     share/everyindex/helpers/rerank/{rerank.py,pyproject.toml,uv.lock,README.md}
 #     share/zsh/site-functions/_eidx
 #     share/bash-completion/completions/eidx
 #     share/fish/vendor_completions.d/eidx.fish
@@ -44,6 +45,10 @@ mkdir -p "$root/bin" "$root/share/everyindex/helpers/clipstral" \
 install -m 0755 "$bin" "$root/bin/eidx"
 for f in clipstral_embed.py pyproject.toml uv.lock README.md; do
   install -m 0644 "$repo/helpers/clipstral/$f" "$root/share/everyindex/helpers/clipstral/$f"
+done
+mkdir -p "$root/share/everyindex/helpers/rerank"
+for f in rerank.py pyproject.toml uv.lock README.md; do
+  install -m 0644 "$repo/helpers/rerank/$f" "$root/share/everyindex/helpers/rerank/$f"
 done
 "$bin" completions zsh > "$root/share/zsh/site-functions/_eidx"
 "$bin" completions bash > "$root/share/bash-completion/completions/eidx"

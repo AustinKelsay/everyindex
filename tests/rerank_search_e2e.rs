@@ -1,0 +1,430 @@
+//! Search-time reranking through the Catalog Interface and a local model Seam.
+mod common;
+use common::{NoopOcr, NoopPdf};
+use everyindex::catalog::{Catalog, SearchQuery};
+use everyindex::interpreter::{InterpreterError, InterpreterSuite, RerankInterpreter};
+use tempfile::TempDir;
+
+struct FakeReranker;
+impl RerankInterpreter for FakeReranker {
+    fn rerank(&self, _: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError> {
+        Ok(documents
+            .iter()
+            .map(|d| if d.contains("preferred") { 0.9 } else { 0.1 })
+            .collect())
+    }
+}
+
+#[test]
+fn text_matches_reorder_while_off_and_failure_preserve_exact_results() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("docs");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(
+        root.join("a.txt"),
+        "orchard orchard ordinary notes with enough searchable text",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("b.txt"),
+        "orchard preferred notes with enough searchable text for ranking",
+    )
+    .unwrap();
+    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let source = catalog.register_local_source(&root, Some("docs")).unwrap();
+    catalog
+        .sync_source(
+            &source.name,
+            &InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf)),
+        )
+        .unwrap();
+    let query = SearchQuery::new("orchard");
+    let baseline = catalog.search_closest(&query).unwrap();
+    assert!(baseline.matches[0].relative_path.ends_with("a.txt"));
+    catalog = catalog.with_reranker(Box::new(FakeReranker));
+    assert_eq!(
+        catalog
+            .search_closest(&query.clone().with_rerank(false))
+            .unwrap(),
+        baseline
+    );
+    let ranked = catalog.search_closest(&query).unwrap();
+    assert!(ranked.matches[0].relative_path.ends_with("b.txt"));
+    assert_eq!(ranked.confident, baseline.confident);
+    assert_eq!(ranked.matches[0].score, baseline.matches[1].score);
+}
+
+struct BrokenReranker(u8);
+impl RerankInterpreter for BrokenReranker {
+    fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+        match self.0 {
+            0 => Err(InterpreterError::Rerank {
+                message: "unavailable".into(),
+            }),
+            1 => Ok(vec![]),
+            _ => Ok(vec![f64::NAN; docs.len()]),
+        }
+    }
+}
+
+fn fixture() -> (TempDir, Catalog) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("docs");
+    std::fs::create_dir(&root).unwrap();
+    for (name, content) in [
+        (
+            "a.txt",
+            "orchard budget alpha ordinary notes with enough searchable text",
+        ),
+        (
+            "b.txt",
+            "orchard budget beta ordinary notes with enough searchable text",
+        ),
+        (
+            "c.txt",
+            "orchard budget gamma ordinary notes with enough searchable text",
+        ),
+        (
+            "d.txt",
+            "orchard budget delta ordinary notes with enough searchable text",
+        ),
+        (
+            "e.txt",
+            "orchard budget epsilon ordinary notes with enough searchable text",
+        ),
+        (
+            "f.txt",
+            "orchard budget zeta ordinary notes with enough searchable text",
+        ),
+        (
+            "transcript.txt",
+            "orchard preferred spoken notes on planting trees and irrigation",
+        ),
+    ] {
+        std::fs::write(root.join(name), content).unwrap();
+    }
+    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    catalog.register_local_source(&root, Some("docs")).unwrap();
+    catalog
+        .sync_source(
+            "docs",
+            &InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf)),
+        )
+        .unwrap();
+    // Synthetic Catalog fixture: metadata and an already-stored speech Interpretation.
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute(
+        "UPDATE items SET media_kind='image' WHERE relative_path IN ('a.txt','c.txt')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE items SET media_kind='audio' WHERE relative_path='transcript.txt'",
+        [],
+    )
+    .unwrap();
+    db.execute("UPDATE interpretations SET kind='transcript' WHERE item_id IN (SELECT id FROM items WHERE relative_path='transcript.txt')", []).unwrap();
+    (tmp, catalog)
+}
+
+#[test]
+fn images_keep_top_five_positions_and_transcript_or_candidate_can_enter() {
+    let (_tmp, catalog) = fixture();
+    let q = SearchQuery::new("orchard budget").with_limit(20);
+    let baseline = catalog.search_closest(&q).unwrap();
+    assert!(
+        !baseline
+            .matches
+            .iter()
+            .any(|m| m.relative_path == "transcript.txt")
+    );
+    let reranked = catalog
+        .with_reranker(Box::new(FakeReranker))
+        .search_closest(&q)
+        .unwrap();
+    for (i, m) in baseline.matches.iter().take(5).enumerate() {
+        if m.media_kind == everyindex::connector::ItemMediaKind::Image {
+            assert_eq!(&reranked.matches[i], m);
+        }
+    }
+    assert_eq!(reranked.matches[1].relative_path, "transcript.txt");
+    assert_eq!(reranked.confident, baseline.confident);
+    let mut ids: Vec<_> = reranked.matches.iter().map(|m| m.item_id).collect();
+    let n = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), n);
+}
+
+struct NearlyEqualReranker;
+impl RerankInterpreter for NearlyEqualReranker {
+    fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+        Ok(docs
+            .iter()
+            .map(|d| if d.contains("delta") { 0.505 } else { 0.5 })
+            .collect())
+    }
+}
+
+#[test]
+fn rank_prior_overcomes_a_small_probability_increase_and_tail_is_untouched() {
+    let (_tmp, catalog) = fixture();
+    let q = SearchQuery::new("orchard budget").with_limit(6);
+    let baseline = catalog.search_closest(&q).unwrap();
+    let reranked = catalog
+        .with_reranker(Box::new(NearlyEqualReranker))
+        .search_closest(&q)
+        .unwrap();
+    // The rank-2 text's blend is .5833, versus .5573 for rank-4 at p=.505.
+    assert_eq!(reranked, baseline);
+}
+
+#[test]
+fn model_errors_and_invalid_scores_fall_back_byte_for_byte() {
+    for mode in 0..3 {
+        let (_tmp, catalog) = fixture();
+        let q = SearchQuery::new("orchard budget");
+        let expected = serde_json::to_vec(&catalog.search_closest(&q).unwrap()).unwrap();
+        let actual = catalog
+            .with_reranker(Box::new(BrokenReranker(mode)))
+            .search_closest(&q)
+            .unwrap();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+    }
+}
+
+#[test]
+fn missing_helper_and_timeout_fall_back_exactly() {
+    use everyindex::interpreter::RerankSubprocessInterpreter;
+    for (program, args) in [
+        ("/nonexistent/eidx-reranker", vec![]),
+        (
+            "python3",
+            vec!["-c".into(), "import time; time.sleep(10)".into()],
+        ),
+    ] {
+        let (_tmp, catalog) = fixture();
+        let q = SearchQuery::new("orchard budget");
+        let baseline = catalog.search_closest(&q).unwrap();
+        let client = RerankSubprocessInterpreter::from_command(program, args, "fake")
+            .with_timeout(std::time::Duration::from_millis(50));
+        assert_eq!(
+            catalog
+                .with_reranker(Box::new(client))
+                .search_closest(&q)
+                .unwrap(),
+            baseline
+        );
+    }
+}
+
+#[test]
+fn mcp_search_parameter_can_enable_and_disable_reranking() {
+    let (_tmp, mut catalog) = fixture();
+    catalog.set_reranker(Box::new(FakeReranker), false);
+    let mut server = everyindex::mcp::McpServer::new(catalog);
+    let mut search = |enabled| {
+        let response = server.handle_message(&serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"orchard budget","rerank":enabled}}})).unwrap();
+        serde_json::from_str::<serde_json::Value>(
+            response["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap()
+    };
+    let off = search(false);
+    let on = search(true);
+    assert_eq!(on["matches"][1]["relative_path"], "transcript.txt");
+    assert_eq!(search(false), off);
+    assert_eq!(on["confident"], off["confident"]);
+}
+
+#[test]
+fn transcript_candidates_respect_source_and_media_filters() {
+    use everyindex::catalog::MediaFilter;
+    use everyindex::connector::ItemMediaKind;
+    let (_tmp, catalog) = fixture();
+    let catalog = catalog.with_reranker(Box::new(FakeReranker));
+    let query = SearchQuery::new("orchard budget")
+        .with_source("docs")
+        .with_media_filter(MediaFilter {
+            kinds: vec![ItemMediaKind::Text],
+            ..Default::default()
+        });
+    let result = catalog.search_closest(&query).unwrap();
+    assert!(
+        result
+            .matches
+            .iter()
+            .all(|m| m.media_kind == ItemMediaKind::Text)
+    );
+    assert!(
+        !result
+            .matches
+            .iter()
+            .any(|m| m.relative_path == "transcript.txt")
+    );
+    assert!(
+        catalog
+            .search(&query.with_source("missing"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn exact_duplicate_transcript_stays_behind_distinct_matches_after_reranking() {
+    let (tmp, catalog) = fixture();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute("UPDATE items SET content_hash=(SELECT content_hash FROM items WHERE relative_path='a.txt') WHERE relative_path='transcript.txt'", []).unwrap();
+    let result = catalog
+        .with_reranker(Box::new(FakeReranker))
+        .search(&SearchQuery::new("orchard budget").with_limit(20))
+        .unwrap();
+    assert_eq!(result.last().unwrap().relative_path, "transcript.txt");
+}
+
+#[test]
+fn small_limits_are_prefixes_of_the_full_reranked_window() {
+    let (tmp, catalog) = fixture();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute("UPDATE items SET media_kind='text'", [])
+        .unwrap();
+    struct PreferBeta;
+    impl RerankInterpreter for PreferBeta {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(docs
+                .iter()
+                .map(|d| if d.contains("beta") { 0.9 } else { 0.1 })
+                .collect())
+        }
+    }
+    let catalog = catalog.with_reranker(Box::new(PreferBeta));
+    let full = catalog
+        .search(&SearchQuery::new("orchard budget").with_limit(20))
+        .unwrap();
+    assert_eq!(full[0].relative_path, "b.txt");
+    for limit in 1..=6 {
+        assert_eq!(
+            catalog
+                .search(&SearchQuery::new("orchard budget").with_limit(limit))
+                .unwrap(),
+            full[..limit]
+        );
+    }
+}
+
+#[test]
+fn each_segment_keeps_its_own_fused_rank_prior() {
+    let (tmp, catalog) = fixture();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute("DELETE FROM interpretations WHERE item_id NOT IN (SELECT id FROM items WHERE relative_path IN ('a.txt','b.txt'))", []).unwrap();
+    db.execute(
+        "UPDATE items SET media_kind='audio' WHERE relative_path='a.txt'",
+        [],
+    )
+    .unwrap();
+    db.execute("INSERT INTO segments(item_id,segment_index,start_ms,end_ms) SELECT id,0,0,1000 FROM items WHERE relative_path='a.txt'", []).unwrap();
+    db.execute("UPDATE interpretations SET segment_id=(SELECT id FROM segments), content='orchard budget orchard budget orchard budget enough searchable text' WHERE item_id=(SELECT id FROM items WHERE relative_path='a.txt')", []).unwrap();
+    db.execute("INSERT INTO segments(item_id,segment_index,start_ms,end_ms) SELECT id,1,1000,2000 FROM items WHERE relative_path='a.txt'", []).unwrap();
+    db.execute("INSERT INTO interpretations(item_id,segment_id,interpreter_name,interpreter_version,kind,content,created_at_ms) SELECT item_id,id,'fake','1','text','orchard budget ordinary notes with enough searchable text and several extra words for the final segment',0 FROM segments WHERE segment_index=1", []).unwrap();
+    db.execute("DELETE FROM interpretations_fts", []).unwrap();
+    db.execute("INSERT INTO interpretations_fts(rowid,content,relative_path) SELECT interpretations.id,content,relative_path FROM interpretations JOIN items ON items.id=interpretations.item_id", []).unwrap();
+    let q = SearchQuery::new("orchard budget");
+    let base = catalog.search(&q).unwrap();
+    assert_eq!(
+        base.iter()
+            .map(|m| (m.relative_path.as_str(), m.segment_index))
+            .collect::<Vec<_>>(),
+        vec![("a.txt", Some(0)), ("b.txt", None), ("a.txt", Some(1))]
+    );
+    assert_eq!(
+        catalog
+            .with_reranker(Box::new(NearlyEqualReranker))
+            .search(&q)
+            .unwrap(),
+        base
+    );
+}
+
+#[test]
+fn transcript_in_fused_tail_uses_the_phase_one_fused_prior() {
+    let (tmp, catalog) = fixture();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute("UPDATE items SET media_kind='text'", [])
+        .unwrap();
+    db.execute("UPDATE interpretations SET kind='transcript' WHERE item_id=(SELECT id FROM items WHERE relative_path='f.txt')", []).unwrap();
+    struct TailProbability;
+    impl RerankInterpreter for TailProbability {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(docs
+                .iter()
+                .map(|d| if d.contains("zeta") { 0.56 } else { 0.5 })
+                .collect())
+        }
+    }
+    let query = SearchQuery::new("orchard budget");
+    assert_eq!(catalog.search(&query).unwrap()[5].relative_path, "f.txt");
+    let ranked = catalog
+        .with_reranker(Box::new(TailProbability))
+        .search(&query)
+        .unwrap();
+    assert_eq!(ranked[2].relative_path, "f.txt");
+}
+
+#[test]
+fn transcript_cutoff_counts_only_eligible_candidates() {
+    use everyindex::catalog::MediaFilter;
+    use everyindex::connector::ItemMediaKind;
+    let (tmp, catalog) = fixture();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute("UPDATE interpretations SET kind='transcript' WHERE item_id IN (SELECT id FROM items WHERE relative_path IN ('a.txt','b.txt','c.txt'))", []).unwrap();
+    db.execute("UPDATE items SET media_kind=CASE WHEN relative_path IN ('a.txt','b.txt','c.txt') THEN 'audio' ELSE 'text' END", []).unwrap();
+    let query = SearchQuery::new("orchard budget")
+        .with_source("docs")
+        .with_media_filter(MediaFilter {
+            kinds: vec![ItemMediaKind::Text],
+            ..Default::default()
+        });
+    let result = catalog
+        .with_reranker(Box::new(FakeReranker))
+        .search(&query)
+        .unwrap();
+    assert_eq!(result[0].relative_path, "transcript.txt");
+    assert!(
+        result
+            .iter()
+            .all(|m| m.media_kind == ItemMediaKind::Text && m.source_name == "docs")
+    );
+}
+
+#[test]
+fn warm_hung_helper_falls_back_within_four_seconds_and_respawns_lazily() {
+    use everyindex::interpreter::RerankSubprocessInterpreter;
+    use std::time::{Duration, Instant};
+    let (tmp, catalog) = fixture();
+    let marker = tmp.path().join("spawned");
+    let code = r#"import json,sys,time,pathlib
+marker=pathlib.Path(sys.argv[1]); first=not marker.exists(); marker.touch(); n=0
+for line in sys.stdin:
+ r=json.loads(line); n+=1
+ if first and n==2: time.sleep(6)
+ print(json.dumps({'ok':True,'scores':[.9 if 'preferred' in d else .1 for d in r['documents']]}),flush=True)
+"#;
+    let q = SearchQuery::new("orchard budget");
+    let baseline = catalog.search_closest(&q).unwrap();
+    let client = RerankSubprocessInterpreter::from_command(
+        "python3",
+        vec![
+            "-c".into(),
+            code.into(),
+            marker.to_string_lossy().into_owned(),
+        ],
+        "fake",
+    );
+    let catalog = catalog.with_reranker(Box::new(client));
+    let ranked = catalog.search_closest(&q).unwrap();
+    assert_ne!(ranked, baseline);
+    let started = Instant::now();
+    assert_eq!(catalog.search_closest(&q).unwrap(), baseline);
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert_eq!(catalog.search_closest(&q).unwrap(), ranked);
+}

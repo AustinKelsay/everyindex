@@ -118,6 +118,14 @@ pub struct Cli {
     )]
     pub semantic: Option<bool>,
 
+    /// Opt in to local Qwen3 reranking of non-image text Matches
+    #[arg(long, global = true, env = "EIDX_RERANK", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
+    pub rerank: bool,
+
+    /// Path to the disposable local reranking Python helper
+    #[arg(long, global = true, env = "EIDX_RERANK_HELPER")]
+    pub rerank_helper: Option<PathBuf>,
+
     /// Turn off semantic search (same as EIDX_SEMANTIC=0)
     #[arg(long, global = true)]
     pub no_semantic: bool,
@@ -515,7 +523,25 @@ pub(crate) fn default_catalog_path() -> PathBuf {
 }
 
 pub(crate) fn resolve_default_helper_script() -> PathBuf {
-    let relative = PathBuf::from("helpers/clipstral/clipstral_embed.py");
+    resolve_helper_script("clipstral", "clipstral_embed.py")
+}
+
+pub(crate) fn resolve_rerank_helper_script() -> PathBuf {
+    resolve_helper_script("rerank", "rerank.py")
+}
+
+pub(crate) fn build_reranker(cli: &Cli) -> Box<dyn everyindex::interpreter::RerankInterpreter> {
+    Box::new(
+        everyindex::interpreter::RerankSubprocessInterpreter::for_uv_helper(
+            cli.rerank_helper
+                .clone()
+                .unwrap_or_else(resolve_rerank_helper_script),
+        ),
+    )
+}
+
+fn resolve_helper_script(kind: &str, script: &str) -> PathBuf {
+    let relative = PathBuf::from("helpers").join(kind).join(script);
     if relative.is_file() {
         return relative;
     }
@@ -531,8 +557,8 @@ pub(crate) fn resolve_default_helper_script() -> PathBuf {
                 // Repo checkouts (`helpers/...`) and installed prefixes such as the release
                 // tarball, `install.sh`, or Homebrew (`<prefix>/share/everyindex/helpers/...`).
                 for rel in [
-                    "helpers/clipstral/clipstral_embed.py",
-                    "share/everyindex/helpers/clipstral/clipstral_embed.py",
+                    format!("helpers/{kind}/{script}"),
+                    format!("share/everyindex/helpers/{kind}/{script}"),
                 ] {
                     let candidate = ancestor.join(rel);
                     if candidate.is_file() {
@@ -550,8 +576,8 @@ pub(crate) fn resolve_default_helper_script() -> PathBuf {
             .join("share")
             .join("everyindex")
             .join("helpers")
-            .join("clipstral")
-            .join("clipstral_embed.py");
+            .join(kind)
+            .join(script);
         if installed.is_file() {
             return installed;
         }

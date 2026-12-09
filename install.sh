@@ -7,6 +7,7 @@
 # Installs:
 #   <prefix>/bin/eidx
 #   <prefix>/share/everyindex/helpers/clipstral/   (Clipstral helper; its uv .venv is kept)
+#   <prefix>/share/everyindex/helpers/rerank/     (optional local reranking helper)
 #   <prefix>/share/{zsh,bash-completion,fish}/...  (shell completions)
 #
 # Only the files above are written. Your Catalog (~/.local/share/everyindex/catalog.sqlite)
@@ -28,7 +29,7 @@ Usage: install.sh [--version vX.Y.Z] [--tarball PATH] [--prefix DIR]
 
 Installs a prebuilt Everyindex (eidx) release for macOS Apple Silicon into DIR
 (default: ~/.local, or $EIDX_PREFIX): bin/eidx, the bundled Clipstral helper under
-share/everyindex/helpers/clipstral/, and shell completions. Your Catalog and Sources
+share/everyindex/helpers/clipstral/, the optional helpers/rerank/ helper, and shell completions. Your Catalog and Sources
 are never touched. Release downloads are verified against their SHA-256 checksum.
 USAGE
 }
@@ -107,6 +108,12 @@ install -m 0755 "$src/bin/eidx" "$prefix/bin/eidx"
 for f in "$src/share/everyindex/helpers/clipstral/"*; do
   install -m 0644 "$f" "$helper_dst/$(basename "$f")"
 done
+if [[ -d "$src/share/everyindex/helpers/rerank" ]]; then
+  mkdir -p "$prefix/share/everyindex/helpers/rerank"
+  for f in "$src/share/everyindex/helpers/rerank/"*; do
+    install -m 0644 "$f" "$prefix/share/everyindex/helpers/rerank/$(basename "$f")"
+  done
+fi
 install -m 0644 "$src/share/zsh/site-functions/_eidx" "$prefix/share/zsh/site-functions/_eidx"
 install -m 0644 "$src/share/bash-completion/completions/eidx" "$prefix/share/bash-completion/completions/eidx"
 install -m 0644 "$src/share/fish/vendor_completions.d/eidx.fish" "$prefix/share/fish/vendor_completions.d/eidx.fish"

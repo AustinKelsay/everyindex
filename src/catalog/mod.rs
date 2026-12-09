@@ -96,6 +96,8 @@ pub struct Catalog {
     readonly_immutable: Option<ImmutableReadonlyState>,
     visual_interpreter: Option<Box<dyn VisualEmbeddingInterpreter>>,
     text_interpreter: Option<Box<dyn TextEmbeddingInterpreter>>,
+    reranker: Option<Box<dyn crate::interpreter::RerankInterpreter>>,
+    rerank_enabled: bool,
     rclone_bin: Option<PathBuf>,
 }
 
@@ -119,6 +121,8 @@ impl Catalog {
             readonly_immutable: None,
             visual_interpreter: None,
             text_interpreter: None,
+            reranker: None,
+            rerank_enabled: false,
             rclone_bin: None,
         })
     }
@@ -169,6 +173,8 @@ impl Catalog {
             readonly_immutable,
             visual_interpreter: None,
             text_interpreter: None,
+            reranker: None,
+            rerank_enabled: false,
             rclone_bin: None,
         })
     }
@@ -222,6 +228,25 @@ impl Catalog {
     pub fn with_text_interpreter(mut self, text: Box<dyn TextEmbeddingInterpreter>) -> Self {
         self.text_interpreter = Some(text);
         self
+    }
+
+    /// Enables conservative local reranking; failures preserve the original Matches.
+    pub fn with_reranker(
+        mut self,
+        reranker: Box<dyn crate::interpreter::RerankInterpreter>,
+    ) -> Self {
+        self.set_reranker(reranker, true);
+        self
+    }
+
+    /// Configures the local model and the default; a SearchQuery can override the default.
+    pub fn set_reranker(
+        &mut self,
+        reranker: Box<dyn crate::interpreter::RerankInterpreter>,
+        enabled: bool,
+    ) {
+        self.reranker = Some(reranker);
+        self.rerank_enabled = enabled;
     }
 
     pub fn set_text_interpreter(&mut self, text: Option<Box<dyn TextEmbeddingInterpreter>>) {

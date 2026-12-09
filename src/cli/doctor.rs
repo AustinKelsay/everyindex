@@ -145,6 +145,20 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
     }
 }
 
+fn check_rerank_helper(cli: &Cli) -> DoctorCheck {
+    let helper = cli
+        .rerank_helper
+        .clone()
+        .unwrap_or_else(super::resolve_rerank_helper_script);
+    let present = helper.is_file();
+    DoctorCheck {
+        name: "rerank_helper".into(),
+        status: if present { CheckStatus::Ok } else { CheckStatus::Warn },
+        detail: format!("{} (reranking {}; weights loaded only on search)", helper.display(), if cli.rerank { "on" } else { "off" }),
+        hint: (!present).then(|| "Pass --rerank-helper <PATH>; install uv for the optional local helper. Search falls back if it is unavailable.".into()),
+    }
+}
+
 /// Lists the model names a local Ollama serves, or `None` when it is not reachable.
 fn ollama_models(base: &str) -> Option<Vec<String>> {
     let config = ureq::Agent::config_builder()
@@ -346,6 +360,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             "Install uv for the local Clipstral MLX visual helper: `brew install uv`.",
         ),
         check_clipstral_helper(cli),
+        check_rerank_helper(cli),
         check_binary(
             "whisper_cli",
             &cli.whisper_bin,

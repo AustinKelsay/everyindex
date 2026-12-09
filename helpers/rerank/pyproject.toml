@@ -1,0 +1,6 @@
+[project]
+name = "eidx-rerank-helper"
+version = "0.1.0"
+description = "Disposable local Qwen3 MLX reranking helper for Everyindex (ADR 0014)"
+requires-python = ">=3.11"
+dependencies = ["mlx==0.32.5", "mlx-lm==0.32.2", "huggingface-hub>=0.25"]

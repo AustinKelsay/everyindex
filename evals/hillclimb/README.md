@@ -155,3 +155,15 @@ The broad-query climb (`ledgers/2026-12-08-broad-queries.md`) replaced empty no-
 The Photos coverage change (`ledgers/2026-12-08-photos-coverage.md`) closed the first two: local `masters` thumbnails and video stills now get visual embeddings and OCR. On a re-synced copy the known-item gate drops on photo queries, because newly searchable similar shots outrank the single labelled target (median Clipstral cosine 0.78 to it). The gate's baseline stays on its fixed snapshot until the Owner decides how near-duplicates should count. iCloud Drive stays unanalysed by design. The `media_facts` stage and search filters (kind, has-audio, format, minimum size) then covered the metadata gap: `h12` and `h13` become exact filter listings for every video whose file is local, though the sound of iCloud-only Photos videos stays unknown, and `h18` becomes a size and format filter. The LLM judge can't hear audio or measure pixels, so those three are checked with the filters' own ffprobe facts rather than with `set_eval.py`.
 
 Judge every change against both baselines and the set queries.
+
+## Optional reranking
+
+Pass `--semantic --rerank` to `run_eval.py` to evaluate the opt-in local reranker.
+Set `EIDX_RERANK_MODEL_PATH` to a cached MLX model directory to avoid downloading
+weights again. Reproduce dev first, then check one all-split run against `semantic`
+before writing the `rerank` config with
+`--write-baseline evals/hillclimb/baseline.json --merge --from rerank=RESULT.json`.
+Baseline writing replaces the file by default, including removal of any unlisted
+configs. Use `--merge` explicitly to retain unlisted configs; it requires matching
+query/equivalent fingerprints and prints the names kept. Supplying a config name
+replaces that entry in either mode. Sync is unnecessary.

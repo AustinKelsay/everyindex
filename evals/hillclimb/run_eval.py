@@ -108,6 +108,8 @@ def run(args):
     cmd = [os.path.abspath(args.eidx), "--catalog", cat, "--visual", "--clipstral-helper", helper]
     # Semantic search is on by default (ADR 0012); the lexical config turns it off explicitly.
     cmd.append("--semantic" if args.semantic else "--no-semantic")
+    if args.rerank:
+        cmd.append("--rerank")
     cmd += ["mcp", "serve"]
     try:
         version = subprocess.run([cmd[0], "--version"], capture_output=True, text=True).stdout.strip()
@@ -122,6 +124,10 @@ def run(args):
     srv = Mcp(cmd)
     tw = time.time()
     srv.search("warmup")  # loads the Clipstral worker
+    if args.rerank:
+        warm_query = next((q for q in qs if q["split"] == "dev" and q["modality"] == "doc"), None)
+        if warm_query:
+            srv.search(warm_query["query"])
     warm = time.time() - tw
     out, errors = [], 0
     for q in qs:
@@ -158,7 +164,7 @@ def run(args):
                     "confident": bool(res.get("confident", True))})
     srv.close()
     res = {"meta": {"eidx": args.eidx, "eidx_version": version, "git_sha": sha,
-                    "semantic": bool(args.semantic), "split": args.split, "n_queries": len(out),
+                    "semantic": bool(args.semantic), "rerank": bool(args.rerank), "split": args.split, "n_queries": len(out),
                     "wall_s": round(time.time() - t0, 1), "warmup_s": round(warm, 1),
                     "queries_file": os.path.basename(args.queries),
                     "queries_sha256": file_sha256(args.queries),
@@ -282,7 +288,7 @@ def aggregates(res):
     return out
 
 
-def write_baseline(path, sources):
+def write_baseline(path, sources, merge=False):
     configs, fingerprints, eq_fingerprints = {}, set(), set()
     for spec in sources:
         name, _, result_path = spec.partition("=")
@@ -297,6 +303,8 @@ def write_baseline(path, sources):
                          "git_sha": res["meta"].get("git_sha"),
                          "semantic": res["meta"].get("semantic"),
                          "metrics": aggregates(res)}
+        if res["meta"].get("rerank"):
+            configs[name]["rerank"] = True
     if len(fingerprints) != 1 or None in fingerprints:
         sys.exit("all baseline results must come from the same queries file (queries_sha256)")
     if len(eq_fingerprints) != 1:
@@ -315,6 +323,14 @@ def write_baseline(path, sources):
                 "gate": {"buckets": GATED, "metrics": GATED_KEYS + ["neg_fp"],
                          "rule": "regression when a metric moves the wrong way by more than one query (1/n)"},
                 "configs": configs}
+    if merge and os.path.exists(path):
+        previous = json.load(open(path))
+        if (previous.get("queries_sha256") != baseline["queries_sha256"]
+                or previous.get("equivalents_sha256") != baseline["equivalents_sha256"]):
+            sys.exit("--merge requires matching query and equivalent fingerprints")
+        kept = [name for name in previous["configs"] if name not in configs]
+        baseline["configs"] = {**previous["configs"], **configs}
+        print("kept configs: " + (", ".join(kept) or "none"))
     with open(path, "w") as f:
         json.dump(baseline, f, indent=2, sort_keys=False)
         f.write("\n")
@@ -367,6 +383,7 @@ def main():
     ap.add_argument("--queries", default=os.path.join(DATA, "queries.json"))
     ap.add_argument("--helper", default="helpers/clipstral/clipstral_embed.py")
     ap.add_argument("--split", choices=["dev", "test", "all"], default="all")
+    ap.add_argument("--rerank", action="store_true", help="pass --rerank (local text reranking) to eidx")
     ap.add_argument("--semantic", action="store_true", help="pass --semantic (dense text search) to eidx")
     ap.add_argument("--equivalents", default=os.path.join(DATA, "equivalents.json"),
                     help="near-duplicate labels from label_equivalents.py (used when the file exists)")
@@ -378,16 +395,19 @@ def main():
     ap.add_argument("--config", help="baseline config to gate against (e.g. lexical, semantic)")
     ap.add_argument("--check-result", metavar="RESULT", help="gate an existing result file instead of running")
     ap.add_argument("--write-baseline", metavar="PATH")
+    ap.add_argument("--merge", action="store_true", help="with --write-baseline, keep unlisted configs with matching fingerprints")
     ap.add_argument("--from", dest="sources", nargs="+", metavar="NAME=RESULT")
     args = ap.parse_args()
     if args.check and not args.config:
         ap.error("--check needs --config")
+    if args.merge and not args.write_baseline:
+        ap.error("--merge requires --write-baseline")
     if args.compare:
         compare(*args.compare)
     elif args.write_baseline:
         if not args.sources:
             ap.error("--write-baseline needs --from NAME=RESULT.json ...")
-        write_baseline(args.write_baseline, args.sources)
+        write_baseline(args.write_baseline, args.sources, merge=args.merge)
     elif args.check_result:
         if not args.check:
             ap.error("--check-result needs --check BASELINE --config NAME")

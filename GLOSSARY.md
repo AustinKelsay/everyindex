@@ -66,6 +66,10 @@ _Avoid_: Tag, label, verdict, classification
 A compact search result returned to an **Agent** identifying an **Item** or **Segment**, its **Source**, relevance score, and minimal locator prior to deeper inspection.
 _Avoid_: Hit, result, row
 
+**Reranker**:
+A local model that refines the order of retrieved **Matches** by judging their stored text against the **Agent**’s query. It does not change whether the search is confident.
+_Avoid_: Second search, confidence model
+
 **Peek**:
 A bounded, targeted inspection of a specific **Match**—such as a keyframe, short OCR excerpt, transcript window, or **Decisions**—that gives an **Agent** detail without flooding its context.
 _Avoid_: Fetch, open, dump, read

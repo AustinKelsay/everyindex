@@ -273,6 +273,9 @@ impl McpServer {
         .with_limit(applied_limit)
         .with_max_snippet_chars(applied_max_snippet_chars);
 
+        if let Some(enabled) = input.rerank {
+            sq = sq.with_rerank(enabled);
+        }
         if let Some(floor) = input.min_visual_similarity {
             if !floor.is_finite() || !(-1.0..=1.0).contains(&floor) {
                 return Err(format!(
@@ -638,6 +641,8 @@ impl ToolCallOutcome {
 #[derive(Debug, Deserialize)]
 struct SearchToolArgs {
     #[serde(default)]
+    rerank: Option<bool>,
+    #[serde(default)]
     query: Option<String>,
     #[serde(default)]
     image_path: Option<String>,
@@ -795,6 +800,10 @@ pub fn tool_definitions() -> Vec<Value> {
                         "maximum": MAX_MCP_SNIPPET_CHARS,
                         "default": DEFAULT_MAX_SNIPPET_CHARS,
                         "description": "Maximum characters per Match snippet (hard-clamped at server)."
+                    },
+                    "rerank": {
+                        "type": "boolean",
+                        "description": "Opt in to local text reranking (or disable the server default); failures preserve original results."
                     },
                     "min_visual_similarity": {
                         "type": "number",

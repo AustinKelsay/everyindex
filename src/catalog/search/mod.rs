@@ -14,6 +14,7 @@ mod decisions;
 mod lexical;
 mod media;
 mod reference_image;
+mod rerank;
 mod semantic;
 mod visual;
 
@@ -268,6 +269,12 @@ impl Catalog {
     ) -> Result<Vec<Match>> {
         let filtered = self.apply_item_filters(hits, query, usize::MAX)?;
         let mut reordered = self.demote_exact_duplicate_files(filtered)?;
+        if query.rerank.unwrap_or(self.rerank_enabled) && self.reranker.is_some() {
+            // All preparation/model errors degrade to the exact original order and scores.
+            if let Ok(Some(reranked)) = self.rerank_matches(&reordered, query) {
+                reordered = self.demote_exact_duplicate_files(reranked)?;
+            }
+        }
         reordered.truncate(limit);
         Ok(reordered)
     }
