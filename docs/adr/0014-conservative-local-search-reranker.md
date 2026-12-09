@@ -76,3 +76,11 @@ the transaction lock, silently preserve the original search, and respawn only on
 the next call. Cleanup can add up to 300 ms. Each replacement worker receives its
 own first-request loading allowance. Disabled CLI search performs no reranker
 path resolution, filesystem probes or adapter construction.
+
+## 2026-12-09: Stays opt-in for v0.2.4
+
+The Owner left the default to the maintainer. Reranking stays opt-in. Before it can become the default:
+
+- The first search must not block on the one-time 335 MB model download (up to the 120-second first-request allowance). Fetch the model during install or `eidx doctor`, or skip reranking until the model is cached.
+- A machine that can't run the helper (no Apple Silicon or MLX) must stop retrying after the first failure, for example by caching the failure per process, rather than respawning the helper on every search.
+- The gain should hold up in real use, not only on the one private corpus behind the gate (+0.017 hit@1, +0.046 for documents, no losses).

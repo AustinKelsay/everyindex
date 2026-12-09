@@ -1,6 +1,6 @@
 [package]
 name = "everyindex"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 # Rust 1.89 is the minimum toolchain supporting edition 2024 let-chains (1.88) and std::fs::File::lock() (1.89).
 rust-version = "1.89"
