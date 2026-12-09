@@ -186,7 +186,7 @@
             <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
             <div class="vm-banner" role="status">
               <strong>Video not rendered yet.</strong>
-              <span>The walkthrough MP4 is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+              <span>The walkthrough MP4 (about 24 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
             </div>
           </div>
         </div>
@@ -206,7 +206,7 @@
       <article class="card" id="step-1">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="1. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
-            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 13 ms with 0 files copied and 0 files modified.">
+            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 21 ms with 0 files copied and 0 files modified.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
@@ -214,8 +214,8 @@
           <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 2</div>
           <h3>Register Sources, then sync</h3>
           <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 9.9 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 13 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 4.4 MB.</span></li></ul>
-          <div class="note"><strong>More Sources:</strong> iCloud Drive, Apple Photos, and rclone remotes work the same way with <code>--kind icloud-drive</code>, <code>--kind apple-photos</code>, or <code>--kind rclone</code>.</div>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 12.4 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 21 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.6 MB.</span></li></ul>
+          <div class="note"><strong>More Sources:</strong> iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with <code>--kind icloud-drive</code>, <code>--kind apple-photos</code>, or <code>--kind rclone</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
 eidx --visual \
@@ -254,7 +254,7 @@ eidx status</code></pre>
         <h3>Interpreters at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Interpreter</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
-          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Screenshots, photos, video keyframes</td><td>Exact words inside images</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
+          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Screenshots, photos, video keyframes</td><td>Exact words inside images</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / Photos DB)</td><td>Images, video, audio</td><td>Dimensions, duration, sound, and format filters</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
         </table></div>
         <p class="ref-foot">Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.</p>
       </div>
@@ -274,7 +274,7 @@ eidx status</code></pre>
         <div class="card-copy">
           <div class="kicker"><span class="num">03</span> Part 2 · Step 1 of 3</div>
           <h3>Search words, visuals, and speech at once</h3>
-          <p>With <code>--visual</code>, <code>eidx search</code> fuses text and Clipstral visual rankings. One query can match OCR, PDF text, a transcript, or a picture with no words.</p><p>Video hits come back as <strong>Segments</strong>. The locator carries the time range, like <code>#15000-30000</code>.</p>
+          <p><code>eidx search</code> fuses exact words, semantic meaning (on by default), and <code>--visual</code> Clipstral hits, pushing exact duplicate files to the end.</p><p>Video hits return <strong>Segments</strong> (<code>#15000-30000</code>). Narrow or list Items with <code>--kind</code>, <code>--has-audio</code>, <code>--format</code>, and <code>--min-width</code>.</p>
           <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse art with no matching words</span></li><li><strong>Speech</strong><span>A Whisper transcript Match with its exact range</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
           <div class="note"><strong>Bounded by design:</strong> Snippets cap at 180 characters and <code>--limit</code> defaults to 10.</div>
           <div class="cli">
@@ -295,7 +295,7 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
         <div class="card-copy">
           <div class="kicker"><span class="num">04</span> Part 2 · Step 2 of 3</div>
           <h3>Peek at one Match, not the whole file</h3>
-          <p>Pass any Match locator to <code>eidx peek</code>. Add <code>--keyframe</code> for one JPEG frame or <code>--transcript</code> for a transcript window.</p><p>Every view is bounded. Excerpts cap at 1000 characters by default and page with <code>--offset</code>. Keyframes default to 512 px.</p>
+          <p>Pass any Match locator to <code>eidx peek</code> to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add <code>--keyframe</code> for one JPEG frame or <code>--transcript</code> for a transcript window.</p><p>Every view is bounded. Excerpts cap at 1000 characters by default and page with <code>--offset</code>. Keyframes default to 512 px.</p>
           <ul class="facts"><li><strong>This Segment</strong><span>109 OCR characters and one 17 KB frame</span></li><li><strong>Over MCP</strong><span>Keyframes arrive as native image blocks your Agent can see</span></li></ul>
 
           <div class="cli">
@@ -336,7 +336,7 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
         <h3>Search, Peek, and Triage at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Command</th><th>Returns</th></tr></thead>
-          <tbody><tr><td><code>eidx search &quot;words&quot;</code></td><td>Compact Matches with short snippets</td></tr><tr><td><code>eidx --visual search &quot;a scene&quot;</code></td><td>Fuses visual Matches above the 0.18 similarity floor</td></tr><tr><td><code>eidx --visual search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>eidx search --decision key=outcome</code></td><td>Matches filtered by a stored Decision</td></tr><tr><td><code>eidx peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>eidx peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>eidx triage --source screens --all --question is_clutter --kind noul --instructions &quot;Is this throwaway clutter?&quot; --expect yes --min-confidence 0.85</code></td><td>Calibrated yes or no Decisions at the 0.85 eval bar (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
+          <tbody><tr><td><code>eidx search &quot;words&quot;</code></td><td>Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end)</td></tr><tr><td><code>eidx --visual search &quot;a scene&quot;</code></td><td>Fuses visual Matches above the 0.18 similarity floor</td></tr><tr><td><code>eidx --visual search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>eidx search --kind video --has-audio</code></td><td>Items filtered by kind, sound, format, or minimum dimensions (standalone or with a query)</td></tr><tr><td><code>eidx search --decision key=outcome</code></td><td>Matches filtered by a stored Decision</td></tr><tr><td><code>eidx peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>eidx peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>eidx triage --source screens --all --question is_clutter --kind noul --instructions &quot;Is this throwaway clutter?&quot; --expect yes --min-confidence 0.85</code></td><td>Calibrated yes or no Decisions at the 0.85 eval bar (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
         </table></div>
         <p class="ref-foot">Matches stay small on purpose. Your Agent peeks only at what it needs.</p>
       </div>
@@ -376,7 +376,7 @@ eidx --visual launchd install --no-load</code></pre>
       <article class="card" id="step-7">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/08-maintenance.png" data-cap="7. Remove a Source, compact the Catalog, add completions" aria-label="Enlarge Remove a Source, compact the Catalog, add completions">
-            <img src="annotated/08-maintenance.png" loading="lazy" width="1440" height="900" alt="eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 20.0 KB of Catalog space, and eidx completions prints a zsh completion script.">
+            <img src="annotated/08-maintenance.png" loading="lazy" width="1440" height="900" alt="eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 24.0 KB of Catalog space, and eidx completions prints a zsh completion script.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
@@ -384,7 +384,7 @@ eidx --visual launchd install --no-load</code></pre>
           <div class="kicker"><span class="num">07</span> Part 3 · Step 2 of 3</div>
           <h3>Remove a Source, compact the Catalog, add completions</h3>
           <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
-          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>20.0 KB (4.2 MB to 4.2 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.1.0</code></span></li></ul>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>24.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.2.3</code></span></li></ul>
           <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch

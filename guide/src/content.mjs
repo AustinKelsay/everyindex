@@ -107,7 +107,7 @@ export function guideSpec(session, video) {
               { label: 'Idle pass', desc: `${f.idleSkipped} skipped, updated=${f.idleUpdated}, in ${f.sync2Ms} ms` },
               { label: 'Your files', desc: filesLine },
             ],
-            note: { kicker: 'More Sources', text: 'iCloud Drive, Apple Photos, and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.' },
+            note: { kicker: 'More Sources', text: 'iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.' },
             cli: [S.add_screens.display, S.sync1.display].join('\n'),
           },
           {
@@ -131,8 +131,10 @@ export function guideSpec(session, video) {
           rows: [
             ['**Apple Vision OCR**', 'Screenshots, photos, video keyframes', 'Exact words inside images'],
             ['**pdftotext**', 'PDFs', 'Page text'],
+            ['**Semantic text** (`qwen3-embedding:0.6b`)', 'Stored text, OCR, PDFs, transcripts', 'Meaning-based text search, on by default via Ollama'],
             ['**Clipstral MLX**', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
             ['**Whisper** (`whisper-cli`)', 'Speech in audio and video', 'Timestamped transcripts'],
+            ['**Media facts** (`ffprobe` / Photos DB)', 'Images, video, audio', 'Dimensions, duration, sound, and format filters'],
             ['**Clef** via Ollama', 'Items you choose to triage', 'Calibrated Decisions (Part 2)'],
           ],
           foot: 'Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.',
@@ -148,8 +150,8 @@ export function guideSpec(session, video) {
             plate: '02-hybrid-search',
             title: 'Search words, visuals, and speech at once',
             paragraphs: [
-              'With `--visual`, `eidx search` fuses text and Clipstral visual rankings. One query can match OCR, PDF text, a transcript, or a picture with no words.',
-              'Video hits come back as **Segments**. The locator carries the time range, like `#15000-30000`.',
+              '`eidx search` fuses exact words, semantic meaning (on by default), and `--visual` Clipstral hits, pushing exact duplicate files to the end.',
+              'Video hits return **Segments** (`#15000-30000`). Narrow or list Items with `--kind`, `--has-audio`, `--format`, and `--min-width`.',
             ],
             bullets: [
               { label: 'Visual', desc: 'Clipstral finds the lighthouse art with no matching words' },
@@ -163,7 +165,7 @@ export function guideSpec(session, video) {
             plate: '03-bounded-peek',
             title: 'Peek at one Match, not the whole file',
             paragraphs: [
-              'Pass any Match locator to `eidx peek`. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.',
+              'Pass any Match locator to `eidx peek` to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.',
               'Every view is bounded. Excerpts cap at 1000 characters by default and page with `--offset`. Keyframes default to 512 px.',
             ],
             bullets: [
@@ -195,9 +197,10 @@ export function guideSpec(session, video) {
           title: 'Search, Peek, and Triage at a glance',
           headers: ['Command', 'Returns'],
           rows: [
-            ['`eidx search "words"`', 'Compact Matches with short snippets'],
+            ['`eidx search "words"`', 'Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end)'],
             ['`eidx --visual search "a scene"`', 'Fuses visual Matches above the 0.18 similarity floor'],
             ['`eidx --visual search --image <file>`', 'Look-alike Images and video Segments'],
+            ['`eidx search --kind video --has-audio`', 'Items filtered by kind, sound, format, or minimum dimensions (standalone or with a query)'],
             ['`eidx search --decision key=outcome`', 'Matches filtered by a stored Decision'],
             ['`eidx peek <locator> --keyframe`', 'One bounded JPEG frame'],
             ['`eidx peek <locator> --transcript`', 'One bounded transcript window'],

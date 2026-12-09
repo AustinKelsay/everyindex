@@ -204,7 +204,7 @@
       <div class="ov-card glass a-c2">
         <svg viewBox="0 0 56 56" aria-hidden="true"><path d="M5 28s8.5-14 23-14 23 14 23 14-8.5 14-23 14S5 28 5 28z" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linejoin="round"/><circle cx="28" cy="28" r="7" fill="none" stroke="#afc58e" stroke-width="2.4"/><circle cx="28" cy="28" r="2.6" fill="#afc58e"/></svg>
         <h3>Every modality</h3>
-        <p>Vision OCR, <span class="nw">Clipstral 8-bit MLX,</span> Whisper, Clef.</p>
+        <p>OCR, semantic text, <span class="nw">Clipstral MLX,</span> Whisper, Clef.</p>
       </div>
       <div class="ov-card glass a-c3">
         <svg viewBox="0 0 56 56" aria-hidden="true"><rect x="12" y="25" width="32" height="22" rx="5" fill="none" stroke="#afc58e" stroke-width="2.4"/><path d="M19 25v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linecap="round"/><circle cx="28" cy="36" r="3" fill="#afc58e"/></svg>
@@ -264,7 +264,7 @@
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Matches are pointers: <b>a Source, a score, a Segment timestamp.</b></div>
+      <div class="cap glass" data-stage="0">Meaning, words, and visuals fused. <b>Matches stay compact.</b></div>
       <div class="cap glass" data-stage="1">One keyframe and a short transcript. <b>Agent context stays small.</b></div>
     </div>
   </section>
@@ -521,6 +521,7 @@ const TERMS = {
       { out: '[0.0271] (photos:hybrid) photos://Photos Library/7C2E91A4-5B1D-4F0E-9A3C-2D8F1B6E4A10 · Q3 BUDGET whiteboard', id: 'm4', stagger: 0.1 },
       { cmd: 'eidx peek ~/Screens/q3-review.mov#42000-57000 --keyframe --transcript', at: 3.95 },
       { out: '~/Screens/q3-review.mov#42000-57000 [source=screens, kind=video, status=active, bytes=48213504]', id: 'p1' },
+      { out: 'media: 1920x1080 · 84.0 s · sound · mov' },
       { out: 'segment: id=318 index=2 range=42000ms..57000ms locator=~/Screens/q3-review.mov#42000-57000' },
       { out: 'keyframe: 512x288 image/jpeg @ 49500ms (18736 bytes; pass --json for base64 payload)' },
       { out: '--- transcript (whisper_cli@ggml-large-v3-turbo-q5_0) [offset=0, total_chars=92, truncated=false range=42000ms..57000ms] ---' },
@@ -555,14 +556,14 @@ const TERMS = {
   },
   always: {
     items: [
-      { cmd: 'eidx --visual launchd install --interval-secs 300', at: 0.45 },
+      { cmd: 'eidx --visual launchd install', at: 0.45 },
       { out: `Installed LaunchAgent '${LA}' -> ~/Library/LaunchAgents/${LA}.plist (loaded=true)`, id: 'l1' },
       { out: `Logs: ~/.local/share/everyindex/logs/${LA}.out.log | ~/.local/share/everyindex/logs/${LA}.err.log`, id: 'l2', cls: 'dim' },
-      { cmd: 'eidx --visual watch --interval-secs 60', at: 2.65 },
-      { out: "[watch #1] 'screens': indexed=2, updated=1, skipped=212, stale=0, errors=0", id: 'w1', gap: 0.35 },
-      { out: "[watch #1] 'icloud-docs': indexed=0, updated=1, skipped=611, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #1] 'photos': indexed=3, updated=0, skipped=1480, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #1] 'gdrive': indexed=0, updated=0, skipped=388, stale=0, errors=0", id: 'w4', stagger: 0.1 },
+      { cmd: 'eidx --visual watch', at: 2.65 },
+      { out: 'watch: listening for filesystem events on 2 Source root(s) (debounce 2000ms, full pass 300s)', id: 'w1', cls: 'dim', gap: 0.3 },
+      { out: "[watch #1 initial] 'screens': indexed=0, updated=0, skipped=214, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #2 events] 'screens': indexed=2, updated=1, skipped=214, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #2 events] 'photos': indexed=3, updated=0, skipped=1480, stale=0, errors=0", id: 'w4', stagger: 0.1 },
       { out: '^C', cls: 'dim', gap: 2.0 },
       { cmd: "eidx --visual mcp serve < list-tools.jsonl | jq -r '.result.tools[]?.name'", at: 7.25 },
       { out: 'Everyindex read-only MCP server ready on stdio.', gap: 0.25 },
@@ -591,7 +592,8 @@ const HL = [
   [/(512x288 image\/jpeg)/g, 'sg'],
   [/(:decision\))/g, 'sg'],
   [/(\(loaded=true\))/g, 'sg'],
-  [/^(\[watch #\d+\])/g, 'sg'],
+  [/^(\[watch #\d+(?:\s+[a-z]+)?\])/g, 'sg'],
+  [/^(media:)/g, 'sg'],
   [/(read-only MCP server)/g, 'sg'],
   [/^(search|peek|triage)$/g, 'sg'],
   [/(= yes \[confidence=0\.\d+\])/g, 'sg'],

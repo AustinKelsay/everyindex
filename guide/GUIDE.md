@@ -10,7 +10,7 @@ Open the interactive version at [`index.html`](index.html) or the widescreen PDF
 
 [![Walkthrough video poster](../marketing/out/poster.png)](../marketing/out/poster.png)
 
-The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
+The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 24 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
 
 | Time | Chapter |
 | --- | --- |
@@ -31,17 +31,17 @@ Point `eidx` at folders you already use. It reads them in place and keeps a smal
 
 ### 1. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 13 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 21 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
 `eidx sync` runs local **Interpreters** on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.
 
-- **First pass:** 25 Items across 4 Sources in 9.9 s
-- **Idle pass:** 25 skipped, updated=0, in 13 ms
-- **Your files:** 0 copied, 0 modified. One Catalog file of 4.4 MB.
+- **First pass:** 25 Items across 4 Sources in 12.4 s
+- **Idle pass:** 25 skipped, updated=0, in 21 ms
+- **Your files:** 0 copied, 0 modified. One Catalog file of 8.6 MB.
 
-> **More Sources:** iCloud Drive, Apple Photos, and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.
+> **More Sources:** iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.
 
 ```bash
 eidx source add ~/Desktop/Screens --name screens
@@ -74,8 +74,10 @@ eidx status
 | --- | --- | --- |
 | **Apple Vision OCR** | Screenshots, photos, video keyframes | Exact words inside images |
 | **pdftotext** | PDFs | Page text |
+| **Semantic text** (`qwen3-embedding:0.6b`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search, on by default via Ollama |
 | **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
 | **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
+| **Media facts** (`ffprobe` / Photos DB) | Images, video, audio | Dimensions, duration, sound, and format filters |
 | **Clef** via Ollama | Items you choose to triage | Calibrated Decisions (Part 2) |
 
 Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.
@@ -90,9 +92,9 @@ Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** op
 
 ![eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.](annotated/02-hybrid-search.png)
 
-With `--visual`, `eidx search` fuses text and Clipstral visual rankings. One query can match OCR, PDF text, a transcript, or a picture with no words.
+`eidx search` fuses exact words, semantic meaning (on by default), and `--visual` Clipstral hits, pushing exact duplicate files to the end.
 
-Video hits come back as **Segments**. The locator carries the time range, like `#15000-30000`.
+Video hits return **Segments** (`#15000-30000`). Narrow or list Items with `--kind`, `--has-audio`, `--format`, and `--min-width`.
 
 - **Visual:** Clipstral finds the lighthouse art with no matching words
 - **Speech:** A Whisper transcript Match with its exact range
@@ -109,7 +111,7 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
 
 ![eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.](annotated/03-bounded-peek.png)
 
-Pass any Match locator to `eidx peek`. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.
+Pass any Match locator to `eidx peek` to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.
 
 Every view is bounded. Excerpts cap at 1000 characters by default and page with `--offset`. Keyframes default to 512 px.
 
@@ -148,9 +150,10 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80
 
 | Command | Returns |
 | --- | --- |
-| `eidx search "words"` | Compact Matches with short snippets |
+| `eidx search "words"` | Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end) |
 | `eidx --visual search "a scene"` | Fuses visual Matches above the 0.18 similarity floor |
 | `eidx --visual search --image <file>` | Look-alike Images and video Segments |
+| `eidx search --kind video --has-audio` | Items filtered by kind, sound, format, or minimum dimensions (standalone or with a query) |
 | `eidx search --decision key=outcome` | Matches filtered by a stored Decision |
 | `eidx peek <locator> --keyframe` | One bounded JPEG frame |
 | `eidx peek <locator> --transcript` | One bounded transcript window |
@@ -188,15 +191,15 @@ eidx --visual launchd install --no-load
 
 ### 7. Remove a Source, compact the Catalog, add completions
 
-![eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 20.0 KB of Catalog space, and eidx completions prints a zsh completion script.](annotated/08-maintenance.png)
+![eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 24.0 KB of Catalog space, and eidx completions prints a zsh completion script.](annotated/08-maintenance.png)
 
 `eidx source remove <NAME>` drops a Source and its Catalog entries. Your files are never touched. Here a throwaway `scratch` Source was added just for this step.
 
 `eidx compact` runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. `eidx completions <shell>` prints a completion script for bash, elvish, fish, powershell, or zsh.
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
-- **Reclaimed:** 20.0 KB (4.2 MB to 4.2 MB)
-- **Version:** `eidx --version` prints `0.1.0`
+- **Reclaimed:** 24.0 KB (8.3 MB to 8.3 MB)
+- **Version:** `eidx --version` prints `0.2.3`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 
