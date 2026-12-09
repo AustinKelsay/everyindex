@@ -22,13 +22,27 @@ use super::{Catalog, CatalogError, Match, PeekRequest, Result, SearchOutcome, Se
 
 use crate::connector::ItemMediaKind;
 use crate::interpreter::{
-    TEXT_EMBEDDING_DIM, VisualEmbeddingInterpreter, l2_normalize_embedding,
-    normalize_text_embedding,
+    TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter, VisualEmbeddingInterpreter,
+    l2_normalize_embedding, normalize_text_embedding,
 };
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter};
 use semantic::DenseMatch;
 use std::collections::HashMap;
+
+/// Embeds a query for the semantic (dense) pass. Any failure (backend down, 5xx, malformed
+/// JSON, wrong dimension, zero-norm vector, timeout) yields `None`, and search degrades to
+/// lexical + visual instead of failing. Runs alongside the visual query embedding, so a visual
+/// error is only reported once this call returns (at most the text backend's timeout).
+fn embed_semantic_query(text: &dyn TextEmbeddingInterpreter, query: &str) -> Option<Vec<f32>> {
+    if text.dimension() == TEXT_EMBEDDING_DIM {
+        text.embed_query(query)
+            .and_then(|raw| normalize_text_embedding(raw, TEXT_EMBEDDING_DIM))
+            .ok()
+    } else {
+        None
+    }
+}
 
 impl Catalog {
     /// Strict search: returns no Matches when nothing clears a confidence floor.
@@ -160,12 +174,34 @@ impl Catalog {
             max_snippet_chars,
         )?;
 
-        let visual_hits = match visual {
-            Some(visual) if active_in_scope > 0 => {
-                let raw_text_emb = visual.embed_text(raw_text)?;
-                let normalized_text_emb = l2_normalize_embedding(raw_text_emb, visual.dimension())?;
+        let text_interpreter = self
+            .text_interpreter
+            .as_deref()
+            .filter(|_| semantic_in_scope);
+        let visual = visual.filter(|_| active_in_scope > 0);
+
+        // Only the independent interpreter calls run concurrently; SQLite stays on this thread.
+        let (visual_embedding, query_embedding) = match (visual, text_interpreter) {
+            (Some(visual), Some(text)) => std::thread::scope(|scope| {
+                let semantic = scope.spawn(|| embed_semantic_query(text, raw_text));
+                let visual_embedding = visual.embed_text(raw_text);
+                let query_embedding = match semantic.join() {
+                    Ok(embedding) => embedding,
+                    // A visual error wins, as it did when the calls ran one after the other.
+                    Err(_) if visual_embedding.is_err() => None,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                };
+                (Some(visual_embedding), query_embedding)
+            }),
+            (Some(visual), None) => (Some(visual.embed_text(raw_text)), None),
+            (None, Some(text)) => (None, embed_semantic_query(text, raw_text)),
+            (None, None) => (None, None),
+        };
+        let visual_hits = match (visual, visual_embedding) {
+            (Some(visual), Some(embedding)) => {
+                let normalized = l2_normalize_embedding(embedding?, visual.dimension())?;
                 self.search_visual_knn(
-                    &normalized_text_emb,
+                    &normalized,
                     query.source.as_deref(),
                     candidate_limit,
                     max_snippet_chars,
@@ -175,11 +211,7 @@ impl Catalog {
             _ => Vec::new(),
         };
 
-        let Some(text_interpreter) = self
-            .text_interpreter
-            .as_deref()
-            .filter(|_| semantic_in_scope)
-        else {
+        if text_interpreter.is_none() {
             let fused = fuse_rrf(
                 exact_lexical_hits,
                 or_fallback_hits,
@@ -187,19 +219,9 @@ impl Catalog {
                 candidate_limit,
             );
             return confident(self.finalize_text_matches(fused, query, limit));
-        };
+        }
 
-        // Semantic (dense) pass: max-sim over stored text chunks, fused after lexical + visual.
-        // Any embedding failure (backend down, 5xx, malformed JSON, wrong dimension, zero-norm
-        // vector, timeout) degrades to lexical + visual instead of failing the search.
-        let query_embedding = if text_interpreter.dimension() == TEXT_EMBEDDING_DIM {
-            text_interpreter
-                .embed_query(raw_text)
-                .and_then(|raw| normalize_text_embedding(raw, TEXT_EMBEDDING_DIM))
-                .ok()
-        } else {
-            None
-        };
+        // Semantic failures degrade to lexical + visual instead of failing the search.
         let (dense_matches, dense_available) = match query_embedding {
             Some(normalized_query_emb) => {
                 let matches = self.search_semantic_knn(

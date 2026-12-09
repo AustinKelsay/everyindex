@@ -772,3 +772,122 @@ fn unconfident_queries_return_nothing_strictly_but_the_closest_matches_flagged()
     assert!(outcome.confident);
     assert_eq!(outcome.matches, catalog.search(&exact).unwrap());
 }
+
+/// Visual query embedder for the concurrency test: the query call waits until the text query
+/// embedding has started (proving the two run at the same time), then answers or fails.
+struct RendezvousVisual {
+    text_started: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    fail: bool,
+}
+
+impl everyindex::interpreter::VisualEmbeddingInterpreter for RendezvousVisual {
+    fn name(&self) -> &str {
+        "weak-visual"
+    }
+    fn version(&self) -> &str {
+        "1"
+    }
+    fn embed_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError> {
+        WeakVisual.embed_image(path)
+    }
+    fn embed_text(&self, query: &str) -> Result<Vec<f32>, InterpreterError> {
+        let waited = self
+            .text_started
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5));
+        if waited.is_err() {
+            return Err(InterpreterError::VisualEmbedding {
+                message: "text query embedding never ran concurrently".to_string(),
+            });
+        }
+        if self.fail {
+            return Err(InterpreterError::VisualEmbedding {
+                message: "visual helper failed".to_string(),
+            });
+        }
+        WeakVisual.embed_text(query)
+    }
+    fn embed_video_frames(
+        &self,
+        frames: &[std::path::PathBuf],
+    ) -> Result<Vec<f32>, InterpreterError> {
+        WeakVisual.embed_video_frames(frames)
+    }
+}
+
+/// Text query embedder that announces it has started, then answers, fails or panics.
+struct SignallingText {
+    started: std::sync::mpsc::Sender<()>,
+    reply: fn() -> Result<Vec<f32>, InterpreterError>,
+}
+
+impl TextEmbeddingInterpreter for SignallingText {
+    fn name(&self) -> &str {
+        "fake_text_embed"
+    }
+    fn version(&self) -> &str {
+        "v1"
+    }
+    fn dimension(&self) -> usize {
+        TEXT_EMBEDDING_DIM
+    }
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        Ok(texts.iter().map(|t| embed_words(t)).collect())
+    }
+    fn embed_query(&self, _: &str) -> Result<Vec<f32>, InterpreterError> {
+        self.started.send(()).unwrap();
+        (self.reply)()
+    }
+}
+
+#[test]
+fn visual_and_text_query_embeddings_run_concurrently_and_keep_error_precedence() {
+    let fx = fixture();
+    std::fs::write(fx.root.join("sunset.png"), TINY_PNG).unwrap();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (embedder, _, _) = FakeTextEmbedder::new("v1");
+    catalog
+        .sync_source(
+            "docs",
+            &suite(Some(embedder)).with_visual(Box::new(WeakVisual)),
+        )
+        .unwrap();
+    let query = SearchQuery::new("invoice consulting").with_limit(5);
+
+    let mut arm = |visual_fails: bool, reply: fn() -> Result<Vec<f32>, InterpreterError>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        catalog.set_visual_interpreter(Some(Box::new(RendezvousVisual {
+            text_started: std::sync::Mutex::new(rx),
+            fail: visual_fails,
+        })));
+        catalog.set_text_interpreter(Some(Box::new(SignallingText { started: tx, reply })));
+        catalog.search(&query)
+    };
+
+    // Both succeed: the visual call only answers once the text call is running.
+    let matches = arm(false, || Ok(embed_words("invoice consulting"))).unwrap();
+    assert!(
+        matches[0].relative_path.ends_with("taxes.txt"),
+        "{matches:?}"
+    );
+
+    // A semantic failure still degrades to lexical + visual.
+    let matches = arm(false, || {
+        Err(InterpreterError::TextEmbeddingUnavailable {
+            message: "timed out".to_string(),
+        })
+    })
+    .unwrap();
+    assert!(
+        matches[0].relative_path.ends_with("taxes.txt"),
+        "{matches:?}"
+    );
+
+    // A visual error fails the search, even when the text call succeeds or panics.
+    assert!(arm(true, || Ok(embed_words("invoice"))).is_err());
+    assert!(arm(true, || panic!("text embedder bug")).is_err());
+}
