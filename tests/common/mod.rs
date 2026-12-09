@@ -38,6 +38,8 @@ pub fn eidx_bin() -> Command {
     let mut cmd = Command::new(eidx_bin_path());
     cmd.env("EIDX_SEMANTIC", "0");
     cmd.env("EIDX_RERANK", "0");
+    // The query log is opt-in (ADR 0015); a developer's own setting must not leak into tests.
+    cmd.env_remove("EIDX_QUERY_LOG");
     cmd
 }
 

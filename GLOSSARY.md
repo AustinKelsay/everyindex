@@ -74,6 +74,10 @@ _Avoid_: Second search, confidence model
 A bounded, targeted inspection of a specific **Match**—such as a keyframe, short OCR excerpt, transcript window, or **Decisions**—that gives an **Agent** detail without flooding its context.
 _Avoid_: Fetch, open, dump, read
 
+**Query log**:
+An opt-in, local-only file (`query_log.jsonl`, beside the **Catalog**) recording the **Owner**'s real searches and **Peeks** as query text plus **Item** and **Segment** ids, never snippets, contents, or paths. It exists so a **Hill climb** can use real queries (ADR 0015).
+_Avoid_: History, telemetry, analytics
+
 ### Evaluation
 
 **Eval corpus**:

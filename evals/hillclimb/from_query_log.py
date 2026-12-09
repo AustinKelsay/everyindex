@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Build known-item queries from the Owner's real searches (the opt-in query log, ADR 0015).
+
+`eidx --query-log` (or EIDX_QUERY_LOG=1) appends one JSON line per search and peek to
+`query_log.jsonl` beside the Catalog: query text, filters, and result ids only. A search that
+is followed within --window-minutes by a peek of an item that was in that search's results is
+a real "this was the one" signal. This script turns those pairs into queries in the same
+schema as `queries.json`, with the target's locator looked up (read-only) in the Catalog:
+
+  from_query_log.py                                   # log beside the live Catalog -> $H/queries_real.json
+  from_query_log.py LOG --catalog CATALOG --out OUT   # explicit paths
+
+Same query text asked more than once (ignoring case and spacing) becomes one query whose
+expected locators are every item peeked after it. The dev/test split is a hash of the
+normalised query text, so it never changes as the log grows.
+
+Privacy: the log and the output hold the Owner's real queries and stay under $H, outside the
+repo (the script refuses an --out inside it). The script prints counts only; never add output
+that echoes a query or a locator. Peeked ids are looked up in a read-only Catalog, so pass a
+snapshot or the live Catalog that the ids came from.
+"""
+import argparse
+import collections
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("EIDX_HILLCLIMB_DATA") or os.path.join(HOME, ".local/share/everyindex/hillclimb")
+DEFAULT_CATALOG = os.environ.get("EIDX_CATALOG") or os.path.join(HOME, ".local/share/everyindex/catalog.sqlite")
+LOG_NAME = "query_log.jsonl"
+REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+
+def normalize(query):
+    return re.sub(r"\s+", " ", query).strip().casefold()
+
+
+def split_for(norm_query):
+    """Deterministic 50/50 dev/test split on the normalised query text."""
+    return "dev" if hashlib.sha256(norm_query.encode()).digest()[0] % 2 == 0 else "test"
+
+
+def read_events(path):
+    """Events in time order, plus the number of unreadable lines."""
+    events, bad = [], 0
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            try:
+                ev = json.loads(line)
+                if ev["event"] not in ("search", "peek") or not isinstance(ev["ts_ms"], int):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                bad += 1
+                continue
+            events.append(ev)
+    events.sort(key=lambda e: e["ts_ms"])  # stable: concurrent writers may interleave slightly
+    return events, bad
+
+
+def inside(path, root):
+    """True when `path` is `root` or under it. Each existing ancestor is compared by identity
+    (`samefile`), so differently cased spellings on a case-insensitive filesystem still match."""
+    p = os.path.abspath(path)
+    while True:
+        if os.path.exists(p) and os.path.samefile(p, root):
+            return True
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+
+
+def pair_events(events, window_ms):
+    """(search, peek) pairs: the latest earlier search with query text whose results held the peeked item."""
+    pairs, searches = [], []
+    for ev in events:
+        if ev["event"] == "search":
+            if isinstance(ev.get("query"), str) and normalize(ev["query"]) and not ev.get("image_query"):
+                searches.append(ev)
+            continue
+        for s in reversed(searches):
+            if ev["ts_ms"] - s["ts_ms"] > window_ms:
+                break
+            if any(isinstance(r, list) and r and r[0] == ev.get("item_id") for r in s.get("results") or []):
+                pairs.append((s, ev))
+                break
+    return pairs
+
+
+def modality(kind, source_kind):
+    if kind in ("pdf", "text"):
+        return "doc"
+    if kind in ("video", "audio"):
+        return "av"
+    return "photo" if source_kind == "apple_photos" else "screenshot"
+
+
+def build(log_path, catalog_path, window_minutes=10):
+    """Returns (queries document, counts). Counts are the only thing safe to print."""
+    events, bad = read_events(log_path)
+    pairs = pair_events(events, int(window_minutes * 60_000))
+    db = sqlite3.connect("file:%s?mode=ro" % catalog_path, uri=True)
+    try:
+        by_query = collections.OrderedDict()  # normalised query -> accumulated target info
+        unresolved = 0
+        for search, peek in pairs:
+            row = db.execute(
+                "select i.locator, i.media_kind, i.source_id, s.kind from items i "
+                "join sources s on s.id = i.source_id where i.id = ? and i.status = 'active'",
+                (peek["item_id"],),
+            ).fetchone()
+            if row is None:
+                unresolved += 1
+                continue
+            locator, kind, source_id, source_kind = row
+            q = by_query.setdefault(normalize(search["query"]), {
+                "query": search["query"].strip(), "locators": [], "segments": [],
+                "kind": kind, "source_id": source_id, "source_kind": source_kind})
+            if locator not in q["locators"]:
+                q["locators"].append(locator)
+            if peek.get("segment_id") is not None and peek["segment_id"] not in q["segments"]:
+                q["segments"].append(peek["segment_id"])
+    finally:
+        db.close()
+    queries = []
+    for n, (norm, q) in enumerate(by_query.items()):
+        item = {"id": "r%04d" % n, "modality": modality(q["kind"], q["source_kind"]), "style": "real",
+                "query": q["query"], "expected_locators": q["locators"], "source_id": q["source_id"],
+                "media_kind": q["kind"], "specific": None, "split": split_for(norm)}
+        if q["segments"]:
+            item["expected_segment_ids"] = q["segments"]
+        queries.append(item)
+    counts = {
+        "events": len(events), "unreadable_lines": bad,
+        "searches": sum(e["event"] == "search" for e in events),
+        "peeks": sum(e["event"] == "peek" for e in events),
+        "pairs": len(pairs), "unresolved_items": unresolved, "queries": len(queries),
+        "dev": sum(q["split"] == "dev" for q in queries), "test": sum(q["split"] == "test" for q in queries),
+    }
+    for mod, n in collections.Counter(q["modality"] for q in queries).items():
+        counts["modality_" + mod] = n
+    return {"seed": None, "generator_model": "query_log", "queries": queries}, counts
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("log", nargs="?", help="query log (default: %s beside --catalog)" % LOG_NAME)
+    ap.add_argument("--catalog", default=DEFAULT_CATALOG, help="Catalog to look targets up in, read-only (default: the live one)")
+    ap.add_argument("--out", default=os.path.join(DATA, "queries_real.json"))
+    ap.add_argument("--window-minutes", type=float, default=10.0, help="how soon after a search a peek still counts (default 10)")
+    a = ap.parse_args(argv)
+    catalog = os.path.realpath(os.path.expanduser(a.catalog))
+    log = os.path.realpath(os.path.expanduser(a.log)) if a.log else os.path.join(os.path.dirname(catalog), LOG_NAME)
+    out = os.path.realpath(os.path.expanduser(a.out))
+    if inside(out, REPO):
+        sys.exit("--out must be outside the git repo (it holds real query text)")
+    if not os.path.isfile(catalog):
+        sys.exit("no Catalog at the given path")
+    if not os.path.isfile(log):
+        sys.exit("no query log at the given path; turn it on with EIDX_QUERY_LOG=1 and search for a while first")
+    doc, counts = build(log, catalog, a.window_minutes)
+    os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    os.fchmod(fd, 0o600)  # an existing, looser file is tightened too
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+    print(" ".join("%s=%s" % kv for kv in counts.items()))
+
+
+if __name__ == "__main__":
+    main()

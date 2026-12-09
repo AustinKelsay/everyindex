@@ -156,6 +156,18 @@ helper's last stderr lines in the LaunchAgent log. The LaunchAgent copies `HF_HO
 downloads into the cache your searches check; reinstall it after changing them. A partial download
 counts as missing until `eidx fetch-rerank-model` (or the next Sync) completes it.
 
+#### Opt-in query log
+
+Off by default. To build future evals from your real searches, turn on a local log:
+
+```bash
+export EIDX_QUERY_LOG=1          # or pass --query-log; `eidx mcp setup --query-log` forwards it to the MCP server
+eidx doctor                      # shows whether it is on and its size
+eidx query-log clear             # deletes it
+```
+
+Each `search` and `peek` (CLI and MCP) appends one JSON line to `query_log.jsonl` beside the Catalog (mode 0600): your query text, filters, flags, and result **ids**. It never holds snippets, OCR, transcripts, file contents, or paths, and nothing leaves your Mac (ADR 0015). `evals/hillclimb/from_query_log.py` turns it into real known-item queries; see `evals/hillclimb/README.md`.
+
 ### 3. Calibrated Clef Triage
 
 ```bash
@@ -275,3 +287,5 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 ## Privacy Boundary
 
 The **Catalog** and all local **Interpreters** run strictly on your Mac. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
+
+The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is the one other file Everyindex writes. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it. `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.

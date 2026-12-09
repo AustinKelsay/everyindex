@@ -49,7 +49,7 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the six always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the seven always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `query_log`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
 
 ## Module map
 
@@ -135,6 +135,16 @@ flowchart TB
   - The **Privacy boundary** notice ships in `initialize` instructions, `eidx mcp setup`, and stderr at `eidx mcp serve` startup (ADR 0006).
   - No tool can move, rename, copy, tag, or delete an **Item** (ADR 0011).
 - **Tests:** `mcp_server_e2e.rs`.
+
+### Query log (`src/query_log.rs`)
+
+- **Interface:** `QueryLog::new(path, semantic, rerank)` / `QueryLog::beside_catalog(catalog_path, semantic, rerank)`, `log_search(QuerySurface, &SearchQuery, &SearchOutcome)`, `log_peek(QuerySurface, &PeekResult)`, `query_log_path`, `query_log_size`, `clear_query_log`, and `QUERY_LOG_FILE_NAME` (`query_log.jsonl`). `McpServer::with_query_log` attaches one to the server; the CLI builds one per `search` / `peek` when `--query-log` or `EIDX_QUERY_LOG=1` is set. Without it nothing is written.
+- **Implementation:** one JSON line per event, appended in a single write to `query_log.jsonl` beside the **Catalog**, created `0600` (an existing file is tightened). Search lines hold the query text, filters, flags, `confident`, and `[item_id, segment_id, rank]` results. Peek lines hold the ids. A write failure drops the line and prints at most one stderr note per `QueryLog`. `eidx doctor` reports it (`query_log` check) and `eidx query-log clear` deletes it. `eidx watch` ignores the file when the Catalog lives inside a Source root.
+- **Invariants:**
+  - Off by default, local-only, and never written with snippets, OCR, transcripts, contents, locators, or paths (ADR 0015).
+  - A logging failure never fails a search or peek.
+- **Consumer:** `evals/hillclimb/from_query_log.py` (tests: `evals/hillclimb/test_from_query_log.py`).
+- **Tests:** `query_log_e2e.rs`.
 
 ### Launchd (`src/launchd.rs`) and `eidx watch`
 

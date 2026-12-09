@@ -42,8 +42,10 @@ STYLES = ["question", "partial_memory", "short_keywords", "visual_description", 
 
 class Mcp:
     def __init__(self, cmd):
+        # The eval's own searches never land in a query log (ADR 0015).
+        env = {**os.environ, "EIDX_QUERY_LOG": "0"}
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
         self.n = 0
         self.call("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "hillclimb", "version": "1"}})

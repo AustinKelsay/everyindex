@@ -278,6 +278,7 @@ dependencies = [
  "cc",
  "clap",
  "clap_complete",
+ "libc",
  "notify",
  "rusqlite",
  "serde",

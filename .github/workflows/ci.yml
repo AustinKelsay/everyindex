@@ -49,6 +49,9 @@ jobs:
           node --check guide/build.mjs
           node --check guide/src/capture.mjs
 
+      - name: Run hill-climb script tests
+        run: python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'
+
       - name: Run unit and integration tests
         run: cargo test --all-features --quiet
 

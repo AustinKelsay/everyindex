@@ -8,9 +8,11 @@ The hill climb measures **search** quality on the Owner's real **Catalog**, wher
 | `run_eval.py` | Runs the queries through `eidx mcp serve`, scores them, compares runs, gates against the baseline | repo |
 | `baseline.json` | Aggregate-only **Baseline** for each shipped config: `lexical` (`--no-semantic`), `semantic` (the default since 2026-12-08) and `rerank` (default since 2026-12-09) | repo |
 | `label_equivalents.py` | Labels near-duplicates of each image target (same shot or screen) with a local vision model, so `run_eval.py` counts them as hits | repo |
+| `from_query_log.py` | Builds real known-item queries (`queries_real.json`) from the opt-in query log (ADR 0015) | repo |
 | `set_eval.py` | Set-retrieval eval for Owner-written "find all X" requests, judged by a local model | repo |
 | `ledgers/<date>-<topic>.md` | One **Ledger** per hill climb: every experiment, its metrics, its verdict | repo |
 | `catalog.sqlite`, `catalog_sem.sqlite` | Catalog snapshot, and a copy with text embeddings | `$H` (private) |
+| `queries_real.json` | Queries built from the Owner's real searches | `$H` (private) |
 | `queries.json`, `gen_cache.jsonl`, `judge_cache.jsonl`, `negatives.json` | The query set and the caches that reproduce it | `$H` (private) |
 | `equivalents.json`, `equivalents_cache.jsonl` | Near-duplicate labels per query, and the pair verdicts behind them | `$H` (private) |
 | `snapshots/<date>/` | Retired snapshots, kept so older Ledgers can be re-run | `$H` (private) |
@@ -129,6 +131,25 @@ python3 evals/hillclimb/set_eval.py            # all queries; or list ids to run
 - **Other Catalogs:** `SET_CATALOG_SEM` / `SET_CATALOG_LEX` point the configs at another copy, such as a re-synced one, with `SET_VARIANT` naming its run file. Item ids must share the Catalog's lineage, or cached verdicts attach to the wrong Items.
 
 `neg_fp` in `run_eval.py` counts a no-match query only when it returns confident Matches (`"confident": true` from MCP `search`). Results from servers that predate the flag read as confident.
+
+## 8. Real queries from the query log
+
+Generated queries share one model's style. The Owner's own searches are the better signal. Turn on the query log (`EIDX_QUERY_LOG=1`, or `--query-log`; ADR 0015) and use `eidx search` and `eidx mcp serve` as usual. It is off by default, writes only `query_log.jsonl` beside the Catalog (mode 0600), and holds query text, filters, flags and result ids only: no snippets, contents or paths. `eidx doctor` shows whether it is on and its size; `eidx query-log clear` deletes it.
+
+Then turn it into queries:
+
+```bash
+python3 evals/hillclimb/from_query_log.py                       # log beside the live Catalog -> $H/queries_real.json
+python3 evals/hillclimb/from_query_log.py LOG --catalog "$H/catalog.sqlite" --out OUT --window-minutes 10
+```
+
+- **What counts:** a search with query text, followed within `--window-minutes` (default 10) by a `peek` of an Item that was in its results. The peek is the implicit "this was the one". Image-reference and filter-only searches are skipped, and so are peeks of Items that are no longer active in the Catalog.
+- **Deduplication:** the same query text, ignoring case and spacing, is one query. Its expected locators are every Item peeked after it, so a rank counts the first result matching any of them.
+- **Output:** the same schema as `queries.json`, with `style: "real"` and `split` set by a hash of the normalised query text (50/50 dev/test, stable as the log grows). The target's locator is read from the Catalog, which is opened read-only. Item ids come from the Catalog that was searched, so pass that Catalog or a snapshot of it (step 1) with `--catalog`.
+- **Printing:** counts only (events, pairs, queries, dev/test, modality). The script refuses an `--out` inside the repo.
+- **Using it:** `run_eval.py --queries "$H/queries_real.json" --no-equivalents ...` runs it like any query set. `--no-equivalents` is needed because `equivalents.json` was labelled for `queries.json`. The file's SHA-256 differs from the baseline's, so `--check` refuses it by design; use it to compare experiments, not to gate.
+
+Tests: `python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'` (synthetic log and Catalog only).
 
 ## Limits
 

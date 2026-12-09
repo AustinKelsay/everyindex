@@ -441,6 +441,9 @@ pub(crate) fn run_watch(
         ignore: vec![
             resolved_catalog.clone(),
             resolved_catalog.with_file_name("logs"),
+            // Searches elsewhere append to the query log (ADR 0015) beside the Catalog, which a
+            // Source root may contain.
+            everyindex::query_log::query_log_path(&resolved_catalog),
         ],
     };
     run_watch_loop(

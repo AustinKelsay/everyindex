@@ -8,6 +8,7 @@ mod doctor;
 mod maintenance;
 mod mcp;
 mod query;
+mod query_log;
 mod source;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
@@ -137,6 +138,21 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_rerank: bool,
 
+    /// Opt in to a local log of your searches and peeks (ADR 0015): one JSON line per event in
+    /// `query_log.jsonl` beside the Catalog, mode 0600, query text and result ids only, never
+    /// snippets, contents, or paths. Nothing leaves this machine. Off by default; set
+    /// EIDX_QUERY_LOG=1 to turn it on, and `eidx query-log clear` deletes it.
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_QUERY_LOG",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub query_log: Option<bool>,
+
     /// Path to the disposable local reranking Python helper
     #[arg(long, global = true, env = "EIDX_RERANK_HELPER")]
     pub rerank_helper: Option<PathBuf>,
@@ -250,6 +266,11 @@ pub enum Commands {
     },
     /// Inspect local dependencies, model helper resolution, permissions, and Catalog health
     Doctor,
+    /// Manage the opt-in local query log (ADR 0015)
+    QueryLog {
+        #[command(subcommand)]
+        command: QueryLogCommands,
+    },
     /// Download the local reranker model (335 MB) into the Hugging Face cache; search never does
     FetchRerankModel,
     /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
@@ -490,6 +511,12 @@ pub enum LaunchdCommands {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum QueryLogCommands {
+    /// Delete the query log beside the Catalog (the Catalog and Source files are never touched)
+    Clear,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum McpCommands {
     /// Serve the read-only Catalog tools (search, peek, triage) over standard MCP JSON-RPC 2.0 stdio transport
     Serve,
@@ -683,6 +710,22 @@ pub(crate) fn build_visual_interpreter(
 }
 
 impl Cli {
+    /// The query log is off unless --query-log or EIDX_QUERY_LOG=1.
+    pub(crate) fn query_log_enabled(&self) -> bool {
+        self.query_log.unwrap_or(false)
+    }
+
+    /// The query log when the Owner opted in (`--query-log` / `EIDX_QUERY_LOG=1`), else `None`.
+    pub(crate) fn query_log(&self) -> Option<everyindex::query_log::QueryLog> {
+        self.query_log_enabled().then(|| {
+            everyindex::query_log::QueryLog::beside_catalog(
+                &self.catalog_path(),
+                self.semantic_enabled(),
+                self.rerank_enabled(),
+            )
+        })
+    }
+
     /// Reranking is on unless --no-rerank, --rerank=false, or EIDX_RERANK=0.
     pub(crate) fn rerank_enabled(&self) -> bool {
         !self.no_rerank && self.rerank.unwrap_or(true)
@@ -793,6 +836,9 @@ pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
         Commands::Doctor => return doctor::run_doctor(&cli),
+        Commands::QueryLog {
+            command: QueryLogCommands::Clear,
+        } => return query_log::run_clear(&cli),
         Commands::FetchRerankModel => return run_fetch_rerank_model(&cli),
         Commands::Status => return maintenance::run_status(&cli),
         Commands::Compact => return maintenance::run_compact(&cli),
@@ -876,6 +922,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
         Commands::Doctor
+        | Commands::QueryLog { .. }
         | Commands::FetchRerankModel
         | Commands::Status
         | Commands::Compact

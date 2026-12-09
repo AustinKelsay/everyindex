@@ -15,6 +15,7 @@ use crate::interpreter::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionInterpreter,
     DecisionQuestion, OllamaClefInterpreter,
 };
+use crate::query_log::{QueryLog, QuerySurface};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -81,6 +82,7 @@ pub fn build_mcp_client_config_with_args(command: &str, global_args: &[String]) 
 pub struct McpServer {
     catalog: Catalog,
     decision_interpreter: Box<dyn DecisionInterpreter>,
+    query_log: Option<QueryLog>,
 }
 
 impl McpServer {
@@ -91,7 +93,15 @@ impl McpServer {
                 DEFAULT_OLLAMA_URL,
                 DEFAULT_CLEF_MODEL,
             )),
+            query_log: None,
         }
+    }
+
+    /// Opt in to the local query log (ADR 0015): each `search` and `peek` is appended to it,
+    /// ids only. Off unless set.
+    pub fn with_query_log(mut self, log: QueryLog) -> Self {
+        self.query_log = Some(log);
+        self
     }
 
     pub fn with_decision_interpreter(mut self, interpreter: Box<dyn DecisionInterpreter>) -> Self {
@@ -302,6 +312,9 @@ impl McpServer {
             .catalog
             .search_closest(&sq)
             .map_err(|e| e.to_string())?;
+        if let Some(log) = &self.query_log {
+            log.log_search(QuerySurface::Mcp, &sq, &outcome);
+        }
         let count = outcome.matches.len();
         Ok(json!({
             "matches": outcome.matches,
@@ -373,6 +386,9 @@ impl McpServer {
         }
 
         let result = self.catalog.peek(&req).map_err(|e| e.to_string())?;
+        if let Some(log) = &self.query_log {
+            log.log_peek(QuerySurface::Mcp, &result);
+        }
         let mut images = Vec::new();
         let mut payload = serde_json::to_value(&result).map_err(|e| e.to_string())?;
         if let Some(kf) = &result.keyframe {

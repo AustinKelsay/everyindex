@@ -8,6 +8,7 @@
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
 use everyindex::connector::ApplePhotosConnector;
+use everyindex::query_log::{query_log_path, query_log_size};
 use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
@@ -142,6 +143,38 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
                     .to_string(),
             ),
         }
+    }
+}
+
+fn check_query_log(cli: &Cli) -> DoctorCheck {
+    let path = query_log_path(&cli.catalog_path());
+    let size = query_log_size(&path);
+    let name = "query_log".to_string();
+    match (cli.query_log_enabled(), size) {
+        (true, size) => DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: format!(
+                "on, {} bytes at {} (ids only, mode 0600, never leaves this machine)",
+                size.unwrap_or(0),
+                path.display()
+            ),
+            hint: Some(
+                "`eidx query-log clear` deletes it; unset EIDX_QUERY_LOG to stop logging.".into(),
+            ),
+        },
+        (false, Some(size)) => DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: format!("off, but a {size}-byte log remains at {}", path.display()),
+            hint: Some("Run `eidx query-log clear` to delete it.".into()),
+        },
+        (false, None) => DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "off (opt-in: --query-log or EIDX_QUERY_LOG=1)".into(),
+            hint: None,
+        },
     }
 }
 
@@ -398,6 +431,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_clipstral_helper(cli),
         check_rerank_helper(cli),
         check_rerank_model(cli),
+        check_query_log(cli),
         check_binary(
             "whisper_cli",
             &cli.whisper_bin,

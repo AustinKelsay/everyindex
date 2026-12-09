@@ -9,6 +9,7 @@ use everyindex::catalog::{
     TriageOptions, TriageTextInput, triage_texts,
 };
 use everyindex::interpreter::{DecisionQuestion, OllamaClefInterpreter};
+use everyindex::query_log::QuerySurface;
 use std::io::Read;
 
 fn parse_decision_filter_arg(
@@ -156,6 +157,9 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
     }
 
     let outcome = catalog.search_closest(&q)?;
+    if let Some(log) = cli.query_log() {
+        log.log_search(QuerySurface::Cli, &q, &outcome);
+    }
     let matches = outcome.matches;
     if !outcome.confident && !matches.is_empty() {
         eprintln!("note: no confident match; showing the closest results");
@@ -198,6 +202,9 @@ pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResu
     }
 
     let result = catalog.peek(&req)?;
+    if let Some(log) = cli.query_log() {
+        log.log_peek(QuerySurface::Cli, &result);
+    }
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {

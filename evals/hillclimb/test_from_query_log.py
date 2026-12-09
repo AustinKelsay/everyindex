@@ -1,0 +1,198 @@
+"""Tests for from_query_log.py on a synthetic log and a synthetic Catalog (no private data).
+
+  python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'
+"""
+import contextlib
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+
+import importlib.util
+
+_spec = importlib.util.spec_from_file_location(
+    "from_query_log", os.path.join(os.path.dirname(os.path.abspath(__file__)), "from_query_log.py"))
+fql = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fql)
+
+MIN = 60_000
+T0 = 1_800_000_000_000
+
+
+def search(ts, query, ids, **kw):
+    ev = {"v": 1, "event": "search", "ts_ms": ts, "surface": "cli", "query": query, "image_query": False,
+          "results": [[i, None, n + 1] for n, i in enumerate(ids)]}
+    ev.update(kw)
+    return ev
+
+
+def peek(ts, item_id, segment_id=None):
+    return {"v": 1, "event": "peek", "ts_ms": ts, "surface": "mcp", "item_id": item_id, "segment_id": segment_id}
+
+
+class FromQueryLogTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        self.catalog = os.path.join(self.dir, "catalog.sqlite")
+        db = sqlite3.connect(self.catalog)
+        db.executescript("""
+            create table sources (id integer primary key, name text, kind text);
+            create table items (id integer primary key, source_id integer, locator text, media_kind text, status text);
+            insert into sources values (1, 'notes', 'local_folder'), (2, 'photos', 'apple_photos');
+            insert into items values
+              (10, 1, 'loc/doc-a.txt', 'text', 'active'),
+              (11, 1, 'loc/shot-b.png', 'image', 'active'),
+              (12, 2, 'loc/photo-c.heic', 'image', 'active'),
+              (13, 1, 'loc/talk-d.mov', 'video', 'active'),
+              (14, 1, 'loc/gone-e.txt', 'text', 'stale'),
+              (15, 1, 'loc/doc-f.pdf', 'pdf', 'active');
+        """)
+        db.commit()
+        db.close()
+        self.log = os.path.join(self.dir, "query_log.jsonl")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_log(self, events, extra_lines=()):
+        with open(self.log, "w") as f:
+            for ev in events:
+                f.write(json.dumps(ev) + "\n")
+            for line in extra_lines:
+                f.write(line + "\n")
+
+    def build(self, events, **kw):
+        self.write_log(events, kw.pop("extra_lines", ()))
+        return fql.build(self.log, self.catalog, **kw)
+
+    def test_a_search_then_a_peek_of_a_result_becomes_a_known_item_query(self):
+        doc, counts = self.build([search(T0, "Alpha Budget", [11, 10, 15]), peek(T0 + 2 * MIN, 10)])
+        (q,) = doc["queries"]
+        self.assertEqual(q["query"], "Alpha Budget")
+        self.assertEqual(q["expected_locators"], ["loc/doc-a.txt"])
+        self.assertEqual((q["modality"], q["style"], q["media_kind"], q["source_id"]), ("doc", "real", "text", 1))
+        self.assertIn(q["split"], ("dev", "test"))
+        self.assertEqual(q["id"], "r0000")
+        self.assertEqual((counts["searches"], counts["peeks"], counts["pairs"], counts["queries"]), (1, 1, 1, 1))
+
+    def test_output_has_the_queries_json_schema(self):
+        doc, _ = self.build([search(T0, "x", [10]), peek(T0 + 1, 10)])
+        self.assertEqual(set(doc), {"seed", "generator_model", "queries"})
+        for key in ("id", "modality", "style", "query", "expected_locators", "source_id", "media_kind", "specific", "split"):
+            self.assertIn(key, doc["queries"][0])
+
+    def test_peeks_outside_the_window_or_of_other_items_do_not_count(self):
+        events = [
+            search(T0, "late", [10]), peek(T0 + 11 * MIN, 10),            # too late
+            search(T0 + 30 * MIN, "elsewhere", [10]), peek(T0 + 31 * MIN, 15),  # not in that search's results
+            peek(T0 - 5 * MIN, 10),                                          # peek before any search
+        ]
+        doc, counts = self.build(events)
+        self.assertEqual(doc["queries"], [])
+        self.assertEqual(counts["pairs"], 0)
+
+    def test_window_is_configurable(self):
+        events = [search(T0, "slow", [10]), peek(T0 + 20 * MIN, 10)]
+        self.assertEqual(len(self.build(events)[0]["queries"]), 0)
+        self.assertEqual(len(self.build(events, window_minutes=30)[0]["queries"]), 1)
+
+    def test_the_latest_search_that_returned_the_item_gets_the_credit(self):
+        events = [search(T0, "first try", [10]), search(T0 + MIN, "second try", [10]), peek(T0 + 2 * MIN, 10)]
+        doc, _ = self.build(events)
+        self.assertEqual([q["query"] for q in doc["queries"]], ["second try"])
+
+    def test_repeated_queries_are_deduplicated_and_merge_their_targets(self):
+        events = [
+            search(T0, "Quarterly  Report", [10, 15]), peek(T0 + MIN, 10),
+            search(T0 + 3 * MIN, "quarterly report", [15, 10]), peek(T0 + 4 * MIN, 15),
+            search(T0 + 5 * MIN, "quarterly report", [10]), peek(T0 + 6 * MIN, 10),
+        ]
+        doc, counts = self.build(events)
+        (q,) = doc["queries"]
+        self.assertEqual(q["query"], "Quarterly  Report".strip())
+        self.assertEqual(q["expected_locators"], ["loc/doc-a.txt", "loc/doc-f.pdf"])
+        self.assertEqual(counts["pairs"], 3)
+
+    def test_split_is_deterministic_and_independent_of_log_order_or_case(self):
+        self.assertEqual(fql.split_for(fql.normalize("Some  Query")), fql.split_for("some query"))
+        splits = {fql.split_for("query %d" % n) for n in range(40)}
+        self.assertEqual(splits, {"dev", "test"})
+        events = [search(T0 + n, "query %d" % n, [10]) for n in range(6)] + [peek(T0 + 100, 10)]
+        a, _ = self.build(events)
+        b, _ = self.build(events)
+        self.assertEqual(a, b)
+
+    def test_modality_follows_item_kind_and_source(self):
+        events = []
+        for n, item in enumerate([11, 12, 13, 15]):
+            events += [search(T0 + n * MIN, "q%d" % n, [item]), peek(T0 + n * MIN + 1, item)]
+        doc, _ = self.build(events)
+        self.assertEqual([q["modality"] for q in doc["queries"]], ["screenshot", "photo", "av", "doc"])
+
+    def test_segment_peeks_record_expected_segment_ids(self):
+        doc, _ = self.build([search(T0, "talk", [13]), peek(T0 + 1, 13, segment_id=77)])
+        self.assertEqual(doc["queries"][0]["expected_segment_ids"], [77])
+
+    def test_unusable_inputs_are_skipped_and_counted(self):
+        events = [
+            search(T0, "stale target", [14]), peek(T0 + 1, 14),            # item not active
+            search(T0, "unknown id", [999]), peek(T0 + 1, 999),            # id not in this Catalog
+            search(T0, None, [10]), peek(T0 + 1, 10),                      # filter-only listing, no query text
+            search(T0, "ref image", [10], image_query=True), peek(T0 + 1, 10),
+            search(T0, "   ", [10]), peek(T0 + 1, 10),
+        ]
+        doc, counts = self.build(events, extra_lines=["not json", '{"event": "other", "ts_ms": 1}', ""])
+        self.assertEqual(doc["queries"], [])
+        self.assertEqual(counts["unresolved_items"], 2)
+        self.assertEqual(counts["unreadable_lines"], 2)
+
+    def test_the_catalog_is_opened_read_only(self):
+        before = os.stat(self.catalog).st_mtime_ns
+        self.build([search(T0, "x", [10]), peek(T0 + 1, 10)])
+        self.assertEqual(os.stat(self.catalog).st_mtime_ns, before)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["catalog.sqlite", "query_log.jsonl"])
+
+    def test_command_line_writes_a_private_file_and_prints_counts_only(self):
+        self.write_log([search(T0, "needle phrase", [10]), peek(T0 + 1, 10)])
+        out = os.path.join(self.dir, "out", "queries_real.json")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            fql.main(["--catalog", self.catalog, "--out", out])  # log defaults to the one beside the catalog
+        printed = buf.getvalue()
+        self.assertIn("queries=1", printed)
+        for secret in ("needle", "loc/", "doc-a"):
+            self.assertNotIn(secret, printed)
+        with open(out) as f:
+            self.assertEqual(json.load(f)["queries"][0]["query"], "needle phrase")
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+
+    def test_refuses_to_write_inside_the_repo(self):
+        self.write_log([])
+        with self.assertRaises(SystemExit):
+            fql.main([self.log, "--catalog", self.catalog, "--out", os.path.join(fql.REPO, "queries_real.json")])
+
+    def test_an_existing_looser_output_file_is_tightened(self):
+        self.write_log([search(T0, "needle phrase", [10]), peek(T0 + 1, 10)])
+        out = os.path.join(self.dir, "queries_real.json")
+        with open(out, "w") as f:
+            f.write("{}")
+        os.chmod(out, 0o644)
+        with contextlib.redirect_stdout(io.StringIO()):
+            fql.main(["--catalog", self.catalog, "--out", out])
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+
+    def test_repo_guard_matches_by_identity_not_spelling(self):
+        root = os.path.join(self.dir, "Repo")
+        os.makedirs(os.path.join(root, "sub"))
+        self.assertTrue(fql.inside(os.path.join(root, "sub", "new", "a.json"), root))
+        self.assertFalse(fql.inside(root + "-other", root))
+        upper = os.path.join(self.dir, "REPO")
+        if os.path.exists(upper):  # case-insensitive filesystem (the macOS default)
+            self.assertTrue(fql.inside(os.path.join(upper, "a.json"), root))
+
+
+if __name__ == "__main__":
+    unittest.main()

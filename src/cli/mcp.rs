@@ -49,6 +49,15 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         args.push("--clipstral-preset".to_string());
         args.push(preset.clone());
     }
+    if cli.query_log_enabled() {
+        if std::env::var_os("EIDX_QUERY_LOG").is_some() {
+            eprintln!(
+                "note: EIDX_QUERY_LOG is on, so this MCP config logs searches and peeks too; \
+                 pass --query-log=false to leave it out"
+            );
+        }
+        args.push("--query-log".to_string());
+    }
     if !cli.rerank_enabled() {
         args.push("--no-rerank".into());
     }
@@ -125,6 +134,9 @@ pub(crate) fn run_mcp_with_catalog(
 
             let mut server =
                 McpServer::new(catalog).with_decision_interpreter(Box::new(decision_interpreter));
+            if let Some(log) = cli.query_log() {
+                server = server.with_query_log(log);
+            }
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
             server.serve_stdio(stdin.lock(), stdout.lock())?;
