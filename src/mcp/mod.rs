@@ -3,7 +3,9 @@
 //!
 //! Everyindex is strictly read-only toward the Owner's files: the server exposes exactly
 //! three index/understanding tools — `search`, `peek`, and `triage` — and no tool can move,
-//! rename, copy, tag, or delete a source Item.
+//! rename, copy, tag, or delete a source Item. When the Owner opts in to the query log
+//! (ADR 0015) a fourth tool, `mark`, is listed too; it only appends the id of the right result
+//! to that log.
 
 use crate::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
@@ -15,7 +17,7 @@ use crate::interpreter::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionInterpreter,
     DecisionQuestion, OllamaClefInterpreter,
 };
-use crate::query_log::{QueryLog, QuerySurface};
+use crate::query_log::{MarkError, QueryLog, QuerySurface};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -78,7 +80,8 @@ pub fn build_mcp_client_config_with_args(command: &str, global_args: &[String]) 
     })
 }
 
-/// Read-only MCP stdio server over a [`Catalog`], exposing only `search`, `peek`, and `triage`.
+/// Read-only MCP stdio server over a [`Catalog`], exposing only `search`, `peek`, and `triage`
+/// (plus `mark` when the server has a query log).
 pub struct McpServer {
     catalog: Catalog,
     decision_interpreter: Box<dyn DecisionInterpreter>,
@@ -98,7 +101,7 @@ impl McpServer {
     }
 
     /// Opt in to the local query log (ADR 0015): each `search` (query text and result ids) and
-    /// `peek` (ids) is appended to it. Off unless set.
+    /// `peek` (ids) is appended to it, and the `mark` tool is listed. Off unless set.
     pub fn with_query_log(mut self, log: QueryLog) -> Self {
         self.query_log = Some(log);
         self
@@ -173,7 +176,7 @@ impl McpServer {
         match method {
             "initialize" => Some(self.handle_initialize(req_id, &params)),
             "ping" => Some(jsonrpc_ok(req_id, json!({}))),
-            "tools/list" => Some(jsonrpc_ok(req_id, json!({ "tools": tool_definitions() }))),
+            "tools/list" => Some(jsonrpc_ok(req_id, json!({ "tools": self.listed_tools() }))),
             "tools/call" => Some(self.handle_tool_call(req_id, &params)),
             other => Some(jsonrpc_error(
                 req_id,
@@ -181,6 +184,23 @@ impl McpServer {
                 format!("Method not found: '{other}'"),
             )),
         }
+    }
+
+    /// The tools this server lists: the three of [`tool_definitions`], plus `mark` (and a pointer
+    /// to it in `search`) only when the server has a query log, so an Agent without logging
+    /// never sees a tool it cannot use.
+    fn listed_tools(&self) -> Vec<Value> {
+        let mut tools = tool_definitions();
+        if self.query_log.is_some() {
+            if let Some(search) = tools.iter_mut().find(|t| t["name"] == "search")
+                && let Some(Value::String(description)) = search.get_mut("description")
+            {
+                description.push(' ');
+                description.push_str(SEARCH_MARK_HINT);
+            }
+            tools.push(mark_tool_definition());
+        }
+        tools
     }
 
     fn handle_initialize(&self, id: Value, _params: &Value) -> Value {
@@ -214,6 +234,7 @@ impl McpServer {
         let outcome: Result<ToolCallOutcome, String> = match name {
             "search" => self.tool_search(&args).map(ToolCallOutcome::json),
             "peek" => self.tool_peek(&args),
+            "mark" => self.tool_mark(&args).map(ToolCallOutcome::json),
             "triage" => self.tool_triage(&args).map(ToolCallOutcome::json),
             unknown => {
                 return jsonrpc_error(id, -32602, format!("Unknown tool: '{unknown}'"));
@@ -324,6 +345,24 @@ impl McpServer {
             "applied_max_snippet_chars": applied_max_snippet_chars,
             "clamped": clamped,
         }))
+    }
+
+    /// Records which result of the latest logged search was right (or that none was). Errors
+    /// never carry a query, path, or snippet.
+    fn tool_mark(&self, args: &Value) -> Result<Value, String> {
+        let rank = parse_mark_args(args)?;
+        let Some(log) = &self.query_log else {
+            return Err("the query log is off on this server, so there is no search to mark. The Owner can turn it on with `eidx --query-log mcp serve` or EIDX_QUERY_LOG=1".to_string());
+        };
+        let record = log.log_mark(QuerySurface::Mcp, rank).map_err(|e| match e {
+            MarkError::NoSearch => "no logged search to mark yet; call `search` first".to_string(),
+            MarkError::OutOfRange { rank, count } => format!(
+                "rank {rank} is out of range: the latest logged search returned {count} {}",
+                if count == 1 { "result" } else { "results" }
+            ),
+            other => other.to_string(),
+        })?;
+        serde_json::to_value(&record).map_err(|e| e.to_string())
     }
 
     fn tool_peek(&self, args: &Value) -> Result<ToolCallOutcome, String> {
@@ -752,6 +791,62 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
         "error": {
             "code": code,
             "message": message.into()
+        }
+    })
+}
+
+/// Appended to the `search` description when the server has a query log.
+const SEARCH_MARK_HINT: &str =
+    "If the user says a result was right or wrong, call `mark` afterwards.";
+
+/// `{"rank": n}` or `{"none": true}`, exactly one. `none: false` counts as absent.
+fn parse_mark_args(args: &Value) -> Result<Option<usize>, String> {
+    let rank = match args.get("rank") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 1 => Some(n as usize),
+            Some(_) => return Err("'rank' must be 1 or higher".to_string()),
+            None => return Err("'rank' must be a whole number, 1 or higher".to_string()),
+        },
+    };
+    let none = match args.get("none") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("'none' must be true or false".to_string()),
+    };
+    match (rank, none) {
+        (Some(_), true) => Err("give either 'rank' or 'none': true, not both".to_string()),
+        (None, false) => Err("give either 'rank' (1-based) or 'none': true".to_string()),
+        (rank, _) => Ok(rank),
+    }
+}
+
+/// The `mark` tool, listed only when the server has a query log (ADR 0015). It appends a line
+/// to that log and nothing else, so it is not read-only, but never destructive.
+pub fn mark_tool_definition() -> Value {
+    json!({
+        "name": "mark",
+        "description": "Record which result of your latest `search` was right. Call it after a `search` when the user says a result was right or wrong, or when you can tell that result n is what they wanted, or that nothing fits. `rank` is the 1-based position in that search's results; `none: true` says nothing fit. Give exactly one.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "rank": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-based position of the right result in your latest `search`."
+                },
+                "none": {
+                    "type": "boolean",
+                    "description": "Set true when no result of your latest `search` was right."
+                }
+            }
+        },
+        "annotations": {
+            "title": "Mark the right search result",
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "idempotentHint": false,
+            "openWorldHint": false
         }
     })
 }

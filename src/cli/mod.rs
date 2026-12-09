@@ -271,6 +271,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: QueryLogCommands,
     },
+    /// Mark which Match of your last logged search was the right one (`eidx mark 3`), or that none was (`eidx mark none`); needs the query log (ADR 0015)
+    Mark(MarkArgs),
     /// Download the local reranker model (335 MB) into the Hugging Face cache; search never does
     FetchRerankModel,
     /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
@@ -508,6 +510,13 @@ pub enum LaunchdCommands {
         #[arg(long, default_value_t = false)]
         no_load: bool,
     },
+}
+
+#[derive(Debug, Args)]
+pub struct MarkArgs {
+    /// The number of the right Match in the most recent logged search (as numbered by `eidx search` when the query log is on), or `none` when nothing in it was right
+    #[arg(value_name = "N|none", allow_negative_numbers = true)]
+    pub target: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -839,6 +848,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::QueryLog {
             command: QueryLogCommands::Clear,
         } => return query_log::run_clear(&cli),
+        Commands::Mark(args) => return query_log::run_mark(&cli, args),
         Commands::FetchRerankModel => return run_fetch_rerank_model(&cli),
         Commands::Status => return maintenance::run_status(&cli),
         Commands::Compact => return maintenance::run_compact(&cli),
@@ -929,6 +939,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
         Commands::Doctor
         | Commands::QueryLog { .. }
+        | Commands::Mark(_)
         | Commands::FetchRerankModel
         | Commands::Status
         | Commands::Compact

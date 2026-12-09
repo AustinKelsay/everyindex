@@ -8,7 +8,7 @@ Agent retrieval is strictly split into two calls: `search` returns a compact ran
 
 ## Amendments / Current State
 
-- Since ADR 0011 the MCP server exposes exactly three tools: `search`, `peek`, and `triage`. The former `propose_action_plan`, `execute_action_plan`, `action_status`, and `undo_action` tools are gone.
+- Since ADR 0011 the MCP server exposes exactly three tools: `search`, `peek`, and `triage`. The former `propose_action_plan`, `execute_action_plan`, `action_status`, and `undo_action` tools are gone. ADR 0015 adds a fourth, `mark`, listed only when the server has the opt-in query log.
 - MCP bounds (`src/mcp/mod.rs`), hard-clamped at the server with a `clamped` flag in the response:
   - `search`: `limit` `1..=50` **Matches** (default `10`); `max_snippet_chars` `1..=400` (default `180`). The **Catalog** then floors the effective snippet budget at `16` chars.
   - `peek`: `max_chars` `1..=4 000` (default `1 000`) applied **per Interpretation** excerpt or transcript slice; `keyframe_max_dim` `64..=1 024` px (default `512`).

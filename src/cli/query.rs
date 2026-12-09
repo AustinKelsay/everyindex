@@ -157,6 +157,9 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
     }
 
     let outcome = catalog.search_closest(&q)?;
+    // With the query log on, plain output is numbered and hints at `eidx mark`; off, it is
+    // exactly the unnumbered lines.
+    let mark_hint = cli.query_log_enabled() && !cli.json;
     if let Some(log) = cli.query_log() {
         log.log_search(QuerySurface::Cli, &q, &outcome);
     }
@@ -169,15 +172,23 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
     } else if matches.is_empty() {
         println!("No matches.");
     } else {
-        for m in matches {
+        for (i, m) in matches.iter().enumerate() {
             let ts_suffix = match (m.start_ms, m.end_ms) {
                 (Some(s), Some(e)) => format!(" [{s}ms..{e}ms]"),
                 _ => String::new(),
             };
+            let number = if mark_hint {
+                format!("{}. ", i + 1)
+            } else {
+                String::new()
+            };
             println!(
-                "[{:.4}] ({}:{}) {}{} — {}",
+                "{number}[{:.4}] ({}:{}) {}{} — {}",
                 m.score, m.source_name, m.interpretation_kind, m.locator, ts_suffix, m.snippet
             );
+        }
+        if mark_hint {
+            eprintln!("right one? eidx mark <n>  |  nothing right? eidx mark none");
         }
     }
     Ok(())

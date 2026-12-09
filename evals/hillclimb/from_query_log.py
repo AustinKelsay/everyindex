@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Build known-item queries from the Owner's real searches (the opt-in query log, ADR 0015).
 
-`eidx --query-log` (or EIDX_QUERY_LOG=1) appends one JSON line per search and peek to
+`eidx --query-log` (or EIDX_QUERY_LOG=1) appends one JSON line per search, peek, and mark to
 `query_log.jsonl` beside the Catalog: query text, filters, and result ids only. A search that
 is followed within --window-minutes by a peek of an item that was in that search's results is
-a real "this was the one" signal. This script turns those pairs into queries in the same
-schema as `queries.json`, with the target's locator looked up (read-only) in the Catalog:
+a real "this was the one" signal. An explicit `eidx mark <n>` is a stronger one: it names the
+target and overrides peeks for that search, whatever the window. `eidx mark none` says nothing
+was right: it is counted as a miss and makes no query. This script turns the marks and the
+peek pairs into queries in the same schema as `queries.json`, with the target's locator looked
+up (read-only) in the Catalog:
 
   from_query_log.py                                   # log beside the live Catalog -> $H/queries_real.json
   from_query_log.py LOG --catalog CATALOG --out OUT   # explicit paths
@@ -53,7 +56,12 @@ def read_events(path):
                 continue
             try:
                 ev = json.loads(line)
-                if ev["event"] not in ("search", "peek") or not isinstance(ev["ts_ms"], int):
+                if ev["event"] not in ("search", "peek", "mark") or not isinstance(ev["ts_ms"], int):
+                    raise ValueError
+                if ev["event"] == "mark" and not (
+                        isinstance(ev["search_ts_ms"], int)
+                        and (ev["rank"] is None or (isinstance(ev["rank"], int) and ev["rank"] >= 1))
+                        and (ev["rank"] is None or isinstance(ev["item_id"], int))):
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 bad += 1
@@ -76,21 +84,52 @@ def inside(path, root):
         p = parent
 
 
+def usable_search(ev):
+    return isinstance(ev.get("query"), str) and bool(normalize(ev["query"])) and not ev.get("image_query")
+
+
+def final_marks(events):
+    """{search ts_ms: the last mark made on it}. A mark names its search by `search_ts_ms`;
+    when a CLI and an MCP search share a millisecond, the later one in the log is meant."""
+    marks = {}
+    for ev in events:  # time order, so a later mark replaces an earlier one
+        if ev["event"] == "mark":
+            marks[ev["search_ts_ms"]] = ev
+    return marks
+
+
 def pair_events(events, window_ms):
-    """(search, peek) pairs: the latest earlier search with query text whose results held the peeked item."""
-    pairs, searches = [], []
+    """(search, target) pairs, where target holds `item_id` and `segment_id`, plus the number
+    of searches the Owner marked `none`.
+
+    A search with a mark is settled by it: marked with a rank, its target is that result and
+    peeks are ignored; marked `none`, it has no target at all. Any other search with query text
+    is paired with the peeks of its results: the latest earlier such search whose results held
+    the peeked item, within the window."""
+    marks = final_marks(events)
+    seen, candidates, pairs, misses = [], [], [], 0
     for ev in events:
         if ev["event"] == "search":
-            if isinstance(ev.get("query"), str) and normalize(ev["query"]) and not ev.get("image_query"):
-                searches.append(ev)
-            continue
-        for s in reversed(searches):
-            if ev["ts_ms"] - s["ts_ms"] > window_ms:
-                break
-            if any(isinstance(r, list) and r and r[0] == ev.get("item_id") for r in s.get("results") or []):
-                pairs.append((s, ev))
-                break
-    return pairs
+            seen.append(ev)
+            if usable_search(ev):
+                candidates.append(ev)
+        elif ev["event"] == "mark" and marks[ev["search_ts_ms"]] is ev:
+            search = next((s for s in reversed(seen) if s["ts_ms"] == ev["search_ts_ms"]), None)
+            if search is None:
+                continue  # the search was cleared from the log, or never logged
+            if ev["rank"] is None:
+                misses += 1
+            elif usable_search(search):
+                pairs.append((search, ev))
+        elif ev["event"] == "peek":
+            for s in reversed(candidates):
+                if ev["ts_ms"] - s["ts_ms"] > window_ms:
+                    break
+                if any(isinstance(r, list) and r and r[0] == ev.get("item_id") for r in s.get("results") or []):
+                    if s["ts_ms"] not in marks:  # an explicit mark beats a peek
+                        pairs.append((s, ev))
+                    break
+    return pairs, misses
 
 
 def modality(kind, source_kind):
@@ -104,7 +143,7 @@ def modality(kind, source_kind):
 def build(log_path, catalog_path, window_minutes=10):
     """Returns (queries document, counts). Counts are the only thing safe to print."""
     events, bad = read_events(log_path)
-    pairs = pair_events(events, int(window_minutes * 60_000))
+    pairs, misses = pair_events(events, int(window_minutes * 60_000))
     db = sqlite3.connect("file:%s?mode=ro" % catalog_path, uri=True)
     try:
         by_query = collections.OrderedDict()  # normalised query -> accumulated target info
@@ -140,6 +179,7 @@ def build(log_path, catalog_path, window_minutes=10):
         "events": len(events), "unreadable_lines": bad,
         "searches": sum(e["event"] == "search" for e in events),
         "peeks": sum(e["event"] == "peek" for e in events),
+        "marks": sum(e["event"] == "mark" for e in events), "misses": misses,
         "pairs": len(pairs), "unresolved_items": unresolved, "queries": len(queries),
         "dev": sum(q["split"] == "dev" for q in queries), "test": sum(q["split"] == "test" for q in queries),
     }
