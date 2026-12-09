@@ -6,7 +6,7 @@ The hill climb measures **search** quality on the Owner's real **Catalog**, wher
 | --- | --- | --- |
 | `generate_queries.py` | Builds the private known-item **Answer key** (`queries.json`) with local models only | repo |
 | `run_eval.py` | Runs the queries through `eidx mcp serve`, scores them, compares runs, gates against the baseline | repo |
-| `baseline.json` | Aggregate-only **Baseline** for each shipped config: `lexical` (`--no-semantic`) and `semantic` (the default since 2026-12-08) | repo |
+| `baseline.json` | Aggregate-only **Baseline** for each shipped config: `lexical` (`--no-semantic`), `semantic` (the default since 2026-12-08) and `rerank` (default since 2026-12-09) | repo |
 | `label_equivalents.py` | Labels near-duplicates of each image target (same shot or screen) with a local vision model, so `run_eval.py` counts them as hits | repo |
 | `set_eval.py` | Set-retrieval eval for Owner-written "find all X" requests, judged by a local model | repo |
 | `ledgers/<date>-<topic>.md` | One **Ledger** per hill climb: every experiment, its metrics, its verdict | repo |
@@ -156,12 +156,16 @@ The Photos coverage change (`ledgers/2026-12-08-photos-coverage.md`) closed the 
 
 Judge every change against both baselines and the set queries.
 
-## Optional reranking
+## Reranking
 
-Pass `--semantic --rerank` to `run_eval.py` to evaluate the opt-in local reranker.
-Set `EIDX_RERANK_MODEL_PATH` to a cached MLX model directory to avoid downloading
-weights again. Reproduce dev first, then check one all-split run against `semantic`
-before writing the `rerank` config with
+Reranking is on by default in `eidx` (ADR 0014), so `run_eval.py` passes `--no-rerank` for
+every config except `--rerank`; the `lexical` and `semantic` baselines therefore keep
+measuring exactly what they measured. `--rerank` refuses to run until the model is cached
+(`eidx fetch-rerank-model`), because an uncached model would silently measure plain search.
+Set `EIDX_RERANK_MODEL_PATH` to a cached MLX model directory to reuse existing weights.
+Reproduce dev first, then check one all-split run against `rerank`:
+`run_eval.py --semantic --rerank --check evals/hillclimb/baseline.json --config rerank`.
+Write the `rerank` config with
 `--write-baseline evals/hillclimb/baseline.json --merge --from rerank=RESULT.json`.
 Baseline writing replaces the file by default, including removal of any unlisted
 configs. Use `--merge` explicitly to retain unlisted configs; it requires matching

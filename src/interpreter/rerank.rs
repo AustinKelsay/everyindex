@@ -6,14 +6,184 @@ use crate::subprocess::{
 };
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_RERANK_MODEL: &str = "mlx-community/Qwen3-Reranker-0.6B-4bit";
+/// Pinned Hugging Face revision of [`DEFAULT_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
+pub const RERANK_MODEL_REVISION: &str = "5f324548f1d20c2b5a450f126fc6ef2fb1126524";
+/// Size of the one-time model download, in megabytes, for user-facing notes.
+pub const RERANK_MODEL_DOWNLOAD_MB: u32 = 335;
 const RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const RERANK_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The MLX helper runs only on Apple Silicon.
+pub fn helper_platform_supported(os: &str, arch: &str) -> bool {
+    os == "macos" && arch == "aarch64"
+}
+
+/// Hugging Face hub cache directory, resolved like `huggingface_hub` does.
+fn hub_cache_dir() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    if let Some(dir) = var("HF_HUB_CACHE").or_else(|| var("HUGGINGFACE_HUB_CACHE")) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(home) = var("HF_HOME") {
+        return Some(PathBuf::from(home).join("hub"));
+    }
+    if let Some(xdg) = var("XDG_CACHE_HOME") {
+        return Some(PathBuf::from(xdg).join("huggingface").join("hub"));
+    }
+    var("HOME").map(|home| {
+        PathBuf::from(home)
+            .join(".cache")
+            .join("huggingface")
+            .join("hub")
+    })
+}
+
+/// True when everything the helper needs to load the model is on disk, so a search can use it
+/// without downloading anything: `EIDX_RERANK_MODEL_PATH` names a model directory, or the pinned
+/// revision is complete in the Hugging Face cache. Complete means the config, both tokenizer
+/// files the helper's allow-patterns fetch, and every weight shard. A filesystem probe only;
+/// never spawns.
+pub fn rerank_model_cached() -> bool {
+    fn has_model(dir: &Path) -> bool {
+        let present = |name: &str| dir.join(name).is_file();
+        if !(present("config.json")
+            && present("tokenizer.json")
+            && present("tokenizer_config.json"))
+        {
+            return false;
+        }
+        // A sharded model lists its shards in the index; otherwise any one weights file will do.
+        if let Ok(index) = std::fs::read_to_string(dir.join("model.safetensors.index.json")) {
+            return serde_json::from_str::<serde_json::Value>(&index)
+                .ok()
+                .and_then(|v| v["weight_map"].as_object().cloned())
+                .is_some_and(|map| {
+                    !map.is_empty() && map.values().all(|f| f.as_str().is_some_and(present))
+                });
+        }
+        std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                e.path().extension().is_some_and(|x| x == "safetensors") && e.path().is_file()
+            })
+        })
+    }
+    if let Some(path) = std::env::var_os("EIDX_RERANK_MODEL_PATH").filter(|v| !v.is_empty()) {
+        return has_model(Path::new(&path));
+    }
+    hub_cache_dir().is_some_and(|hub| {
+        has_model(
+            &hub.join(format!(
+                "models--{}",
+                DEFAULT_RERANK_MODEL.replace('/', "--")
+            ))
+            .join("snapshots")
+            .join(RERANK_MODEL_REVISION),
+        )
+    })
+}
+
+fn uv_helper_args(script: &Path) -> Vec<String> {
+    let mut args = vec!["run".to_string()];
+    if let Some(parent) = script.parent()
+        && parent.join("pyproject.toml").is_file()
+    {
+        args.push("--project".to_string());
+        args.push(parent.to_string_lossy().into_owned());
+        if parent.join("uv.lock").is_file() {
+            args.push("--frozen".to_string());
+        }
+    }
+    args.push(script.to_string_lossy().into_owned());
+    args
+}
+
+/// Deadline for the background download run by `eidx sync`: generous for 335 MB on a slow
+/// link, but finite so a hung connection (captive portal, stalled network) cannot stall a
+/// LaunchAgent Sync forever.
+pub const RERANK_FETCH_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn fetch_launch_error(err: &std::io::Error) -> InterpreterError {
+    InterpreterError::Rerank {
+        message: if err.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "failed to launch Reranker helper 'uv': {err} (install uv with `brew install uv`)"
+            )
+        } else {
+            format!("failed to launch Reranker helper 'uv': {err}")
+        },
+    }
+}
+
+/// Downloads the pinned reranker weights into the Hugging Face cache by running the helper's
+/// `--fetch` mode, in the foreground with its progress on this process's stderr and no deadline
+/// (the user can interrupt). Sends no Catalog, query or Source content. Also completes a partial
+/// snapshot.
+pub fn fetch_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
+    let mut args = uv_helper_args(helper_script.as_ref());
+    args.push("--fetch".to_string());
+    let status = Command::new("uv")
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|err| fetch_launch_error(&err))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(InterpreterError::Rerank {
+            message: format!("Reranker model download failed ({status})"),
+        })
+    }
+}
+
+/// Like [`fetch_rerank_model`] for unattended use (Sync): bounded by `timeout`, output captured,
+/// and a failure carries a short tail of the helper's stderr. Fetching involves no query or
+/// passage text, so that tail is safe to log.
+pub fn fetch_rerank_model_with_timeout(
+    helper_script: impl AsRef<Path>,
+    timeout: Duration,
+) -> Result<(), InterpreterError> {
+    let mut args = uv_helper_args(helper_script.as_ref());
+    args.push("--fetch".to_string());
+    let mut cmd = Command::new("uv");
+    cmd.args(&args).stdin(Stdio::null());
+    let output = match crate::subprocess::run_command_with_timeout(&mut cmd, timeout) {
+        Ok(output) => output,
+        Err(crate::subprocess::SubprocessError::Io(err)) => return Err(fetch_launch_error(&err)),
+        Err(err @ crate::subprocess::SubprocessError::TimedOut(_)) => {
+            return Err(InterpreterError::Rerank {
+                message: format!("Reranker model download {err}"),
+            });
+        }
+    };
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut tail = lines[lines.len().saturating_sub(3)..].join(" | ");
+    if let Some((cut, _)) = tail.char_indices().rev().nth(299) {
+        tail = tail[cut..].to_string();
+    }
+    Err(InterpreterError::Rerank {
+        message: if tail.is_empty() {
+            format!("Reranker model download failed ({})", output.status)
+        } else {
+            format!("Reranker model download failed ({}): {tail}", output.status)
+        },
+    })
+}
 
 /// Local search-time relevance probabilities; no indexing or Source access.
 pub trait RerankInterpreter: Send + Sync {
@@ -143,6 +313,12 @@ pub struct RerankSubprocessInterpreter {
     request_timeout: Duration,
     startup_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
+    platform_supported: bool,
+    availability: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// A model request has succeeded in this process, so later failures are runtime failures.
+    started: AtomicBool,
+    /// The helper failed before ever succeeding: stay off for the rest of this process.
+    startup_failed: AtomicBool,
 }
 
 impl RerankSubprocessInterpreter {
@@ -159,7 +335,26 @@ impl RerankSubprocessInterpreter {
             request_timeout: RERANK_REQUEST_TIMEOUT,
             startup_timeout: RERANK_STARTUP_TIMEOUT,
             worker: Mutex::new(None),
+            platform_supported: true,
+            availability: None,
+            started: AtomicBool::new(false),
+            startup_failed: AtomicBool::new(false),
         }
+    }
+
+    /// Declares the host platform; unsupported ones (anything but macOS on Apple Silicon)
+    /// never spawn the helper.
+    pub fn with_platform(mut self, os: &str, arch: &str) -> Self {
+        self.platform_supported = helper_platform_supported(os, arch);
+        self
+    }
+
+    /// Cheap per-request precondition (for example "weights are cached"). While it is false,
+    /// requests fail without spawning anything, and the interpreter is not disabled, so
+    /// reranking resumes once it holds.
+    pub fn with_availability(mut self, probe: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.availability = Some(Box::new(probe));
+        self
     }
 
     /// Overrides both deadlines, including the first model-loading request.
@@ -176,22 +371,19 @@ impl RerankSubprocessInterpreter {
         self
     }
 
-    /// Launches the disposable `helpers/rerank/rerank.py` helper via `uv run`.
+    /// Launches the disposable `helpers/rerank/rerank.py` helper via `uv run`. Search never
+    /// downloads weights: without the helper script or cached weights, or off Apple Silicon,
+    /// requests fail without spawning anything.
     pub fn for_uv_helper(helper_script: impl AsRef<Path>) -> Self {
         let script = helper_script.as_ref();
-        let model_id = DEFAULT_RERANK_MODEL.to_string();
-        let mut args = vec!["run".to_string()];
-        if let Some(parent) = script.parent()
-            && parent.join("pyproject.toml").is_file()
-        {
-            args.push("--project".to_string());
-            args.push(parent.to_string_lossy().into_owned());
-            if parent.join("uv.lock").is_file() {
-                args.push("--frozen".to_string());
-            }
-        }
-        args.push(script.to_string_lossy().into_owned());
-        Self::from_command("uv", args, model_id)
+        let probe_script = script.to_path_buf();
+        Self::from_command(
+            "uv",
+            uv_helper_args(script),
+            DEFAULT_RERANK_MODEL.to_string(),
+        )
+        .with_platform(std::env::consts::OS, std::env::consts::ARCH)
+        .with_availability(move || probe_script.is_file() && rerank_model_cached())
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
@@ -208,12 +400,38 @@ impl RerankSubprocessInterpreter {
     }
 
     fn call(&self, req: &HelperRequest<'_>) -> Result<HelperResponse, InterpreterError> {
+        if !self.platform_supported {
+            return Err(InterpreterError::Rerank {
+                message: "local reranking needs macOS on Apple Silicon".to_string(),
+            });
+        }
+        if self.startup_failed.load(Ordering::SeqCst) {
+            return Err(InterpreterError::Rerank {
+                message: "Reranker helper failed at startup; disabled for this process".to_string(),
+            });
+        }
+        if self.availability.as_ref().is_some_and(|ready| !ready()) {
+            return Err(InterpreterError::Rerank {
+                message: "Reranker model is not cached; run `eidx fetch-rerank-model`".to_string(),
+            });
+        }
         let mut guard = self.worker.lock().map_err(|_| InterpreterError::Rerank {
             message: "Reranker worker mutex poisoned".to_string(),
         })?;
+        if self.startup_failed.load(Ordering::SeqCst) {
+            return Err(InterpreterError::Rerank {
+                message: "Reranker helper failed at startup; disabled for this process".to_string(),
+            });
+        }
 
         if guard.is_none() {
-            *guard = Some(WorkerProcess::spawn(&self.program, &self.args)?);
+            match WorkerProcess::spawn(&self.program, &self.args) {
+                Ok(worker) => *guard = Some(worker),
+                Err(err) => {
+                    self.startup_failed.store(true, Ordering::SeqCst);
+                    return Err(err);
+                }
+            }
         }
 
         let worker = guard.as_mut().expect("worker initialized above");
@@ -238,13 +456,19 @@ impl RerankSubprocessInterpreter {
                     });
                 }
                 worker.model_loaded = true;
+                self.started.store(true, Ordering::SeqCst);
             }
             Ok(resp)
         });
         match response {
             Ok(resp) => Ok(resp),
             Err(err) => {
-                // Drop dead worker so a future call can cleanly respawn if needed.
+                // Drop dead worker so a future call can cleanly respawn if needed, unless the
+                // helper never worked in this process (missing MLX, bad install): then stop
+                // retrying instead of respawning on every search.
+                if !self.started.load(Ordering::SeqCst) {
+                    self.startup_failed.store(true, Ordering::SeqCst);
+                }
                 *guard = None;
                 Err(err)
             }

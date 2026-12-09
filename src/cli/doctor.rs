@@ -146,16 +146,52 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
 }
 
 fn check_rerank_helper(cli: &Cli) -> DoctorCheck {
-    let helper = cli
-        .rerank_helper
-        .clone()
-        .unwrap_or_else(super::resolve_rerank_helper_script);
+    let helper = cli.rerank_helper_path();
     let present = helper.is_file();
     DoctorCheck {
         name: "rerank_helper".into(),
-        status: if present { CheckStatus::Ok } else { CheckStatus::Warn },
-        detail: format!("{} (reranking {}; weights loaded only on search)", helper.display(), if cli.rerank { "on" } else { "off" }),
-        hint: (!present).then(|| "Pass --rerank-helper <PATH>; install uv for the optional local helper. Search falls back if it is unavailable.".into()),
+        status: if present || !cli.rerank_enabled() { CheckStatus::Ok } else { CheckStatus::Warn },
+        detail: format!("{} (reranking {})", helper.display(), if cli.rerank_enabled() { "on" } else { "off (--no-rerank or EIDX_RERANK=0)" }),
+        hint: (!present && cli.rerank_enabled()).then(|| "Pass --rerank-helper <PATH>; install uv for the local helper. Search falls back if it is unavailable.".into()),
+    }
+}
+
+fn check_rerank_model(cli: &Cli) -> DoctorCheck {
+    use everyindex::interpreter::{
+        RERANK_MODEL_DOWNLOAD_MB, helper_platform_supported, rerank_model_cached,
+    };
+    let name = "rerank_model".to_string();
+    if !cli.rerank_enabled() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "reranking is off".into(),
+            hint: None,
+        };
+    }
+    if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "unavailable: reranking needs macOS on Apple Silicon; search is not reranked"
+                .into(),
+            hint: None,
+        };
+    }
+    if rerank_model_cached() {
+        DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "cached".into(),
+            hint: None,
+        }
+    } else {
+        DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: format!("missing ({RERANK_MODEL_DOWNLOAD_MB} MB); search skips reranking until it is cached"),
+            hint: Some("Run `eidx fetch-rerank-model` (also happens during `eidx sync`), or pass --no-rerank.".into()),
+        }
     }
 }
 
@@ -361,6 +397,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         ),
         check_clipstral_helper(cli),
         check_rerank_helper(cli),
+        check_rerank_model(cli),
         check_binary(
             "whisper_cli",
             &cli.whisper_bin,

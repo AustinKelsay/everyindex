@@ -18,7 +18,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0012](0012-local-semantic-text-search-opt-in.md) ✎ | Accepted | Local semantic search (opt-in `--semantic`, on by default since 2026-12-08): a local Ollama text-embedding Interpreter (`text_embedding` stage over stored Interpretations), a separate sqlite-vec table, gated fusion, and a no-match cutoff. | `src/interpreter/semantic.rs`, `src/catalog/text_embedding.rs`, `src/catalog/search/` |
 | [0013](0013-private-known-item-hill-climb.md) | Accepted | Search quality is hill-climbed on the Owner's Catalog with a local-model-generated private Answer key, a dev/test split, a committed Ledger, and an aggregate-only committed Baseline gate. | `evals/hillclimb/` |
 
-| [0014](0014-conservative-local-search-reranker.md) | Accepted | Opt-in local Qwen3 reranking of top-five non-image text slots, preserving image positions and confidence with silent fallback. | `helpers/rerank/`, `src/interpreter/rerank.rs`, `src/catalog/search/rerank.rs` |
+| [0014](0014-conservative-local-search-reranker.md) | Accepted | Local Qwen3 reranking of top-five text slots and OCR-rich images, on by default once the model is cached (never downloaded by search), preserving photo positions and confidence with silent fallback. | `helpers/rerank/`, `src/interpreter/rerank.rs`, `src/catalog/search/rerank.rs` |
 
 ✎ = has an Amendments / Current State section.
 

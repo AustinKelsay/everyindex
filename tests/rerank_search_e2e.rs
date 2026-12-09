@@ -156,6 +156,85 @@ fn images_keep_top_five_positions_and_transcript_or_candidate_can_enter() {
     assert_eq!(ids.len(), n);
 }
 
+/// Gives `c.txt` (an image in the fixture) the stored OCR text `ocr`, which mentions "preferred".
+fn give_image_ocr(tmp: &TempDir, ocr: &str) {
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute(
+        "UPDATE interpretations SET kind='ocr', content=?1 WHERE item_id IN (SELECT id FROM items WHERE relative_path='c.txt')",
+        [ocr],
+    )
+    .unwrap();
+}
+
+#[test]
+fn images_with_enough_ocr_text_are_reranked_and_photos_keep_their_position() {
+    let long_ocr = format!(
+        "orchard budget preferred screenshot text {}",
+        "readable words on the screen ".repeat(4)
+    );
+    assert!(long_ocr.chars().count() >= 100);
+    let short_ocr = "orchard budget preferred photo sign";
+    assert!(short_ocr.chars().count() < 100);
+    let q = SearchQuery::new("orchard budget").with_limit(20);
+
+    let (tmp, catalog) = fixture();
+    give_image_ocr(&tmp, &long_ocr);
+    let baseline = catalog.search_closest(&q).unwrap();
+    let before = baseline
+        .matches
+        .iter()
+        .position(|m| m.relative_path == "c.txt")
+        .unwrap();
+    assert!(
+        before > 0 && before < 5,
+        "fixture: the image sits in the top five"
+    );
+    let reranked = catalog
+        .with_reranker(Box::new(FakeReranker))
+        .search_closest(&q)
+        .unwrap();
+    let after = reranked
+        .matches
+        .iter()
+        .position(|m| m.relative_path == "c.txt")
+        .unwrap();
+    assert!(
+        after < before,
+        "a screenshot with real text moves up ({before} -> {after})"
+    );
+    let a_position = |r: &everyindex::catalog::SearchOutcome| {
+        r.matches
+            .iter()
+            .position(|m| m.relative_path == "a.txt")
+            .unwrap()
+    };
+    assert_eq!(
+        a_position(&reranked),
+        a_position(&baseline),
+        "the image without OCR stays put"
+    );
+    assert_eq!(reranked.confident, baseline.confident);
+
+    let (tmp, catalog) = fixture();
+    give_image_ocr(&tmp, short_ocr);
+    let baseline = catalog.search_closest(&q).unwrap();
+    let reranked = catalog
+        .with_reranker(Box::new(FakeReranker))
+        .search_closest(&q)
+        .unwrap();
+    let position = |r: &everyindex::catalog::SearchOutcome| {
+        r.matches
+            .iter()
+            .position(|m| m.relative_path == "c.txt")
+            .unwrap()
+    };
+    assert_eq!(
+        position(&reranked),
+        position(&baseline),
+        "little OCR text means a photo: it stays put"
+    );
+}
+
 struct NearlyEqualReranker;
 impl RerankInterpreter for NearlyEqualReranker {
     fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {

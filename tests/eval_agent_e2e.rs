@@ -1014,6 +1014,10 @@ fn build_workspace_mcp_config_absolutizes_paths_and_forwards_clipstral_preset() 
     assert_eq!(srv["env"]["EIDX_CLIPSTRAL_PRESET"], "8bit");
     assert_eq!(&args[args.len() - 2..], ["mcp", "serve"]);
     assert!(
+        args.contains(&"--no-rerank"),
+        "agent evals keep reranking off: {args:?}"
+    );
+    assert!(
         !args.iter().any(|a| a.contains("policy")),
         "read-only MCP config must not carry policy flags: {args:?}"
     );

@@ -4,6 +4,11 @@ use crate::connector::ItemMediaKind;
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
+/// An image takes part in reranking when its stored OCR text is at least this long. On the dev
+/// split of the private hill climb, every photo target had at most 59 OCR characters and every
+/// screenshot target at least 79, so 100 keeps photos out and nearly every screenshot in.
+const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
+
 impl Catalog {
     pub(super) fn rerank_matches(
         &self,
@@ -27,7 +32,7 @@ impl Catalog {
         let mut slots = Vec::new();
         let mut document_indices = HashMap::new();
         for (slot, m) in base.iter().take(5).enumerate() {
-            if m.media_kind == ItemMediaKind::Image {
+            if m.media_kind == ItemMediaKind::Image && !self.image_has_rerankable_text(m.item_id)? {
                 continue;
             }
             let passage = self.rerank_passage(m.item_id, text)?;
@@ -119,6 +124,17 @@ impl Catalog {
             }
         }
         Ok(Some(result))
+    }
+
+    /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.
+    /// Only images with at least [`IMAGE_RERANK_MIN_OCR_CHARS`] characters of OCR take part.
+    fn image_has_rerankable_text(&self, item_id: i64) -> Result<bool> {
+        let chars: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(LENGTH(content)), 0) FROM interpretations WHERE item_id=?1 AND kind='ocr'",
+            [item_id],
+            |r| r.get(0),
+        )?;
+        Ok(chars >= IMAGE_RERANK_MIN_OCR_CHARS)
     }
 
     fn transcript_or_candidates(&self, text: &str, query: &SearchQuery) -> Result<Vec<Match>> {

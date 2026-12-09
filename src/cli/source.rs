@@ -130,6 +130,9 @@ fn build_launchd_config_from_cli(
         program_arguments.push("--semantic-model".to_string());
         program_arguments.push(cli.semantic_model.clone());
     }
+    if !cli.rerank_enabled() {
+        program_arguments.push("--no-rerank".to_string());
+    }
     if let Some(ref speech_cmd) = cli.speech_cmd {
         program_arguments.push("--speech-cmd".to_string());
         program_arguments.push(speech_cmd.clone());
@@ -184,6 +187,17 @@ fn build_launchd_config_from_cli(
         stdout_log_path,
         stderr_log_path,
         env_path: Some(default_launchd_path_env()),
+        // The job's Sync downloads the reranker model, so it must use the cache that search in
+        // this shell will check.
+        extra_env: ["HF_HOME", "HF_HUB_CACHE", "EIDX_RERANK_MODEL_PATH"]
+            .into_iter()
+            .filter_map(|key| {
+                std::env::var(key)
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .map(|v| (key.to_string(), v))
+            })
+            .collect(),
     })
 }
 
@@ -322,6 +336,19 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
 }
 
 pub(crate) fn run_sync(
+    cli: &Cli,
+    catalog: &mut Catalog,
+    source: Option<&str>,
+    segment_window_secs: Option<u64>,
+    no_scan: bool,
+) -> CliResult {
+    let result = sync_sources(cli, catalog, source, segment_window_secs, no_scan);
+    // After the index is fresh: the one-time model download must never delay indexing.
+    super::prefetch_rerank_model(cli);
+    result
+}
+
+fn sync_sources(
     cli: &Cli,
     catalog: &mut Catalog,
     source: Option<&str>,

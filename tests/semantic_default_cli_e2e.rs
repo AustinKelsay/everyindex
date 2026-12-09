@@ -16,6 +16,7 @@ use tempfile::TempDir;
 fn eidx_default(catalog: &Path, ollama_url: &str, args: &[&str]) -> Output {
     Command::new(common::eidx_bin_path())
         .env_remove("EIDX_SEMANTIC")
+        .env("EIDX_RERANK", "0")
         .args([
             "--catalog",
             catalog.to_str().unwrap(),
@@ -94,6 +95,7 @@ fn sync_embeds_by_default_and_no_semantic_turns_it_off() {
     }
     let out = Command::new(common::eidx_bin_path())
         .env("EIDX_SEMANTIC", "0")
+        .env("EIDX_RERANK", "0")
         .args([
             "--catalog",
             off.to_str().unwrap(),

@@ -108,8 +108,18 @@ def run(args):
     cmd = [os.path.abspath(args.eidx), "--catalog", cat, "--visual", "--clipstral-helper", helper]
     # Semantic search is on by default (ADR 0012); the lexical config turns it off explicitly.
     cmd.append("--semantic" if args.semantic else "--no-semantic")
+    # Reranking is on by default (ADR 0014); every config states it so a baseline keeps measuring
+    # exactly what it measured.
+    cmd.append("--rerank" if args.rerank else "--no-rerank")
     if args.rerank:
-        cmd.append("--rerank")
+        # `--rerank` makes doctor report the model even when EIDX_RERANK=0 is in the environment.
+        doctor = subprocess.run([os.path.abspath(args.eidx), "--rerank", "doctor", "--json"], capture_output=True, text=True)
+        try:
+            model = next(c for c in json.loads(doctor.stdout)["checks"] if c["name"] == "rerank_model")
+        except (ValueError, KeyError, StopIteration):
+            model = {}
+        if model.get("detail") != "cached":
+            sys.exit("the reranker model is not cached, so --rerank would silently measure plain search; run `eidx fetch-rerank-model`")
     cmd += ["mcp", "serve"]
     try:
         version = subprocess.run([cmd[0], "--version"], capture_output=True, text=True).stdout.strip()
@@ -383,7 +393,7 @@ def main():
     ap.add_argument("--queries", default=os.path.join(DATA, "queries.json"))
     ap.add_argument("--helper", default="helpers/clipstral/clipstral_embed.py")
     ap.add_argument("--split", choices=["dev", "test", "all"], default="all")
-    ap.add_argument("--rerank", action="store_true", help="pass --rerank (local text reranking) to eidx")
+    ap.add_argument("--rerank", action="store_true", help="pass --rerank (local text reranking, on by default in eidx) to eidx; without it every run passes --no-rerank")
     ap.add_argument("--semantic", action="store_true", help="pass --semantic (dense text search) to eidx")
     ap.add_argument("--equivalents", default=os.path.join(DATA, "equivalents.json"),
                     help="near-duplicate labels from label_equivalents.py (used when the file exists)")

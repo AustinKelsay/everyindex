@@ -20,6 +20,8 @@ pub struct LaunchdConfig {
     pub stdout_log_path: PathBuf,
     pub stderr_log_path: PathBuf,
     pub env_path: Option<String>,
+    /// Extra environment variables for the job (for example the Hugging Face cache location).
+    pub extra_env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,12 +213,17 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
         ));
     }
 
-    if let Some(ref env_path) = config.env_path
-        && !env_path.trim().is_empty()
-    {
+    let env_path = config.env_path.as_deref().filter(|p| !p.trim().is_empty());
+    if env_path.is_some() || !config.extra_env.is_empty() {
         xml.push_str("  <key>EnvironmentVariables</key>\n  <dict>\n");
-        xml.push_str("    <key>PATH</key>\n");
-        xml.push_str(&format!("    <string>{}</string>\n", xml_escape(env_path)));
+        if let Some(env_path) = env_path {
+            xml.push_str("    <key>PATH</key>\n");
+            xml.push_str(&format!("    <string>{}</string>\n", xml_escape(env_path)));
+        }
+        for (key, value) in &config.extra_env {
+            xml.push_str(&format!("    <key>{}</key>\n", xml_escape(key)));
+            xml.push_str(&format!("    <string>{}</string>\n", xml_escape(value)));
+        }
         xml.push_str("  </dict>\n");
     }
 
@@ -422,6 +429,7 @@ mod tests {
             stdout_log_path: PathBuf::from("/tmp/out.log"),
             stderr_log_path: PathBuf::from("/tmp/err.log"),
             env_path: Some("/opt/homebrew/bin:/usr/bin".to_string()),
+            extra_env: vec![("HF_HOME".to_string(), "/Volumes/ML & Models/hf".to_string())],
         };
         let plist = render_launchd_plist(&cfg);
         assert!(plist.contains("<string>com.test.eidx</string>"));
@@ -438,5 +446,7 @@ mod tests {
         assert!(plist.contains("<key>WorkingDirectory</key>"));
         assert!(plist.contains("<string>/Users/demo/project</string>"));
         assert!(plist.contains("<key>PATH</key>"));
+        assert!(plist.contains("<key>HF_HOME</key>"));
+        assert!(plist.contains("<string>/Volumes/ML &amp; Models/hf</string>"));
     }
 }

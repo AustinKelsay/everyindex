@@ -577,6 +577,7 @@ fn eidx_bin() -> Command {
     // Semantic search is on by default; keep tests off the developer's local Ollama.
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
     cmd.env("EIDX_SEMANTIC", "0");
+    cmd.env("EIDX_RERANK", "0");
     cmd
 }
 
@@ -587,8 +588,9 @@ fn eidx_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet()
 
     // 1. Human-readable `eidx mcp setup`
     let human_out = eidx_bin()
-        // The default config (semantic on) carries no flags; `mcp setup` never calls Ollama.
+        // The default config (semantic and rerank on) carries no flags; `mcp setup` never calls Ollama.
         .env_remove("EIDX_SEMANTIC")
+        .env_remove("EIDX_RERANK")
         .args(["--catalog", catalog_path.to_str().unwrap(), "mcp", "setup"])
         .output()
         .unwrap();
@@ -624,8 +626,9 @@ fn eidx_mcp_setup_prints_privacy_boundary_warning_and_valid_mcp_config_snippet()
 
     // 2. Machine-readable `eidx mcp setup --json`
     let json_out = eidx_bin()
-        // The default config (semantic on) carries no flags; `mcp setup` never calls Ollama.
+        // The default config (semantic and rerank on) carries no flags; `mcp setup` never calls Ollama.
         .env_remove("EIDX_SEMANTIC")
+        .env_remove("EIDX_RERANK")
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),

@@ -49,16 +49,12 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         args.push("--clipstral-preset".to_string());
         args.push(preset.clone());
     }
-    if cli.rerank {
-        args.push("--rerank".into());
+    if !cli.rerank_enabled() {
+        args.push("--no-rerank".into());
     }
-    let helper = cli
-        .rerank_helper
-        .clone()
-        .unwrap_or_else(super::resolve_rerank_helper_script);
-    if (cli.rerank && helper.is_file()) || cli.rerank_helper.is_some() {
+    if let Some(ref helper) = cli.rerank_helper {
         args.push("--rerank-helper".into());
-        args.push(absolutize_path(&helper).to_string_lossy().into_owned());
+        args.push(absolutize_path(helper).to_string_lossy().into_owned());
     }
     if !cli.semantic_enabled() {
         args.push("--no-semantic".to_string());
@@ -121,7 +117,7 @@ pub(crate) fn run_mcp_with_catalog(
                 catalog.set_visual_interpreter(Some(visual));
             }
             catalog.set_text_interpreter(build_text_interpreter(cli));
-            catalog.set_reranker(super::build_reranker(cli), cli.rerank);
+            catalog.set_reranker(super::build_reranker(cli), cli.rerank_enabled());
             let decision_interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
 
             eprintln!("Everyindex read-only MCP server ready on stdio.");

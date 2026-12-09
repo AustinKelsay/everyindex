@@ -189,6 +189,9 @@ pub fn build_workspace_mcp_config(
         args.push("--whisper-bin".to_string());
         args.push(whisper_bin.to_string_lossy().into_owned());
     }
+    // Agent evals measure plain retrieval and must never start the reranker helper or let
+    // `eidx` touch the model cache (reranking is on by default).
+    args.push("--no-rerank".to_string());
     args.push("mcp".to_string());
     args.push("serve".to_string());
 

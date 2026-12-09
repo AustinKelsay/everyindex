@@ -128,21 +128,33 @@ eidx --visual search --image ~/Desktop/Screens/sample.png
 eidx peek "/abs/path/to/recording.mov#15000-30000" --keyframe --transcript
 ```
 
-#### Optional local reranking
+#### Local reranking, on by default
 
-`eidx --rerank search "quarterly budget notes"` (or `EIDX_RERANK=1`) adds a
-local Qwen3-Reranker-0.6B MLX 4-bit pass. It is off by default. Only text-bearing
-non-image slots in the fused top five can reorder, with up to three transcript
-candidates added; image positions and search confidence stay unchanged. Any helper
-failure silently returns the original Matches.
+`search` runs a local Qwen3-Reranker-0.6B (MLX 4-bit) pass over the top five Matches, with up to three
+transcript candidates added. Text, PDF, transcript and OCR-rich screenshot
+slots can reorder (an image needs at least 100 characters of stored OCR text; photos keep their
+position), and search confidence is unchanged. On the private eval it lifts held-out hit@1 from 0.691 to 0.729 (documents 0.662 to 0.738). It adds about
+50 ms to a search. Any helper failure silently returns the original Matches.
 
-Install `uv` on Apple Silicon. First use downloads about 335 MB of Apache-2.0
-weights to the Hugging Face cache. `EIDX_RERANK_MODEL_PATH` reuses an existing
-local model directory. `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER` overrides
-the helper; `eidx doctor` checks it. See [helper setup and caching](helpers/rerank/README.md).
-MCP search accepts `"rerank": true` or `false`, overriding the server's global
-flag; `eidx --rerank mcp setup` forwards the default and helper path. Sync and its
-LaunchAgent do not run the reranker.
+It needs Apple Silicon and `uv`. The model is a one-time **335 MB** download of Apache-2.0
+weights into the Hugging Face cache, and **search never downloads it**: `eidx sync`
+(so the LaunchAgent) fetches it in the background after indexing when it is missing, and until it
+is cached, search simply skips reranking. To fetch it yourself, run `eidx fetch-rerank-model`;
+`eidx doctor` shows whether it is cached. Turn reranking off with `--no-rerank` (or
+`EIDX_RERANK=0`), which also stops Sync from downloading it. `EIDX_RERANK_MODEL_PATH`
+reuses an existing local model directory, and `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER`
+overrides the helper. See [helper setup and caching](helpers/rerank/README.md).
+MCP search accepts `"rerank": true` or `false` per request, overriding the server's setting;
+`eidx mcp setup` carries `--no-rerank` only when you turned it off. If the helper fails before
+its first successful model request, reranking stays off for the rest of that process, so restart
+the MCP server to retry. This includes a slow cold first load that hits the 120-second startup
+deadline. The first reranked search in a process also loads the model while holding the worker lock,
+so it (and any concurrent search) can take a few seconds.
+The Sync download has a 10-minute deadline, and a failure shows up as one `note:` line with the
+helper's last stderr lines in the LaunchAgent log. The LaunchAgent copies `HF_HOME`,
+`HF_HUB_CACHE` and `EIDX_RERANK_MODEL_PATH` from the shell that ran `eidx launchd install`, so it
+downloads into the cache your searches check; reinstall it after changing them. A partial download
+counts as missing until `eidx fetch-rerank-model` (or the next Sync) completes it.
 
 ### 3. Calibrated Clef Triage
 

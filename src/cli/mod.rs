@@ -118,9 +118,24 @@ pub struct Cli {
     )]
     pub semantic: Option<bool>,
 
-    /// Opt in to local Qwen3 reranking of non-image text Matches
-    #[arg(long, global = true, env = "EIDX_RERANK", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
-    pub rerank: bool,
+    /// Local Qwen3 reranking of the top text Matches, on by default once its 335 MB model is
+    /// cached (`eidx sync` fetches it; `eidx fetch-rerank-model` does too). Search never
+    /// downloads it, and without it, or off Apple Silicon, search stays un-reranked.
+    /// Turn it off with --no-rerank, --rerank=false, or EIDX_RERANK=0.
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_RERANK",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub rerank: Option<bool>,
+
+    /// Turn off local reranking (same as EIDX_RERANK=0)
+    #[arg(long, global = true)]
+    pub no_rerank: bool,
 
     /// Path to the disposable local reranking Python helper
     #[arg(long, global = true, env = "EIDX_RERANK_HELPER")]
@@ -235,6 +250,8 @@ pub enum Commands {
     },
     /// Inspect local dependencies, model helper resolution, permissions, and Catalog health
     Doctor,
+    /// Download the local reranker model (335 MB) into the Hugging Face cache; search never does
+    FetchRerankModel,
     /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
     Status,
     /// Reclaim Catalog space: optimize FTS5, VACUUM, and truncate the WAL (Source files are never touched)
@@ -533,11 +550,65 @@ pub(crate) fn resolve_rerank_helper_script() -> PathBuf {
 pub(crate) fn build_reranker(cli: &Cli) -> Box<dyn everyindex::interpreter::RerankInterpreter> {
     Box::new(
         everyindex::interpreter::RerankSubprocessInterpreter::for_uv_helper(
-            cli.rerank_helper
-                .clone()
-                .unwrap_or_else(resolve_rerank_helper_script),
+            cli.rerank_helper_path(),
         ),
     )
+}
+
+/// Fetches the reranker weights when reranking is on, this machine can run the helper, and
+/// the weights are missing. Runs from `eidx sync` (so a LaunchAgent does the download, never
+/// a search). Failures are one note, not an error: search simply stays un-reranked.
+pub(crate) fn prefetch_rerank_model(cli: &Cli) {
+    use everyindex::interpreter::{
+        RERANK_FETCH_TIMEOUT, RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model_with_timeout,
+        helper_platform_supported, rerank_model_cached,
+    };
+    let helper = cli.rerank_helper_path();
+    if !cli.rerank_enabled()
+        || !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH)
+        || !helper.is_file()
+        || rerank_model_cached()
+    {
+        return;
+    }
+    eprintln!(
+        "note: downloading the local reranker model ({RERANK_MODEL_DOWNLOAD_MB} MB, one time) so search can rerank. Pass --no-rerank (or set EIDX_RERANK=0) to skip it."
+    );
+    match fetch_rerank_model_with_timeout(&helper, RERANK_FETCH_TIMEOUT) {
+        Ok(()) => eprintln!("note: reranker model downloaded"),
+        Err(err) => eprintln!(
+            "note: reranker model not downloaded: {err}. Search stays un-reranked; `eidx fetch-rerank-model` retries."
+        ),
+    }
+}
+
+/// `eidx fetch-rerank-model`: the explicit, foreground version of the Sync prefetch.
+pub(crate) fn run_fetch_rerank_model(cli: &Cli) -> CliResult {
+    use everyindex::interpreter::{
+        RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model, helper_platform_supported,
+        rerank_model_cached,
+    };
+    if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
+        return Err("local reranking needs macOS on Apple Silicon".into());
+    }
+    let helper = cli.rerank_helper_path();
+    if !helper.is_file() {
+        return Err(format!(
+            "reranker helper not found at {}; pass --rerank-helper <PATH>",
+            helper.display()
+        )
+        .into());
+    }
+    if rerank_model_cached() {
+        println!("Reranker model already cached.");
+        return Ok(());
+    }
+    eprintln!(
+        "Downloading the reranker model ({RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
+    );
+    fetch_rerank_model(&helper)?;
+    println!("Reranker model downloaded.");
+    Ok(())
 }
 
 fn resolve_helper_script(kind: &str, script: &str) -> PathBuf {
@@ -612,6 +683,18 @@ pub(crate) fn build_visual_interpreter(
 }
 
 impl Cli {
+    /// Reranking is on unless --no-rerank, --rerank=false, or EIDX_RERANK=0.
+    pub(crate) fn rerank_enabled(&self) -> bool {
+        !self.no_rerank && self.rerank.unwrap_or(true)
+    }
+
+    /// The reranker helper script: `--rerank-helper` or the resolved default.
+    pub(crate) fn rerank_helper_path(&self) -> PathBuf {
+        self.rerank_helper
+            .clone()
+            .unwrap_or_else(resolve_rerank_helper_script)
+    }
+
     /// Semantic search is on unless --no-semantic, --semantic=false, or EIDX_SEMANTIC=0.
     pub(crate) fn semantic_enabled(&self) -> bool {
         !self.no_semantic && self.semantic.unwrap_or(true)
@@ -710,6 +793,7 @@ pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
         Commands::Doctor => return doctor::run_doctor(&cli),
+        Commands::FetchRerankModel => return run_fetch_rerank_model(&cli),
         Commands::Status => return maintenance::run_status(&cli),
         Commands::Compact => return maintenance::run_compact(&cli),
         Commands::Completions { shell } => {
@@ -791,7 +875,11 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
-        Commands::Doctor | Commands::Status | Commands::Compact | Commands::Completions { .. } => {
+        Commands::Doctor
+        | Commands::FetchRerankModel
+        | Commands::Status
+        | Commands::Compact
+        | Commands::Completions { .. } => {
             unreachable!("handled prior to opening Catalog")
         }
     }

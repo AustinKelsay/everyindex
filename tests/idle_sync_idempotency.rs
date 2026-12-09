@@ -484,6 +484,7 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     assert!(
         Command::new(eidx)
             .env("EIDX_SEMANTIC", "0")
+            .env("EIDX_RERANK", "0")
             .args([
                 "--catalog",
                 catalog_path.to_str().unwrap(),
@@ -501,6 +502,7 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     // Pass 1: real ffprobe on PATH indexes voice_only.mp4 and records visual interpreter_runs marker.
     let p1 = Command::new(eidx)
         .env("EIDX_SEMANTIC", "0")
+        .env("EIDX_RERANK", "0")
         .args([
             "--catalog",
             catalog_path.to_str().unwrap(),
@@ -533,6 +535,7 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     let orig_path = std::env::var("PATH").unwrap_or_default();
     let p2 = Command::new(eidx)
         .env("EIDX_SEMANTIC", "0")
+        .env("EIDX_RERANK", "0")
         .env("PATH", format!("{}:{orig_path}", poison_dir.display()))
         .args([
             "--catalog",

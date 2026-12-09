@@ -686,6 +686,7 @@ fn multi_filter_sql_decision_search_batched_lexical_decision_filter_and_text_byt
     let eidx_bin = env!("CARGO_BIN_EXE_eidx");
     let add_status = Command::new(eidx_bin)
         .env("EIDX_SEMANTIC", "0")
+        .env("EIDX_RERANK", "0")
         .args([
             "--catalog",
             capped_db.to_str().unwrap(),
@@ -700,6 +701,7 @@ fn multi_filter_sql_decision_search_batched_lexical_decision_filter_and_text_byt
     assert!(add_status.success());
     let sync_status = Command::new(eidx_bin)
         .env("EIDX_SEMANTIC", "0")
+        .env("EIDX_RERANK", "0")
         .env("EIDX_MAX_TEXT_BYTES", "16")
         .args(["--catalog", capped_db.to_str().unwrap(), "sync"])
         .status()

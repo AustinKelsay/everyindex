@@ -1,9 +1,10 @@
-# Conservative opt-in local search reranking
+# Conservative local search reranking
 
-Use Qwen3-Reranker-0.6B (Apache-2.0), MLX 4-bit, as an opt-in local search-time
+Use Qwen3-Reranker-0.6B (Apache-2.0), MLX 4-bit, as a local search-time
 **Reranker** after existing retrieval, fusion, filtering, and exact-duplicate
-handling. The default stays off (`--rerank`, `EIDX_RERANK=1`, or MCP `rerank: true`
-enables it). Keep the original confidence decision and Match scores. Failure
+handling. It shipped opt-in in v0.2.4 and is on by default since the 2026-12-09
+amendment below (`--no-rerank` or `EIDX_RERANK=0` turns it off; MCP `rerank: true|false`
+overrides per request). Keep the original confidence decision and Match scores. Failure
 returns the original Matches exactly.
 
 Only non-image text-bearing slots within the first five fused Matches participate.
@@ -84,3 +85,56 @@ The Owner left the default to the maintainer. Reranking stays opt-in. Before it 
 - The first search must not block on the one-time 335 MB model download (up to the 120-second first-request allowance). Fetch the model during install or `eidx doctor`, or skip reranking until the model is cached.
 - A machine that can't run the helper (no Apple Silicon or MLX) must stop retrying after the first failure, for example by caching the failure per process, rather than respawning the helper on every search.
 - The gain should hold up in real use, not only on the one private corpus behind the gate (+0.017 hit@1, +0.046 for documents, no losses).
+
+## 2026-12-09 (later): On by default
+
+The three preconditions above are met, so reranking is on by default, mirroring how
+semantic search became the default (ADR 0012). `--rerank` defaults to true; `--no-rerank`,
+`--rerank=false`, and `EIDX_RERANK=0` turn it off, `eidx mcp setup` and the LaunchAgent
+forward `--no-rerank` only when it is off, and the MCP `rerank` parameter still overrides
+each request.
+
+- **No first-search download.** Search never fetches weights. The Rust client checks the
+  Hugging Face cache for the pinned revision (or `EIDX_RERANK_MODEL_PATH`) and the helper
+  script before spawning anything, and the helper loads weights with `local_files_only`.
+  A missing model skips reranking silently, and reranking starts working as soon as the
+  cache is filled, even in a running MCP server. `eidx sync` fetches a missing model after
+  indexing (one stderr note; a failed download is a note, not a Sync error), so the
+  LaunchAgent does the 335 MB download in the background. `eidx fetch-rerank-model` does it
+  on demand, and `eidx doctor` reports `rerank_model` as cached or missing with that command.
+- **No retry storm.** Anything but macOS on Apple Silicon never spawns the helper. A helper
+  that fails before its first successful model request (launch failure, MLX import error,
+  startup timeout) is disabled for the rest of that process. After a successful start,
+  timeouts and crashes keep the lazy respawn on the next call.
+- **Screenshots.** Images are no longer all excluded from the top-five slots: an image
+  with at least 100 characters of stored OCR text takes part like a text slot, and images
+  with less (photos) keep their position. Three variants ran on dev only: none (v0.2.4),
+  source-kind screenshots (any non-Apple-Photos image), and OCR >= 100 characters
+  (every dev photo target has at most 59 OCR characters, every screenshot target at least
+  79). OCR >= 100 won on dev (screenshot hit@1 0.643 -> 0.679, photos identical, documents and
+  audio/video up) and is the simplest. Metrics are in the
+  [ledger](../../evals/hillclimb/ledgers/2026-12-09-rerank-default.md).
+- **Held-out gate**, run once: `rerank` CHECK PASS against the committed Baseline before it was
+  regenerated (see the ledger). Only the `rerank` Baseline entry changed; `lexical` and `semantic` are
+  byte-identical and now run with `--no-rerank`.
+
+Real-use evidence beyond the one private corpus is still thin: gains on the held-out split
+are documents (+0.077 hit@1), one screenshot query and one audio/video query, with no
+photo or confidence change. Paired warm latency is roughly +50-60 ms p50 and +90-105 ms p95
+per search now that image slots reach the model.
+
+### Review corrections (2026-12-09, default-on)
+
+- A slow cold first load that exceeds the 120-second first-request deadline is a startup
+  failure: reranking is disabled for the rest of that process (restart the MCP server to
+  retry). While the first reranked search loads the model it holds the worker lock, so
+  concurrent searches in that process wait for it.
+- "Cached" means complete: `config.json`, `tokenizer.json`, `tokenizer_config.json`, and every
+  weight shard. `eidx fetch-rerank-model` completes a partial snapshot instead of reporting it
+  cached.
+- The Sync prefetch has a 10-minute deadline (`RERANK_FETCH_TIMEOUT`); a timeout or failure is a
+  `note:` carrying the last stderr lines, never a Sync error. The explicit command has no deadline.
+- `eidx launchd install/print` forwards `HF_HOME`, `HF_HUB_CACHE` and `EIDX_RERANK_MODEL_PATH`
+  when set, so the LaunchAgent downloads into the cache search checks.
+- Agent evals (`eidx-eval`) write `--no-rerank` into the MCP server config, so they never start
+  the helper.

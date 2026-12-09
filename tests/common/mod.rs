@@ -31,11 +31,13 @@ pub fn eidx_bin_path() -> PathBuf {
 }
 
 /// Fresh [`Command`] invoking the compiled `eidx` binary, with semantic search off
-/// (`EIDX_SEMANTIC=0`) so results never depend on a local Ollama.
+/// (`EIDX_SEMANTIC=0`) and reranking off (`EIDX_RERANK=0`), so results never depend on a local
+/// Ollama or the reranker model, and `sync` never downloads it.
 pub fn eidx_bin() -> Command {
     // Semantic search is on by default; keep tests off the developer's local Ollama.
     let mut cmd = Command::new(eidx_bin_path());
     cmd.env("EIDX_SEMANTIC", "0");
+    cmd.env("EIDX_RERANK", "0");
     cmd
 }
 

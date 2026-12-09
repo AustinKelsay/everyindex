@@ -34,6 +34,11 @@ fn helper_help_and_self_check_need_no_model_or_mlx() {
     assert!(check.status.success());
     let metadata: Value = serde_json::from_slice(&check.stdout).unwrap();
     assert_eq!(metadata["model"], DEFAULT_RERANK_MODEL);
+    assert_eq!(
+        metadata["revision"],
+        everyindex::interpreter::RERANK_MODEL_REVISION,
+        "the Rust cache probe and the helper must pin the same revision"
+    );
     assert_eq!(metadata["max_tokens"], 512);
     assert_eq!(metadata["batch_size"], 8);
 }
@@ -77,13 +82,16 @@ for line in sys.stdin:
     });
 }
 
-#[test]
-fn cli_rerank_env_and_helper_are_forwarded_to_mcp_setup() {
+fn mcp_setup_args(env: &[(&str, &str)], extra: &[&std::ffi::OsStr]) -> Vec<Value> {
     let tmp = TempDir::new().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_eidx"))
-        .env("EIDX_RERANK", "1")
-        .args(["--rerank-helper"])
-        .arg(helper())
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
+    cmd.env_remove("EIDX_RERANK")
+        .env_remove("EIDX_RERANK_HELPER");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd
+        .args(extra)
         .args(["--catalog"])
         .arg(tmp.path().join("catalog.sqlite"))
         .args(["mcp", "setup", "--json"])
@@ -95,11 +103,26 @@ fn cli_rerank_env_and_helper_are_forwarded_to_mcp_setup() {
         String::from_utf8_lossy(&out.stderr)
     );
     let config: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let args = config["mcpServers"]["everyindex"]["args"]
+    config["mcpServers"]["everyindex"]["args"]
         .as_array()
-        .unwrap();
-    assert!(args.iter().any(|a| a == "--rerank"));
-    assert!(args.iter().any(|a| a == "--rerank-helper"));
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn mcp_setup_carries_rerank_flags_only_when_they_differ_from_the_default() {
+    let on = mcp_setup_args(&[], &[]);
+    assert!(!on.iter().any(|a| a == "--no-rerank" || a == "--rerank"));
+    assert!(!on.iter().any(|a| a == "--rerank-helper"));
+    for off in [
+        mcp_setup_args(&[("EIDX_RERANK", "0")], &[]),
+        mcp_setup_args(&[], &["--no-rerank".as_ref()]),
+    ] {
+        assert!(off.iter().any(|a| a == "--no-rerank"), "{off:?}");
+    }
+    let helper = helper();
+    let explicit = mcp_setup_args(&[], &["--rerank-helper".as_ref(), helper.as_os_str()]);
+    assert!(explicit.iter().any(|a| a == "--rerank-helper"));
 }
 
 #[test]
@@ -119,13 +142,15 @@ fn real_local_reranker_prefers_a_relevant_document() {
 }
 
 fn recovery_after_bad_response(mode: &str) {
+    // The first process answers one request correctly (a successful start), then misbehaves
+    // on its second; its replacement behaves. Runtime failures stay lazily recoverable.
     let tmp = TempDir::new().unwrap();
     let marker = tmp.path().join("spawned");
     let code = r#"import json,sys,pathlib
-marker=pathlib.Path(sys.argv[1]); bad=not marker.exists(); marker.touch()
+marker=pathlib.Path(sys.argv[1]); first=not marker.exists(); marker.touch(); n=0
 for line in sys.stdin:
- r=json.loads(line)
- if bad:
+ r=json.loads(line); n+=1
+ if first and n==2:
   mode=sys.argv[2]
   if mode=='crash': sys.exit(1)
   print({'malformed':'not json','wrong_count':'{"ok":true,"scores":[]}', 'nan':'{"ok":true,"scores":[NaN]}'}[mode],flush=True)
@@ -141,17 +166,10 @@ for line in sys.stdin:
         ],
         "fake",
     );
-    assert!(
-        client
-            .rerank("synthetic", &["synthetic passage".into()])
-            .is_err()
-    );
-    assert_eq!(
-        client
-            .rerank("synthetic", &["synthetic passage".into()])
-            .unwrap(),
-        vec![0.8]
-    );
+    let ask = || client.rerank("synthetic", &["synthetic passage".into()]);
+    assert_eq!(ask().unwrap(), vec![0.8]);
+    assert!(ask().is_err());
+    assert_eq!(ask().unwrap(), vec![0.8]);
 }
 
 #[test]
@@ -237,4 +255,212 @@ fn disabled_cli_search_never_launches_the_configured_reranker() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!marker.exists());
+}
+
+/// Fake helper that counts how often it is started (one line per process in `starts`) and
+/// either fails every model request (`fail`) or answers it (`ok`).
+fn counting_helper(dir: &std::path::Path, behaviour: &str) -> (Vec<String>, PathBuf) {
+    let starts = dir.join("starts");
+    let code = r#"import json,sys
+open(sys.argv[1],'a').write('x\n')
+for line in sys.stdin:
+ r=json.loads(line)
+ if r['op']=='ping': print(json.dumps({'ok':True,'model':'fake'}),flush=True)
+ elif sys.argv[2]=='fail': print(json.dumps({'ok':False,'error':'local_reranker_failed'}),flush=True)
+ else: print(json.dumps({'ok':True,'scores':[.5]*len(r['documents'])}),flush=True)
+"#;
+    (
+        vec![
+            "-c".into(),
+            code.into(),
+            starts.to_string_lossy().into_owned(),
+            behaviour.into(),
+        ],
+        starts,
+    )
+}
+
+fn start_count(starts: &std::path::Path) -> usize {
+    std::fs::read_to_string(starts).map_or(0, |s| s.lines().count())
+}
+
+#[test]
+fn helper_that_fails_at_startup_is_not_respawned_for_the_rest_of_the_process() {
+    let tmp = TempDir::new().unwrap();
+    let (args, starts) = counting_helper(tmp.path(), "fail");
+    let client = RerankSubprocessInterpreter::from_command("python3", args, "fake");
+    for _ in 0..5 {
+        assert!(
+            client
+                .rerank("synthetic", &["synthetic passage".into()])
+                .is_err()
+        );
+    }
+    assert_eq!(
+        start_count(&starts),
+        1,
+        "one startup failure, then no respawns"
+    );
+}
+
+#[test]
+fn helper_that_cannot_be_launched_is_disabled_after_one_attempt() {
+    // A program that never starts is a startup failure too: it stays failed even if it
+    // appears later, until the process restarts.
+    let tmp = TempDir::new().unwrap();
+    let late = tmp.path().join("late-helper");
+    let client = RerankSubprocessInterpreter::from_command(late.to_string_lossy(), vec![], "fake");
+    assert!(
+        client
+            .rerank("synthetic", &["synthetic passage".into()])
+            .is_err()
+    );
+    std::fs::write(
+        &late,
+        "#!/bin/sh\nread l\necho '{\"ok\":true,\"scores\":[0.5]}'\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&late, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(
+        client
+            .rerank("synthetic", &["synthetic passage".into()])
+            .is_err()
+    );
+}
+
+#[test]
+fn helper_that_works_once_keeps_respawning_after_later_failures() {
+    let tmp = TempDir::new().unwrap();
+    let starts = tmp.path().join("starts");
+    let code = r#"import json,sys
+open(sys.argv[1],'a').write('x\n'); n=0
+for line in sys.stdin:
+ r=json.loads(line); n+=1
+ if n==2: sys.exit(1)
+ print(json.dumps({'ok':True,'scores':[.5]*len(r['documents'])}),flush=True)
+"#;
+    let client = RerankSubprocessInterpreter::from_command(
+        "python3",
+        vec![
+            "-c".into(),
+            code.into(),
+            starts.to_string_lossy().into_owned(),
+        ],
+        "fake",
+    );
+    let ask = || client.rerank("synthetic", &["synthetic passage".into()]);
+    assert!(ask().is_ok());
+    assert!(ask().is_err(), "crash after a successful start");
+    assert!(ask().is_ok(), "respawned");
+    assert!(
+        ask().is_err(),
+        "the replacement crashes on its second request too"
+    );
+    assert!(ask().is_ok(), "still respawning");
+    assert_eq!(start_count(&starts), 3);
+}
+
+#[test]
+fn unsupported_platforms_never_spawn_the_helper() {
+    use everyindex::interpreter::helper_platform_supported;
+    assert!(helper_platform_supported("macos", "aarch64"));
+    for (os, arch) in [
+        ("macos", "x86_64"),
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("windows", "x86_64"),
+    ] {
+        assert!(!helper_platform_supported(os, arch), "{os}/{arch}");
+        let tmp = TempDir::new().unwrap();
+        let (args, starts) = counting_helper(tmp.path(), "ok");
+        let client = RerankSubprocessInterpreter::from_command("python3", args, "fake")
+            .with_platform(os, arch);
+        for _ in 0..3 {
+            assert!(
+                client
+                    .rerank("synthetic", &["synthetic passage".into()])
+                    .is_err()
+            );
+        }
+        assert_eq!(start_count(&starts), 0, "{os}/{arch} must not spawn");
+    }
+    let tmp = TempDir::new().unwrap();
+    let (args, starts) = counting_helper(tmp.path(), "ok");
+    let client = RerankSubprocessInterpreter::from_command("python3", args, "fake")
+        .with_platform("macos", "aarch64");
+    assert!(
+        client
+            .rerank("synthetic", &["synthetic passage".into()])
+            .is_ok()
+    );
+    assert_eq!(start_count(&starts), 1);
+}
+
+#[test]
+fn unavailable_model_skips_without_spawning_and_resumes_once_available() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tmp = TempDir::new().unwrap();
+    let (args, starts) = counting_helper(tmp.path(), "ok");
+    let cached = Arc::new(AtomicBool::new(false));
+    let probe = Arc::clone(&cached);
+    let client = RerankSubprocessInterpreter::from_command("python3", args, "fake")
+        .with_availability(move || probe.load(Ordering::SeqCst));
+    for _ in 0..3 {
+        assert!(
+            client
+                .rerank("synthetic", &["synthetic passage".into()])
+                .is_err()
+        );
+    }
+    assert_eq!(start_count(&starts), 0);
+    cached.store(true, Ordering::SeqCst);
+    assert_eq!(
+        client
+            .rerank("synthetic", &["synthetic passage".into()])
+            .unwrap(),
+        vec![0.5],
+        "a missing model is not a sticky failure"
+    );
+}
+
+fn fetch_script(dir: &std::path::Path, body: &str) -> PathBuf {
+    let script = dir.join("rerank.py");
+    std::fs::write(&script, body).unwrap();
+    script
+}
+
+#[test]
+fn unattended_fetch_has_a_deadline_and_reports_the_stderr_tail() {
+    use everyindex::interpreter::fetch_rerank_model_with_timeout;
+    use std::time::{Duration, Instant};
+    let tmp = TempDir::new().unwrap();
+
+    let hung = fetch_script(tmp.path(), "import time\ntime.sleep(60)\n");
+    let started = Instant::now();
+    let err = fetch_rerank_model_with_timeout(&hung, Duration::from_secs(2)).unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "deadline must cut a hung download"
+    );
+    assert!(err.to_string().contains("timed out"), "{err}");
+
+    let failing = fetch_script(
+        tmp.path(),
+        "import sys\nfor i in range(50): print('progress line', i, file=sys.stderr)\nprint('network unreachable', file=sys.stderr)\nsys.exit(1)\n",
+    );
+    let err = fetch_rerank_model_with_timeout(&failing, Duration::from_secs(30))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("network unreachable"), "{err}");
+    assert!(
+        err.contains("progress line 49") && !err.contains("progress line 10 "),
+        "tail only: {err}"
+    );
+    assert!(err.len() < 500, "{err}");
+
+    let ok = fetch_script(tmp.path(), "pass\n");
+    assert!(fetch_rerank_model_with_timeout(&ok, Duration::from_secs(30)).is_ok());
 }

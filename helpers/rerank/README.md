@@ -1,11 +1,13 @@
 # Local reranking helper
 
-Optional, disposable Python/MLX helper for `eidx --rerank search` and MCP search
-(ADR 0014). Apple Silicon is required for MLX. Install `uv`, then opt in:
+Disposable Python/MLX helper behind `eidx search` and MCP search reranking (ADR 0014),
+on by default. Apple Silicon is required for MLX; on any other platform `eidx` never
+starts the helper. Install `uv` and let `eidx sync` fetch the model, or fetch it now:
 
 ```sh
-eidx --rerank search "quarterly budget notes"
-# Or: EIDX_RERANK=1 eidx search "quarterly budget notes"
+eidx fetch-rerank-model        # one-time 335 MB download; `eidx doctor` shows cached/missing
+eidx search "quarterly budget notes"
+# Turn it off: eidx --no-rerank search ...   or   EIDX_RERANK=0
 ```
 
 The Rust client launches `uv run --project <helper-directory> --frozen rerank.py`
@@ -13,8 +15,9 @@ and keeps a single worker warm. NDJSON requests and responses share one locked
 transaction. `ping` and `--self-check` report metadata without loading weights;
 `rerank` takes a query and a list of passages and returns only yes probabilities.
 The helper never logs query/document content or exception messages. An unavailable
-helper, invalid response, or 120-second request timeout silently retains the
-original search results. Sync never invokes this helper.
+helper, invalid response, or timeout silently retains the original search results. If
+the helper fails before its first successful model request, `eidx` stops launching it
+for the rest of that process. Sync only runs it as `rerank.py --fetch`, to download weights.
 
 ## Model, licence, and cache
 
@@ -25,9 +28,13 @@ are Apache-2.0 licensed. The helper pins conversion revision
 (about 320 MiB), plus tokenizer/config files and Python dependencies. Weights are
 not distributed in this repository or release tarballs.
 
-On the first rerank request, `huggingface_hub.snapshot_download` fetches the pinned
+`rerank.py --fetch` (run by `eidx sync` when the model is missing, or by
+`eidx fetch-rerank-model`) calls `huggingface_hub.snapshot_download` to fetch the pinned
 revision into the standard Hugging Face cache (`HF_HOME` / `HF_HUB_CACHE` can
-relocate it). Subsequent requests use the cache. This download sends no Catalog,
+relocate it). **Search never downloads:** `eidx` checks the cache first and skips
+reranking, without starting the helper, until the weights are there, and the helper
+itself loads with `local_files_only`. "Cached" means the config, both tokenizer files and
+every weight shard are present; `eidx fetch-rerank-model` completes a partial snapshot. The download is 335 MB and sends no Catalog,
 query, passage, or Source content. All inference runs locally. Set
 `EIDX_RERANK_MODEL_PATH=/path/to/cached/model` to load an existing local model
 directory without fetching weights, including offline evals. MCP clients must

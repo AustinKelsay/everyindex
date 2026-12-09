@@ -11,6 +11,7 @@ fn eidx_bin() -> Command {
     // Semantic search is on by default; keep tests off the developer's local Ollama.
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
     cmd.env("EIDX_SEMANTIC", "0");
+    cmd.env("EIDX_RERANK", "0");
     cmd
 }
 

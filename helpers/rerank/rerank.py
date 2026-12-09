@@ -10,6 +10,17 @@ MODEL = "mlx-community/Qwen3-Reranker-0.6B-4bit"
 REVISION = "5f324548f1d20c2b5a450f126fc6ef2fb1126524"
 
 
+PATTERNS = ["*.json", "*.safetensors", "*.txt", "*.jinja"]
+
+
+def fetch():
+    """Download the pinned weights into the Hugging Face cache (the only place that downloads)."""
+    from huggingface_hub import snapshot_download
+
+    if not os.environ.get("EIDX_RERANK_MODEL_PATH"):
+        snapshot_download(MODEL, revision=REVISION, allow_patterns=PATTERNS)
+
+
 class Reranker:
     def __init__(self):
         import mlx.core as mx
@@ -19,8 +30,9 @@ class Reranker:
         mx.set_cache_limit(256 * 1024 * 1024)
         path = os.environ.get("EIDX_RERANK_MODEL_PATH")
         if not path:
-            path = snapshot_download(MODEL, revision=REVISION,
-                                     allow_patterns=["*.json", "*.safetensors", "*.txt", "*.jinja"])
+            # Search never downloads: a missing cache fails here instead (use `--fetch`).
+            path = snapshot_download(MODEL, revision=REVISION, allow_patterns=PATTERNS,
+                                     local_files_only=True)
         self.model, self.tok = load(path)
         self.yes = self.tok.convert_tokens_to_ids("yes")
         self.no = self.tok.convert_tokens_to_ids("no")
@@ -54,8 +66,16 @@ class Reranker:
 def main():
     parser = argparse.ArgumentParser(description=f"Local {MODEL} NDJSON ping/rerank helper")
     parser.add_argument("--self-check", action="store_true", help="report protocol metadata without loading weights")
+    parser.add_argument("--fetch", action="store_true", help="download the pinned weights (335 MB) and exit")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.fetch:
+        try:
+            fetch()
+        except Exception:
+            print("download failed", file=sys.stderr)
+            sys.exit(1)
+        return
     metadata = {"ok": True, "model": MODEL, "revision": REVISION, "max_tokens": 512, "batch_size": 8}
     if args.self_check:
         print(json.dumps(metadata))
