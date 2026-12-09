@@ -643,8 +643,10 @@ const SEMANTIC_CONFIDENT_COSINE: f64 = 0.55;
 /// How many Items the dense pass contributes to fusion.
 const SEMANTIC_DENSE_DEPTH: usize = 20;
 /// No-match cutoff: with no exact lexical match, no confident dense match, and no visual match
-/// at or above this Clipstral text-to-image cosine, the query has no real match.
-const NO_MATCH_VISUAL_COSINE: f64 = 0.21;
+/// at or above this Clipstral text-to-image cosine, the query has no real match. Raised from
+/// 0.21 (Ledger `evals/hillclimb/ledgers/2026-12-09-visual-floor.md`): visual-only scores of
+/// 0.21-0.24 were mostly confident false positives on queries with no answer.
+const NO_MATCH_VISUAL_COSINE: f64 = 0.24;
 
 /// Second-stage RRF: the lexical + visual ranking (weight 1) plus the dense Item ranking,
 /// which only counts when its top cosine is confident (a gated fusion; ADR 0012). Each dense

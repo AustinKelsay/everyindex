@@ -58,3 +58,6 @@ Private snapshot (6,582 Items), 393 known-item queries, dev/test split (Ledger: 
   - **CLI and MCP.** CLI `search` shows the closest Matches with a stderr note. MCP `search` returns them with `"confident": false`.
   - **Request phrasing.** `strip_request_phrasing` drops openers like "find me all" and "list out any" plus a trailing "i have" before every pass.
   - **Results.** Relevant Items in the top 50 across the 20 requests rose from 209 to 338, and none returns empty. Private known-item `semantic` metrics rose slightly (test photo +0.019 on hit@1, R@10 and MRR), `lexical` is unchanged, and `neg_fp` is unchanged because it now counts only confident results. Both synthetic Baselines are unchanged.
+- 2026-12-09: **the no-match visual floor is 0.24** (was 0.21; Ledger `evals/hillclimb/ledgers/2026-12-09-visual-floor.md`).
+  - **Why.** On the supplementary negatives set, 11 of 12 confident dev false positives came from a visual-only top score between 0.21 and 0.24.
+  - **Effect.** Only the `confident` flag (and strict `Catalog::search`, including triage by query) changes. CLI and MCP still return the same closest Matches in the same order. Some real visual-only matches in that band are now flagged as not confident; the Ledger counts them.

@@ -695,7 +695,7 @@ fn ollama_query_embedding_uses_the_personal_document_instruction_and_documents_d
 }
 
 /// Visual stub: every image sits on axis 0 and every text query at cosine 0.19 to it, which
-/// clears the 0.18 text-query visual floor but not the 0.21 no-match floor.
+/// clears the 0.18 text-query visual floor but not the 0.24 no-match floor.
 struct WeakVisual;
 
 impl everyindex::interpreter::VisualEmbeddingInterpreter for WeakVisual {
@@ -752,7 +752,7 @@ fn unconfident_queries_return_nothing_strictly_but_the_closest_matches_flagged()
     catalog.set_text_interpreter(Some(Box::new(query_embedder)));
     catalog.set_visual_interpreter(Some(Box::new(WeakVisual)));
 
-    // No exact lexical match, no confident dense match, visual below the 0.21 floor.
+    // No exact lexical match, no confident dense match, visual below the 0.24 floor.
     let broad = SearchQuery::new("zebra quantum").with_limit(5);
     assert!(catalog.search(&broad).unwrap().is_empty());
     let closest = catalog.search_closest(&broad).unwrap();
@@ -771,6 +771,74 @@ fn unconfident_queries_return_nothing_strictly_but_the_closest_matches_flagged()
     let outcome = catalog.search_closest(&exact).unwrap();
     assert!(outcome.confident);
     assert_eq!(outcome.matches, catalog.search(&exact).unwrap());
+}
+
+/// Visual stub whose every text query sits at a fixed cosine to every image (images on axis 0).
+struct VisualAtCosine(f32);
+
+impl everyindex::interpreter::VisualEmbeddingInterpreter for VisualAtCosine {
+    fn name(&self) -> &str {
+        "fixed-cosine-visual"
+    }
+    fn version(&self) -> &str {
+        "1"
+    }
+    fn embed_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError> {
+        WeakVisual.embed_image(path)
+    }
+    fn embed_text(&self, _query: &str) -> Result<Vec<f32>, InterpreterError> {
+        let mut v = vec![0.0f32; everyindex::interpreter::CLIPSTRAL_EMBEDDING_DIM];
+        v[0] = self.0;
+        v[1] = (1.0f32 - self.0 * self.0).sqrt();
+        Ok(v)
+    }
+    fn embed_video_frames(
+        &self,
+        frames: &[std::path::PathBuf],
+    ) -> Result<Vec<f32>, InterpreterError> {
+        WeakVisual.embed_video_frames(frames)
+    }
+}
+
+/// The no-match floor is 0.24: a visual-only best match at 0.225 is flagged as not confident
+/// (it was confident under the old 0.21 floor), while 0.25 still counts as a real match.
+#[test]
+fn visual_only_matches_below_the_floor_are_flagged_and_above_it_are_confident() {
+    for (cosine, confident) in [(0.225f32, false), (0.25f32, true)] {
+        let fx = fixture();
+        std::fs::write(fx.root.join("sunset.png"), TINY_PNG).unwrap();
+        let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+        catalog
+            .register_local_source(&fx.root, Some("docs"))
+            .unwrap();
+        let (embedder, _, _) = FakeTextEmbedder::new("v1");
+        catalog
+            .sync_source(
+                "docs",
+                &suite(Some(embedder)).with_visual(Box::new(VisualAtCosine(cosine))),
+            )
+            .unwrap();
+        let (query_embedder, _, _) = FakeTextEmbedder::new("v1");
+        catalog.set_text_interpreter(Some(Box::new(query_embedder)));
+        catalog.set_visual_interpreter(Some(Box::new(VisualAtCosine(cosine))));
+
+        let query = SearchQuery::new("zebra quantum").with_limit(5);
+        let closest = catalog.search_closest(&query).unwrap();
+        assert_eq!(closest.confident, confident, "visual cosine {cosine}");
+        assert!(
+            closest
+                .matches
+                .iter()
+                .any(|m| m.relative_path == "sunset.png"),
+            "closest matches are still returned at cosine {cosine}: {:?}",
+            closest.matches
+        );
+        assert_eq!(
+            catalog.search(&query).unwrap().is_empty(),
+            !confident,
+            "strict search agrees with the flag at cosine {cosine}"
+        );
+    }
 }
 
 /// Visual query embedder for the concurrency test: the query call waits until the text query
