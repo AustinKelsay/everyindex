@@ -23,8 +23,8 @@
 //! - `eval` (behind the `eval` Cargo feature) — the synthetic and private Eval &
 //!   regression harness (retrieval, Clef Decision calibration, live Agent runs,
 //!   Scorecard comparison).
-//! - [`query_log`] — the opt-in, local-only log of the Owner's searches and peeks (ids only,
-//!   ADR 0015) that future evals can be built from.
+//! - [`query_log`] — the opt-in, local-only log of the Owner's searches and peeks (query text
+//!   and result ids; ADR 0015) that future evals can be built from.
 //! - [`launchd`] — macOS LaunchAgent helpers for background Catalog sync.
 //!
 //! The `eidx` binary (`src/main.rs`) is the Owner/Agent CLI over these modules and

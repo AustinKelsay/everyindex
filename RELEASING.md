@@ -32,5 +32,5 @@ against the tarball, and publishes the GitHub release with the tarball and its `
    brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex && brew install eidx
    ```
 
-Install paths, while the repository is private: `install.sh` downloads through an
-authenticated `gh`. Homebrew and anonymous `curl` downloads work once the repository is public.
+Install paths: the repository is public, so Homebrew and anonymous `curl | bash` installs need
+no GitHub login. `install.sh` still uses an authenticated `gh` when one is available.

@@ -155,7 +155,7 @@ fn check_query_log(cli: &Cli) -> DoctorCheck {
             name,
             status: CheckStatus::Ok,
             detail: format!(
-                "on, {} bytes at {} (ids only, mode 0600, never leaves this machine)",
+                "on, {} bytes at {} (query text and result ids, mode 0600, never leaves this machine)",
                 size.unwrap_or(0),
                 path.display()
             ),
