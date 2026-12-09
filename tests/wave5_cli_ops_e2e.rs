@@ -280,3 +280,19 @@ fn completions_print_shell_scripts_without_touching_a_catalog() {
     }
     assert!(!missing.exists());
 }
+
+#[test]
+fn completions_into_a_closed_pipe_exit_quietly() {
+    // `eidx completions zsh | head -5` closes the pipe early; that must not panic.
+    let mut child = eidx_bin()
+        .args(["completions", "zsh"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(out.status.success(), "{stderr}");
+}
