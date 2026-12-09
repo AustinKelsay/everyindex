@@ -1,128 +1,128 @@
 {
   "schema": 2,
-  "capturedOn": "2026-12-08",
+  "capturedOn": "2026-12-09",
   "clefModel": "clef",
   "whisper": true,
   "steps": {
     "add_screens": {
       "display": "eidx source add ~/Desktop/Screens --name screens",
       "out": "Registered source 'screens' (local_folder) -> ~/Desktop/Screens\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 192
+      "ms": 199
     },
     "add_notes": {
       "display": "eidx source add ~/Documents/Notes --name notes",
       "out": "Registered source 'notes' (local_folder) -> ~/Documents/Notes\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 8
+      "ms": 9
     },
     "add_recordings": {
       "display": "eidx source add ~/Movies/Recordings --name recordings",
       "out": "Registered source 'recordings' (local_folder) -> ~/Movies/Recordings\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 8
+      "ms": 10
     },
     "add_art": {
       "display": "eidx source add ~/Pictures/Art --name art",
       "out": "Registered source 'art' (local_folder) -> ~/Pictures/Art\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 7
+      "ms": 8
     },
     "sync1": {
       "display": "eidx --visual \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
       "out": "Synced 'screens': indexed=12, updated=0, skipped=0, stale=0, errors=0\nSynced 'notes': indexed=6, updated=0, skipped=0, stale=0, errors=0\nSynced 'recordings': indexed=3, updated=0, skipped=0, stale=0, errors=0\nSynced 'art': indexed=4, updated=0, skipped=0, stale=0, errors=0",
-      "ms": 12434
+      "ms": 7148
     },
     "sync2": {
       "display": "eidx --visual \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
       "out": "Synced 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0\nSynced 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\nSynced 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\nSynced 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0",
-      "ms": 21
+      "ms": 35
     },
     "doctor": {
       "display": "eidx doctor",
-      "out": "Everyindex v0.2.3 - Local Environment Doctor\n\n[OK     ] apple_vision_ocr   macOS native Apple Vision OCR compiled in\n[OK     ] pdftotext          pdftotext version 26.10.0\n[OK     ] ffmpeg             ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers\n[OK     ] ffprobe            ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers\n[OK     ] uv                 uv 0.13.5 (Homebrew 2026-10-22 aarch64-apple-darwin)\n[OK     ] clipstral_helper   /workspace/everyindex/helpers/clipstral/clipstral_embed.py (uv.lock: present)\n[OK     ] whisper_cli        usage: whisper-cli [options] file0 file1 ...\n[OK     ] ollama_clef        http://127.0.0.1:11434 reachable; model 'clef-flash' available\n[OK     ] semantic_search    on; embedding model 'qwen3-embedding:0.6b' available at http://127.0.0.1:11434\n[WARN   ] rclone             'rclone' not found on PATH\n          hint: Optional: install rclone (`brew install rclone`) to index Google Drive / cloud remotes.\n[WARN   ] apple_photos_fda   no default Apple Photos library at ~/Pictures/Photos Library.photoslibrary\n\nCatalog: ~/.local/share/everyindex/catalog.sqlite (schema v4, 8646656 bytes)\n  Sources: 4 | Items: 25 active, 0 stale | Segments: 7 | Interpretations: 29 | Embeddings: 22 | Decisions: 0",
-      "ms": 91
+      "out": "Everyindex v0.2.5 - Local Environment Doctor\n\n[OK     ] apple_vision_ocr   macOS native Apple Vision OCR compiled in\n[OK     ] pdftotext          pdftotext version 26.10.0\n[OK     ] ffmpeg             ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers\n[OK     ] ffprobe            ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers\n[OK     ] uv                 uv 0.13.5 (Homebrew 2026-10-22 aarch64-apple-darwin)\n[OK     ] clipstral_helper   /workspace/everyindex/helpers/clipstral/clipstral_embed.py (uv.lock: present)\n[OK     ] rerank_helper      helpers/rerank/rerank.py (reranking on)\n[OK     ] rerank_model       cached\n[OK     ] query_log          off (opt-in: --query-log or EIDX_QUERY_LOG=1)\n[OK     ] whisper_cli        usage: whisper-cli [options] file0 file1 ...\n[OK     ] ollama_clef        http://127.0.0.1:11434 reachable; model 'clef-flash' available\n[OK     ] semantic_search    on; embedding model 'qwen3-embedding:0.6b' available at http://127.0.0.1:11434\n[WARN   ] rclone             'rclone' not found on PATH\n          hint: Optional: install rclone (`brew install rclone`) to index Google Drive / cloud remotes.\n[WARN   ] apple_photos_fda   no default Apple Photos library at ~/Pictures/Photos Library.photoslibrary\n\nCatalog: ~/.local/share/everyindex/catalog.sqlite (schema v4, 8646656 bytes)\n  Sources: 4 | Items: 25 active, 0 stale | Segments: 7 | Interpretations: 29 | Embeddings: 22 | Decisions: 0",
+      "ms": 97
     },
     "status": {
       "display": "eidx status",
       "out": "Catalog: ~/.local/share/everyindex/catalog.sqlite (schema v4, 8.2 MB)\nTotals:  4 Sources, 25 active Items (0 stale), 7 Segments, 29 Interpretations, 22 Embeddings, 0 Decisions\n\nSOURCE      KIND            ITEMS   STALE    INDEXED  SEGMENTS  INTERPRETATIONS  EMBEDDINGS  DECISIONS  LAST SYNC\nscreens     local_folder       12       0   445.2 KB         0               12          12          0  0s ago\nnotes       local_folder        6       0     5.5 KB         0                6           0          0  0s ago\nrecordings  local_folder        3       0   356.5 KB         7                7           6          0  0s ago\nart         local_folder        4       0    48.2 KB         0                4           4          0  0s ago\n\nRoots (indexed in place, never copied):\n  screens     ~/Desktop/Screens\n  notes       ~/Documents/Notes\n  recordings  ~/Movies/Recordings\n  art         ~/Pictures/Art",
-      "ms": 7
+      "ms": 9
     },
     "search_text": {
       "display": "eidx --visual search \"canary 503\" --limit 4",
-      "out": "[0.0489] (screens:hybrid) ~/Desktop/Screens/Screenshot 2026-11-18 at 9.42.10 AM.png - Prod Monitor - checkout-gateway-v4 (Canary Alert) CRITICAL ALERT: CANARY DEPLOYMENT ERROR 503 Service: checkout-gateway-v4 | Error Rate: 18.4% | Latency p99: 4...\n[0.0487] (recordings:hybrid) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000 [15000ms..30000ms] - FAILED CANARY 503 ERROR CHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS Scene 2 (15s - 30s) I HTTP STATUS 503\n[0.0317] (notes:pdf_text) ~/Documents/Notes/q4_canary_postmortem.pdf - ...During the 10% canary rollout of checkout-gateway-v4, HTTP 503 Service Unavailable errors spiked to 18.4% due to an exhausted connection pool...\n[0.0159] (recordings:visual) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#30000-45000 [30000ms..45000ms] - segment 2 (00:30-00:45) in Screen Recording 2026-11-18 at 4.22.56 PM.mov",
-      "ms": 495
+      "out": "[0.0489] (screens:hybrid) ~/Desktop/Screens/Screenshot 2026-11-18 at 9.42.10 AM.png - Prod Monitor - checkout-gateway-v4 (Canary Alert) CRITICAL ALERT: CANARY DEPLOYMENT ERROR 503 Service: checkout-gateway-v4 | Error Rate: 18.4% | Latency p99: 4...\n[0.0487] (recordings:hybrid) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000 [15000ms..30000ms] - FAILED CANARY 503 ERROR CHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS Scene 2 (15s - 30s) I HTTP STATUS 503\n[0.0159] (recordings:visual) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#30000-45000 [30000ms..45000ms] - segment 2 (00:30-00:45) in Screen Recording 2026-11-18 at 4.22.56 PM.mov\n[0.0317] (notes:pdf_text) ~/Documents/Notes/q4_canary_postmortem.pdf - ...During the 10% canary rollout of checkout-gateway-v4, HTTP 503 Service Unavailable errors spiked to 18.4% due to an exhausted connection pool...",
+      "ms": 1876
     },
     "search_visual": {
       "display": "eidx --visual search \"red and white striped lighthouse over dark ocean waves\" --limit 2",
       "out": "[0.0246] (art:hybrid) ~/Pictures/Art/ocean_lighthouse_art.png - ocean_lighthouse_art.png\n[0.0081] (art:ocr) ~/Pictures/Art/red_sports_car_poster.png - red_sports_car_poster.png",
-      "ms": 443
+      "ms": 1434
     },
     "search_speech": {
       "display": "eidx --visual search \"reimbursement ledger approved\" --limit 2",
       "out": "[0.2273] (recordings:transcript) ~/Movies/Recordings/telegram_voice_export.mp4#0-4482 [0ms..4482ms] - Quarterly reimbursement ledger approved for November travel. Reference 42.\n[0.0833] (recordings:hybrid) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot",
-      "ms": 432
+      "ms": 1483
     },
     "search_image": {
       "display": "eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2",
       "out": "[0.7210] (art:visual) ~/Pictures/Art/ocean_lighthouse_art.png - [visual] ocean_lighthouse_art.png\n[0.6721] (art:visual) ~/Pictures/Art/red_sports_car_poster.png - [visual] red_sports_car_poster.png",
-      "ms": 278
+      "ms": 279
     },
     "peek_keyframe": {
       "display": "eidx peek ~/\"Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\" --keyframe",
       "out": "~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov [source=recordings, kind=video, status=active, bytes=189530]\nmedia: 960×600 · 45.0 s · no sound · mov\nsegment: id=2 index=1 range=15000ms..30000ms locator=~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\nkeyframe: 512x320 image/jpeg @ 22500ms (17345 bytes; pass --json for base64 payload)\n--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v2) [offset=0, total_chars=109, truncated=false] ---\nFAILED CANARY 503 ERROR\nCHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS\nScene 2 (15s - 30s) I HTTP STATUS 503",
-      "ms": 49
+      "ms": 44
     },
     "peek_transcript": {
       "display": "eidx peek ~/\"Movies/Recordings/telegram_voice_export.mp4#0-4482\" --transcript",
       "out": "~/Movies/Recordings/telegram_voice_export.mp4 [source=recordings, kind=video, status=active, bytes=19407]\nmedia: 4.5 s · sound · mp4\nsegment: id=7 index=0 range=0ms..4482ms locator=~/Movies/Recordings/telegram_voice_export.mp4#0-4482\n--- transcript (whisper_cli@ggml-large-v3-turbo-q5_0.bin@mc0-sns) [offset=0, total_chars=74, truncated=false range=0ms..4482ms] ---\nQuarterly reimbursement ledger approved for November travel. Reference 42.",
-      "ms": 8
+      "ms": 9
     },
     "triage_select": {
       "display": "eidx --clef-model clef triage --source screens --all \\\n  --question is_throwaway_clutter --kind noul \\\n  --expect yes --min-confidence 0.80 \\\n  --instructions \"Is this temporary throwaway clutter safe to ignore?\"",
       "out": "Triaged 12 catalog candidates -> 1 selected:\n[0.9033] (is_throwaway_clutter=yes (0.90)) ~/Desktop/Screens/empty_terminal_tab.png - • • zsh - 80x24 Last login: Thu Nov 26 14:22:09 on ttys004 alex@macbook-pro ~ %",
-      "ms": 761
+      "ms": 722
     },
     "triage_choice": {
       "display": "eidx --clef-model clef triage --no-persist --locator ~/\"Desktop/Screens/Receipt Scan 2026-10-14.png\" \\\n  --question bucket --kind choice \\\n  --option receipt --option reference --option debug --option personal \\\n  --instructions \"Which bucket does this Item belong in?\"",
       "out": "Triaged 1 catalog candidates -> 1 selected:\n[0.8572] (bucket=receipt (0.86)) ~/Desktop/Screens/Receipt Scan 2026-10-14.png - GRAND PACIFIC HOTEL - AUSTIN OFFICIAL FOLIO RECEIPT I CONFIRMATION #GPH-61904 Guest: Alex Rivera Check-in / Check-out: Oct 11, 2026 - Oct 14, 2026 (3 Nights) Room 1108 King Deluxe:",
-      "ms": 1248
+      "ms": 74
     },
     "search_decision": {
       "display": "eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80",
       "out": "[0.9033] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.90) - empty_terminal_tab.png",
-      "ms": 9
+      "ms": 10
     },
     "watch": {
       "display": "eidx --visual watch --max-runs 2 &\nsleep 3\ncp ~/Pictures/Art/qr_code_terminal_demo.png ~/\"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02 AM.png\"\nwait",
       "out": "watch: listening for changes under 4 Source root(s) (debounce 2000 ms, full pass every 300 s)\n[watch #1 initial] 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0\n[watch #1 initial] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\n[watch #1 initial] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\n[watch #1 initial] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0\n[watch #2 events] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0",
-      "ms": 6195
+      "ms": 5882
     },
     "launchd": {
       "display": "eidx --visual launchd install --no-load",
       "out": "Installed LaunchAgent 'com.everyindex.sync' -> ~/Library/LaunchAgents/com.everyindex.sync.plist (loaded=false)\nLogs: ~/.local/share/everyindex/logs/com.everyindex.sync.out.log | ~/.local/share/everyindex/logs/com.everyindex.sync.err.log",
-      "ms": 13
+      "ms": 10
     },
     "mcp_setup": {
       "display": "eidx mcp setup",
       "out": "=== PRIVACY BOUNDARY WARNING (ADR 0006) ===\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n\nAdd this snippet to your MCP client configuration:\n{\n  \"mcpServers\": {\n    \"everyindex\": {\n      \"args\": [\n        \"mcp\",\n        \"serve\"\n      ],\n      \"command\": \"~/.local/bin/eidx\"\n    }\n  }\n}",
-      "ms": 7
+      "ms": 8
     },
     "mcp_serve": {
       "display": "eidx mcp serve <<'EOF' | \\\n  jq -c '.result.tools[]? | {name, readOnlyHint: .annotations.readOnlyHint,\n    destructiveHint: .annotations.destructiveHint}'\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\nEOF",
       "out": "Everyindex read-only MCP server ready on stdio.\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n{\"name\":\"search\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"peek\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"triage\",\"readOnlyHint\":false,\"destructiveHint\":false}",
-      "ms": 9
+      "ms": 10
     },
     "source_remove": {
       "display": "eidx source remove scratch",
       "out": "Removed source 'scratch' (~/Documents/Scratch) from Catalog: 14 item(s), 0 segment(s), 14 interpretation(s), 13 embedding(s), 0 decision(s) cleared.\nSource files on disk were not modified.",
-      "ms": 11
+      "ms": 16
     },
     "compact": {
       "display": "eidx compact",
       "out": "Compacted Catalog ~/.local/share/everyindex/catalog.sqlite: 8.3 MB -> 8.3 MB (24.0 KB reclaimed).\nSource files on disk were not modified.",
-      "ms": 44
+      "ms": 91
     },
     "completions": {
       "display": "eidx completions zsh | head -n 6",
       "out": "#compdef eidx\n\nautoload -U is-at-least\n\n_eidx() {\n    typeset -A opt_args",
-      "ms": 8
+      "ms": 10
     }
   },
   "keyframe": {
@@ -217,7 +217,7 @@
       "reference": 0.0055967279126682605
     }
   },
-  "plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.everyindex.sync</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>~/.local/bin/eidx</string>\n    <string>--catalog</string>\n    <string>~/.local/share/everyindex/catalog.sqlite</string>\n    <string>--visual</string>\n    <string>--clipstral-helper</string>\n    <string>/workspace/everyindex/helpers/clipstral/clipstral_embed.py</string>\n    <string>sync</string>\n  </array>\n  <key>WatchPaths</key>\n  <array>\n    <string>~/Desktop/Screens</string>\n    <string>~/Documents/Notes</string>\n    <string>~/Movies/Recordings</string>\n    <string>~/Pictures/Art</string>\n  </array>\n  <key>StartInterval</key>\n  <integer>300</integer>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>\n  <key>WorkingDirectory</key>\n  <string>/workspace/everyindex</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>~/.local/bin:~/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.out.log</string>\n  <key>StandardErrorPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.err.log</string>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n",
+  "plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.everyindex.sync</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>~/.local/bin/eidx</string>\n    <string>--catalog</string>\n    <string>~/.local/share/everyindex/catalog.sqlite</string>\n    <string>--visual</string>\n    <string>--clipstral-helper</string>\n    <string>/workspace/everyindex/helpers/clipstral/clipstral_embed.py</string>\n    <string>sync</string>\n  </array>\n  <key>WatchPaths</key>\n  <array>\n    <string>~/Desktop/Screens</string>\n    <string>~/Documents/Notes</string>\n    <string>~/Movies/Recordings</string>\n    <string>~/Pictures/Art</string>\n  </array>\n  <key>StartInterval</key>\n  <integer>300</integer>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>\n  <key>WorkingDirectory</key>\n  <string>/workspace/everyindex</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>~/.local/bin:~/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n    <key>HF_HOME</key>\n    <string>~/.cache/huggingface</string>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.out.log</string>\n  <key>StandardErrorPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.err.log</string>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n",
   "mcp": {
     "tools": [
       {
@@ -241,6 +241,7 @@
           "min_visual_similarity",
           "min_width",
           "query",
+          "rerank",
           "source"
         ]
       },
@@ -297,8 +298,8 @@
     "idleSkipped": 25,
     "idleIndexed": 0,
     "idleUpdated": 0,
-    "sync1Ms": 12434,
-    "sync2Ms": 21,
+    "sync1Ms": 7148,
+    "sync2Ms": 35,
     "filesCopied": 0,
     "filesModified": 0,
     "catalogFolder": [
@@ -312,7 +313,7 @@
     "screensEvaluated": 12,
     "watchIndexed": 1,
     "scratchFileKept": true,
-    "version": "0.2.3",
+    "version": "0.2.5",
     "removedItems": 14,
     "catalogBefore": "8.3 MB",
     "catalogAfter": "8.3 MB",

@@ -150,7 +150,7 @@ export function guideSpec(session, video) {
             plate: '02-hybrid-search',
             title: 'Search words, visuals, and speech at once',
             paragraphs: [
-              '`eidx search` fuses exact words, semantic meaning (on by default), and `--visual` Clipstral hits, pushing exact duplicate files to the end.',
+              '`eidx search` fuses exact words, semantic meaning, and `--visual` Clipstral hits, reranks the top text Matches locally, and puts exact duplicate files last.',
               'Video hits return **Segments** (`#15000-30000`). Narrow or list Items with `--kind`, `--has-audio`, `--format`, and `--min-width`.',
             ],
             bullets: [

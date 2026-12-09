@@ -843,8 +843,14 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Status => return maintenance::run_status(&cli),
         Commands::Compact => return maintenance::run_compact(&cli),
         Commands::Completions { shell } => {
-            clap_complete::generate(*shell, &mut Cli::command(), "eidx", &mut std::io::stdout());
-            return Ok(());
+            // Rendered to memory first: clap_complete panics on a write error, and a reader
+            // that stops early (`| head`) is normal, not a failure.
+            let mut script = Vec::new();
+            clap_complete::generate(*shell, &mut Cli::command(), "eidx", &mut script);
+            return match std::io::Write::write_all(&mut std::io::stdout(), &script) {
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                other => Ok(other?),
+            };
         }
         Commands::Mcp {
             command: McpCommands::Setup,
