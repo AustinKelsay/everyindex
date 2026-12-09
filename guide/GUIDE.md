@@ -31,14 +31,14 @@ Point `eidx` at folders you already use. It reads them in place and keeps a smal
 
 ### 1. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 35 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 24 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
 `eidx sync` runs local **Interpreters** on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.
 
-- **First pass:** 25 Items across 4 Sources in 7.1 s
-- **Idle pass:** 25 skipped, updated=0, in 35 ms
+- **First pass:** 25 Items across 4 Sources in 7.7 s
+- **Idle pass:** 25 skipped, updated=0, in 24 ms
 - **Your files:** 0 copied, 0 modified. One Catalog file of 8.6 MB.
 
 > **More Sources:** iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.
@@ -199,7 +199,7 @@ eidx --visual launchd install --no-load
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
 - **Reclaimed:** 24.0 KB (8.3 MB to 8.3 MB)
-- **Version:** `eidx --version` prints `0.2.5`
+- **Version:** `eidx --version` prints `0.2.6`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 

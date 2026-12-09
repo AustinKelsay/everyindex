@@ -206,7 +206,7 @@
       <article class="card" id="step-1">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="1. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
-            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 35 ms with 0 files copied and 0 files modified.">
+            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 24 ms with 0 files copied and 0 files modified.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
@@ -214,7 +214,7 @@
           <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 2</div>
           <h3>Register Sources, then sync</h3>
           <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 7.1 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 35 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.6 MB.</span></li></ul>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 7.7 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 24 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.6 MB.</span></li></ul>
           <div class="note"><strong>More Sources:</strong> iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with <code>--kind icloud-drive</code>, <code>--kind apple-photos</code>, or <code>--kind rclone</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
@@ -384,7 +384,7 @@ eidx --visual launchd install --no-load</code></pre>
           <div class="kicker"><span class="num">07</span> Part 3 · Step 2 of 3</div>
           <h3>Remove a Source, compact the Catalog, add completions</h3>
           <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
-          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>24.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.2.5</code></span></li></ul>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>24.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.2.6</code></span></li></ul>
           <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch
