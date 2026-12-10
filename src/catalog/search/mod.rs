@@ -31,6 +31,24 @@ use rusqlite::{params, params_from_iter};
 use semantic::DenseMatch;
 use std::collections::HashMap;
 
+/// How many candidates each text signal (FTS5 lexical, visual kNN, transcript OR) contributes
+/// to fusion, whatever `limit` is asked for. It is a constant on purpose: rank fusion scores an
+/// Item by its position in each list, so a list whose depth followed `limit` let a deeper search
+/// reorder the top (an Item just past a shorter list's end gained a score), and the top `k` of a
+/// `limit = K` search differed from a `limit = k` search. It only grows when `limit` itself
+/// exceeds it, so the result list can still fill. Chosen on the dev split of the private hill
+/// climb (`evals/hillclimb/ledgers/2026-12-10-limit-stable-ranks.md`); 80 is the depth every
+/// `limit = 20` search already used, so the baselines hold.
+const CANDIDATE_DEPTH: usize = 80;
+/// Candidate depth when media or Decision filters apply. Filters discard candidates after
+/// fusion, so they need more headroom. Fixed for the same reason as [`CANDIDATE_DEPTH`]; 640 is
+/// what a filtered `limit = 20` search always fetched.
+const FILTERED_CANDIDATE_DEPTH: usize = 640;
+/// Over-fetch for filtered reference-image and Decision-only searches (a quarter of
+/// [`FILTERED_CANDIDATE_DEPTH`], their old ratio). Fixed, so `limit` cannot change which Items
+/// survive the filters.
+const FILTERED_FETCH_DEPTH: usize = 160;
+
 /// Embeds a query for the semantic (dense) pass. Any failure (backend down, 5xx, malformed
 /// JSON, wrong dimension, zero-norm vector, timeout) yields `None`, and search degrades to
 /// lexical + visual instead of failing. Runs alongside the visual query embedding, so a visual
@@ -78,8 +96,9 @@ impl Catalog {
         let max_snippet_chars = query.max_snippet_chars.max(16);
         let has_decision_filters = !query.decision_filters.is_empty();
         let has_media_filter = !query.media_filter.is_empty();
-        let fetch_limit = if has_decision_filters || has_media_filter {
-            (limit * 8).max(64)
+        let filtered = has_decision_filters || has_media_filter;
+        let fetch_limit = if filtered {
+            limit.max(FILTERED_FETCH_DEPTH)
         } else {
             limit
         };
@@ -156,7 +175,11 @@ impl Catalog {
             Some(_) => self.active_text_chunk_count_for_source(query.source.as_deref())? > 0,
             None => false,
         };
-        let candidate_limit = (fetch_limit * 4).max(64);
+        let candidate_limit = limit.max(if filtered {
+            FILTERED_CANDIDATE_DEPTH
+        } else {
+            CANDIDATE_DEPTH
+        });
         if active_in_scope == 0 && !semantic_in_scope {
             let hits = self.search_lexical_fts(
                 raw_text,
