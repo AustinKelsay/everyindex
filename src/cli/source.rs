@@ -357,16 +357,32 @@ fn sync_sources(
 ) -> CliResult {
     let interpreters = build_sync_interpreters(cli, segment_window_secs)?;
     if no_scan {
-        if interpreters.text_embedding().is_none() {
+        if interpreters.text_embedding().is_none() && interpreters.caption().is_none() {
             return Err(
-                "--no-scan only runs the semantic text-embedding backfill, which is off or unavailable (see `eidx doctor`)"
+                "--no-scan only runs the --captions and semantic text-embedding backfills, and both are off or unavailable (see `eidx doctor`)"
                     .into(),
             );
         }
+        // Captions first, so the semantic pass embeds the new words in the same run.
+        let caption_reports = catalog.backfill_captions(source, &interpreters)?;
         let reports = catalog.backfill_text_embeddings(source, &interpreters)?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&reports)?);
         } else {
+            if interpreters.caption().is_some() {
+                for r in caption_reports {
+                    println!(
+                        "Captioned '{}': items={}, keyframes={}, errors={}",
+                        r.source_name,
+                        r.captioned_items,
+                        r.keyframes,
+                        r.errors.len()
+                    );
+                    for err in &r.errors {
+                        eprintln!("  error [{}]: {}", err.locator, err.message);
+                    }
+                }
+            }
             for r in reports {
                 println!(
                     "Embedded '{}': items={}, chunks={}, errors={}",

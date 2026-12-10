@@ -117,6 +117,19 @@ Without Ollama or the model, `sync` prints one note and skips the step, and `sea
 
 `--semantic-model` (or `EIDX_SEMANTIC_MODEL`) swaps the Ollama embedding model (1,024-dimensional output required) and `--ollama-url` points at a non-default Ollama host. Changing the model re-embeds once on the next Sync.
 
+#### Video captions (opt-in)
+
+Many videos have no speech and no on-screen text, so there is nothing to search by words. `--captions` has a local vision model describe each video in a sentence or two, and the words are matched by meaning (semantic search above a similarity floor) and read by the reranker. They are never ranked by keyword, because that pushed videos above the photo you were looking for. It is off by default: in the measurements, the gain on the tuning set did not hold on the held-out set and photo search got slightly worse (ADR 0016). It covers video **Items** only (the still of an Apple Photos video, or one keyframe per **Segment** of a folder video), and only stills and videos already on your Mac: nothing is downloaded from iCloud, and `rclone` Sources are skipped.
+
+```bash
+ollama pull qwen3-vl:2b-instruct       # or: eidx fetch-caption-model (one time, about 1.9 GB)
+eidx --captions sync                   # captions new videos; later syncs only do new or changed ones
+eidx --captions sync --no-scan         # caption videos already in the Catalog, without rescanning
+eidx clear-captions                    # remove every caption (embeddings catch up on the next sync)
+```
+
+If the model is not in Ollama, `sync` prints one note and skips captions; a video that fails is skipped and retried next time. Search never calls the model and never downloads one. `--caption-model` (or `EIDX_CAPTION_MODEL`) swaps the Ollama vision model; `eidx doctor` shows whether captions are on and ready.
+
 ### 2. Two-Stage Search & Peek
 
 ```bash

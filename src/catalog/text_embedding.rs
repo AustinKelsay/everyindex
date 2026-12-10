@@ -13,8 +13,8 @@ use super::sync::{InterpreterStage, record_interpreter_run};
 use super::{Catalog, CatalogError, Result, SyncItemError, TextEmbeddingReport, now_epoch_ms};
 
 use crate::interpreter::{
-    InterpreterError, InterpreterSuite, TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter,
-    chunk_text_for_embedding, embedding_to_le_bytes, head_entry_text,
+    CAPTION_CHUNK_BASE, InterpreterError, InterpreterSuite, TEXT_EMBEDDING_DIM,
+    TextEmbeddingInterpreter, chunk_text_for_embedding, embedding_to_le_bytes, head_entry_text,
 };
 use rusqlite::params;
 
@@ -141,6 +141,15 @@ impl Catalog {
                 entries.push((-1, head_entry_text(&relative_path, first)));
                 entries.extend(chunks.into_iter().enumerate().map(|(i, c)| (i as i64, c)));
             }
+            // A video Caption is embedded apart from the Item's other text (ADR 0016), so a
+            // dense match on it can be recognised and weighed on its own.
+            let caption = self.load_item_caption_text(item_id)?;
+            entries.extend(
+                chunk_text_for_embedding(&caption)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, c)| (CAPTION_CHUNK_BASE + i as i64, c)),
+            );
 
             let vectors = if entries.is_empty() {
                 Vec::new()
@@ -202,6 +211,17 @@ impl Catalog {
             }
         }
         Ok(report)
+    }
+
+    /// An Item's stored Caption text (empty when it has none).
+    pub(super) fn load_item_caption_text(&self, item_id: i64) -> Result<String> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT content FROM interpretations WHERE item_id = ?1 AND kind = 'caption' ORDER BY id",
+        )?;
+        let parts = stmt
+            .query_map(params![item_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(parts.join(" "))
     }
 
     /// Concatenates an Item's stored text Interpretations in Segment order.

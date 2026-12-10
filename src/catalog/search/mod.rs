@@ -236,6 +236,11 @@ impl Catalog {
             None => (Vec::new(), false),
         };
         let exact_n = exact_lexical_hits.len();
+        // A match on a video Caption counts only above its own, higher cosine floor.
+        let dense_matches: Vec<DenseMatch> = dense_matches
+            .into_iter()
+            .filter(|d| !d.is_caption() || d.cosine >= CAPTION_CONFIDENT_COSINE)
+            .collect();
         let visual_consulted = active_in_scope > 0;
         let visual_top = visual_hits.first().map(|m| m.score).unwrap_or(0.0);
         let base = fuse_rrf(
@@ -640,6 +645,11 @@ const SEMANTIC_CONFIDENT_WEIGHT: f64 = 1.5;
 /// Best-chunk cosine at which the dense ranking is trusted. Calibrated on
 /// `qwen3-embedding:0.6b` (ADR 0012): document positives sit above it, unmatched queries below.
 const SEMANTIC_CONFIDENT_COSINE: f64 = 0.55;
+/// Best-chunk cosine a video Caption must reach to count at all. Captions are machine-written, and
+/// at the ordinary 0.55 gate captioned Photos videos outranked the photo being looked for on 22
+/// of 56 dev photo queries; at 0.70 the photo gate holds and picture-only videos still surface
+/// (Ledger `evals/hillclimb/ledgers/2026-12-10-av-captions.md`).
+const CAPTION_CONFIDENT_COSINE: f64 = 0.70;
 /// How many Items the dense pass contributes to fusion.
 const SEMANTIC_DENSE_DEPTH: usize = 20;
 /// No-match cutoff: with no exact lexical match, no confident dense match, and no visual match

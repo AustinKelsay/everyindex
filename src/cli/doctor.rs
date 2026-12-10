@@ -8,6 +8,7 @@
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
 use everyindex::connector::ApplePhotosConnector;
+use everyindex::interpreter::{CAPTION_MODEL_DOWNLOAD_MB, caption_model_installed};
 use everyindex::query_log::{query_log_path, query_log_size};
 use serde::Serialize;
 use std::path::Path;
@@ -328,6 +329,44 @@ fn check_semantic_model(cli: &Cli, base: &str, models: Option<&[String]>) -> Doc
     }
 }
 
+/// Video captions (ADR 0016) are opt-in: off by default, and when on, the vision model must be
+/// in Ollama (Sync never downloads it).
+fn check_caption_model(cli: &Cli, base: &str, models: Option<&[String]>) -> DoctorCheck {
+    let model = &cli.caption_model;
+    let name = "video_captions".to_string();
+    if !cli.captions_enabled() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "off (opt in with --captions or EIDX_CAPTIONS=1)".to_string(),
+            hint: None,
+        };
+    }
+    let hint = Some(format!(
+        "Run `eidx fetch-caption-model` (about {CAPTION_MODEL_DOWNLOAD_MB} MB for the default, one time), or drop --captions; until then Sync skips captions."
+    ));
+    match models {
+        Some(models) if caption_model_installed(models, model) => DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: format!("on; caption model '{model}' available at {base}"),
+            hint: None,
+        },
+        Some(_) => DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: format!("on, but caption model '{model}' is not in Ollama at {base}"),
+            hint,
+        },
+        None => DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: format!("on, but Ollama is not reachable at {base}"),
+            hint,
+        },
+    }
+}
+
 fn check_apple_photos_access() -> DoctorCheck {
     if !cfg!(target_os = "macos") {
         return DoctorCheck {
@@ -440,6 +479,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         ),
         check_ollama_and_clef(ollama_base, ollama.as_deref(), &cli.clef_model),
         check_semantic_model(cli, ollama_base, ollama.as_deref()),
+        check_caption_model(cli, ollama_base, ollama.as_deref()),
         check_binary(
             "rclone",
             &rclone_bin,

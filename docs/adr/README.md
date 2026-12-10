@@ -20,6 +20,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 
 | [0014](0014-conservative-local-search-reranker.md) | Accepted | Local Qwen3 reranking of top-five text slots and OCR-rich images, on by default once the model is cached (never downloaded by search), preserving photo positions and confidence with silent fallback. | `helpers/rerank/`, `src/interpreter/rerank.rs`, `src/catalog/search/rerank.rs` |
 | [0015](0015-opt-in-local-query-log.md) ✎ | Accepted | An opt-in (`--query-log`, `EIDX_QUERY_LOG=1`), local-only, mode-0600 `query_log.jsonl` beside the **Catalog** records real searches and peeks as query text plus result ids (no snippets, contents, or paths), so hill-climb queries can come from real use. `eidx query-log clear` deletes it. `eidx mark <n>` / `eidx mark none` records which Match was right. | `src/query_log.rs`, `evals/hillclimb/from_query_log.py` |
+| [0016](0016-opt-in-local-video-captions.md) | Accepted | Opt-in (`--captions`) local picture captions for video Items (`qwen3-vl:2b-instruct` via Ollama, about 1.9 GB, fetched only by `eidx fetch-caption-model`): stored as a `caption` Interpretation, never ranked lexically, dense chunks above cosine 0.70, read by the reranker. Gain on dev did not hold on test and photos regressed, so it stays off by default. | `src/interpreter/caption.rs`, `src/catalog/caption.rs`, `src/catalog/search/` |
 
 ✎ = has an Amendments / Current State section.
 

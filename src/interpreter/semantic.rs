@@ -21,6 +21,11 @@ pub const TEXT_EMBEDDING_DIM: usize = 1024;
 /// Adapter version (and therefore the `text_embedding` stage) is re-run once.
 pub const TEXT_CHUNKING_VERSION: &str = "c1200o200m60h600";
 
+/// `chunk_index` of a video **Caption**'s first chunk (ADR 0016). Captions are embedded apart
+/// from an Item's other text, so a dense match can tell it came from a machine-written
+/// description and be weighed on its own; later caption chunks count up from here.
+pub const CAPTION_CHUNK_BASE: i64 = 1_000_000;
+
 /// Target characters per chunk.
 pub const CHUNK_CHARS: usize = 1200;
 /// Characters of overlap between consecutive chunks.

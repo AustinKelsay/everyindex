@@ -27,6 +27,7 @@
 //! | `snippet` | Bounded text shaping for snippets and excerpts |
 
 mod backfill;
+mod caption;
 mod interpretations;
 mod items;
 mod maintenance;

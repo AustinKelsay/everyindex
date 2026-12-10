@@ -86,6 +86,17 @@ pub struct TextEmbeddingReport {
     pub errors: Vec<SyncItemError>,
 }
 
+/// Outcome of the opt-in `caption` stage for one Source (`--captions`, ADR 0016).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptionReport {
+    pub source_name: String,
+    /// Video Items that gained a caption in this run.
+    pub captioned_items: usize,
+    /// Keyframes described in this run (a Photos video is one, a folder video one per Segment).
+    pub keyframes: usize,
+    pub errors: Vec<SyncItemError>,
+}
+
 /// Summary returned by [`crate::catalog::Catalog::remove_source`].
 ///
 /// Removing a **Source** deletes only its entries from the local **Catalog**;

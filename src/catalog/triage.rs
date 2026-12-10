@@ -49,6 +49,10 @@ fn interpretation_section_label(kind: &str) -> &'static str {
         (InterpretationKind::PdfText, "PDF text"),
         (InterpretationKind::Text, "File contents"),
         (InterpretationKind::Transcript, "Spoken transcript"),
+        (
+            InterpretationKind::Caption,
+            "Picture description (AI caption)",
+        ),
         (InterpretationKind::LocatorSummary, "Summary"),
     ]
     .into_iter()

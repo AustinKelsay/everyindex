@@ -460,6 +460,16 @@ impl Catalog {
         )?;
         tx.commit()?;
 
+        // Opt-in `--captions` stage (ADR 0016): describes video keyframes already on disk. It runs
+        // before the semantic stage so the new words are embedded in the same Sync. A failure
+        // here is reported but never fails Sync.
+        match self.run_caption_stage(source, interpreters) {
+            Ok(captioned) => report.errors.extend(captioned.errors),
+            Err(err) => report.errors.push(SyncItemError {
+                locator: "caption".to_string(),
+                message: err.to_string(),
+            }),
+        }
         // Opt-in `--semantic` stage: embeds stored text only, so it needs no Connector.
         let embedded = self.run_text_embedding_stage(source.id, &source.name, interpreters)?;
         report.errors.extend(embedded.errors);
@@ -929,6 +939,7 @@ pub(super) enum InterpreterStage {
     Visual,
     Speech,
     TextEmbedding,
+    Caption,
 }
 
 impl InterpreterStage {
@@ -939,6 +950,7 @@ impl InterpreterStage {
             InterpreterStage::Visual => "visual",
             InterpreterStage::Speech => "speech",
             InterpreterStage::TextEmbedding => "text_embedding",
+            InterpreterStage::Caption => "caption",
         }
     }
 
@@ -949,6 +961,7 @@ impl InterpreterStage {
             "visual" => Some(InterpreterStage::Visual),
             "speech" => Some(InterpreterStage::Speech),
             "text_embedding" => Some(InterpreterStage::TextEmbedding),
+            "caption" => Some(InterpreterStage::Caption),
             _ => None,
         }
     }

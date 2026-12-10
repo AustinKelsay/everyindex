@@ -71,6 +71,9 @@ impl Catalog {
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<Match>> {
+        // Captions are never ranked lexically: matching a query's words against machine-written
+        // descriptions put captioned videos above the photo being looked for (ADR 0016). Their
+        // words are found by meaning instead (`search_semantic_knn`, with a cosine floor).
         let sql = r#"
             SELECT
                 items.id,
@@ -91,6 +94,7 @@ impl Catalog {
             JOIN sources ON sources.id = items.source_id
             LEFT JOIN segments ON segments.id = interpretations.segment_id
             WHERE interpretations_fts MATCH ?1
+              AND interpretations.kind <> 'caption'
               AND items.status = 'active'
               AND (?2 IS NULL OR sources.name = ?2)
             ORDER BY rank ASC, items.id ASC, COALESCE(interpretations.segment_id, -1) ASC

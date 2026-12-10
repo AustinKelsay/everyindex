@@ -1,0 +1,30 @@
+# Opt-in local picture captions for videos
+
+Everyindex can describe the pictures of **video Items** in words with a small local vision model, so a video whose only findable content is its picture can be matched by meaning. It is **off by default**. The **Owner** turns it on with `--captions` or `EIDX_CAPTIONS=1`. It is not a default, because the gates for a default fail with captions on (see Consequences).
+
+- **What is captioned.** Only video Items: folder videos (one keyframe at the midpoint of each stored **Segment**, or the middle of the clip when there are none) and **Photos** videos that already have a still on disk. Only pictures already on disk are read (ADR 0002, ADR 0009). An iCloud-only video is skipped silently and never downloaded. Photos and screenshots are not captioned. rclone **Sources** are skipped.
+- **Model.** `qwen3-vl:2b-instruct` through Ollama on `127.0.0.1` (`--caption-model` / `EIDX_CAPTION_MODEL` to change), downloaded once, about 1.9 GB. Search never downloads it (ADR 0014 pattern): only `eidx fetch-caption-model` does. Sync probes Ollama first. If it is unreachable or the model is missing, sync prints one note and goes on without captions. The instruct tag matters: the plain `qwen3-vl:Nb` tags think first and returned empty captions at about 8 s per item.
+- **Storage.** One item-level `caption` **Interpretation** per video (per-keyframe captions joined by newlines), plus an `interpreter_runs` marker (stage `caption`, model, pipeline version), so a sync only captions what is missing or out of date. Failure on one Item skips it and never fails the sync; a down backend stops the pass and the rest retry next sync. `eidx clear-captions` removes captions, their markers, and the dense chunks made from them. `eidx doctor` reports `video_captions`. `eidx sync --no-scan` can backfill captions for Items already indexed.
+- **How captions are searched.** Three measured decisions, all different from "just index the words":
+  1. Caption words are **never ranked lexically**. They are not in the full-text table at all (an extra row there also shifts BM25 scores of every other result).
+  2. A caption is embedded as its own dense chunk (`chunk_index` from 1,000,000), apart from the Item's other text, and a dense caption match counts only above cosine 0.70 (`CAPTION_CONFIDENT_COSINE`).
+  3. The reranker reads the caption as part of the passage.
+- **Shape of the gain.** On the supplementary set (dev), the reranker reading captions accounts for most of the gain (about +5 of the +6 queries); the dense chunks add a little.
+
+## Considered Options
+
+- **Index captions as ordinary text (lexical and dense, full weight):** the simplest, and the first variant tried. It lifted AV hit@1 (reranked) from 20 to 23 of 32 on dev, but captioned Photos-video stills then crowded photo queries: photo hit@1 on main dev fell from 34 to 14 of 56 (22 of 56 photo queries now returned a captioned video first). Rejected.
+- **Down-weight lexical caption matches:** photo hit@1 recovers only as the AV gain disappears (lexical weight 1: photo 17; 0.3: 25; 0.1: 32; 0.03: 34; off: 34, lexical-only). Not worth a knob; captions are left out of lexical ranking.
+- **Dense floor:** 0.6 gave AV 26 and photo 24; 0.7 gave AV 26 and photo 34 (dev, reranked, 2b model). The band is narrow and was chosen on dev.
+- **Bigger models:** 4b-instruct (3.3 GB) and 8b-instruct (6.2 GB) were no better than 2b-instruct on dev (best reranked AV: 4b 24 with the long prompt and 23 with the short one, 8b 23, against 26 for 2b with the short prompt). Smaller and faster won, so no size trade-off was needed.
+- **MLX or oMLX for captions:** not used. Ollama is already the Interpreter backend for text embeddings (ADR 0012), so the Owner has one local runtime, not two. oMLX was used only as the experiment-time judge elsewhere.
+- **First keyframe only instead of every keyframe:** same dev result (AV 26), faster (about 8 minutes of captioning for the whole video library against 9), but less coverage of long videos. Kept every keyframe; the set cannot tell the two apart.
+- **Caption photos and screenshots too:** out of scope for this climb. A possible follow-up, since photo queries are where captions did the most harm and may do the most good.
+
+## Consequences
+
+- **Measured cost (Owner's Catalog copy, quiet machine).** 668 video Items captioned (715 keyframes, 0 errors) in 519 s, about 0.78 s per Item, plus 15 s to re-embed. The Owner's roughly 680 videos take about 9 minutes the first time; later syncs only caption new videos. Model size 1,930,568,531 bytes. Search latency with captions on is within run-to-run noise of off (rerank p50 255 to 264 ms, p95 403 to 486 ms on the supplementary set, 269 and 448 to 269 and 432 ms on the main set; the runs were not on a quiet machine).
+- **The gain on dev did not carry to test.** Reranked AV hit@1 on the supplementary dev set rose from 20 to 26 of 32 (0.625 to 0.812; speech 3 to 4 of 5, on-screen text 8 to 11 of 13, picture only 9 to 11 of 14), clearing the +1 bar. On the test split the same configuration went from 18 to 17 of 28 (picture only 10 to 9 of 14, speech and on-screen text flat). On main test, photo hit@1 fell by two queries (37 to 35 of 54) in both the semantic and the reranked config, past the 1/n tolerance. The test split was looked at once.
+- **So captions stay opt-in.** Three of the six gates pass with captions on (lexical on both sets, and supplementary semantic) and three fail (main semantic, main rerank, supplementary rerank). With captions off, search is unchanged. Promoting captions to a default needs a new idea that keeps photos safe, and a gate pass on a fresh test split. The Ledger has the numbers.
+- Captions of the Owner's videos are private content in the Catalog (ADR 0006, ADR 0010), the same as OCR text. They never leave the machine: the caption model runs locally and `clear-captions` removes them.
+- A new caption model or prompt means a new `CAPTION_PIPELINE_VERSION` or model name, and the next sync re-captions every video.

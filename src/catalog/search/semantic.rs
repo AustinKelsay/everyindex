@@ -4,7 +4,7 @@ use crate::catalog::snippet::{format_compact_snippet, truncate_chars};
 use crate::catalog::{Catalog, CatalogError, Match, Result};
 
 use crate::connector::ItemMediaKind;
-use crate::interpreter::{chunk_text_for_embedding, embedding_to_le_bytes};
+use crate::interpreter::{CAPTION_CHUNK_BASE, chunk_text_for_embedding, embedding_to_le_bytes};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
@@ -14,6 +14,13 @@ pub(super) struct DenseMatch {
     pub cosine: f64,
     /// `chunk_index` of the best-matching chunk (`-1` is the Item head entry).
     pub chunk_index: i64,
+}
+
+impl DenseMatch {
+    /// The best chunk is a video Caption (ADR 0016), not the Item's own text.
+    pub fn is_caption(&self) -> bool {
+        self.chunk_index >= CAPTION_CHUNK_BASE
+    }
 }
 
 impl Catalog {
@@ -139,7 +146,14 @@ impl Catalog {
     /// stored text Interpretations (chunking is deterministic), else the first text-kind
     /// Interpretation. Never an arbitrary Interpretation row such as a `[visual]` marker.
     fn dense_snippet_source(&self, item_id: i64, chunk_index: i64) -> Result<Option<String>> {
-        let text = self.load_item_text_for_embedding(item_id)?;
+        let (text, chunk_index) = if chunk_index >= CAPTION_CHUNK_BASE {
+            (
+                self.load_item_caption_text(item_id)?,
+                chunk_index - CAPTION_CHUNK_BASE,
+            )
+        } else {
+            (self.load_item_text_for_embedding(item_id)?, chunk_index)
+        };
         let chunks = chunk_text_for_embedding(&text);
         let best = usize::try_from(chunk_index.max(0))
             .ok()
@@ -151,7 +165,7 @@ impl Catalog {
             .conn
             .prepare_cached(
                 "SELECT content FROM interpretations
-                 WHERE item_id = ?1 AND kind IN ('pdf_text', 'text', 'ocr', 'transcript')
+                 WHERE item_id = ?1 AND kind IN ('pdf_text', 'text', 'ocr', 'transcript', 'caption')
                    AND TRIM(content) <> ''
                  ORDER BY id ASC LIMIT 1",
             )?

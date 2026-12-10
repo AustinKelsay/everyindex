@@ -1,5 +1,6 @@
 //! Interpreters extract structured Interpretations from Items and Segments locally.
 
+pub mod caption;
 pub mod clipstral;
 pub mod decision;
 pub mod ocr;
@@ -16,6 +17,11 @@ pub mod text;
 pub mod video;
 pub mod visual;
 
+pub use caption::{
+    CAPTION_IMAGE_MAX_DIM, CAPTION_MODEL_DOWNLOAD_MB, CAPTION_PIPELINE_VERSION, CAPTION_PROMPT,
+    CaptionInterpreter, DEFAULT_CAPTION_MODEL, OllamaCaptionInterpreter, caption_model_installed,
+    fetch_caption_model, ollama_installed_models,
+};
 pub use clipstral::{
     ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET,
 };
@@ -27,8 +33,8 @@ pub use decision::{
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
 pub use semantic::{
-    CHUNK_CHARS, CHUNK_OVERLAP_CHARS, DEFAULT_SEMANTIC_MODEL, HEAD_TEXT_CHARS, MAX_CHUNKS_PER_ITEM,
-    OllamaTextEmbeddingInterpreter, TEXT_CHUNKING_VERSION, TEXT_EMBEDDING_DIM,
+    CAPTION_CHUNK_BASE, CHUNK_CHARS, CHUNK_OVERLAP_CHARS, DEFAULT_SEMANTIC_MODEL, HEAD_TEXT_CHARS,
+    MAX_CHUNKS_PER_ITEM, OllamaTextEmbeddingInterpreter, TEXT_CHUNKING_VERSION, TEXT_EMBEDDING_DIM,
     TextEmbeddingInterpreter, chunk_text_for_embedding, head_entry_text, normalize_text_embedding,
 };
 pub use speech::{
@@ -42,8 +48,8 @@ pub use video::{
     ExtractedKeyframe, MAX_KEYFRAME_MAX_DIM, MAX_SEGMENT_SAMPLE_FRAMES,
     MAX_VIDEO_SEGMENT_WINDOW_MS, MediaProbe, SampledFrames, VideoSegmentSpec,
     clamp_segment_window_ms, encode_base64, extract_keyframe_jpeg, plan_segments,
-    probe_has_video_stream, probe_image_dimensions, probe_media, render_bounded_image_jpeg,
-    sample_segment_frames, slice_video_segments,
+    probe_duration_ms, probe_has_video_stream, probe_image_dimensions, probe_media,
+    render_bounded_image_jpeg, sample_segment_frames, slice_video_segments,
 };
 pub use visual::{
     CLIPSTRAL_EMBEDDING_DIM, VisualEmbeddingInterpreter, embedding_to_le_bytes,
@@ -65,6 +71,8 @@ pub enum InterpretationKind {
     Ocr,
     Transcript,
     LocatorSummary,
+    /// A local vision model's description of a video keyframe (`--captions`, ADR 0016).
+    Caption,
 }
 
 impl InterpretationKind {
@@ -75,6 +83,7 @@ impl InterpretationKind {
             InterpretationKind::Ocr => "ocr",
             InterpretationKind::Transcript => "transcript",
             InterpretationKind::LocatorSummary => "locator_summary",
+            InterpretationKind::Caption => "caption",
         }
     }
 }
@@ -105,6 +114,11 @@ pub enum InterpreterError {
     VideoProcessing { path: String, message: String },
     #[error("visual embedding failed: {message}")]
     VisualEmbedding { message: String },
+    #[error("caption failed: {message}")]
+    Caption { message: String },
+    /// The caption backend is unreachable or the model is missing; callers stop the pass.
+    #[error("caption backend unavailable: {message}")]
+    CaptionUnavailable { message: String },
     #[error("local reranking failed: {message}")]
     Rerank { message: String },
     #[error("text embedding failed: {message}")]
@@ -142,6 +156,7 @@ pub struct InterpreterSuite {
     visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
     speech: Option<Box<dyn SpeechInterpreter>>,
     text_embedding: Option<Arc<dyn TextEmbeddingInterpreter>>,
+    caption: Option<Box<dyn CaptionInterpreter>>,
     video_segment_window_ms: i64,
 }
 
@@ -161,6 +176,7 @@ impl InterpreterSuite {
             visual: None,
             speech: None,
             text_embedding: None,
+            caption: None,
             video_segment_window_ms: DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
         }
     }
@@ -189,6 +205,16 @@ impl InterpreterSuite {
 
     pub fn speech(&self) -> Option<&dyn SpeechInterpreter> {
         self.speech.as_deref()
+    }
+
+    /// Enables the opt-in `caption` stage (`--captions`, ADR 0016).
+    pub fn with_caption(mut self, caption: Box<dyn CaptionInterpreter>) -> Self {
+        self.caption = Some(caption);
+        self
+    }
+
+    pub fn caption(&self) -> Option<&dyn CaptionInterpreter> {
+        self.caption.as_deref()
     }
 
     /// Enables the opt-in `text_embedding` stage (`--semantic`).

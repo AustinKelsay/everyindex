@@ -51,8 +51,12 @@ A specialized local model or extractor—such as visual embedding (Clipstral), t
 _Avoid_: Enricher, extractor, worker, processor
 
 **Interpretation**:
-A structured output produced by an **Interpreter** for an **Item** or **Segment**, including visual vectors, extracted text, transcripts, **Decisions**, or summaries.
+A structured output produced by an **Interpreter** for an **Item** or **Segment**, including visual vectors, extracted text, transcripts, **Captions**, **Decisions**, or summaries.
 _Avoid_: Metadata, annotation, signal, embedding
+
+**Caption**:
+A sentence or two in plain words, written by a local vision model, describing a video **Item**'s keyframe (or the still of an Apple Photos video). It is stored as an **Interpretation** of its own kind (`caption`), so search can match picture-only videos by words and meaning. Opt-in, video only, and removable with `eidx clear-captions`.
+_Avoid_: Alt text, summary, tag, label
 
 **Decision model**:
 A non-generative model (such as Clef or Jev) that evaluates an **Item** or **Segment** against typed questions (`yes/no`, `choice`, `score`) and returns calibrated probabilities in a single pass.

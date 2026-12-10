@@ -22,7 +22,7 @@
 - **Index in place** (ADR 0002): the **Catalog** holds locators, **Interpretations**, and **Decisions** only. Cloud bytes are materialized temporarily and dropped.
 - **Keep retrieval two-stage and bounded** (ADR 0004): `search` returns compact **Matches**, and `peek` returns capped detail.
 - **Keep the Privacy boundary explicit** (ADR 0006). Repo files carry only synthetic data: no host paths, real filenames, or private **Answer keys** (ADR 0010).
-- **Version Interpreter changes**: for the five `interpreter_runs` stages (`pdf`, `ocr`, `visual`, `speech`, and the opt-in `text_embedding`), bump `version()` so the next Sync re-runs that stage and replaces the stale completion marker once it succeeds; for `DecisionInterpreter`, version via `model_id()` and `schema_version`. A/B changes with `eidx-eval compare`.
+- **Version Interpreter changes**: for the six `interpreter_runs` stages (`pdf`, `ocr`, `visual`, `speech`, and the opt-in `text_embedding` and `caption`), bump `version()` so the next Sync re-runs that stage and replaces the stale completion marker once it succeeds; for `DecisionInterpreter`, version via `model_id()` and `schema_version`. A/B changes with `eidx-eval compare`.
 
 ## Workflow
 

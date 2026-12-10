@@ -18,11 +18,13 @@ use everyindex::catalog::{
 };
 use everyindex::connector::SourceKind;
 use everyindex::interpreter::{
-    ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
-    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
-    DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterError,
-    InterpreterSuite, OllamaTextEmbeddingInterpreter, SpeechInterpreter, TextEmbeddingInterpreter,
-    VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
+    CAPTION_MODEL_DOWNLOAD_MB, CaptionInterpreter, ClipstralSubprocessInterpreter,
+    CommandSpeechInterpreter, DEFAULT_CAPTION_MODEL, DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL,
+    DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DEFAULT_SEMANTIC_MODEL,
+    DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterError, InterpreterSuite,
+    OllamaCaptionInterpreter, OllamaTextEmbeddingInterpreter, SpeechInterpreter,
+    TextEmbeddingInterpreter, VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
+    caption_model_installed, fetch_caption_model, ollama_installed_models,
 };
 use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
 use std::path::{Path, PathBuf};
@@ -161,6 +163,32 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_semantic: bool,
 
+    /// Opt in to video captions (ADR 0016): Sync has a local Ollama vision model describe each
+    /// video's keyframe (an Apple Photos video's still) in words, so picture-only videos can be
+    /// found by lexical, semantic and reranked search. Off by default. Only a still or video
+    /// already on disk is read; nothing is downloaded from iCloud. Fetch the model first with
+    /// `eidx fetch-caption-model`; Sync and search never download it. `eidx clear-captions`
+    /// removes them. Same as EIDX_CAPTIONS=1.
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_CAPTIONS",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub captions: Option<bool>,
+
+    /// Ollama vision model used by --captions
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_CAPTION_MODEL",
+        default_value = DEFAULT_CAPTION_MODEL
+    )]
+    pub caption_model: String,
+
     /// Ollama embedding model used by --semantic
     #[arg(
         long,
@@ -223,7 +251,7 @@ pub enum Commands {
         /// Video Segment window duration in seconds (default 15, max 60 matching Clipstral)
         #[arg(long)]
         segment_window_secs: Option<u64>,
-        /// Skip scanning Sources: only run the --semantic text-embedding backfill from stored Interpretations
+        /// Skip scanning Sources: only run the --captions backfill (from the Items already in the Catalog) and the --semantic text-embedding backfill (from stored Interpretations)
         #[arg(long)]
         no_scan: bool,
     },
@@ -275,6 +303,10 @@ pub enum Commands {
     Mark(MarkArgs),
     /// Download the local reranker model (335 MB) into the Hugging Face cache; search never does
     FetchRerankModel,
+    /// Download the local caption (vision) model into Ollama for `--captions`; Sync and search never do
+    FetchCaptionModel,
+    /// Remove every video caption from the Catalog (Source files are never touched)
+    ClearCaptions,
     /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
     Status,
     /// Reclaim Catalog space: optimize FTS5, VACUUM, and truncate the WAL (Source files are never touched)
@@ -647,6 +679,38 @@ pub(crate) fn run_fetch_rerank_model(cli: &Cli) -> CliResult {
     Ok(())
 }
 
+/// `eidx fetch-caption-model`: the explicit download of the caption model into local Ollama.
+pub(crate) fn run_fetch_caption_model(cli: &Cli) -> CliResult {
+    let Some(models) = ollama_installed_models(&cli.ollama_url) else {
+        return Err(format!(
+            "Ollama is not reachable at {}; start it with `ollama serve`",
+            cli.ollama_url
+        )
+        .into());
+    };
+    if caption_model_installed(&models, &cli.caption_model) {
+        println!(
+            "Caption model '{}' is already in Ollama.",
+            cli.caption_model
+        );
+        return Ok(());
+    }
+    eprintln!(
+        "Downloading the caption model '{}' into Ollama (about {CAPTION_MODEL_DOWNLOAD_MB} MB for the default)...",
+        cli.caption_model
+    );
+    fetch_caption_model(&cli.ollama_url, &cli.caption_model)?;
+    println!("Caption model '{}' downloaded.", cli.caption_model);
+    Ok(())
+}
+
+/// `eidx clear-captions`: removes every caption; the next semantic Sync embeds without them.
+pub(crate) fn run_clear_captions(catalog: &mut Catalog) -> CliResult {
+    let removed = catalog.clear_captions()?;
+    println!("Removed {removed} caption(s). Source files were not modified.");
+    Ok(())
+}
+
 fn resolve_helper_script(kind: &str, script: &str) -> PathBuf {
     let relative = PathBuf::from("helpers").join(kind).join(script);
     if relative.is_file() {
@@ -735,6 +799,11 @@ impl Cli {
         })
     }
 
+    /// Captions are off unless --captions or EIDX_CAPTIONS=1.
+    pub(crate) fn captions_enabled(&self) -> bool {
+        self.captions.unwrap_or(false)
+    }
+
     /// Reranking is on unless --no-rerank, --rerank=false, or EIDX_RERANK=0.
     pub(crate) fn rerank_enabled(&self) -> bool {
         !self.no_rerank && self.rerank.unwrap_or(true)
@@ -765,6 +834,16 @@ pub(crate) fn build_text_interpreter(cli: &Cli) -> Option<Box<dyn TextEmbeddingI
             &cli.ollama_url,
             &cli.semantic_model,
         )) as Box<dyn TextEmbeddingInterpreter>
+    })
+}
+
+/// The caption Interpreter, only when the Owner opted in (`--captions` / `EIDX_CAPTIONS=1`).
+pub(crate) fn build_caption_interpreter(cli: &Cli) -> Option<Box<dyn CaptionInterpreter>> {
+    cli.captions_enabled().then(|| {
+        Box::new(OllamaCaptionInterpreter::new(
+            &cli.ollama_url,
+            &cli.caption_model,
+        )) as Box<dyn CaptionInterpreter>
     })
 }
 
@@ -811,6 +890,22 @@ pub(crate) fn build_sync_interpreters(
             }
         }
     }
+    if let Some(caption) = build_caption_interpreter(cli) {
+        // Opt-in, but probe once so a missing model gives one note instead of an error per Item.
+        match ollama_installed_models(&cli.ollama_url) {
+            Some(models) if caption_model_installed(&models, &cli.caption_model) => {
+                interpreters = interpreters.with_caption(caption);
+            }
+            Some(_) => eprintln!(
+                "note: captions skipped for this sync: model '{0}' is not in Ollama. Run `eidx fetch-caption-model` (about {CAPTION_MODEL_DOWNLOAD_MB} MB for the default).",
+                cli.caption_model
+            ),
+            None => eprintln!(
+                "note: captions skipped for this sync: Ollama is not reachable at {}. Start it with `ollama serve`.",
+                cli.ollama_url
+            ),
+        }
+    }
     Ok(interpreters)
 }
 
@@ -850,6 +945,7 @@ pub fn run(cli: Cli) -> CliResult {
         } => return query_log::run_clear(&cli),
         Commands::Mark(args) => return query_log::run_mark(&cli, args),
         Commands::FetchRerankModel => return run_fetch_rerank_model(&cli),
+        Commands::FetchCaptionModel => return run_fetch_caption_model(&cli),
         Commands::Status => return maintenance::run_status(&cli),
         Commands::Compact => return maintenance::run_compact(&cli),
         Commands::Completions { shell } => {
@@ -933,6 +1029,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Launchd { command } => {
             source::run_launchd_with_catalog(&cli, &catalog, &catalog_path, command)
         }
+        Commands::ClearCaptions => run_clear_captions(&mut catalog),
         Commands::Search(args) => query::run_search(&cli, &mut catalog, args),
         Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
@@ -941,6 +1038,7 @@ pub fn run(cli: Cli) -> CliResult {
         | Commands::QueryLog { .. }
         | Commands::Mark(_)
         | Commands::FetchRerankModel
+        | Commands::FetchCaptionModel
         | Commands::Status
         | Commands::Compact
         | Commands::Completions { .. } => {
