@@ -60,17 +60,22 @@ class Reranker:
             '<Instruct>: Given a personal file search query, retrieve the relevant document, screenshot text, or transcript that matches the query.\n<Query>: '
             + query + '\n<Document>: ' + doc, add_special_tokens=False
         )[:512 - len(self.prefix) - len(self.suffix)] + self.suffix for doc in documents]
-        out = []
-        for start in range(0, len(seqs), 8):
-            batch = seqs[start:start + 8]
+        # Sort by token length before batching so one long passage does not pad seven short ones.
+        order = sorted(range(len(seqs)), key=lambda i: len(seqs[i]))
+        out = [0.0] * len(seqs)
+        pad = self.tok.pad_token_id or 0
+        for start in range(0, len(order), 8):
+            idxs = order[start:start + 8]
+            batch = [seqs[i] for i in idxs]
             width = max(map(len, batch))
-            tokens = mx.array([s + [self.tok.pad_token_id or 0] * (width - len(s)) for s in batch])
+            tokens = mx.array([s + [pad] * (width - len(s)) for s in batch])
             hidden = self.model.model(tokens)[mx.arange(len(batch)), mx.array([len(s) - 1 for s in batch]), :]
             logits = (self.model.model.embed_tokens.as_linear(hidden) if self.model.args.tie_word_embeddings
                       else self.model.lm_head(hidden))
             scores = mx.sigmoid(logits[:, self.yes].astype(mx.float32) - logits[:, self.no].astype(mx.float32))
             mx.eval(scores)
-            out.extend(scores.tolist())
+            for idx, val in zip(idxs, scores.tolist()):
+                out[idx] = val
         return out
 
 
@@ -85,6 +90,7 @@ class VisualReranker:
     )
 
     def __init__(self):
+        from concurrent.futures import ThreadPoolExecutor
         import mlx.core as mx
         from huggingface_hub import snapshot_download
         from mlx_vlm import load
@@ -103,12 +109,24 @@ class VisualReranker:
         tok = self.processor.tokenizer
         self.yes = tok.convert_tokens_to_ids("yes")
         self.no = tok.convert_tokens_to_ids("no")
+        self._loader = ThreadPoolExecutor(max_workers=5)
+
+    @staticmethod
+    def _load_thumbnail(path):
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as raw:
+            img = ImageOps.exif_transpose(raw).convert("RGB")
+            if max(img.size) > VISUAL_MAX_DIM:
+                img.thumbnail((VISUAL_MAX_DIM, VISUAL_MAX_DIM), Image.Resampling.LANCZOS)
+            return img
 
     def score_images(self, query, image_paths):
         import mlx.core as mx
-        from PIL import Image, ImageOps
         from mlx_vlm.utils import prepare_inputs
 
+        if not image_paths:
+            return []
         messages = [
             {"role": "system", "content": [{"type": "text", "text": self.SYSTEM}]},
             {
@@ -125,12 +143,11 @@ class VisualReranker:
         prompt = self.processor.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
+        # Decode and thumbnail all candidate images in parallel on CPU while GPU scores them.
+        futures = [self._loader.submit(self._load_thumbnail, p) for p in image_paths]
         out = []
-        for path in image_paths:
-            with Image.open(path) as raw:
-                img = ImageOps.exif_transpose(raw).convert("RGB")
-                if max(img.size) > VISUAL_MAX_DIM:
-                    img.thumbnail((VISUAL_MAX_DIM, VISUAL_MAX_DIM), Image.Resampling.LANCZOS)
+        for fut in futures:
+            img = fut.result()
             inputs = prepare_inputs(
                 self.processor,
                 images=[img],
@@ -142,6 +159,7 @@ class VisualReranker:
                 pixel_values=inputs.get("pixel_values"),
                 mask=inputs.get("attention_mask"),
                 image_grid_thw=inputs.get("image_grid_thw"),
+                logits_to_keep=1,
             ).logits[0, -1, :]
             score = mx.sigmoid(
                 logits[self.yes].astype(mx.float32) - logits[self.no].astype(mx.float32)

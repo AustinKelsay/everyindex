@@ -33,10 +33,16 @@ const VISUAL_RERANK_MAX_DIM: u32 = 384;
 /// Weight on `max(text_prob, vl_prob)` vs the Stage-1 rank prior for visual slots.
 const VISUAL_RERANK_MODEL_WEIGHT: f64 = 0.70;
 const VISUAL_RERANK_PRIOR_WEIGHT: f64 = 1.0 - VISUAL_RERANK_MODEL_WEIGHT;
+/// When Stage 1 already crowned a non-visual document at slot 0 with high confidence and a clear
+/// margin over slot 1, skip Stage 2 visual reranking on trailing slots (documents never move in
+/// Stage 2 anyway).
+const VISUAL_SKIP_DOC_TOP_PROB: f64 = 0.85;
+const VISUAL_SKIP_DOC_MARGIN: f64 = 0.30;
 
 struct TextRerankStage {
     matches: Option<Vec<Match>>,
     item_probs: HashMap<i64, f64>,
+    confident_doc_winner: bool,
 }
 
 impl Catalog {
@@ -98,6 +104,7 @@ impl Catalog {
             return Ok(TextRerankStage {
                 matches: None,
                 item_probs: HashMap::new(),
+                confident_doc_winner: false,
             });
         }
         for (or_rank, m) in self
@@ -134,6 +141,7 @@ impl Catalog {
             return Ok(TextRerankStage {
                 matches: None,
                 item_probs: HashMap::new(),
+                confident_doc_winner: false,
             });
         };
         if probabilities.len() != documents.len()
@@ -144,6 +152,7 @@ impl Catalog {
             return Ok(TextRerankStage {
                 matches: None,
                 item_probs: HashMap::new(),
+                confident_doc_winner: false,
             });
         }
         let item_probs: HashMap<i64, f64> = document_indices
@@ -185,9 +194,23 @@ impl Catalog {
                 result.push(m);
             }
         }
+        let confident_doc_winner = result.first().is_some_and(|top| {
+            !matches!(top.media_kind, ItemMediaKind::Image | ItemMediaKind::Video)
+                && item_probs.get(&top.item_id).copied().is_some_and(|top_p| {
+                    let second_p = result
+                        .iter()
+                        .skip(1)
+                        .find(|m| m.item_id != top.item_id)
+                        .and_then(|m| item_probs.get(&m.item_id).copied())
+                        .unwrap_or(0.0);
+                    top_p >= VISUAL_SKIP_DOC_TOP_PROB
+                        && (top_p - second_p) >= VISUAL_SKIP_DOC_MARGIN
+                })
+        });
         Ok(TextRerankStage {
             matches: Some(result),
             item_probs,
+            confident_doc_winner,
         })
     }
 
@@ -201,8 +224,9 @@ impl Catalog {
         let TextRerankStage {
             matches: stage1_matches,
             item_probs: text_probs,
+            confident_doc_winner,
         } = stage1;
-        if !reranker.supports_visual_rerank() {
+        if !reranker.supports_visual_rerank() || confident_doc_winner {
             return Ok(stage1_matches);
         }
         let current = stage1_matches.as_deref().unwrap_or(base);
@@ -216,21 +240,123 @@ impl Catalog {
             return Ok(stage1_matches);
         }
 
-        let mut materialized_guards: Vec<MaterializedItem> = Vec::new();
-        let mut temp_dir: Option<TempDir> = None;
-        let mut slots = Vec::with_capacity(visual_candidates.len());
-        let mut matches = Vec::with_capacity(visual_candidates.len());
-        let mut image_paths = Vec::with_capacity(visual_candidates.len());
+        // Resolve local paths and timestamps on this thread (SQLite), then transcode any HEIC or
+        // video slots concurrently so multi-HEIC/video queries do not serialize `sips`/`ffmpeg`.
+        enum VisualPrep {
+            Direct {
+                path: PathBuf,
+                guard: MaterializedItem,
+            },
+            RenderStill {
+                path: PathBuf,
+                _guard: MaterializedItem,
+            },
+            ExtractVideo {
+                path: PathBuf,
+                timestamp_ms: i64,
+                _guard: MaterializedItem,
+            },
+        }
+        let mut prepared: Vec<(usize, Match, VisualPrep)> =
+            Vec::with_capacity(visual_candidates.len());
+        let mut needs_temp_dir = false;
         for (slot, m) in visual_candidates {
-            if let Some(path) = self.prepare_visual_rerank_image(
-                m,
-                &mut materialized_guards,
-                &mut temp_dir,
-                image_paths.len(),
-            )? {
+            let Some(source) = self.load_source_for_item(m.item_id)? else {
+                continue;
+            };
+            if source.kind == SourceKind::Rclone {
+                continue;
+            }
+            let connector = self.connector_for_source(&source)?;
+            let Ok(materialized) = connector.materialize(&m.locator) else {
+                continue;
+            };
+            let path = materialized.path().to_path_buf();
+            let still = m.media_kind == ItemMediaKind::Image || is_still_image_path(&path);
+            let job = if still && is_pil_native_image_path(&path) {
+                VisualPrep::Direct {
+                    path,
+                    guard: materialized,
+                }
+            } else if still {
+                needs_temp_dir = true;
+                VisualPrep::RenderStill {
+                    path,
+                    _guard: materialized,
+                }
+            } else {
+                needs_temp_dir = true;
+                let timestamp_ms = match (m.start_ms, m.end_ms) {
+                    (Some(start), Some(end)) => start + (end - start) / 2,
+                    _ => self
+                        .load_first_segment(m.item_id)?
+                        .map_or(0, |seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2),
+                };
+                VisualPrep::ExtractVideo {
+                    path,
+                    timestamp_ms,
+                    _guard: materialized,
+                }
+            };
+            prepared.push((slot, m.clone(), job));
+        }
+        if prepared.len() < 2 {
+            return Ok(stage1_matches);
+        }
+
+        let temp_dir = if needs_temp_dir {
+            TempDir::new().ok()
+        } else {
+            None
+        };
+        let temp_root = temp_dir.as_ref().map(|d| d.path());
+        let resolved_paths: Vec<Option<PathBuf>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = prepared
+                .iter()
+                .enumerate()
+                .map(|(idx, (_, _, job))| {
+                    scope.spawn(move || match job {
+                        VisualPrep::Direct { path, .. } => Some(path.clone()),
+                        VisualPrep::RenderStill { path, .. } => {
+                            let dir = temp_root?;
+                            let extracted =
+                                render_bounded_image_jpeg(path, VISUAL_RERANK_MAX_DIM).ok()?;
+                            let out = dir.join(format!("rerank_slot_{idx}.jpg"));
+                            std::fs::write(&out, &extracted.bytes).ok()?;
+                            Some(out)
+                        }
+                        VisualPrep::ExtractVideo {
+                            path, timestamp_ms, ..
+                        } => {
+                            let dir = temp_root?;
+                            let extracted =
+                                extract_keyframe_jpeg(path, *timestamp_ms, VISUAL_RERANK_MAX_DIM)
+                                    .ok()?;
+                            let out = dir.join(format!("rerank_slot_{idx}.jpg"));
+                            std::fs::write(&out, &extracted.bytes).ok()?;
+                            Some(out)
+                        }
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().ok().flatten())
+                .collect()
+        });
+
+        let mut slots = Vec::with_capacity(prepared.len());
+        let mut matches = Vec::with_capacity(prepared.len());
+        let mut image_paths = Vec::with_capacity(prepared.len());
+        let mut materialized_guards: Vec<MaterializedItem> = Vec::new();
+        for ((slot, m, job), resolved) in prepared.into_iter().zip(resolved_paths) {
+            if let Some(img_path) = resolved {
+                if let VisualPrep::Direct { guard, .. } = job {
+                    materialized_guards.push(guard);
+                }
                 slots.push(slot);
-                matches.push(m.clone());
-                image_paths.push(path);
+                matches.push(m);
+                image_paths.push(img_path);
             }
         }
         if slots.len() < 2 {
@@ -275,63 +401,6 @@ impl Catalog {
             result[slot] = m;
         }
         Ok(Some(result))
-    }
-
-    /// Resolves a local image path for one visual Match without ever triggering cloud downloads
-    /// (ADR 0002): PIL-native local images are passed directly; HEIC/HEIF images and videos are
-    /// rendered into an ephemeral `TempDir` that is deleted right after `rerank_images`.
-    fn prepare_visual_rerank_image(
-        &self,
-        m: &Match,
-        materialized_guards: &mut Vec<MaterializedItem>,
-        temp_dir: &mut Option<TempDir>,
-        index: usize,
-    ) -> Result<Option<PathBuf>> {
-        let Some(source) = self.load_source_for_item(m.item_id)? else {
-            return Ok(None);
-        };
-        if source.kind == SourceKind::Rclone {
-            return Ok(None);
-        }
-        let connector = self.connector_for_source(&source)?;
-        let Ok(materialized) = connector.materialize(&m.locator) else {
-            return Ok(None);
-        };
-        let path = materialized.path().to_path_buf();
-        let still = m.media_kind == ItemMediaKind::Image || is_still_image_path(&path);
-        if still && is_pil_native_image_path(&path) {
-            materialized_guards.push(materialized);
-            return Ok(Some(path));
-        }
-        let extracted = if still {
-            render_bounded_image_jpeg(&path, VISUAL_RERANK_MAX_DIM).ok()
-        } else {
-            let timestamp_ms = match (m.start_ms, m.end_ms) {
-                (Some(start), Some(end)) => start + (end - start) / 2,
-                _ => self
-                    .load_first_segment(m.item_id)?
-                    .map_or(0, |seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2),
-            };
-            extract_keyframe_jpeg(&path, timestamp_ms, VISUAL_RERANK_MAX_DIM).ok()
-        };
-        drop(materialized);
-        let Some(extracted) = extracted else {
-            return Ok(None);
-        };
-        let dir = match temp_dir {
-            Some(dir) => dir,
-            None => {
-                let Ok(created) = TempDir::new() else {
-                    return Ok(None);
-                };
-                temp_dir.insert(created)
-            }
-        };
-        let out_path = dir.path().join(format!("rerank_slot_{index}.jpg"));
-        if std::fs::write(&out_path, &extracted.bytes).is_err() {
-            return Ok(None);
-        }
-        Ok(Some(out_path))
     }
 
     /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.

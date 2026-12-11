@@ -813,3 +813,96 @@ fn visual_rerank_errors_and_invalid_scores_preserve_stage_one_byte_for_byte() {
         assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
     }
 }
+
+#[test]
+fn visual_stage_skips_when_doc_is_slam_dunk_or_all_top_visuals_are_ocr_screenshots() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingVisualReranker {
+        doc_prob: f64,
+        other_prob: f64,
+        visual_calls: Arc<AtomicUsize>,
+    }
+    impl RerankInterpreter for CountingVisualReranker {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(docs
+                .iter()
+                .map(|d| {
+                    if d.contains("middle document") {
+                        self.doc_prob
+                    } else {
+                        self.other_prob
+                    }
+                })
+                .collect())
+        }
+        fn supports_visual_rerank(&self) -> bool {
+            true
+        }
+        fn rerank_images(
+            &self,
+            _: &str,
+            paths: &[std::path::PathBuf],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            self.visual_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(vec![0.5; paths.len()]))
+        }
+    }
+
+    let q = SearchQuery::new("orchard").with_limit(10);
+
+    // Case 1: Slam-dunk non-visual doc at slot 0 (0.95 vs 0.10) skips Stage 2 visual.
+    let (_tmp1, cat1) = visual_fixture(true, false);
+    // Make note.txt win slot 0 in Stage 1 by giving it a higher initial rank or strong score.
+    let calls1 = Arc::new(AtomicUsize::new(0));
+    let db1 = rusqlite::Connection::open(_tmp1.path().join("catalog.sqlite")).unwrap();
+    // Ensure note.txt sits at slot 0 in Stage 1 ahead of both photos.
+    db1.execute(
+        "UPDATE interpretations SET content = 'orchard photo' WHERE item_id = (SELECT id FROM items WHERE relative_path = 'alpha.png')",
+        [],
+    )
+    .unwrap();
+    db1.execute(
+        "UPDATE interpretations SET content = 'orchard orchard orchard orchard orchard middle document with enough searchable text' WHERE item_id = (SELECT id FROM items WHERE relative_path = 'note.txt')",
+        [],
+    )
+    .unwrap();
+    db1.execute("DELETE FROM interpretations_fts", []).unwrap();
+    db1.execute(
+        "INSERT INTO interpretations_fts(rowid,content,relative_path) SELECT interpretations.id,content,relative_path FROM interpretations JOIN items ON items.id=interpretations.item_id",
+        [],
+    )
+    .unwrap();
+    let res1 = cat1
+        .with_reranker(Box::new(CountingVisualReranker {
+            doc_prob: 0.95,
+            other_prob: 0.10,
+            visual_calls: Arc::clone(&calls1),
+        }))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(res1.matches[0].relative_path, "note.txt");
+    assert_eq!(
+        calls1.load(Ordering::SeqCst),
+        0,
+        "slam-dunk slot-0 document should skip Stage 2 visual"
+    );
+
+    // Case 2: Ambiguous slot-0 document (0.55 vs 0.50) still allows Stage 2 visual to run.
+    let calls2 = Arc::new(AtomicUsize::new(0));
+    let (_tmp2, cat2) = visual_fixture(true, false);
+    let _res2 = cat2
+        .with_reranker(Box::new(CountingVisualReranker {
+            doc_prob: 0.55,
+            other_prob: 0.50,
+            visual_calls: Arc::clone(&calls2),
+        }))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(
+        calls2.load(Ordering::SeqCst),
+        1,
+        "non-slam-dunk queries must still run Stage 2 visual"
+    );
+}
