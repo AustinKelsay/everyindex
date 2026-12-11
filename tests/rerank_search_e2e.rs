@@ -592,3 +592,224 @@ for line in sys.stdin:
     assert!(started.elapsed() < Duration::from_secs(4));
     assert_eq!(catalog.search_closest(&q).unwrap(), ranked);
 }
+
+/// Minimal valid 1x1 PNG bytes so local PIL-native image materialization succeeds without ffmpeg.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+    0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+fn visual_fixture(include_doc: bool, screen_long_ocr: bool) -> (TempDir, Catalog) {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("media");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("alpha.png"), TINY_PNG).unwrap();
+    std::fs::write(root.join("beta.png"), TINY_PNG).unwrap();
+    if include_doc {
+        std::fs::write(
+            root.join("note.txt"),
+            "orchard orchard middle document with enough searchable text for ranking",
+        )
+        .unwrap();
+    }
+    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    catalog.register_local_source(&root, Some("media")).unwrap();
+    catalog
+        .sync_source(
+            "media",
+            &InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf)),
+        )
+        .unwrap();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    let alpha_ocr = if screen_long_ocr {
+        format!(
+            "orchard orchard orchard preferred screenshot text {}",
+            "readable words on screen ".repeat(5)
+        )
+    } else {
+        "orchard orchard orchard photo".to_string()
+    };
+    let beta_ocr = "orchard photo".to_string();
+    for (name, ocr) in [("alpha.png", alpha_ocr), ("beta.png", beta_ocr)] {
+        db.execute(
+            "INSERT INTO interpretations(item_id,segment_id,interpreter_name,interpreter_version,kind,content,created_at_ms)
+             SELECT id, NULL, 'fake_ocr', '1', 'ocr', ?2, 0 FROM items WHERE relative_path=?1",
+            rusqlite::params![name, ocr],
+        )
+        .unwrap();
+    }
+    db.execute("DELETE FROM interpretations_fts", []).unwrap();
+    db.execute(
+        "INSERT INTO interpretations_fts(rowid,content,relative_path)
+         SELECT interpretations.id,content,relative_path FROM interpretations
+         JOIN items ON items.id=interpretations.item_id",
+        [],
+    )
+    .unwrap();
+    (tmp, catalog)
+}
+
+#[test]
+fn visual_reranking_promotes_matching_photo_while_leaving_documents_pinned() {
+    struct PreferBetaPhoto;
+    impl RerankInterpreter for PreferBetaPhoto {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(vec![0.5; docs.len()])
+        }
+        fn supports_visual_rerank(&self) -> bool {
+            true
+        }
+        fn rerank_images(
+            &self,
+            _: &str,
+            paths: &[std::path::PathBuf],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            Ok(Some(
+                paths
+                    .iter()
+                    .map(|p| {
+                        if p.file_name().and_then(|n| n.to_str()) == Some("beta.png") {
+                            0.95
+                        } else {
+                            0.05
+                        }
+                    })
+                    .collect(),
+            ))
+        }
+    }
+
+    // With a document sitting between two photos, Stage 2 swaps ONLY the photo slots.
+    let (_tmp, catalog) = visual_fixture(true, false);
+    let q = SearchQuery::new("orchard").with_limit(10);
+    let base = catalog.search_closest(&q).unwrap();
+    let base_names: Vec<_> = base
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(base_names, vec!["alpha.png", "note.txt", "beta.png"]);
+    let ranked = catalog
+        .with_reranker(Box::new(PreferBetaPhoto))
+        .search_closest(&q)
+        .unwrap();
+    let ranked_names: Vec<_> = ranked
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(ranked_names, vec!["beta.png", "note.txt", "alpha.png"]);
+    assert_eq!(ranked.confident, base.confident);
+
+    // Pure-photo query (zero Stage-1 text slots): Stage 2 still runs and promotes beta.png.
+    let (_tmp2, photo_only) = visual_fixture(false, false);
+    let base_photos = photo_only.search_closest(&q).unwrap();
+    assert_eq!(base_photos.matches[0].relative_path, "alpha.png");
+    let ranked_photos = photo_only
+        .with_reranker(Box::new(PreferBetaPhoto))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(ranked_photos.matches[0].relative_path, "beta.png");
+}
+
+#[test]
+fn visual_reranking_uses_max_of_text_and_visual_prob_to_protect_screenshots() {
+    struct HybridReranker {
+        alpha_text: f64,
+        alpha_vl: f64,
+        beta_vl: f64,
+    }
+    impl RerankInterpreter for HybridReranker {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(vec![self.alpha_text; docs.len()])
+        }
+        fn supports_visual_rerank(&self) -> bool {
+            true
+        }
+        fn rerank_images(
+            &self,
+            _: &str,
+            paths: &[std::path::PathBuf],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            Ok(Some(
+                paths
+                    .iter()
+                    .map(|p| {
+                        if p.file_name().and_then(|n| n.to_str()) == Some("alpha.png") {
+                            self.alpha_vl
+                        } else {
+                            self.beta_vl
+                        }
+                    })
+                    .collect(),
+            ))
+        }
+    }
+
+    let q = SearchQuery::new("orchard").with_limit(10);
+
+    // Case A: alpha.png is a relevant screenshot (high text_prob, low vl_prob); max() keeps it #1.
+    let (_tmp_a, cat_a) = visual_fixture(false, true);
+    let kept = cat_a
+        .with_reranker(Box::new(HybridReranker {
+            alpha_text: 0.92,
+            alpha_vl: 0.15,
+            beta_vl: 0.70,
+        }))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(kept.matches[0].relative_path, "alpha.png");
+
+    // Case B: alpha.png is an irrelevant screenshot (low text_prob and vl_prob); beta.png photo wins.
+    let (_tmp_b, cat_b) = visual_fixture(false, true);
+    let promoted = cat_b
+        .with_reranker(Box::new(HybridReranker {
+            alpha_text: 0.10,
+            alpha_vl: 0.15,
+            beta_vl: 0.95,
+        }))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(promoted.matches[0].relative_path, "beta.png");
+}
+
+#[test]
+fn visual_rerank_errors_and_invalid_scores_preserve_stage_one_byte_for_byte() {
+    struct BrokenVisual(u8);
+    impl RerankInterpreter for BrokenVisual {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(vec![0.5; docs.len()])
+        }
+        fn supports_visual_rerank(&self) -> bool {
+            true
+        }
+        fn rerank_images(
+            &self,
+            _: &str,
+            paths: &[std::path::PathBuf],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            match self.0 {
+                0 => Err(InterpreterError::Rerank {
+                    message: "visual failed".into(),
+                }),
+                1 => Ok(None),
+                2 => Ok(Some(vec![])),
+                _ => Ok(Some(vec![f64::NAN; paths.len()])),
+            }
+        }
+    }
+
+    let q = SearchQuery::new("orchard").with_limit(10);
+    for mode in 0..4 {
+        let (_tmp, catalog) = visual_fixture(true, false);
+        let expected = serde_json::to_vec(&catalog.search_closest(&q).unwrap()).unwrap();
+        let actual = catalog
+            .with_reranker(Box::new(BrokenVisual(mode)))
+            .search_closest(&q)
+            .unwrap();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+    }
+}

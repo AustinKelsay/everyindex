@@ -273,7 +273,7 @@ pub enum Commands {
     },
     /// Mark which Match of your last logged search was the right one (`eidx mark 3`), or that none was (`eidx mark none`); needs the query log (ADR 0015)
     Mark(MarkArgs),
-    /// Download the local reranker model (335 MB) into the Hugging Face cache; search never does
+    /// Download the local reranker model (335 MB; pass `--visual` to also download the 1.8 GB visual photo reranker)
     FetchRerankModel,
     /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
     Status,
@@ -619,10 +619,12 @@ pub(crate) fn prefetch_rerank_model(cli: &Cli) {
 }
 
 /// `eidx fetch-rerank-model`: the explicit, foreground version of the Sync prefetch.
+/// Pass `--visual` to also fetch the optional 1.8 GB visual photo reranker.
 pub(crate) fn run_fetch_rerank_model(cli: &Cli) -> CliResult {
     use everyindex::interpreter::{
-        RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model, helper_platform_supported,
-        rerank_model_cached,
+        RERANK_MODEL_DOWNLOAD_MB, VISUAL_RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model,
+        fetch_visual_rerank_model, helper_platform_supported, rerank_model_cached,
+        visual_rerank_model_cached,
     };
     if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
         return Err("local reranking needs macOS on Apple Silicon".into());
@@ -637,13 +639,24 @@ pub(crate) fn run_fetch_rerank_model(cli: &Cli) -> CliResult {
     }
     if rerank_model_cached() {
         println!("Reranker model already cached.");
-        return Ok(());
+    } else {
+        eprintln!(
+            "Downloading the reranker model ({RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
+        );
+        fetch_rerank_model(&helper)?;
+        println!("Reranker model downloaded.");
     }
-    eprintln!(
-        "Downloading the reranker model ({RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
-    );
-    fetch_rerank_model(&helper)?;
-    println!("Reranker model downloaded.");
+    if cli.visual {
+        if visual_rerank_model_cached() {
+            println!("Visual reranker model already cached.");
+        } else {
+            eprintln!(
+                "Downloading the visual reranker model ({VISUAL_RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
+            );
+            fetch_visual_rerank_model(&helper)?;
+            println!("Visual reranker model downloaded.");
+        }
+    }
     Ok(())
 }
 

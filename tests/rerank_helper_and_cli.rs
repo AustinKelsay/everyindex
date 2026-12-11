@@ -39,6 +39,15 @@ fn helper_help_and_self_check_need_no_model_or_mlx() {
         everyindex::interpreter::RERANK_MODEL_REVISION,
         "the Rust cache probe and the helper must pin the same revision"
     );
+    assert_eq!(
+        metadata["visual_model"],
+        everyindex::interpreter::DEFAULT_VISUAL_RERANK_MODEL
+    );
+    assert_eq!(
+        metadata["visual_revision"],
+        everyindex::interpreter::VISUAL_RERANK_MODEL_REVISION,
+        "the Rust visual cache probe and the helper must pin the same revision"
+    );
     assert_eq!(metadata["max_tokens"], 512);
     assert_eq!(metadata["batch_size"], 8);
 }
@@ -463,4 +472,79 @@ fn unattended_fetch_has_a_deadline_and_reports_the_stderr_tail() {
 
     let ok = fetch_script(tmp.path(), "pass\n");
     assert!(fetch_rerank_model_with_timeout(&ok, Duration::from_secs(30)).is_ok());
+}
+
+#[test]
+fn visual_rerank_subprocess_roundtrip_uncached_skip_and_isolated_startup_failure() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tmp = TempDir::new().unwrap();
+    let starts = tmp.path().join("starts");
+    let code = r#"import json, sys
+open(sys.argv[1], 'a').write('x\n')
+for line in sys.stdin:
+    r = json.loads(line)
+    op = r.get('op')
+    if op == 'ping':
+        out = {'ok': True, 'model': 'fake'}
+    elif op == 'rerank':
+        out = {'ok': True, 'scores': [0.8] * len(r['documents'])}
+    elif op == 'rerank_images':
+        if sys.argv[2] == 'fail_visual':
+            out = {'ok': False, 'error': 'local_reranker_failed'}
+        else:
+            out = {'ok': True, 'scores': [0.9 if 'good' in p else 0.1 for p in r['image_paths']]}
+    else:
+        out = {'ok': False, 'error': 'unsupported'}
+    print(json.dumps(out), flush=True)
+"#;
+    let cached = Arc::new(AtomicBool::new(false));
+    let probe = Arc::clone(&cached);
+    let client = RerankSubprocessInterpreter::from_command(
+        "python3",
+        vec![
+            "-c".into(),
+            code.into(),
+            starts.to_string_lossy().into_owned(),
+            "ok".into(),
+        ],
+        "fake",
+    )
+    .with_visual_availability(move || probe.load(Ordering::SeqCst));
+
+    let paths = vec![PathBuf::from("a_bad.png"), PathBuf::from("b_good.png")];
+    assert!(!client.supports_visual_rerank());
+    assert_eq!(client.rerank_images("sunset", &paths).unwrap(), None);
+    assert_eq!(
+        start_count(&starts),
+        0,
+        "uncached visual reranker must not spawn"
+    );
+
+    cached.store(true, Ordering::SeqCst);
+    assert!(client.supports_visual_rerank());
+    assert_eq!(
+        client.rerank_images("sunset", &paths).unwrap(),
+        Some(vec![0.1, 0.9])
+    );
+    assert_eq!(start_count(&starts), 1);
+
+    // Visual startup failure disables visual only; text reranking keeps working.
+    let starts2 = tmp.path().join("starts2");
+    let client2 = RerankSubprocessInterpreter::from_command(
+        "python3",
+        vec![
+            "-c".into(),
+            code.into(),
+            starts2.to_string_lossy().into_owned(),
+            "fail_visual".into(),
+        ],
+        "fake",
+    );
+    assert!(client2.rerank_images("sunset", &paths).is_err());
+    assert!(!client2.supports_visual_rerank());
+    assert_eq!(client2.rerank_images("sunset", &paths).unwrap(), None);
+    assert_eq!(
+        client2.rerank("sunset", &["document text".into()]).unwrap(),
+        vec![0.8]
+    );
 }
