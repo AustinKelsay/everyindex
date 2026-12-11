@@ -768,8 +768,8 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
     assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
     assert_eq!(
         ocr_v1_calls.load(Ordering::SeqCst),
-        3,
-        "expected 1 OCR call per segment"
+        9,
+        "expected up to 3 evenly spaced OCR calls per segment across 3 segments"
     );
     assert_eq!(speech_calls.load(Ordering::SeqCst), 1);
 
@@ -837,7 +837,7 @@ fn video_keyframe_ocr_indexes_segment_coordinates_ignores_empty_and_preserves_tr
         r2.updated, 1,
         "upgraded OCR should selectively update video: {r2:?}"
     );
-    assert_eq!(ocr_v2_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(ocr_v2_calls.load(Ordering::SeqCst), 9);
     assert_eq!(
         speech_calls.load(Ordering::SeqCst),
         1,

@@ -1040,7 +1040,7 @@ fn clear_item_interpreter_runs(
 /// Video pipeline version tags appended to `interpreter_runs`, `interpretations`, and
 /// `embeddings` versions when video frame geometry or shared-frame OCR selection changes
 /// (`AGENTS.md` Interpreter versioning invariant), without invalidating unchanged image items.
-const VIDEO_OCR_PIPELINE_TAG: &str = "video-ocr-v2";
+const VIDEO_OCR_PIPELINE_TAG: &str = "video-ocr-v3";
 const VIDEO_VISUAL_PIPELINE_TAG: &str = "video-frames-v2";
 
 pub(super) fn effective_stage_version(

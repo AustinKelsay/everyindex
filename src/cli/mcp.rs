@@ -81,7 +81,7 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
     }
     if let Some(ref rclone_bin) = cli.rclone_bin {
         args.push("--rclone-bin".to_string());
-        let resolved = if rclone_bin.components().count() > 1 {
+        let resolved = if !rclone_bin.is_absolute() && rclone_bin.components().count() > 1 {
             absolutize_path(rclone_bin)
         } else {
             rclone_bin.clone()

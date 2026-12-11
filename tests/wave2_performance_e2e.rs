@@ -1057,7 +1057,7 @@ fn decision_search_preserves_segment_inheritance_under_schema_filter_and_version
     assert!(hits.iter().any(|m| m.segment_id.is_some()));
     drop(catalog);
 
-    // 2. Legacy v1 completion markers (without `+video-ocr-v2` / `+video-frames-v2`) must trigger
+    // 2. Legacy v1 completion markers (without `+video-ocr-v3` / `+video-frames-v2`) must trigger
     //    upgrade backfill on the video item while leaving the unchanged image item skipped.
     let raw = Connection::open(&db_path).unwrap();
     let clip_id: i64 = raw
@@ -1081,7 +1081,7 @@ fn decision_search_preserves_segment_inheritance_under_schema_filter_and_version
             |r| r.get(0),
         )
         .unwrap();
-    assert!(ocr_ver.ends_with("+video-ocr-v2"), "got {ocr_ver}");
+    assert!(ocr_ver.ends_with("+video-ocr-v3"), "got {ocr_ver}");
     assert!(vis_ver.ends_with("+video-frames-v2"), "got {vis_ver}");
 
     // Downgrade video markers & rows to legacy pre-Wave-2 version `"1"`.
@@ -1126,7 +1126,7 @@ fn decision_search_preserves_segment_inheritance_under_schema_filter_and_version
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(upgraded_ocr_ver, "1+video-ocr-v2");
+    assert_eq!(upgraded_ocr_ver, "1+video-ocr-v3");
     assert_eq!(upgraded_vis_ver, "1+video-frames-v2");
 }
 
@@ -1476,5 +1476,104 @@ fn mkv_tags_duration_and_delayed_start_video_stream_index_exact_video_segments()
     assert_eq!(
         dm_embs, 1,
         "only the [2s..4s] video-bearing segment should have an embedding, got {dm_embs}"
+    );
+}
+
+#[test]
+fn multiframe_video_ocr_captures_text_across_the_segment_and_deduplicates() {
+    use everyindex::interpreter::PdftotextInterpreter;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SequentialFrameOcr {
+        call_index: Arc<AtomicUsize>,
+    }
+
+    impl OcrInterpreter for SequentialFrameOcr {
+        fn name(&self) -> &str {
+            "seq_ocr"
+        }
+
+        fn version(&self) -> &str {
+            "1"
+        }
+
+        fn extract_text(&self, _path: &Path) -> Result<String, InterpreterError> {
+            let n = self.call_index.fetch_add(1, Ordering::SeqCst);
+            Ok(match n {
+                0 => "Shared Menu Bar\nALPHA_EARLY_SLIDE".to_string(),
+                1 => "Shared Menu Bar\nMID_TRANSITION".to_string(),
+                _ => "Shared Menu Bar\nLATE_ERROR_509".to_string(),
+            })
+        }
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let media_dir = tmp.path().join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    let clip_path = media_dir.join("slides.mp4");
+    assert!(
+        Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=navy:s=320x240:d=8:r=4",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&clip_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let db_path = tmp.path().join("multiframe.sqlite");
+    let mut catalog = Catalog::open(&db_path).unwrap();
+    catalog
+        .register_local_source(&media_dir, Some("media"))
+        .unwrap();
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let suite = InterpreterSuite::new(
+        Box::new(SequentialFrameOcr {
+            call_index: Arc::clone(&calls),
+        }),
+        Box::new(PdftotextInterpreter),
+    );
+    let report = catalog.sync_source("media", &suite).unwrap();
+    assert_eq!(report.indexed, 1);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "expected 3 evenly spaced OCR frames for an 8s single-segment video"
+    );
+
+    // Every frame's unique text must be searchable on the single Segment.
+    for token in ["ALPHA_EARLY_SLIDE", "MID_TRANSITION", "LATE_ERROR_509"] {
+        let hits = catalog.search(&SearchQuery::new(token)).unwrap();
+        assert_eq!(hits.len(), 1, "expected 1 hit for {token}, got {hits:?}");
+        assert!(hits[0].segment_id.is_some());
+    }
+
+    // Repeated menu bar text across the 4 frames must be deduplicated to a single occurrence.
+    let raw = Connection::open(&db_path).unwrap();
+    let stored_ocr: String = raw
+        .query_row(
+            "SELECT content FROM interpretations WHERE kind = 'ocr' AND segment_id IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        stored_ocr.matches("Shared Menu Bar").count(),
+        1,
+        "repeated chrome should be deduplicated, got:\n{stored_ocr}"
     );
 }
