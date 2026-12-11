@@ -254,7 +254,7 @@ fn rank_prior_overcomes_a_small_probability_increase_and_tail_is_untouched() {
         .with_reranker(Box::new(NearlyEqualReranker))
         .search_closest(&q)
         .unwrap();
-    // The rank-2 text's blend is .5833, versus .5573 for rank-4 at p=.505.
+    // The rank-2 text's blend is .5667, versus .5469 for rank-4 at p=.505.
     assert_eq!(reranked, baseline);
 }
 
@@ -446,7 +446,92 @@ fn transcript_in_fused_tail_uses_the_phase_one_fused_prior() {
         .with_reranker(Box::new(TailProbability))
         .search(&query)
         .unwrap();
-    assert_eq!(ranked[2].relative_path, "f.txt");
+    // With 0.80/0.20 blend, f.txt at fused rank 6 (0.80*0.56 + 0.20/1.6 = 0.573)
+    // lands at index 1 behind rank-1 a.txt (0.5818) and ahead of rank-2 b.txt (0.5667).
+    assert_eq!(ranked[1].relative_path, "f.txt");
+}
+
+#[test]
+fn top_ten_distinct_items_promote_deep_matches_without_segment_starvation() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("docs");
+    std::fs::create_dir(&root).unwrap();
+    // 10 distinct items: item 1 has 4 repeated segments; item 10 is the preferred match.
+    for i in 1..=10 {
+        let marker = if i == 10 { "preferred" } else { "ordinary" };
+        let repeats = 12 - i;
+        let body = format!(
+            "{} {} notes with enough searchable text for ranking",
+            "orchard ".repeat(repeats),
+            marker
+        );
+        std::fs::write(root.join(format!("doc_{i:02}.txt")), body).unwrap();
+    }
+    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+    catalog.register_local_source(&root, Some("docs")).unwrap();
+    catalog
+        .sync_source(
+            "docs",
+            &InterpreterSuite::new(Box::new(NoopOcr), Box::new(NoopPdf)),
+        )
+        .unwrap();
+    // Turn doc_01.txt into a 4-segment audio item so its repeated segments occupy 4 raw slots
+    // ahead of doc_10.txt (pushing doc_10.txt past raw slot 10, while staying within 10 distinct items).
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute(
+        "UPDATE items SET media_kind='audio' WHERE relative_path='doc_01.txt'",
+        [],
+    )
+    .unwrap();
+    let doc1_id: i64 = db
+        .query_row(
+            "SELECT id FROM items WHERE relative_path='doc_01.txt'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute("DELETE FROM interpretations WHERE item_id=?1", [doc1_id])
+        .unwrap();
+    for seg_idx in 0..4 {
+        db.execute(
+            "INSERT INTO segments(item_id,segment_index,start_ms,end_ms) VALUES (?1,?2,?3,?4)",
+            rusqlite::params![doc1_id, seg_idx, seg_idx * 1000, (seg_idx + 1) * 1000],
+        )
+        .unwrap();
+        let seg_id = db.last_insert_rowid();
+        let content = format!(
+            "{} ordinary segment {seg_idx} notes with enough searchable text",
+            "orchard ".repeat(14 - seg_idx as usize)
+        );
+        db.execute(
+            "INSERT INTO interpretations(item_id,segment_id,interpreter_name,interpreter_version,kind,content,created_at_ms) VALUES (?1,?2,'fake','1','transcript',?3,0)",
+            rusqlite::params![doc1_id, seg_id, content],
+        )
+        .unwrap();
+    }
+    db.execute("DELETE FROM interpretations_fts", []).unwrap();
+    db.execute(
+        "INSERT INTO interpretations_fts(rowid,content,relative_path) SELECT interpretations.id,content,relative_path FROM interpretations JOIN items ON items.id=interpretations.item_id",
+        [],
+    )
+    .unwrap();
+
+    let query = SearchQuery::new("orchard").with_limit(20);
+    let baseline = catalog.search_closest(&query).unwrap();
+    let base_slot = baseline
+        .matches
+        .iter()
+        .position(|m| m.relative_path == "doc_10.txt")
+        .unwrap();
+    assert!(
+        base_slot >= 10,
+        "fixture: repeated segments should push doc_10.txt past raw slot 10, got {base_slot}"
+    );
+    let reranked = catalog
+        .with_reranker(Box::new(FakeReranker))
+        .search_closest(&query)
+        .unwrap();
+    assert_eq!(reranked.matches[0].relative_path, "doc_10.txt");
 }
 
 #[test]
