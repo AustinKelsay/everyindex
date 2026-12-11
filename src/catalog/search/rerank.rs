@@ -1,4 +1,4 @@
-//! Conservative top-five text slots, with three content-only transcript OR candidates.
+//! Conservative top-ten distinct-item text slots, with three content-only transcript OR candidates.
 use super::super::{Catalog, Match, Result, SearchQuery};
 use crate::connector::ItemMediaKind;
 use rusqlite::params;
@@ -8,6 +8,14 @@ use std::collections::{HashMap, HashSet};
 /// split of the private hill climb, every photo target had at most 59 OCR characters and every
 /// screenshot target at least 79, so 100 keeps photos out and nearly every screenshot in.
 const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
+/// Leading distinct Items from the fused ranking eligible for text reranking (chosen on the
+/// private hill-climb dev split; non-rerankable photos stay pinned in place, and repeated
+/// Segments of one Item share a single slot budget so long multi-segment videos cannot starve
+/// later documents).
+const RERANK_CANDIDATE_ITEMS: usize = 10;
+/// Weight on the cross-encoder relevance probability vs the fused base-rank prior.
+const RERANK_MODEL_WEIGHT: f64 = 0.80;
+const RERANK_PRIOR_WEIGHT: f64 = 1.0 - RERANK_MODEL_WEIGHT;
 
 impl Catalog {
     pub(super) fn rerank_matches(
@@ -31,7 +39,14 @@ impl Catalog {
         let mut documents = Vec::new();
         let mut slots = Vec::new();
         let mut document_indices = HashMap::new();
-        for (slot, m) in base.iter().take(5).enumerate() {
+        let mut distinct_items = HashSet::new();
+        for (slot, m) in base.iter().enumerate() {
+            if !distinct_items.contains(&m.item_id)
+                && distinct_items.len() >= RERANK_CANDIDATE_ITEMS
+            {
+                break;
+            }
+            distinct_items.insert(m.item_id);
             if m.media_kind == ItemMediaKind::Image && !self.image_has_rerankable_text(m.item_id)? {
                 continue;
             }
@@ -94,7 +109,8 @@ impl Catalog {
             .map(|(m, rank, index)| {
                 (
                     m,
-                    0.75 * probabilities[index] + 0.25 / (1.0 + rank as f64 / 10.0),
+                    RERANK_MODEL_WEIGHT * probabilities[index]
+                        + RERANK_PRIOR_WEIGHT / (1.0 + rank as f64 / 10.0),
                 )
             })
             .collect();
