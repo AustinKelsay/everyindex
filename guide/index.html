@@ -163,22 +163,22 @@
     <div class="eyebrow">Everyindex · Visual Guide</div>
     <div class="rule"></div>
     <h1>Everyindex, Visually</h1>
-    <p>Index every file, photo, screenshot, and recording in place. Find anything by words, visuals, speech, or Clef Decisions. Strictly read-only.</p>
+    <p>Find a slide in a recording, a photo by its scene, or a phrase in a voice note. Everyindex searches in place and leaves your files untouched.</p>
     <div class="actions">
       <a class="btn btn-primary" href="#video">Watch the walkthrough</a>
       <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">Widescreen PDF</a>
       <a class="btn btn-ghost" href="GUIDE.md">Markdown</a>
     </div>
     <div class="pills"><a href="#part-1">Part 1: Connect &amp; Index in Place</a><a href="#part-2">Part 2: Hybrid Search, Bounded Peek &amp; Clef Triage</a><a href="#part-3">Part 3: Always-On Sync, Upkeep &amp; Read-Only MCP</a></div>
-    <p class="captured">Every plate is real <code>eidx</code> output, captured on 2026-12-10 against the synthetic <code>evals/corpus/</code> in a throwaway Catalog.</p>
+    <p class="captured">The plates show real <code>eidx</code> output from throwaway Catalogs built on 2026-12-10 and 2026-12-11 with the synthetic <code>evals/corpus/</code>.</p>
   </div>
 </section>
 <main>
 
     <section class="part" id="video">
       <div class="part-kicker">Watch first · 1080p walkthrough</div>
-      <h2>The 60 second tour</h2>
-      <p class="lead">See the whole flow, from indexing in place to a read-only MCP server your Agent can search. Jump to any chapter below.</p>
+      <h2>The 70-second tour</h2>
+      <p class="lead">Watch OCR catch a slide at 12 seconds, then see how local reranking works. Jump to any chapter below.</p>
       <div class="video-card">
         <div class="player">
           <video id="guide-video" controls playsinline preload="metadata" poster="../marketing/out/poster.png" src="../marketing/out/everyindex-explainer.mp4" aria-label="Everyindex walkthrough video"></video>
@@ -186,13 +186,13 @@
             <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
             <div class="vm-banner" role="status">
               <strong>Video not rendered yet.</strong>
-              <span>The walkthrough MP4 (about 24 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+              <span>The walkthrough MP4 (about 26 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
             </div>
           </div>
         </div>
         <div class="chapters" aria-label="Video chapters">
           <span class="ch-label">Chapters</span>
-          <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Everyindex</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>Three ideas</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="31.4"><strong>0:31</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="37"><strong>0:37</strong>Always on, strictly read-only</button><button class="ch" type="button" data-seek="46.2"><strong>0:46</strong>Three read-only MCP tools</button><button class="ch" type="button" data-seek="53"><strong>0:53</strong>Index in place. Find anything.</button>
+          <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Everyindex</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>Three ideas</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="23.8"><strong>0:24</strong>Three frames per Segment</button><button class="ch" type="button" data-seek="32.8"><strong>0:33</strong>Local text and visual reranking</button><button class="ch" type="button" data-seek="41.4"><strong>0:41</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="47"><strong>0:47</strong>Always on, strictly read-only</button><button class="ch" type="button" data-seek="56.2"><strong>0:56</strong>Three read-only MCP tools</button><button class="ch" type="button" data-seek="63"><strong>1:03</strong>Index in place. Find anything.</button>
         </div>
         <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
@@ -213,9 +213,9 @@
         <div class="card-copy">
           <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 2</div>
           <h3>Register Sources, then sync</h3>
-          <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.</p>
+          <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.</p>
           <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 7.4 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 25 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.6 MB.</span></li></ul>
-          <div class="note"><strong>More Sources:</strong> iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with <code>--kind icloud-drive</code>, <code>--kind apple-photos</code>, or <code>--kind rclone</code>.</div>
+          <div class="note"><strong>More Sources:</strong> Use <code>--kind icloud-drive</code>, <code>--kind apple-photos</code> or <code>--kind rclone</code>. <code>eidx mcp setup</code> preserves an absolute <code>--rclone-bin</code> path even when it points to a symlink.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
 eidx --visual \
@@ -230,33 +230,37 @@ eidx --visual \
       </article>
       <article class="card" id="step-2">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check health, then read the totals" aria-label="Enlarge Check health, then read the totals">
-            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor checks local tools and Catalog health, and eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
+          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check which rerankers are ready" aria-label="Enlarge Check which rerankers are ready">
+            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 2</div>
-          <h3>Check health, then read the totals</h3>
-          <p><code>eidx doctor</code> checks local tools, permissions, the helper lockfile, and Catalog health without creating a Catalog. A missing optional tool is a warning with a hint.</p><p><code>eidx status</code> prints Catalog totals, a per-Source table, and each Source root. It only reads.</p>
-          <ul class="facts"><li><strong>Doctor</strong><span>2 optional warnings here (rclone and an Apple Photos library), every required tool OK</span></li><li><strong>Status</strong><span>4 Sources, 25 active Items, 0 stale</span></li></ul>
-          <div class="note"><strong>Per Source:</strong> ITEMS, STALE, INDEXED, SEGMENTS, INTERPRETATIONS, EMBEDDINGS, DECISIONS, and LAST SYNC.</div>
+          <h3>Check which rerankers are ready</h3>
+          <p>On Apple Silicon, <code>eidx doctor</code> reports two model caches. Search never downloads weights.</p><p>Sync normally fetches the 335 MB text model. Run <code>eidx fetch-rerank-model --visual</code> to cache it and add the optional 1.8 GB visual model.</p>
+          <ul class="facts"><li><strong>Text</strong><span>Look for <code>rerank_model</code> followed by <code>cached</code>.</span></li><li><strong>Visual</strong><span><code>visual_rerank_model</code> can say <code>not cached</code> and still be OK.</span></li><li><strong>Status</strong><span>The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.</span></li></ul>
+          <div class="note"><strong>Two uses of --visual:</strong> On sync and search, <code>--visual</code> enables Clipstral retrieval. On <code>fetch-rerank-model</code>, it adds a model that reorders existing Matches. Use <code>--no-rerank</code> to skip both reranking stages.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx doctor
+eidx fetch-rerank-model --visual
+eidx doctor | grep rerank
 eidx status">Copy</button></div>
             <pre><code>eidx doctor
+eidx fetch-rerank-model --visual
+eidx doctor | grep rerank
 eidx status</code></pre>
           </div>
         </div>
       </article></div>
       <div class="ref">
         <div class="kicker">Quick reference</div>
-        <h3>Interpreters at a glance</h3>
+        <h3>Interpreters and rerankers at a glance</h3>
         <div class="ref-scroll"><table>
-          <thead><tr><th>Interpreter</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
-          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Screenshots, photos, video keyframes</td><td>Exact words inside images</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / Photos DB)</td><td>Images, video, audio</td><td>Dimensions, duration, sound, and format filters</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
+          <thead><tr><th>Local tool</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
+          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Images and up to 3 frames per video Segment</td><td>Searchable text with repeated lines removed across frames</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / Photos DB)</td><td>Images, video, audio</td><td>Dimensions, duration, sound, and format filters</td></tr><tr><td><strong>Text reranker</strong> (<code>Qwen3-Reranker-0.6B-4bit</code>)</td><td>Text within the first 10 distinct Items</td><td>80% text relevance and 20% prior rank</td></tr><tr><td><strong>Visual reranker</strong> (<code>arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit</code>)</td><td>Local images and video thumbnails in the first 5 results</td><td>70% of the stronger text or visual score and 30% prior rank</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
         </table></div>
-        <p class="ref-foot">Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.</p>
+        <p class="ref-foot">Both rerankers run locally on Apple Silicon. The optional visual model (Apache-2.0) skips rclone Items to avoid downloads.</p>
       </div>
     </section>
     <section class="part" id="part-2">
@@ -266,17 +270,17 @@ eidx status</code></pre>
       <div class="stack">
       <article class="card" id="step-3">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="3. Search words, visuals, and speech at once" aria-label="Enlarge Search words, visuals, and speech at once">
+          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="3. How local reranking works" aria-label="Enlarge How local reranking works">
             <img src="annotated/02-hybrid-search.png" loading="lazy" width="1440" height="900" alt="eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">03</span> Part 2 · Step 1 of 3</div>
-          <h3>Search words, visuals, and speech at once</h3>
-          <p><code>eidx search</code> fuses exact words, semantic meaning, and <code>--visual</code> Clipstral hits, reranks the top text Matches locally, and puts exact duplicate files last.</p><p>Video hits return <strong>Segments</strong> (<code>#15000-30000</code>). Narrow or list Items with <code>--kind</code>, <code>--has-audio</code>, <code>--format</code>, and <code>--min-width</code>.</p>
-          <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse art with no matching words</span></li><li><strong>Speech</strong><span>A Whisper transcript Match with its exact range</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
-          <div class="note"><strong>Bounded by design:</strong> Snippets cap at 180 characters and <code>--limit</code> defaults to 10.</div>
+          <h3>How local reranking works</h3>
+          <p><code>eidx search</code> combines words, meaning and optional Clipstral Matches.</p><p><strong>Stage 1</strong> checks text in the top 10 distinct Items. The two canary Segments count once, leaving room for the PDF.</p><p><strong>Stage 2</strong> needs a cached model and at least two local images or videos in the top five. Only those slots can move. Documents and audio stay put.</p>
+          <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse by scene</span></li><li><strong>Speech</strong><span>Whisper locates the spoken phrase</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
+          <div class="note"><strong>Faster searches:</strong> Stage 2 skips document-only results and clear document wins. HEIC and video thumbnails load in parallel. JPEG decoding overlaps GPU scoring.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --visual search &quot;canary 503&quot; --limit 4
 eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2">Copy</button></div>
@@ -287,20 +291,22 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
       </article>
       <article class="card" id="step-4">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="4. Peek at one Match, not the whole file" aria-label="Enlarge Peek at one Match, not the whole file">
-            <img src="annotated/03-bounded-peek.png" loading="lazy" width="1440" height="900" alt="eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.">
+          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="4. Find a slide that appears after the midpoint" aria-label="Enlarge Find a slide that appears after the midpoint">
+            <img src="annotated/03-bounded-peek.png" loading="lazy" width="1440" height="900" alt="The first Segment contains Ledger 7742 in its multi-frame OCR even though the midpoint keyframe shows the dashboard.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">04</span> Part 2 · Step 2 of 3</div>
-          <h3>Peek at one Match, not the whole file</h3>
-          <p>Pass any Match locator to <code>eidx peek</code> to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add <code>--keyframe</code> for one JPEG frame or <code>--transcript</code> for a transcript window.</p><p>Every view is bounded. Excerpts cap at 1000 characters by default and page with <code>--offset</code>. Keyframes default to 512 px.</p>
-          <ul class="facts"><li><strong>This Segment</strong><span>109 OCR characters and one 17 KB frame</span></li><li><strong>Over MCP</strong><span>Keyframes arrive as native image blocks your Agent can see</span></li></ul>
+          <h3>Find a slide that appears after the midpoint</h3>
+          <p>Search for <code>ledger 7742</code>. The first Match starts at zero, but its 7.5 s keyframe shows a dashboard. The ledger appears at 12 s.</p><p>With <code>video-ocr-v3</code>, Apple Vision reads early, middle and late frames in each default 15 s <strong>Segment</strong>. It keeps each distinct line once. Text between samples can still be missed.</p><p><code>eidx peek</code> returns the stored OCR excerpt and, with <code>--keyframe</code>, a single JPEG. The excerpt can include words absent from that frame.</p>
+          <ul class="facts"><li><strong>This Segment</strong><span>213 OCR characters and one 11 KB frame</span></li><li><strong>Limits</strong><span>Excerpts default to 1000 characters. Page with <code>--offset</code>. Keyframes default to 512 px.</span></li><li><strong>Speech</strong><span>Use <code>--transcript</code> for a timestamped window of speech.</span></li></ul>
 
           <div class="cli">
-            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx peek ~/&quot;Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000&quot; --keyframe">Copy</button></div>
-            <pre><code>eidx peek ~/&quot;Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000&quot; --keyframe</code></pre>
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --no-semantic --no-rerank search &quot;ledger 7742&quot; --kind video --limit 2
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe">Copy</button></div>
+            <pre><code>eidx --no-semantic --no-rerank search &quot;ledger 7742&quot; --kind video --limit 2
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe</code></pre>
           </div>
         </div>
       </article>
@@ -338,7 +344,7 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
           <thead><tr><th>Command</th><th>Returns</th></tr></thead>
           <tbody><tr><td><code>eidx search &quot;words&quot;</code></td><td>Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end)</td></tr><tr><td><code>eidx --visual search &quot;a scene&quot;</code></td><td>Fuses visual Matches above the 0.18 similarity floor</td></tr><tr><td><code>eidx --visual search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>eidx search --kind video --has-audio</code></td><td>Items filtered by kind, sound, format, or minimum dimensions (standalone or with a query)</td></tr><tr><td><code>eidx search --decision key=outcome</code></td><td>Matches filtered by a stored Decision</td></tr><tr><td><code>eidx peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>eidx peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>eidx triage --source screens --all --question is_clutter --kind noul --instructions &quot;Is this throwaway clutter?&quot; --expect yes --min-confidence 0.85</code></td><td>Calibrated yes or no Decisions at the 0.85 eval bar (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
         </table></div>
-        <p class="ref-foot">Matches stay small on purpose. Your Agent peeks only at what it needs.</p>
+        <p class="ref-foot">The text model batches passages by length. The visual model computes logits only for the last token (<code>logits_to_keep=1</code>). In a synthetic test, parallel LANCZOS decoding of five 12 MP JPEGs took 76.9 ms instead of 566.4 ms (7.37x faster for decoding alone).</p>
       </div>
     </section>
     <section class="part" id="part-3">
@@ -436,8 +442,8 @@ eidx mcp serve</code></pre>
 
         <div class="prompt">
           <div class="pm-head"><span class="pm-tag">1. Find a moment</span><span class="pm-sub">search + peek</span></div>
-          <blockquote>Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.</blockquote>
-          <button class="copy" type="button" data-copy="Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.">Copy prompt</button>
+          <blockquote>Find the first video Segment that mentions ledger 7742. Peek at its OCR and keyframe. Which slide appears after the midpoint?</blockquote>
+          <button class="copy" type="button" data-copy="Find the first video Segment that mentions ledger 7742. Peek at its OCR and keyframe. Which slide appears after the midpoint?">Copy prompt</button>
         </div>
         <div class="prompt">
           <div class="pm-head"><span class="pm-tag">2. Hear it</span><span class="pm-sub">transcript</span></div>

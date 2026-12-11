@@ -20,23 +20,33 @@
     "label": "Part 2"
   },
   {
+    "title": "Three frames per Segment",
+    "startSec": 23.8,
+    "label": "Part 2"
+  },
+  {
+    "title": "Local text and visual reranking",
+    "startSec": 32.8,
+    "label": "Part 2"
+  },
+  {
     "title": "Calibrated Clef triage",
-    "startSec": 31.4,
+    "startSec": 41.4,
     "label": "Part 2"
   },
   {
     "title": "Always on, strictly read-only",
-    "startSec": 37,
+    "startSec": 47,
     "label": "Part 3"
   },
   {
     "title": "Three read-only MCP tools",
-    "startSec": 46.2,
+    "startSec": 56.2,
     "label": "Part 3"
   },
   {
     "title": "Index in place. Find anything.",
-    "startSec": 53,
+    "startSec": 63,
     "label": "Outro"
   }
 ]

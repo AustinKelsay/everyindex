@@ -109,8 +109,8 @@ export function buildHtml(spec) {
   const videoHtml = v.chapters.length || v.exists ? `
     <section class="part" id="video">
       <div class="part-kicker">Watch first · 1080p walkthrough</div>
-      <h2>The ${Math.round(v.duration)} second tour</h2>
-      <p class="lead">See the whole flow, from indexing in place to a read-only MCP server your Agent can search. Jump to any chapter below.</p>
+      <h2>The ${Math.round(v.duration)}-second tour</h2>
+      <p class="lead">Watch OCR catch a slide at 12 seconds, then see how local reranking works. Jump to any chapter below.</p>
       <div class="video-card">
         <div class="player">
           <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Everyindex walkthrough video"></video>
@@ -431,8 +431,8 @@ export function buildPdfHtml(spec, { guideDir, fontPath }) {
         <div class="media"><div class="poster"><img src="${img(v.posterAbs)}" alt="Walkthrough video poster"><span class="play">▶ Play it in guide/index.html</span></div></div>
         <aside class="copy">
           <div class="cp-kicker">Walkthrough video</div><div class="cp-rule"></div>
-          <h2>The ${Math.round(v.duration)} second tour</h2>
-          <div class="cp-body"><p>The whole flow in one pass, from indexing in place to a read-only MCP server your Agent can search.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
+          <h2>The ${Math.round(v.duration)}-second tour</h2>
+          <div class="cp-body"><p>Find a slide between keyframes and see how local models rank text, photos and video.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>
         </aside>
       </div>`, 'video'));

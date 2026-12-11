@@ -1,5 +1,6 @@
-// Guide copy. Every number is read from the captured session so the
-// plates, HTML, Markdown, and PDF stay in sync with real eidx output.
+// Session facts come from synthetic captures. The reranking defaults follow
+// src/catalog/search/rerank.rs and the decode measurement comes from
+// evals/hillclimb/ledgers/2026-12-11-rerank-latency.md.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -46,8 +47,12 @@ export function videoSpec(repo) {
     source = 'mp4';
   } else if (timing) {
     // 3. The scene timing the render is built from.
-    const start = Object.fromEntries((timing.scenes || []).map((sc) => [sc.id, sc.start]));
-    chapters = (timing.chapters || []).map((c) => ({ t: start[c.startId], label: mmss(start[c.startId]), name: c.title })).filter((c) => c.t != null);
+    const scenes = new Map(timing.scenes.map((sc) => [sc.id, sc]));
+    chapters = timing.chapters.map((c) => {
+      const scene = scenes.get(c.startId);
+      const t = c.stage == null ? scene.start : scene.stages[c.stage];
+      return { t, label: mmss(t), name: c.title };
+    });
     source = 'timing.json';
   }
   const mb = exists ? Math.round(fs.statSync(mp4).size / 1e6) : null;
@@ -69,6 +74,7 @@ export function videoSpec(repo) {
 export function guideSpec(session, video) {
   const f = session.facts;
   const S = session.steps;
+  const dates = session.refreshedOn ? `${session.capturedOn} and ${session.refreshedOn}` : session.capturedOn;
   const s1 = (f.sync1Ms / 1000).toFixed(1);
   const mb = (f.catalogBytes / 1e6).toFixed(1);
   const tax = session.board.find((r) => /^Tax Summary/.test(r.name));
@@ -84,9 +90,10 @@ export function guideSpec(session, video) {
   return {
     title: 'Everyindex, Visually',
     shortTitle: 'Visual Guide',
-    subtitle: 'Index every file, photo, screenshot, and recording in place. Find anything by words, visuals, speech, or Clef Decisions. Strictly read-only.',
+    subtitle: 'Find a slide in a recording, a photo by its scene, or a phrase in a voice note. Everyindex searches in place and leaves your files untouched.',
     audience: 'For Mac users and the AI Agents they trust to read their files',
-    capturedNote: `Every plate is real \`eidx\` output, captured on ${session.capturedOn} against the synthetic \`evals/corpus/\` in a throwaway Catalog.`,
+    capturedOn: dates,
+    capturedNote: `The plates show real \`eidx\` output from throwaway Catalogs built on ${dates} with the synthetic \`evals/corpus/\`.`,
     video,
     parts: [
       {
@@ -100,79 +107,85 @@ export function guideSpec(session, video) {
             title: 'Register Sources, then sync',
             paragraphs: [
               '`eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.',
-              '`eidx sync` runs local **Interpreters** on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.',
+              '`eidx sync` runs local **Interpreters** on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.',
             ],
             bullets: [
               { label: 'First pass', desc: `${f.itemsIndexed} Items across ${f.sources} Sources in ${s1} s` },
               { label: 'Idle pass', desc: `${f.idleSkipped} skipped, updated=${f.idleUpdated}, in ${f.sync2Ms} ms` },
               { label: 'Your files', desc: filesLine },
             ],
-            note: { kicker: 'More Sources', text: 'iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.' },
+            note: { kicker: 'More Sources', text: 'Use `--kind icloud-drive`, `--kind apple-photos` or `--kind rclone`. `eidx mcp setup` preserves an absolute `--rclone-bin` path even when it points to a symlink.' },
             cli: [S.add_screens.display, S.sync1.display].join('\n'),
           },
           {
             plate: '07-doctor-and-status',
-            title: 'Check health, then read the totals',
+            title: 'Check which rerankers are ready',
             paragraphs: [
-              '`eidx doctor` checks local tools, permissions, the helper lockfile, and Catalog health without creating a Catalog. A missing optional tool is a warning with a hint.',
-              '`eidx status` prints Catalog totals, a per-Source table, and each Source root. It only reads.',
+              'On Apple Silicon, `eidx doctor` reports two model caches. Search never downloads weights.',
+              'Sync normally fetches the 335 MB text model. Run `eidx fetch-rerank-model --visual` to cache it and add the optional 1.8 GB visual model.',
             ],
             bullets: [
-              { label: 'Doctor', desc: `${f.doctorWarnings} optional warnings here (rclone and an Apple Photos library), every required tool OK` },
-              { label: 'Status', desc: `${f.sources} Sources, ${f.itemsIndexed} active Items, 0 stale` },
+              { label: 'Text', desc: 'Look for `rerank_model` followed by `cached`.' },
+              { label: 'Visual', desc: '`visual_rerank_model` can say `not cached` and still be OK.' },
+              { label: 'Status', desc: `The full demo Catalog has ${f.sources} Sources, ${f.itemsIndexed} active Items and 0 stale Items.` },
             ],
-            note: { kicker: 'Per Source', text: 'ITEMS, STALE, INDEXED, SEGMENTS, INTERPRETATIONS, EMBEDDINGS, DECISIONS, and LAST SYNC.' },
-            cli: [S.doctor.display, S.status.display].join('\n'),
+            note: { kicker: 'Two uses of --visual', text: 'On sync and search, `--visual` enables Clipstral retrieval. On `fetch-rerank-model`, it adds a model that reorders existing Matches. Use `--no-rerank` to skip both reranking stages.' },
+            cli: ['eidx doctor', 'eidx fetch-rerank-model --visual', S.doctor.display, S.status.display].join('\n'),
           },
         ],
         table: {
-          title: 'Interpreters at a glance',
-          headers: ['Interpreter', 'Reads', 'Gives your Agent'],
+          title: 'Interpreters and rerankers at a glance',
+          headers: ['Local tool', 'Reads', 'Gives your Agent'],
           rows: [
-            ['**Apple Vision OCR**', 'Screenshots, photos, video keyframes', 'Exact words inside images'],
+            ['**Apple Vision OCR**', 'Images and up to 3 frames per video Segment', 'Searchable text with repeated lines removed across frames'],
             ['**pdftotext**', 'PDFs', 'Page text'],
             ['**Semantic text** (`qwen3-embedding:0.6b`)', 'Stored text, OCR, PDFs, transcripts', 'Meaning-based text search, on by default via Ollama'],
             ['**Clipstral MLX**', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
             ['**Whisper** (`whisper-cli`)', 'Speech in audio and video', 'Timestamped transcripts'],
             ['**Media facts** (`ffprobe` / Photos DB)', 'Images, video, audio', 'Dimensions, duration, sound, and format filters'],
+            ['**Text reranker** (`Qwen3-Reranker-0.6B-4bit`)', 'Text within the first 10 distinct Items', '80% text relevance and 20% prior rank'],
+            ['**Visual reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`)', 'Local images and video thumbnails in the first 5 results', '70% of the stronger text or visual score and 30% prior rank'],
             ['**Clef** via Ollama', 'Items you choose to triage', 'Calibrated Decisions (Part 2)'],
           ],
-          foot: 'Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.',
+          foot: 'Both rerankers run locally on Apple Silicon. The optional visual model (Apache-2.0) skips rclone Items to avoid downloads.',
         },
       },
       {
         nav: 'Search',
         title: 'Hybrid Search, Bounded Peek & Clef Triage',
-        short: 'Two-stage eyes and calibrated Decisions',
+        short: 'Local reranking, video OCR and calibrated Decisions',
         lead: 'Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** opens one Match with a bounded view. **Triage** adds calibrated Decisions you can filter by.',
         steps: [
           {
             plate: '02-hybrid-search',
-            title: 'Search words, visuals, and speech at once',
+            title: 'How local reranking works',
             paragraphs: [
-              '`eidx search` fuses exact words, semantic meaning, and `--visual` Clipstral hits, reranks the top text Matches locally, and puts exact duplicate files last.',
-              'Video hits return **Segments** (`#15000-30000`). Narrow or list Items with `--kind`, `--has-audio`, `--format`, and `--min-width`.',
+              '`eidx search` combines words, meaning and optional Clipstral Matches.',
+              '**Stage 1** checks text in the top 10 distinct Items. The two canary Segments count once, leaving room for the PDF.',
+              '**Stage 2** needs a cached model and at least two local images or videos in the top five. Only those slots can move. Documents and audio stay put.',
             ],
             bullets: [
-              { label: 'Visual', desc: 'Clipstral finds the lighthouse art with no matching words' },
-              { label: 'Speech', desc: 'A Whisper transcript Match with its exact range' },
+              { label: 'Visual', desc: 'Clipstral finds the lighthouse by scene' },
+              { label: 'Speech', desc: 'Whisper locates the spoken phrase' },
               lookAlike ? { label: 'Look-alike', desc: `\`--image\` ranks ${lookAlike[2]} closest at ${lookAlike[1]}` } : null,
             ].filter(Boolean),
-            note: { kicker: 'Bounded by design', text: 'Snippets cap at 180 characters and `--limit` defaults to 10.' },
+            note: { kicker: 'Faster searches', text: 'Stage 2 skips document-only results and clear document wins. HEIC and video thumbnails load in parallel. JPEG decoding overlaps GPU scoring.' },
             cli: [S.search_text.display, S.search_image.display].join('\n'),
           },
           {
             plate: '03-bounded-peek',
-            title: 'Peek at one Match, not the whole file',
+            title: 'Find a slide that appears after the midpoint',
             paragraphs: [
-              'Pass any Match locator to `eidx peek` to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.',
-              'Every view is bounded. Excerpts cap at 1000 characters by default and page with `--offset`. Keyframes default to 512 px.',
+              'Search for `ledger 7742`. The first Match starts at zero, but its 7.5 s keyframe shows a dashboard. The ledger appears at 12 s.',
+              'With `video-ocr-v3`, Apple Vision reads early, middle and late frames in each default 15 s **Segment**. It keeps each distinct line once. Text between samples can still be missed.',
+              '`eidx peek` returns the stored OCR excerpt and, with `--keyframe`, a single JPEG. The excerpt can include words absent from that frame.',
             ],
             bullets: [
               { label: 'This Segment', desc: `${ocrChars} OCR characters and one ${kfKb} KB frame` },
-              { label: 'Over MCP', desc: 'Keyframes arrive as native image blocks your Agent can see' },
+              { label: 'Limits', desc: 'Excerpts default to 1000 characters. Page with `--offset`. Keyframes default to 512 px.' },
+              { label: 'Speech', desc: 'Use `--transcript` for a timestamped window of speech.' },
             ],
-            cli: S.peek_keyframe.display,
+            cli: [S.search_ocr.display, S.peek_keyframe.display].join('\n'),
           },
           {
             plate: '04-clef-triage',
@@ -206,7 +219,7 @@ export function guideSpec(session, video) {
             ['`eidx peek <locator> --transcript`', 'One bounded transcript window'],
             ['`eidx triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85`', 'Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`)'],
           ],
-          foot: 'Matches stay small on purpose. Your Agent peeks only at what it needs.',
+          foot: 'The text model batches passages by length. The visual model computes logits only for the last token (`logits_to_keep=1`). In a synthetic test, parallel LANCZOS decoding of five 12 MP JPEGs took 76.9 ms instead of 566.4 ms (7.37x faster for decoding alone).',
         },
       },
       {
@@ -280,7 +293,7 @@ export function guideSpec(session, video) {
     ],
     promptsTitle: 'Agent prompts to try',
     prompts: [
-      { tag: 'Find a moment', sub: 'search + peek', text: 'Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.' },
+      { tag: 'Find a moment', sub: 'search + peek', text: 'Find the first video Segment that mentions ledger 7742. Peek at its OCR and keyframe. Which slide appears after the midpoint?' },
       { tag: 'Hear it', sub: 'transcript', text: 'Search for the voice note about the reimbursement ledger and quote the transcript with its time range.' },
       { tag: 'Look-alikes', sub: 'image search', text: 'Find pictures that look like sunset_mountain_landscape.png and tell me the closest match.' },
       { tag: 'Triage', sub: 'noul', text: 'Triage my screens Source with the yes or no question is_throwaway_clutter. List only yes answers at 0.80 confidence or higher.' },

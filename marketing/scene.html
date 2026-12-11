@@ -132,23 +132,27 @@
   }
   .cap b { color: var(--sage-soft); font-weight: 700; }
 
-  /* Keyframe card (Peek) */
-  .kf {
-    position: absolute; right: 36px; bottom: 24px; width: 400px; border-radius: 14px; padding: 14px 14px 14px;
-    background: rgba(24, 31, 30, 0.97); border: 1px solid rgba(232, 240, 228, 0.16); opacity: 0;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  /* Synthetic Segment samples and local reranking diagram */
+  .demo {
+    position: absolute; bottom: 46px; left: 52px; right: 52px; opacity: 0;
+    display: grid; gap: 24px; grid-template-columns: repeat(3, 1fr);
   }
-  .kf .shot { width: 372px; height: 209px; border-radius: 8px; overflow: hidden; position: relative;
-    background: linear-gradient(160deg, #f2f4ee, #e3e8dc); }
-  .kf .shot .t1 { position: absolute; left: 26px; top: 22px; font-size: 24px; font-weight: 700; color: #1b231c; letter-spacing: -0.01em; }
-  .kf .shot .t2 { position: absolute; left: 26px; top: 56px; font-size: 14px; color: #5b6a5c; }
-  .kf .shot .bars { position: absolute; left: 24px; bottom: 22px; display: flex; align-items: flex-end; gap: 12px; height: 104px; }
-  .kf .shot .bars i { display: block; width: 28px; border-radius: 5px 5px 0 0; background: #9db67c; }
-  .kf .shot .bars i.hi { background: #5f7d43; }
-  .kf .shot .note { position: absolute; right: 18px; top: 84px; width: 150px; padding: 12px 14px; border-radius: 8px; background: #fffdf4; border: 1px solid #e2dcc2; font-size: 13px; line-height: 1.4; color: #4d5a4e; }
-  .kf .shot .rec { position: absolute; right: 16px; top: 16px; font-family: var(--mono); font-size: 12px; color: #fff; background: rgba(20, 26, 21, 0.72); padding: 4px 9px; border-radius: 6px; }
-  .kf .meta { margin-top: 12px; font-family: var(--mono); font-size: 15px; color: var(--muted); display: flex; justify-content: space-between; }
-  .kf .meta b { color: var(--sage); font-weight: 500; }
+  .demo figure { padding: 12px; border: 1px solid var(--glass-border); border-radius: 14px; background: #161f1e; }
+  .demo img { display: block; width: 100%; border-radius: 6px; aspect-ratio: 1.6; }
+  .demo figcaption { display: flex; justify-content: space-between; padding: 14px 4px 3px; color: var(--muted); font: 17px var(--mono); }
+  .demo b { color: var(--sage-soft); font-weight: 500; }
+  .demo .hit { border-color: var(--sage); background: #223025; }
+  .rank { grid-template-columns: repeat(2, 1fr); bottom: 76px; }
+  .rank figure { padding: 30px; }
+  .rank figcaption { padding: 0; text-transform: uppercase; letter-spacing: .08em; }
+  .rank strong { display: block; margin: 26px 0 16px; font-size: 40px; letter-spacing: -.025em; }
+  .rank p { font-size: 24px; color: var(--muted); }
+  .rank .slots { display: flex; gap: 8px; margin: 24px 0; }
+  .rank .slots span {
+    flex: 1; padding: 13px 0; text-align: center; color: var(--sage-soft);
+    background: #2b382d; border-radius: 7px; font: 18px var(--mono);
+  }
+  .rank .slots .fixed { background: #303637; color: #c6cecb; }
 
   /* ---------- Dawn outro ---------- */
   .dawn-card {
@@ -179,7 +183,7 @@
       <div class="kicker a-k">Local · Private · Read-only</div>
       <div class="rule a-r"></div>
       <h1 class="a-h">Everyindex</h1>
-      <div class="sub a-s">One local multimodal index across every file, photo, and recording.</div>
+      <div class="sub a-s">Find the words on screen and the scene you remember.</div>
       <div class="pill a-p">eidx --help</div>
     </div>
   </section>
@@ -203,13 +207,13 @@
       </div>
       <div class="ov-card glass a-c2">
         <svg viewBox="0 0 56 56" aria-hidden="true"><path d="M5 28s8.5-14 23-14 23 14 23 14-8.5 14-23 14S5 28 5 28z" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linejoin="round"/><circle cx="28" cy="28" r="7" fill="none" stroke="#afc58e" stroke-width="2.4"/><circle cx="28" cy="28" r="2.6" fill="#afc58e"/></svg>
-        <h3>Every modality</h3>
-        <p>OCR, semantic text, <span class="nw">Clipstral MLX,</span> Whisper, Clef.</p>
+        <h3>Search locally</h3>
+        <p>Search text, photos, speech and <span class="nw">video frames.</span></p>
       </div>
       <div class="ov-card glass a-c3">
         <svg viewBox="0 0 56 56" aria-hidden="true"><rect x="12" y="25" width="32" height="22" rx="5" fill="none" stroke="#afc58e" stroke-width="2.4"/><path d="M19 25v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linecap="round"/><circle cx="28" cy="36" r="3" fill="#afc58e"/></svg>
         <h3>Strictly read-only</h3>
-        <p>Two-stage <span class="nw">Search &amp; Peek.</span> Zero copies. <span class="nw">Zero mutations.</span></p>
+        <p>Agents can look. <span class="nw">Files stay put.</span></p>
       </div>
     </div>
   </section>
@@ -231,7 +235,7 @@
     </div>
     <div class="win" data-term="sync"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Four kinds of Source, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
+      <div class="cap glass" data-stage="0">Four folders, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
     </div>
   </section>
 
@@ -245,38 +249,60 @@
     </div>
   </section>
 
-  <!-- 6. Search + Peek beat -->
+  <!-- Search and Peek share the same real 15-second Segment. -->
   <section class="scene" id="s-search" data-kind="beat">
     <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Search</span><span class="h">Search returns compact Matches</span></div>
-      <div class="hd" data-stage="1"><span class="tag">Peek</span><span class="h">Peek opens one Segment</span></div>
+      <div class="hd" data-stage="0"><span class="tag">Search</span><span class="h">Find a slide by its text</span></div>
+      <div class="hd" data-stage="1"><span class="tag">Peek</span><span class="h">The ledger appears at 12 seconds</span></div>
     </div>
-    <div class="win" data-term="search"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
-      <div class="kf" id="kf">
-        <div class="shot">
-          <div class="t1">Q3 Budget Review</div>
-          <div class="t2">Shared drive line items</div>
-          <div class="bars"><i style="height:52px"></i><i style="height:74px"></i><i class="hi" style="height:100px"></i><i style="height:62px"></i></div>
-          <div class="note">Invoice batch closes Friday. Receipts to finance.</div>
-          <div class="rec">0:49.5</div>
-        </div>
-        <div class="meta"><span>keyframe <b>@ 49500ms</b></span><span>512x288 JPEG</span></div>
+    <div class="win" data-term="search"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · synthetic recording · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+      <div class="demo" id="frames">
+        <figure><img src="assets/demo-early.png" alt="Dashboard"><figcaption>Early <b>Dashboard</b></figcaption></figure>
+        <figure><img src="assets/demo-middle.png" alt="Dashboard"><figcaption>Midpoint <b>Dashboard</b></figcaption></figure>
+        <figure class="hit"><img src="assets/demo-late.png" alt="Aurora billing ledger"><figcaption>Late <b>Ledger 7742</b></figcaption></figure>
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Meaning, words, and visuals fused. <b>Matches stay compact.</b></div>
-      <div class="cap glass" data-stage="1">One keyframe and a short transcript. <b>Agent context stays small.</b></div>
+      <div class="cap glass" data-stage="0">OCR reads <b>three frames</b> per 15-second Segment.</div>
+      <div class="cap glass" data-stage="1">The midpoint shows the dashboard. <b>OCR also caught the ledger.</b></div>
+    </div>
+  </section>
+
+  <section class="scene" id="s-rerank" data-kind="beat">
+    <div class="beat-head">
+      <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">Rerank text on your Mac</span></div>
+      <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Compare photos and video locally</span></div>
+    </div>
+    <div class="win" data-term="rerank"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+      <div class="demo rank" id="rank">
+        <figure class="hit">
+          <figcaption>01 / Text <b>Qwen3 · 0.6B</b></figcaption>
+          <strong>10 distinct Items</strong>
+          <div class="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
+          <p>Passages are grouped by length.</p>
+        </figure>
+        <figure>
+          <figcaption>02 / Visual <b>Qwen3-VL · 2B</b></figcaption>
+          <strong>First 5 results</strong>
+          <div class="slots"><span>Photo</span><span class="fixed">PDF</span><span>Video</span><span>Photo</span><span class="fixed">Text</span></div>
+          <p>Documents keep their places.</p>
+        </figure>
+      </div>
+    </div></div>
+    <div class="cap-wrap">
+      <div class="cap glass" data-stage="0">One video counts once, <b>leaving room for documents.</b></div>
+      <div class="cap glass" data-stage="1">Opt in once. <b>A strong document match skips visual scoring.</b></div>
     </div>
   </section>
 
   <!-- 7. Clef triage beat -->
   <section class="scene" id="s-clef" data-kind="beat">
     <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Triage</span><span class="h">Clef separates clutter from records</span></div>
+      <div class="hd" data-stage="0"><span class="tag">Triage</span><span class="h">Clef spots a throwaway screenshot</span></div>
     </div>
     <div class="win" data-term="clef"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Calibrated yes or no with confidence. <b>Then filter Search and Peek by Decision.</b></div>
+      <div class="cap glass" data-stage="0">Filter by confidence. <b>The screenshot stays on disk.</b></div>
     </div>
   </section>
 
@@ -485,86 +511,92 @@ const LA = 'com.everyindex.sync';
 const TERMS = {
   sync: {
     items: [
-      { cmd: 'eidx source add ~/Screens --name screens', at: 0.45 },
-      { out: "Registered source 'screens' (local_folder) -> ~/Screens" },
+      { cmd: 'eidx source add ~/Desktop/Screens --name screens', at: 0.45 },
+      { out: "Registered source 'screens' (local_folder) -> ~/Desktop/Screens" },
       { out: PRIV, cls: 'dim' },
-      { cmd: 'eidx source add --kind icloud-drive --name icloud-docs', gap: 0.08 },
-      { out: "Registered source 'icloud-docs' (icloud_drive) -> ~/Library/Mobile Documents/com~apple~CloudDocs" },
+      { cmd: 'eidx source add ~/Documents/Notes --name notes', gap: 0.08 },
+      { out: "Registered source 'notes' (local_folder) -> ~/Documents/Notes" },
       { out: PRIV, cls: 'dim' },
-      { cmd: 'eidx source add --kind apple-photos --name photos', gap: 0.08 },
-      { out: "Registered source 'photos' (apple_photos) -> ~/Pictures/Photos Library.photoslibrary" },
+      { cmd: 'eidx source add ~/Movies/Recordings --name recordings', gap: 0.08 },
+      { out: "Registered source 'recordings' (local_folder) -> ~/Movies/Recordings" },
       { out: PRIV, cls: 'dim' },
-      { cmd: 'eidx source add gdrive:Documents --kind rclone --name gdrive', gap: 0.08 },
-      { out: "Registered source 'gdrive' (rclone) -> gdrive:Documents" },
+      { cmd: 'eidx source add ~/Pictures/Art --name art', gap: 0.08 },
+      { out: "Registered source 'art' (local_folder) -> ~/Pictures/Art" },
       { out: PRIV, cls: 'dim' },
       { cmd: 'eidx --visual --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
-      { out: "Synced 'screens': indexed=214, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'icloud-docs': indexed=612, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'photos': indexed=1480, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'gdrive': indexed=388, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { cmd: 'time eidx sync', gap: 0.08 },
-      { out: "Synced 'screens': indexed=0, updated=0, skipped=214, stale=0, errors=0", id: 'idleA' },
-      { out: "Synced 'icloud-docs': indexed=0, updated=0, skipped=612, stale=0, errors=0" },
-      { out: "Synced 'photos': indexed=0, updated=0, skipped=1480, stale=0, errors=0" },
-      { out: "Synced 'gdrive': indexed=0, updated=0, skipped=388, stale=0, errors=0" },
-      { out: 'eidx sync  0.02s user 0.05s system 68% cpu 0.104 total', id: 'idleB' },
+      { out: "Synced 'screens': indexed=12, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
+      { out: "Synced 'notes': indexed=6, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
+      { out: "Synced 'recordings': indexed=3, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
+      { out: "Synced 'art': indexed=4, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
+      { cmd: 'eidx --visual --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
+      { out: "Synced 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0", id: 'idleA' },
+      { out: "Synced 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0" },
+      { out: "Synced 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0" },
+      { out: "Synced 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0", id: 'idleB' },
       { prompt: true },
     ],
     rings: [{ a: 'idleA', b: 'idleB', to: 6.4 }],
   },
   search: {
     items: [
-      { cmd: 'eidx --visual search "q3 budget review"', at: 0.5 },
-      { out: '[0.0331] (screens:hybrid) ~/Screens/q3-review.mov#42000-57000 [42000ms..57000ms] · So for Q3 the budget line moves', id: 'm1', stagger: 0.1 },
-      { out: '[0.0318] (gdrive:hybrid) rclone://gdrive/Documents/q3-budget-draft.pdf · Q3 budget draft. Shared drive line items', stagger: 0.1 },
-      { out: '[0.0296] (icloud-docs:hybrid) ~/Library/Mobile Documents/com~apple~CloudDocs/q3-notes.pdf · Q3 budget review agenda', stagger: 0.1 },
-      { out: '[0.0271] (photos:hybrid) photos://Photos Library/7C2E91A4-5B1D-4F0E-9A3C-2D8F1B6E4A10 · Q3 BUDGET whiteboard', id: 'm4', stagger: 0.1 },
-      { cmd: 'eidx peek ~/Screens/q3-review.mov#42000-57000 --keyframe --transcript', at: 3.95 },
-      { out: '~/Screens/q3-review.mov#42000-57000 [source=screens, kind=video, status=active, bytes=48213504]', id: 'p1' },
-      { out: 'media: 1920x1080 · 84.0 s · sound · mov' },
-      { out: 'segment: id=318 index=2 range=42000ms..57000ms locator=~/Screens/q3-review.mov#42000-57000' },
-      { out: 'keyframe: 512x288 image/jpeg @ 49500ms (18736 bytes; pass --json for base64 payload)' },
-      { out: '--- transcript (whisper_cli@ggml-large-v3-turbo-q5_0) [offset=0, total_chars=92, truncated=false range=42000ms..57000ms] ---' },
-      { out: 'So for Q3 the budget line moves to the shared drive, and the invoice batch closes on Friday.', id: 'p5' },
+      { cmd: 'eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2', at: 0.35 },
+      { out: '[1.3485] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms]', id: 'm1' },
+      { out: '[1.3485] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms]', id: 'm2' },
+      { cmd: 'eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe', at: 4.4 },
+      { out: 'keyframe: 512x320 image/jpeg @ 7500ms (11555 bytes; pass --json for base64 payload)' },
+      { out: '--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v3) [offset=0, total_chars=213, truncated=false] ---' },
+      { out: 'WELCOME TO EVERYINDEX', id: 'p1' },
+      { out: 'LOCAL PRIVATE AGENT CATALOG DASHBOARD' },
+      { out: 'Scene 1(0s - 12s) | Apple Silicon Native Indexing' },
+      { out: 'AURORA BILLING LEDGER 7742', id: 'p2' },
       { prompt: true },
     ],
-    rings: [{ a: 'm1', b: 'm4', to: 3.8 }, { a: 'p1', b: 'p5', to: 7.6 }],
-    keyframe: { el: 'kf', from: 4.9 },
+    rings: [{ a: 'm1', b: 'm2', to: 4.2 }, { a: 'p1', b: 'p2', to: 9.0 }],
+    panel: { el: 'frames', from: 1.05 },
+  },
+  rerank: {
+    items: [
+      { cmd: 'eidx doctor | grep rerank_model', at: 0.35 },
+      { out: '[OK     ] rerank_model       cached', id: 'text' },
+      { out: '[OK     ] visual_rerank_model not cached (optional 1796 MB local visual photo reranker)' },
+      { cmd: 'eidx fetch-rerank-model --visual', at: 4.15 },
+      { out: 'Reranker model already cached.' },
+      { out: 'Downloading the visual reranker model (1796 MB; completes a partial download)...' },
+      { out: 'Visual reranker model downloaded.', gap: 0.4 },
+      { cmd: 'eidx doctor | grep rerank_model', gap: 0.2 },
+      { out: '[OK     ] rerank_model       cached' },
+      { out: '[OK     ] visual_rerank_model cached', id: 'visual' },
+      { prompt: true },
+    ],
+    rings: [{ a: 'text', b: 'text', to: 4.0 }, { a: 'visual', b: 'visual', to: 8.6 }],
+    panel: { el: 'rank', from: 0.9 },
   },
   clef: {
     items: [
-      { cmd: 'eidx --clef-model clef triage --all --question is_throwaway_clutter --kind noul \\', at: 0.3 },
-      { cont: '  --instructions "Is this throwaway clutter, like debug logs or scratch notes? Receipts and invoices are records."' },
-      { out: 'Triaged 5 catalog candidates -> 5 selected:', gap: 0.18 },
-      { out: '[0.9915] (is_throwaway_clutter=yes (0.99)) ~/Screens/debug-log.txt · debug log tmp stack trace line 1', id: 'y1', stagger: 0.06 },
-      { out: '[0.9879] (is_throwaway_clutter=yes (0.99)) ~/Screens/scratch.txt · TODO scratch test test asdf copy of copy', id: 'y2', stagger: 0.06 },
-      { out: '[0.0278] (is_throwaway_clutter=no (0.97)) rclone://gdrive/Documents/receipt-hardware.txt · Receipt Hardware store Total 82.10', id: 'n1', stagger: 0.06 },
-      { out: '[0.0085] (is_throwaway_clutter=no (0.99)) ~/Screens/utility-receipt.txt · Tax receipt 2026 City Water Utility Paid 214.55', stagger: 0.06 },
-      { out: '[0.0051] (is_throwaway_clutter=no (0.99)) rclone://gdrive/Documents/acme-invoice-q3.txt · Invoice INV-2041 Acme Studio', id: 'n3', stagger: 0.06 },
-      { cmd: 'eidx search --decision is_throwaway_clutter=yes --min-confidence 0.9', at: 2.6 },
-      { out: '[0.9915] (screens:decision) ~/Screens/debug-log.txt · is_throwaway_clutter=yes (0.99) · debug-log.txt', id: 'f1' },
-      { out: '[0.9879] (screens:decision) ~/Screens/scratch.txt · is_throwaway_clutter=yes (0.99) · scratch.txt', id: 'f2' },
-      { cmd: 'eidx peek ~/Screens/debug-log.txt --decisions', at: 4.1 },
-      { out: '~/Screens/debug-log.txt [source=screens, kind=text, status=active, bytes=33]' },
-      { out: 'decision: is_throwaway_clutter@v1 (clef, noul) = yes [confidence=0.9915]', id: 'dc' },
-      { out: '--- text (plain_text@1.0) [offset=0, total_chars=33, truncated=false] ---' },
-      { out: 'debug log tmp' },
-      { out: 'stack trace line 1' },
+      { cmd: "eidx --clef-model clef triage --source screens --all \\", at: 0.3 },
+      { cont: "  --question is_throwaway_clutter --kind noul \\" },
+      { cont: "  --expect yes --min-confidence 0.80 \\" },
+      { cont: "  --instructions \"Is this temporary throwaway clutter safe to ignore?\"" },
+      { out: "Triaged 12 catalog candidates -> 1 selected:" },
+      { out: "[0.9033] (is_throwaway_clutter=yes (0.90)) ~/Desktop/Screens/empty_terminal_tab.png", id: 'triage_select' },
+      { cmd: "eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80", at: 3.35 },
+      { out: "[0.9033] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.90) - empty_terminal_tab.png", id: 'search_decision' },
       { prompt: true },
     ],
-    rings: [{ a: 'y1', b: 'n3', to: 2.6 }, { a: 'f1', b: 'f2', to: 4.1 }, { a: 'dc', b: 'dc', to: 5.6 }],
+    rings: [{ a: 'triage_select', b: 'triage_select', to: 3.25 }, { a: 'search_decision', b: 'search_decision', to: 5.6 }],
   },
   always: {
     items: [
       { cmd: 'eidx --visual launchd install', at: 0.45 },
       { out: `Installed LaunchAgent '${LA}' -> ~/Library/LaunchAgents/${LA}.plist (loaded=true)`, id: 'l1' },
       { out: `Logs: ~/.local/share/everyindex/logs/${LA}.out.log | ~/.local/share/everyindex/logs/${LA}.err.log`, id: 'l2', cls: 'dim' },
-      { cmd: 'eidx --visual watch', at: 2.65 },
-      { out: 'watch: listening for filesystem events on 2 Source root(s) (debounce 2000ms, full pass 300s)', id: 'w1', cls: 'dim', gap: 0.3 },
-      { out: "[watch #1 initial] 'screens': indexed=0, updated=0, skipped=214, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #2 events] 'screens': indexed=2, updated=1, skipped=214, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #2 events] 'photos': indexed=3, updated=0, skipped=1480, stale=0, errors=0", id: 'w4', stagger: 0.1 },
-      { out: '^C', cls: 'dim', gap: 2.0 },
+      { cmd: 'eidx --visual watch --max-runs 2', at: 2.65 },
+      { out: "watch: listening for changes under 4 Source root(s) (debounce 2000 ms, full pass every 300 s)", id: 'w1', cls: 'dim', gap: 0.3 },
+      { out: "[watch #1 initial] 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #1 initial] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #1 initial] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #1 initial] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0", stagger: 0.1 },
+      { out: "[watch #2 events] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0", id: 'w4', stagger: 0.1 },
       { cmd: "eidx --visual mcp serve < list-tools.jsonl | jq -r '.result.tools[]?.name'", at: 7.25 },
       { out: 'Everyindex read-only MCP server ready on stdio.', gap: 0.25 },
       { out: PRIV_MCP, id: 'pv', stagger: 0.12 },
@@ -588,8 +620,8 @@ const HL = [
   [/(stay 100% local on this Mac)/g, 'iv'],
   [/(never modified)/g, 'iv'],
   [/^(\[0\.\d{4}\])/g, 'iv'],
-  [/(#\d{5}-\d{5})/g, 'sg'],
-  [/(512x288 image\/jpeg)/g, 'sg'],
+  [/(#\d+-\d+)/g, 'sg'],
+  [/(512x320 image\/jpeg)/g, 'sg'],
   [/(:decision\))/g, 'sg'],
   [/(\(loaded=true\))/g, 'sg'],
   [/^(\[watch #\d+(?:\s+[a-z]+)?\])/g, 'sg'],
@@ -670,8 +702,8 @@ function buildTerm(name, spec) {
     if (r.to - from < 0.7) throw new Error(`ring ${r.a}-${r.b} in ${name} too short (${from.toFixed(2)}..${r.to})`);
     return { ...r, from, ia, ib, el };
   });
-  const kf = spec.keyframe ? { el: document.getElementById(spec.keyframe.el), from: spec.keyframe.from } : null;
-  return { name, win, body, lines, scrolls, rings, kf, totalRows: row };
+  const panel = spec.panel ? { el: document.getElementById(spec.panel.el), from: spec.panel.from } : null;
+  return { name, win, body, lines, scrolls, rings, panel, totalRows: row };
 }
 
 function renderTerm(T, u) {
@@ -703,7 +735,7 @@ function renderTerm(T, u) {
     L.el.style.transform = `translateY(${(-scroll).toFixed(2)}px)`;
     let op = 1;
     for (const r of T.rings) {
-      if (r.k > 0 && (i < r.ia || i > r.ib)) op = Math.min(op, 1 - 0.64 * r.k);
+      if (r.k > 0 && (i < r.ia || i > r.ib)) op = Math.min(op, 1 - (L.kind === 'cmd' ? 0.24 : 0.64) * r.k);
     }
     L.el.style.opacity = op.toFixed(4);
   });
@@ -719,9 +751,9 @@ function renderTerm(T, u) {
     r.el.style.height = `${h}px`;
     r.el.style.opacity = r.k.toFixed(4);
   }
-  if (T.kf) {
-    const e = easeOutQ(sub(u, T.kf.from, T.kf.from + 0.45));
-    show(T.kf.el, e, 18, 0.97);
+  if (T.panel) {
+    const e = easeOutQ(sub(u, T.panel.from, T.panel.from + 0.45));
+    show(T.panel.el, e, 18, 0.97);
   }
 }
 
@@ -729,6 +761,7 @@ function renderTerm(T, u) {
 const SCN = TIMING.scenes.map((s) => ({ ...s, el: document.getElementById(`s-${s.id}`) }));
 const TERM = {};
 await document.fonts.ready;
+await Promise.all(Array.from(document.images, (img) => img.decode()));
 for (const [name, spec] of Object.entries(TERMS)) TERM[name] = buildTerm(name, spec);
 
 const IN = TIMING.transition.in, OUT = TIMING.transition.out;
@@ -779,6 +812,13 @@ function beatIn(s, u) {
   win.style.opacity = we.toFixed(4);
   win.style.transform = `translateY(${((1 - we) * 16).toFixed(2)}px) scale(${(0.985 + 0.015 * we).toFixed(4)})`;
   renderTerm(TERM[s.id], u);
+  if (s.id === 'rerank') {
+    root.querySelectorAll('figure').forEach((card, i) => {
+      const active = i === (u < stages[1] ? 0 : 1);
+      card.classList.toggle('hit', active);
+      card.style.opacity = active ? '1' : '0.55';
+    });
+  }
 }
 
 window.renderAt = function (t) {
@@ -821,7 +861,7 @@ window.__copyManifest = function () {
         stages: s.stages.map((st, k) => ({
           start: st, end: s.stages[k + 1] ?? s.end,
           head: heads[k].textContent.trim(), cap: caps[k].textContent.trim(),
-          headWords: words(heads[k].textContent), capWords: words(caps[k].textContent),
+          headWords: words(Array.from(heads[k].children, (el) => el.textContent).join(' ')), capWords: words(caps[k].textContent),
         })),
       };
     }
@@ -844,7 +884,7 @@ window.__layoutQa = function (t) {
   const vis = (el) => { let e = el; while (e && e !== document.body) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.5) return false; e = e.parentElement; } return true; };
   const live = SCN.filter((s) => s.el.style.visibility === 'visible');
   for (const s of live) {
-    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.pill,.cta,.hd .h,.cap,.ttl');
+    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.pill,.cta,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span');
     texts.forEach((el) => {
       if (!vis(el)) return;
       if (el.scrollWidth > el.clientWidth + 1) issues.push(`${s.id}: horizontal clip in "${el.textContent.trim().slice(0, 40)}"`);
@@ -870,9 +910,9 @@ window.__layoutQa = function (t) {
         const fullyIn = lr.y >= clip.y - 0.5 && lr.b <= clip.b + 0.5;
         const fullyOut = lr.b <= clip.y + 0.5 || lr.y >= clip.b - 0.5;
         if (!fullyIn && !fullyOut && u - L.reveal > 0.25) issues.push(`${s.id}: partially clipped terminal row "${L.text.slice(0, 40)}"`);
-        if (T.kf && parseFloat(T.kf.el.style.opacity || '0') > 0.01 && fullyIn) {
+        if (T.panel && parseFloat(T.panel.el.style.opacity || '0') > 0.01 && fullyIn) {
           const tr = { x: lr.x, y: lr.y, w: L.width, h: lr.h, r: lr.x + L.width, b: lr.b };
-          if (overlaps(tr, rectOf(T.kf.el))) issues.push(`${s.id}: keyframe card overlaps "${L.text.slice(0, 40)}"`);
+          if (overlaps(tr, rectOf(T.panel.el))) issues.push(`${s.id}: demo panel overlaps "${L.text.slice(0, 40)}"`);
         }
       }
       for (const r of T.rings) {

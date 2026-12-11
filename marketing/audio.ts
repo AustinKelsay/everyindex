@@ -44,6 +44,8 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
     [at("overview"), C.Am9],
     [at("part1"), C.Fmaj9],
     [at("part2"), C.G69],
+    [at("search"), C.Em7],
+    [at("rerank"), C.Am9],
     [at("clef"), C.Em7],
     [at("part3"), C.Fmaj9],
     [at("always"), C.G69],

@@ -102,7 +102,6 @@ async function main() {
 
   const video = videoSpec(REPO);
   const spec = guideSpec(session, video);
-  spec.capturedOn = session.capturedOn;
   const plates = plateSpecs(session, CAPTURES);
   const altById = Object.fromEntries(plates.map((p) => [p.id, p.alt]));
   let n = 0;

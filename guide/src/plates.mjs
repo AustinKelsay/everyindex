@@ -1,4 +1,4 @@
-// Builds the six annotated 2x plates from captured eidx output.
+// Builds the annotated 2x plates from captured eidx output.
 // Each plate is a real-output terminal (plus product-data cards) on obsidian;
 // spotlight cutouts and sage rings are measured from the live DOM.
 import fs from 'node:fs';
@@ -315,7 +315,7 @@ function keyframeCard(session, kfUri) {
   const rows = [
     ['Locator', `#${k.locator.split('#')[1]} (one 15 s Segment)`],
     ['Keyframe', `${k.width}x${k.height} ${k.mime_type}, ${(k.byte_len / 1024).toFixed(1)} KB @ ${k.timestamp_ms} ms`],
-    ['OCR excerpt', `${ocr} chars, truncated=false (cap 1000)`],
+    ['Segment OCR', `${ocr} chars across early, middle and late frames`],
     tr ? ['Transcript', `${tr} chars, ${trRange[1]} to ${trRange[2]} ms`] : null,
   ].filter(Boolean);
   return win(`keyframe.jpg · peek --json`, `
@@ -356,7 +356,7 @@ export function plateSpecs(session, captureDir) {
       id: '02-hybrid-search',
       alt: 'eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.',
       html: page(term(T, [
-        block(S.search_text, { seg: { match: /#15000-30000 \[/ } }),
+        block(S.search_text, { seg: { match: /#(?:15000-30000|30000-45000) \[/ } }),
         block(S.search_visual, { vis: { match: /ocean_lighthouse_art\.png - / } }),
         block(S.search_speech, { tr: { match: /\(recordings:transcript\)/ } }),
         block(S.search_image, { img: { cmd: true, match: /^\[[\d.]+\] \(art:visual\) ~\/Pictures\/Art\/ocean_lighthouse_art/ } }),
@@ -364,10 +364,11 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '03-bounded-peek',
-      alt: 'eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.',
+      alt: 'The first Segment contains Ledger 7742 in its multi-frame OCR even though the midpoint keyframe shows the dashboard.',
       html: page(`
         <div class="col" style="flex: 1.25;">${term(T, [
-          block(S.peek_keyframe, { peek: { match: /^(keyframe:|--- ocr)/ } }),
+          block(S.search_ocr, { early: { match: /#0-15000 / } }),
+          block(S.peek_keyframe, { peek: { match: /^(keyframe:|--- ocr)/ }, slide: { match: /^AURORA BILLING LEDGER/ } }),
           S.peek_transcript ? block(S.peek_transcript, { trw: { match: /^--- transcript/ } }) : '',
         ], { style: 'flex: 1;', font: 14.5 })}</div>
         <div class="col" style="flex: 1;">${keyframeCard(session, kfUri)}</div>`, KF_CSS),
@@ -406,9 +407,9 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '07-doctor-and-status',
-      alt: `eidx doctor checks local tools and Catalog health, and eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
+      alt: `eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
       html: page(term(T, [
-        block(S.doctor, { warn: { match: /^\[WARN|^\s+hint:/ }, cat: { match: /^Catalog:|^\s+Sources:/ } }),
+        block(S.doctor, { models: { match: /rerank_model|^\s+hint:/ } }),
         block(S.status, { tbl: { match: /^(SOURCE|screens|notes|recordings|art) / }, roots: { match: /^Roots|^  [a-z]+ +~\// } }),
       ], { style: 'flex: 1;', font: 14 })),
     },
