@@ -15,8 +15,13 @@ use crate::interpreter::{
     probe_has_audio_stream, probe_has_video_stream, sample_segment_frames,
 };
 use rusqlite::params;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Maximum evenly spaced frames OCR'd per video Segment (odd count so the center selection
+/// `len / 2` always includes the exact `video-ocr-v2` midpoint frame alongside early and late
+/// interior frames).
+const MAX_SEGMENT_OCR_FRAMES: usize = 3;
 
 pub(super) fn replace_item_segments(
     tx: &rusqlite::Transaction<'_>,
@@ -168,6 +173,69 @@ fn clamp_segment_to_video_window(
     Some((start_ms, end_ms))
 }
 
+fn select_ocr_frame_indices(frame_count: usize, max_frames: usize) -> Vec<usize> {
+    if frame_count == 0 || max_frames == 0 {
+        return Vec::new();
+    }
+    if frame_count <= max_frames {
+        return (0..frame_count).collect();
+    }
+    let mut indices = Vec::with_capacity(max_frames);
+    for k in 0..max_frames {
+        let idx = ((2 * k + 1) * frame_count) / (2 * max_frames);
+        let idx = idx.min(frame_count - 1);
+        if indices.last().copied() != Some(idx) {
+            indices.push(idx);
+        }
+    }
+    indices
+}
+
+/// Merges OCR output from multiple frames of one Segment in chronological order while
+/// deduplicating repeated lines (such as static menu bars or window chrome).
+fn merge_frame_ocr_texts(frame_texts: &[String]) -> Option<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut kept: Vec<String> = Vec::new();
+    for raw in frame_texts {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            if seen.insert(key) {
+                kept.push(trimmed.to_string());
+            }
+        }
+    }
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join("\n"))
+    }
+}
+
+fn ocr_sampled_frames(
+    frame_paths: &[PathBuf],
+    ocr: &dyn OcrInterpreter,
+) -> std::result::Result<Option<String>, InterpreterError> {
+    let indices = select_ocr_frame_indices(frame_paths.len(), MAX_SEGMENT_OCR_FRAMES);
+    let mut frame_texts = Vec::with_capacity(indices.len());
+    for idx in indices {
+        if let Some(frame_path) = frame_paths.get(idx) {
+            let raw_text = ocr.extract_text(frame_path)?;
+            if !raw_text.trim().is_empty() {
+                frame_texts.push(raw_text);
+            }
+        }
+    }
+    Ok(merge_frame_ocr_texts(&frame_texts))
+}
+
 pub(super) fn compute_video_segment_ocr(
     path: &Path,
     media_kind: ItemMediaKind,
@@ -191,8 +259,19 @@ pub(super) fn compute_video_segment_ocr(
         let Some((win_start, win_end)) = clamp_segment_to_video_window(seg, video_window_ms) else {
             continue;
         };
-        let mid_ms = win_start + (win_end - win_start) / 2;
-        if let Some(text) = extract_midpoint_ocr(path, mid_ms, seg.segment_index, ocr)? {
+        let merged =
+            match sample_segment_frames(path, win_start, win_end, MAX_SEGMENT_SAMPLE_FRAMES) {
+                Ok(sampled) => {
+                    let text = ocr_sampled_frames(&sampled.frame_paths, ocr)?;
+                    drop(sampled);
+                    text
+                }
+                Err(_) => {
+                    let mid_ms = win_start + (win_end - win_start) / 2;
+                    extract_midpoint_ocr(path, mid_ms, seg.segment_index, ocr)?
+                }
+            };
+        if let Some(text) = merged {
             results.push(SegmentOcrText {
                 segment_index: seg.segment_index,
                 text,
@@ -419,19 +498,13 @@ pub(super) fn compute_video_visual_and_ocr(
                     }
                 }
 
-                if let Ok(ref mut entries) = ocr_entries
-                    && let Some(mid_frame) = sampled.frame_paths.get(sampled.frame_paths.len() / 2)
-                {
-                    match ocr.extract_text(mid_frame) {
-                        Ok(raw_text) => {
-                            let trimmed = raw_text.trim();
-                            if !trimmed.is_empty() {
-                                entries.push(SegmentOcrText {
-                                    segment_index: seg.segment_index,
-                                    text: trimmed.to_string(),
-                                });
-                            }
-                        }
+                if let Ok(ref mut entries) = ocr_entries {
+                    match ocr_sampled_frames(&sampled.frame_paths, ocr) {
+                        Ok(Some(text)) => entries.push(SegmentOcrText {
+                            segment_index: seg.segment_index,
+                            text,
+                        }),
+                        Ok(None) => {}
                         Err(err) => ocr_entries = Err(err),
                     }
                 }
@@ -572,4 +645,34 @@ pub(super) fn replace_item_embeddings(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod video_ocr_tests {
+    use super::*;
+
+    #[test]
+    fn select_ocr_frame_indices_picks_evenly_spaced_interior_frames() {
+        assert_eq!(select_ocr_frame_indices(0, 3), Vec::<usize>::new());
+        assert_eq!(select_ocr_frame_indices(1, 3), vec![0]);
+        assert_eq!(select_ocr_frame_indices(2, 3), vec![0, 1]);
+        assert_eq!(select_ocr_frame_indices(3, 3), vec![0, 1, 2]);
+        assert_eq!(select_ocr_frame_indices(16, 3), vec![2, 8, 13]);
+    }
+
+    #[test]
+    fn merge_frame_ocr_texts_deduplicates_chrome_and_keeps_new_lines_in_order() {
+        let frames = vec![
+            "File  Edit  View\nSlide 1: Alpha Launch\n".to_string(),
+            "  file edit view \nSlide 1: Alpha Launch\nError 503 Timeout\n".to_string(),
+            "File Edit View\nSlide 2: Omega Summary\n".to_string(),
+        ];
+        assert_eq!(
+            merge_frame_ocr_texts(&frames).as_deref(),
+            Some(
+                "File  Edit  View\nSlide 1: Alpha Launch\nError 503 Timeout\nSlide 2: Omega Summary"
+            )
+        );
+        assert_eq!(merge_frame_ocr_texts(&["   \n\t ".to_string()]), None);
+    }
 }
