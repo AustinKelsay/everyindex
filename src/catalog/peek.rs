@@ -299,7 +299,7 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
-    fn load_first_segment(&self, item_id: i64) -> Result<Option<Segment>> {
+    pub(super) fn load_first_segment(&self, item_id: i64) -> Result<Option<Segment>> {
         self.conn
             .query_row(
                 "SELECT id, item_id, segment_index, start_ms, end_ms

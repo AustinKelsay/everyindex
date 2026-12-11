@@ -228,6 +228,48 @@ fn check_rerank_model(cli: &Cli) -> DoctorCheck {
     }
 }
 
+fn check_visual_rerank_model(cli: &Cli) -> DoctorCheck {
+    use everyindex::interpreter::{
+        VISUAL_RERANK_MODEL_DOWNLOAD_MB, helper_platform_supported, visual_rerank_model_cached,
+    };
+    let name = "visual_rerank_model".to_string();
+    if !cli.rerank_enabled() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "reranking is off".into(),
+            hint: None,
+        };
+    }
+    if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "unavailable: visual reranking needs macOS on Apple Silicon".into(),
+            hint: None,
+        };
+    }
+    if visual_rerank_model_cached() {
+        DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "cached".into(),
+            hint: None,
+        }
+    } else {
+        DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: format!(
+                "not cached (optional {VISUAL_RERANK_MODEL_DOWNLOAD_MB} MB local visual photo reranker)"
+            ),
+            hint: Some(
+                "Optional: run `eidx fetch-rerank-model --visual` to visually rerank top-5 photo and video matches.".into(),
+            ),
+        }
+    }
+}
+
 /// Lists the model names a local Ollama serves, or `None` when it is not reachable.
 fn ollama_models(base: &str) -> Option<Vec<String>> {
     let config = ureq::Agent::config_builder()
@@ -431,6 +473,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_clipstral_helper(cli),
         check_rerank_helper(cli),
         check_rerank_model(cli),
+        check_visual_rerank_model(cli),
         check_query_log(cli),
         check_binary(
             "whisper_cli",

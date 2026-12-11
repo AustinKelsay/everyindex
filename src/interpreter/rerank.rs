@@ -15,9 +15,15 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_RERANK_MODEL: &str = "mlx-community/Qwen3-Reranker-0.6B-4bit";
 /// Pinned Hugging Face revision of [`DEFAULT_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
 pub const RERANK_MODEL_REVISION: &str = "5f324548f1d20c2b5a450f126fc6ef2fb1126524";
-/// Size of the one-time model download, in megabytes, for user-facing notes.
+/// Size of the one-time text reranker model download, in megabytes, for user-facing notes.
 pub const RERANK_MODEL_DOWNLOAD_MB: u32 = 335;
+pub const DEFAULT_VISUAL_RERANK_MODEL: &str = "arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit";
+/// Pinned Hugging Face revision of [`DEFAULT_VISUAL_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
+pub const VISUAL_RERANK_MODEL_REVISION: &str = "adea566fa8d913bf78bbded001f9419e21c62cf8";
+/// Size of the one-time visual reranker model download, in megabytes, for user-facing notes.
+pub const VISUAL_RERANK_MODEL_DOWNLOAD_MB: u32 = 1796;
 const RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const VISUAL_RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const RERANK_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The MLX helper runs only on Apple Silicon.
@@ -45,46 +51,62 @@ fn hub_cache_dir() -> Option<PathBuf> {
     })
 }
 
-/// True when everything the helper needs to load the model is on disk, so a search can use it
-/// without downloading anything: `EIDX_RERANK_MODEL_PATH` names a model directory, or the pinned
-/// revision is complete in the Hugging Face cache. Complete means the config, both tokenizer
-/// files the helper's allow-patterns fetch, and every weight shard. A filesystem probe only;
-/// never spawns.
-pub fn rerank_model_cached() -> bool {
-    fn has_model(dir: &Path) -> bool {
-        let present = |name: &str| dir.join(name).is_file();
-        if !(present("config.json")
-            && present("tokenizer.json")
-            && present("tokenizer_config.json"))
-        {
-            return false;
-        }
-        // A sharded model lists its shards in the index; otherwise any one weights file will do.
-        if let Ok(index) = std::fs::read_to_string(dir.join("model.safetensors.index.json")) {
-            return serde_json::from_str::<serde_json::Value>(&index)
-                .ok()
-                .and_then(|v| v["weight_map"].as_object().cloned())
-                .is_some_and(|map| {
-                    !map.is_empty() && map.values().all(|f| f.as_str().is_some_and(present))
-                });
-        }
-        std::fs::read_dir(dir).is_ok_and(|entries| {
-            entries.flatten().any(|e| {
-                e.path().extension().is_some_and(|x| x == "safetensors") && e.path().is_file()
-            })
-        })
+fn has_cached_model_files(dir: &Path) -> bool {
+    let present = |name: &str| dir.join(name).is_file();
+    if !(present("config.json") && present("tokenizer.json") && present("tokenizer_config.json")) {
+        return false;
     }
+    // A sharded model lists its shards in the index; otherwise any one weights file will do.
+    if let Ok(index) = std::fs::read_to_string(dir.join("model.safetensors.index.json")) {
+        return serde_json::from_str::<serde_json::Value>(&index)
+            .ok()
+            .and_then(|v| v["weight_map"].as_object().cloned())
+            .is_some_and(|map| {
+                !map.is_empty() && map.values().all(|f| f.as_str().is_some_and(present))
+            });
+    }
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x == "safetensors") && e.path().is_file())
+    })
+}
+
+/// True when everything the helper needs to load the text reranker model is on disk, so a search
+/// can use it without downloading anything: `EIDX_RERANK_MODEL_PATH` names a model directory, or
+/// the pinned revision is complete in the Hugging Face cache. A filesystem probe only; never spawns.
+pub fn rerank_model_cached() -> bool {
     if let Some(path) = std::env::var_os("EIDX_RERANK_MODEL_PATH").filter(|v| !v.is_empty()) {
-        return has_model(Path::new(&path));
+        return has_cached_model_files(Path::new(&path));
     }
     hub_cache_dir().is_some_and(|hub| {
-        has_model(
+        has_cached_model_files(
             &hub.join(format!(
                 "models--{}",
                 DEFAULT_RERANK_MODEL.replace('/', "--")
             ))
             .join("snapshots")
             .join(RERANK_MODEL_REVISION),
+        )
+    })
+}
+
+/// True when the pinned local visual reranker weights (`Qwen3-VL-Reranker-2B-mlx-4bit`) are
+/// complete on disk (via `EIDX_VISUAL_RERANK_MODEL_PATH` or the Hugging Face cache).
+/// A filesystem probe only; never spawns or downloads.
+pub fn visual_rerank_model_cached() -> bool {
+    if let Some(path) = std::env::var_os("EIDX_VISUAL_RERANK_MODEL_PATH").filter(|v| !v.is_empty())
+    {
+        return has_cached_model_files(Path::new(&path));
+    }
+    hub_cache_dir().is_some_and(|hub| {
+        has_cached_model_files(
+            &hub.join(format!(
+                "models--{}",
+                DEFAULT_VISUAL_RERANK_MODEL.replace('/', "--")
+            ))
+            .join("snapshots")
+            .join(VISUAL_RERANK_MODEL_REVISION),
         )
     })
 }
@@ -126,8 +148,18 @@ fn fetch_launch_error(err: &std::io::Error) -> InterpreterError {
 /// (the user can interrupt). Sends no Catalog, query or Source content. Also completes a partial
 /// snapshot.
 pub fn fetch_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
-    let mut args = uv_helper_args(helper_script.as_ref());
-    args.push("--fetch".to_string());
+    run_fetch_flag(helper_script.as_ref(), "--fetch")
+}
+
+/// Downloads the pinned visual reranker weights (`1.8 GB`) into the Hugging Face cache in the
+/// foreground (`--fetch-visual`). Never called during search.
+pub fn fetch_visual_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
+    run_fetch_flag(helper_script.as_ref(), "--fetch-visual")
+}
+
+fn run_fetch_flag(helper_script: &Path, flag: &str) -> Result<(), InterpreterError> {
+    let mut args = uv_helper_args(helper_script);
+    args.push(flag.to_string());
     let status = Command::new("uv")
         .args(&args)
         .stdin(Stdio::null())
@@ -188,6 +220,23 @@ pub fn fetch_rerank_model_with_timeout(
 /// Local search-time relevance probabilities; no indexing or Source access.
 pub trait RerankInterpreter: Send + Sync {
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError>;
+
+    /// Cheap precondition indicating whether [`Self::rerank_images`] is ready to score images.
+    /// Checked before materializing local thumbnails or keyframes so uncached setups do zero
+    /// disk/ffmpeg work.
+    fn supports_visual_rerank(&self) -> bool {
+        false
+    }
+
+    /// Optional local visual reranking over bounded image paths, returning relevance probabilities
+    /// in `[0.0, 1.0]`. Returns `Ok(None)` when visual reranking is unavailable or uncached.
+    fn rerank_images(
+        &self,
+        _query: &str,
+        _image_paths: &[PathBuf],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        Ok(None)
+    }
 }
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -196,6 +245,10 @@ enum HelperRequest<'a> {
     Rerank {
         query: &'a str,
         documents: &'a [String],
+    },
+    RerankImages {
+        query: &'a str,
+        image_paths: &'a [String],
     },
 }
 #[derive(Deserialize)]
@@ -211,6 +264,7 @@ struct WorkerProcess {
     stdout: ChildStdout,
     pending_stdout: Vec<u8>,
     model_loaded: bool,
+    visual_model_loaded: bool,
 }
 
 impl WorkerProcess {
@@ -249,6 +303,7 @@ impl WorkerProcess {
             stdout,
             pending_stdout: Vec::new(),
             model_loaded: false,
+            visual_model_loaded: false,
         })
     }
 
@@ -311,14 +366,20 @@ pub struct RerankSubprocessInterpreter {
     args: Vec<String>,
     model_id: String,
     request_timeout: Duration,
+    visual_request_timeout: Duration,
     startup_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
     platform_supported: bool,
     availability: Option<Box<dyn Fn() -> bool + Send + Sync>>,
-    /// A model request has succeeded in this process, so later failures are runtime failures.
+    visual_availability: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// A text model request has succeeded in this process, so later failures are runtime failures.
     started: AtomicBool,
     /// The helper failed before ever succeeding: stay off for the rest of this process.
     startup_failed: AtomicBool,
+    /// A visual model request has succeeded in this process.
+    visual_started: AtomicBool,
+    /// Visual reranking failed at startup (e.g., missing mlx-vlm or weights): disable visual only.
+    visual_startup_failed: AtomicBool,
 }
 
 impl RerankSubprocessInterpreter {
@@ -333,12 +394,16 @@ impl RerankSubprocessInterpreter {
             args,
             model_id,
             request_timeout: RERANK_REQUEST_TIMEOUT,
+            visual_request_timeout: VISUAL_RERANK_REQUEST_TIMEOUT,
             startup_timeout: RERANK_STARTUP_TIMEOUT,
             worker: Mutex::new(None),
             platform_supported: true,
             availability: None,
+            visual_availability: None,
             started: AtomicBool::new(false),
             startup_failed: AtomicBool::new(false),
+            visual_started: AtomicBool::new(false),
+            visual_startup_failed: AtomicBool::new(false),
         }
     }
 
@@ -357,9 +422,20 @@ impl RerankSubprocessInterpreter {
         self
     }
 
-    /// Overrides both deadlines, including the first model-loading request.
+    /// Cheap per-request precondition for visual reranking; while false, `rerank_images` returns
+    /// `Ok(None)` without spawning anything or affecting text reranking.
+    pub fn with_visual_availability(
+        mut self,
+        probe: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.visual_availability = Some(Box::new(probe));
+        self
+    }
+
+    /// Overrides request and startup deadlines, including the first model-loading request.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
+        self.visual_request_timeout = timeout;
         self.startup_timeout = timeout;
         self
     }
@@ -377,6 +453,7 @@ impl RerankSubprocessInterpreter {
     pub fn for_uv_helper(helper_script: impl AsRef<Path>) -> Self {
         let script = helper_script.as_ref();
         let probe_script = script.to_path_buf();
+        let probe_visual_script = script.to_path_buf();
         Self::from_command(
             "uv",
             uv_helper_args(script),
@@ -384,6 +461,9 @@ impl RerankSubprocessInterpreter {
         )
         .with_platform(std::env::consts::OS, std::env::consts::ARCH)
         .with_availability(move || probe_script.is_file() && rerank_model_cached())
+        .with_visual_availability(move || {
+            probe_visual_script.is_file() && visual_rerank_model_cached()
+        })
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
@@ -480,5 +560,89 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError> {
         let response = self.call(&HelperRequest::Rerank { query, documents })?;
         Ok(response.scores.expect("validated under the worker lock"))
+    }
+
+    fn supports_visual_rerank(&self) -> bool {
+        self.platform_supported
+            && !self.visual_startup_failed.load(Ordering::SeqCst)
+            && self
+                .visual_availability
+                .as_ref()
+                .is_none_or(|ready| ready())
+    }
+
+    fn rerank_images(
+        &self,
+        query: &str,
+        image_paths: &[PathBuf],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        if image_paths.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        if !self.platform_supported
+            || self.visual_startup_failed.load(Ordering::SeqCst)
+            || self
+                .visual_availability
+                .as_ref()
+                .is_some_and(|ready| !ready())
+        {
+            return Ok(None);
+        }
+        let path_strings: Vec<String> = image_paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let req = HelperRequest::RerankImages {
+            query,
+            image_paths: &path_strings,
+        };
+        let mut guard = self.worker.lock().map_err(|_| InterpreterError::Rerank {
+            message: "Reranker worker mutex poisoned".to_string(),
+        })?;
+        if self.visual_startup_failed.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        if guard.is_none() {
+            match WorkerProcess::spawn(&self.program, &self.args) {
+                Ok(worker) => *guard = Some(worker),
+                Err(err) => {
+                    self.visual_startup_failed.store(true, Ordering::SeqCst);
+                    return Err(err);
+                }
+            }
+        }
+        let worker = guard.as_mut().expect("worker initialized above");
+        let timeout = if !worker.visual_model_loaded {
+            self.startup_timeout
+        } else {
+            self.visual_request_timeout
+        };
+        let response = worker.send_request(&req, timeout).and_then(|resp| {
+            if !resp.ok
+                || !resp.scores.as_ref().is_some_and(|scores| {
+                    scores.len() == path_strings.len()
+                        && scores
+                            .iter()
+                            .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+                })
+            {
+                return Err(InterpreterError::Rerank {
+                    message: "invalid visual reranker scores".into(),
+                });
+            }
+            worker.visual_model_loaded = true;
+            self.visual_started.store(true, Ordering::SeqCst);
+            Ok(resp)
+        });
+        match response {
+            Ok(resp) => Ok(resp.scores),
+            Err(err) => {
+                if !self.visual_started.load(Ordering::SeqCst) {
+                    self.visual_startup_failed.store(true, Ordering::SeqCst);
+                }
+                *guard = None;
+                Err(err)
+            }
+        }
     }
 }

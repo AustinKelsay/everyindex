@@ -1,10 +1,17 @@
-//! Conservative top-ten distinct-item text slots, with three content-only transcript OR candidates.
+//! Two-stage local reranking:
+//! - Stage 1: top-ten distinct-item text slots, with three content-only transcript OR candidates.
+//! - Stage 2: optional visual reranking (`Qwen3-VL-Reranker-2B-mlx-4bit`) over visual
+//!   (`Image | Video`) slots in the top five, combining `max(text_prob, vl_prob)` so photos
+//!   improve without disturbing OCR-rich screenshots, transcripts, or documents.
 use super::super::{Catalog, Match, Result, SearchQuery};
-use crate::connector::ItemMediaKind;
+use crate::connector::{ItemMediaKind, MaterializedItem, SourceKind, is_still_image_path};
+use crate::interpreter::{RerankInterpreter, extract_keyframe_jpeg, render_bounded_image_jpeg};
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
-/// An image takes part in reranking when its stored OCR text is at least this long. On the dev
+/// An image takes part in text reranking when its stored OCR text is at least this long. On the dev
 /// split of the private hill climb, every photo target had at most 59 OCR characters and every
 /// screenshot target at least 79, so 100 keeps photos out and nearly every screenshot in.
 const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
@@ -13,9 +20,24 @@ const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
 /// Segments of one Item share a single slot budget so long multi-segment videos cannot starve
 /// later documents).
 const RERANK_CANDIDATE_ITEMS: usize = 10;
-/// Weight on the cross-encoder relevance probability vs the fused base-rank prior.
+/// Weight on the text cross-encoder relevance probability vs the fused base-rank prior.
 const RERANK_MODEL_WEIGHT: f64 = 0.80;
 const RERANK_PRIOR_WEIGHT: f64 = 1.0 - RERANK_MODEL_WEIGHT;
+
+/// Leading ranked slots inspected for Stage 2 visual reranking (chosen on the private hill-climb
+/// dev split: bounds latency to at most five images while covering ~90%+ top-5 photo recall).
+const VISUAL_RERANK_CANDIDATE_SLOTS: usize = 5;
+/// Maximum edge in pixels passed to the local visual reranker (384px beat 256px by +7.1% hit@1
+/// on dev photos for +14ms/image).
+const VISUAL_RERANK_MAX_DIM: u32 = 384;
+/// Weight on `max(text_prob, vl_prob)` vs the Stage-1 rank prior for visual slots.
+const VISUAL_RERANK_MODEL_WEIGHT: f64 = 0.70;
+const VISUAL_RERANK_PRIOR_WEIGHT: f64 = 1.0 - VISUAL_RERANK_MODEL_WEIGHT;
+
+struct TextRerankStage {
+    matches: Option<Vec<Match>>,
+    item_probs: HashMap<i64, f64>,
+}
 
 impl Catalog {
     pub(super) fn rerank_matches(
@@ -35,6 +57,17 @@ impl Catalog {
         } else {
             stripped
         };
+        let stage1 = self.text_rerank_stage(base, text, query, reranker)?;
+        self.visual_rerank_stage(base, stage1, text, reranker)
+    }
+
+    fn text_rerank_stage(
+        &self,
+        base: &[Match],
+        text: &str,
+        query: &SearchQuery,
+        reranker: &dyn RerankInterpreter,
+    ) -> Result<TextRerankStage> {
         let mut candidates = Vec::new();
         let mut documents = Vec::new();
         let mut slots = Vec::new();
@@ -62,7 +95,10 @@ impl Catalog {
             candidates.push((m.clone(), slot + 1, index));
         }
         if slots.is_empty() {
-            return Ok(None);
+            return Ok(TextRerankStage {
+                matches: None,
+                item_probs: HashMap::new(),
+            });
         }
         for (or_rank, m) in self
             .transcript_or_candidates(text, query)?
@@ -95,15 +131,25 @@ impl Catalog {
             documents.push(passage);
         }
         let Ok(probabilities) = reranker.rerank(text, &documents) else {
-            return Ok(None);
+            return Ok(TextRerankStage {
+                matches: None,
+                item_probs: HashMap::new(),
+            });
         };
         if probabilities.len() != documents.len()
             || probabilities
                 .iter()
                 .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
         {
-            return Ok(None);
+            return Ok(TextRerankStage {
+                matches: None,
+                item_probs: HashMap::new(),
+            });
         }
+        let item_probs: HashMap<i64, f64> = document_indices
+            .into_iter()
+            .map(|(item_id, idx)| (item_id, probabilities[idx]))
+            .collect();
         let mut ordered: Vec<_> = candidates
             .into_iter()
             .map(|(m, rank, index)| {
@@ -139,7 +185,153 @@ impl Catalog {
                 result.push(m);
             }
         }
+        Ok(TextRerankStage {
+            matches: Some(result),
+            item_probs,
+        })
+    }
+
+    fn visual_rerank_stage(
+        &self,
+        base: &[Match],
+        stage1: TextRerankStage,
+        text: &str,
+        reranker: &dyn RerankInterpreter,
+    ) -> Result<Option<Vec<Match>>> {
+        let TextRerankStage {
+            matches: stage1_matches,
+            item_probs: text_probs,
+        } = stage1;
+        if !reranker.supports_visual_rerank() {
+            return Ok(stage1_matches);
+        }
+        let current = stage1_matches.as_deref().unwrap_or(base);
+        let visual_candidates: Vec<(usize, &Match)> = current
+            .iter()
+            .take(VISUAL_RERANK_CANDIDATE_SLOTS)
+            .enumerate()
+            .filter(|(_, m)| matches!(m.media_kind, ItemMediaKind::Image | ItemMediaKind::Video))
+            .collect();
+        if visual_candidates.len() < 2 {
+            return Ok(stage1_matches);
+        }
+
+        let mut materialized_guards: Vec<MaterializedItem> = Vec::new();
+        let mut temp_dir: Option<TempDir> = None;
+        let mut slots = Vec::with_capacity(visual_candidates.len());
+        let mut matches = Vec::with_capacity(visual_candidates.len());
+        let mut image_paths = Vec::with_capacity(visual_candidates.len());
+        for (slot, m) in visual_candidates {
+            if let Some(path) = self.prepare_visual_rerank_image(
+                m,
+                &mut materialized_guards,
+                &mut temp_dir,
+                image_paths.len(),
+            )? {
+                slots.push(slot);
+                matches.push(m.clone());
+                image_paths.push(path);
+            }
+        }
+        if slots.len() < 2 {
+            return Ok(stage1_matches);
+        }
+
+        let Ok(Some(vl_probs)) = reranker.rerank_images(text, &image_paths) else {
+            return Ok(stage1_matches);
+        };
+        drop(materialized_guards);
+        drop(temp_dir);
+
+        if vl_probs.len() != slots.len()
+            || vl_probs
+                .iter()
+                .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
+        {
+            return Ok(stage1_matches);
+        }
+
+        let mut ordered: Vec<(Match, f64)> = slots
+            .iter()
+            .copied()
+            .zip(matches)
+            .zip(vl_probs)
+            .map(|((slot, m), vl_prob)| {
+                // Keep strong Stage-1 text evidence for screenshots and transcribed videos while
+                // letting pure photos (and visual-only clips) win via their visual score.
+                let prob = text_probs
+                    .get(&m.item_id)
+                    .copied()
+                    .map_or(vl_prob, |tp| tp.max(vl_prob));
+                let score = VISUAL_RERANK_MODEL_WEIGHT * prob
+                    + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (slot + 1) as f64 / 10.0);
+                (m, score)
+            })
+            .collect();
+        ordered.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+        let mut result = current.to_vec();
+        for (slot, (m, _)) in slots.into_iter().zip(ordered) {
+            result[slot] = m;
+        }
         Ok(Some(result))
+    }
+
+    /// Resolves a local image path for one visual Match without ever triggering cloud downloads
+    /// (ADR 0002): PIL-native local images are passed directly; HEIC/HEIF images and videos are
+    /// rendered into an ephemeral `TempDir` that is deleted right after `rerank_images`.
+    fn prepare_visual_rerank_image(
+        &self,
+        m: &Match,
+        materialized_guards: &mut Vec<MaterializedItem>,
+        temp_dir: &mut Option<TempDir>,
+        index: usize,
+    ) -> Result<Option<PathBuf>> {
+        let Some(source) = self.load_source_for_item(m.item_id)? else {
+            return Ok(None);
+        };
+        if source.kind == SourceKind::Rclone {
+            return Ok(None);
+        }
+        let connector = self.connector_for_source(&source)?;
+        let Ok(materialized) = connector.materialize(&m.locator) else {
+            return Ok(None);
+        };
+        let path = materialized.path().to_path_buf();
+        let still = m.media_kind == ItemMediaKind::Image || is_still_image_path(&path);
+        if still && is_pil_native_image_path(&path) {
+            materialized_guards.push(materialized);
+            return Ok(Some(path));
+        }
+        let extracted = if still {
+            render_bounded_image_jpeg(&path, VISUAL_RERANK_MAX_DIM).ok()
+        } else {
+            let timestamp_ms = match (m.start_ms, m.end_ms) {
+                (Some(start), Some(end)) => start + (end - start) / 2,
+                _ => self
+                    .load_first_segment(m.item_id)?
+                    .map_or(0, |seg| seg.start_ms + (seg.end_ms - seg.start_ms) / 2),
+            };
+            extract_keyframe_jpeg(&path, timestamp_ms, VISUAL_RERANK_MAX_DIM).ok()
+        };
+        drop(materialized);
+        let Some(extracted) = extracted else {
+            return Ok(None);
+        };
+        let dir = match temp_dir {
+            Some(dir) => dir,
+            None => {
+                let Ok(created) = TempDir::new() else {
+                    return Ok(None);
+                };
+                temp_dir.insert(created)
+            }
+        };
+        let out_path = dir.path().join(format!("rerank_slot_{index}.jpg"));
+        if std::fs::write(&out_path, &extracted.bytes).is_err() {
+            return Ok(None);
+        }
+        Ok(Some(out_path))
     }
 
     /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.
@@ -224,4 +416,12 @@ fn words(text: &str) -> HashSet<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// Image formats Pillow opens directly without spawning `ffmpeg`/`sips` for transcoding.
+fn is_pil_native_image_path(path: &Path) -> bool {
+    const PIL_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| PIL_EXTS.iter().any(|c| ext.eq_ignore_ascii_case(c)))
 }
