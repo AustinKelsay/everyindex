@@ -201,6 +201,140 @@ pub(super) fn resolve_local_media_in_root(
     None
 }
 
+/// Resolves an existing local JPEG/PNG derivative preview for an Apple Photos Image without
+/// touching full-resolution HEIC originals (so bounded-thumbnail consumers like visual reranking
+/// avoid spawning `sips` on 12 MP HEIC files while remaining strictly read-only, ADR 0002).
+pub(super) fn resolve_image_preview_in_root(
+    canonical_root: &Path,
+    item: &PhotosItemRow,
+    mut preview_cache: Option<&mut HashMap<PathBuf, CachedPreviewDir>>,
+) -> Option<(PathBuf, std::fs::Metadata)> {
+    if item.media_kind != ItemMediaKind::Image || item.uuid.is_empty() {
+        return None;
+    }
+    let first_bucket = item
+        .uuid
+        .chars()
+        .next()
+        .map(|c| c.to_ascii_uppercase().to_string());
+    let mut preview_dirs = Vec::new();
+    if let Some(ref dir) = item.directory
+        && !dir.is_empty()
+    {
+        push_unique(
+            &mut preview_dirs,
+            canonical_root
+                .join("resources")
+                .join("derivatives")
+                .join(dir),
+        );
+        push_unique(
+            &mut preview_dirs,
+            canonical_root.join("resources").join("renders").join(dir),
+        );
+    }
+    if let Some(ref bucket) = first_bucket {
+        push_unique(
+            &mut preview_dirs,
+            canonical_root
+                .join("resources")
+                .join("derivatives")
+                .join(bucket),
+        );
+        push_unique(
+            &mut preview_dirs,
+            canonical_root
+                .join("resources")
+                .join("renders")
+                .join(bucket),
+        );
+        push_unique(
+            &mut preview_dirs,
+            canonical_root
+                .join("resources")
+                .join("derivatives")
+                .join("masters")
+                .join(bucket),
+        );
+    }
+
+    let simple_stem = !item.uuid.is_empty() && !item.uuid.contains(['.', '_']);
+    let uuid_stem_lower = if simple_stem {
+        Some(item.uuid.to_ascii_lowercase())
+    } else {
+        None
+    };
+
+    for dir in preview_dirs {
+        if let Some(cache) = preview_cache.as_deref_mut() {
+            let current_fp = dir_fingerprint(&dir);
+            let needs_reload = cache
+                .get(&dir)
+                .is_none_or(|cached| cached.fingerprint != current_fp);
+            if needs_reload {
+                cache.insert(dir.clone(), load_preview_dir_listing(&dir, current_fp));
+            }
+            let listing = cache.get(&dir).expect("inserted above");
+            if let Some(ref stem) = uuid_stem_lower {
+                if let Some(candidates) = listing.by_stem.get(stem) {
+                    for (kind, path) in candidates {
+                        if *kind == ItemMediaKind::Image
+                            && is_fast_preview_image_ext(path)
+                            && let Some(meta) = materialized_regular_metadata(path)
+                        {
+                            return Some((path.clone(), meta));
+                        }
+                    }
+                }
+            } else {
+                for (name, kind, path) in &listing.all_entries {
+                    if *kind == ItemMediaKind::Image
+                        && is_fast_preview_image_ext(path)
+                        && matches_item_uuid(name, &item.uuid)
+                        && let Some(meta) = materialized_regular_metadata(path)
+                    {
+                        return Some((path.clone(), meta));
+                    }
+                }
+            }
+            continue;
+        }
+
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut matches: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let name = path.file_name()?.to_str()?;
+                if matches_item_uuid(name, &item.uuid)
+                    && classify_preview_media_kind(&path) == Some(ItemMediaKind::Image)
+                    && is_fast_preview_image_ext(&path)
+                {
+                    Some(path)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        matches.sort();
+        for candidate in matches {
+            if let Some(meta) = materialized_regular_metadata(&candidate) {
+                return Some((candidate, meta));
+            }
+        }
+    }
+    None
+}
+
+fn is_fast_preview_image_ext(path: &Path) -> bool {
+    const FAST_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| FAST_EXTS.iter().any(|c| ext.eq_ignore_ascii_case(c)))
+}
+
 /// A still image standing in for a Video whose original is not local: the poster thumbnail
 /// (`resources/derivatives/masters/<bucket>/<uuid>_*.jpeg`), else the middle of the timed video
 /// thumbnails (`resources/derivatives/cvt/<bucket>/<uuid>/<uuid>_cvt_t*.jpeg`). Never returns

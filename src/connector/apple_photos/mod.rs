@@ -20,7 +20,10 @@ use std::time::{Duration, UNIX_EPOCH};
 mod media;
 mod revgeo;
 
-use media::{CachedPreviewDir, resolve_local_media_in_root, resolve_still_preview_in_root};
+use media::{
+    CachedPreviewDir, resolve_image_preview_in_root, resolve_local_media_in_root,
+    resolve_still_preview_in_root,
+};
 use revgeo::extract_place_from_revgeo_bplist;
 
 /// Seconds between Unix epoch (1970-01-01T00:00:00Z) and Apple Core Data epoch (2001-01-01T00:00:00Z).
@@ -652,6 +655,36 @@ impl Connector for ApplePhotosConnector {
         Ok(MaterializedItem::borrowed(local_path))
     }
 
+    fn materialize_preview(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
+        let uuid = self.resolve_locator_uuid(locator)?;
+        let assets = self.load_items(Some(uuid))?;
+        let asset = assets
+            .into_iter()
+            .next()
+            .ok_or_else(|| ConnectorError::SourceMissing(locator.to_string()))?;
+
+        let root = std::fs::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
+        if asset.media_kind == ItemMediaKind::Image {
+            let preview = if let Ok(mut cache) = self.cache.lock() {
+                resolve_image_preview_in_root(&root, &asset, Some(&mut cache.preview_dirs))
+                    .map(|(path, _)| path)
+            } else {
+                resolve_image_preview_in_root(&root, &asset, None).map(|(path, _)| path)
+            };
+            if let Some(path) = preview {
+                return Ok(MaterializedItem::borrowed(path));
+            }
+        }
+
+        let local_path = self
+            .resolve_local_media_path(&asset)
+            .or_else(|| resolve_still_preview_in_root(&root, &asset).map(|(path, _)| path));
+        let Some(local_path) = local_path else {
+            return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
+        };
+        Ok(MaterializedItem::borrowed(local_path))
+    }
+
     fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
         self.load_media_hints()
     }
@@ -1153,6 +1186,60 @@ mod tests {
                 .media_hints()
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn materialize_preview_prefers_local_jpeg_derivative_over_heic_original() {
+        let tmp = TempDir::new().unwrap();
+        let lib = tmp.path().join("Preview.photoslibrary");
+        std::fs::create_dir_all(lib.join("database")).unwrap();
+        std::fs::create_dir_all(lib.join("originals/A")).unwrap();
+        std::fs::create_dir_all(lib.join("resources/derivatives/A")).unwrap();
+
+        let uuid_both = "A1111111-1111-1111-1111-111111111111";
+        let uuid_orig_only = "A2222222-2222-2222-2222-222222222222";
+        let orig_both = lib.join(format!("originals/A/{uuid_both}.heic"));
+        let deriv_both = lib.join(format!("resources/derivatives/A/{uuid_both}_1_105_c.jpeg"));
+        let orig_only = lib.join(format!("originals/A/{uuid_orig_only}.heic"));
+        std::fs::write(&orig_both, b"fake-heic-original").unwrap();
+        std::fs::write(&deriv_both, b"fake-jpeg-preview").unwrap();
+        std::fs::write(&orig_only, b"fake-heic-only").unwrap();
+
+        Connection::open(lib.join("database/Photos.sqlite"))
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TABLE ZASSET (
+                    Z_PK INTEGER PRIMARY KEY,
+                    ZUUID TEXT NOT NULL,
+                    ZDIRECTORY TEXT,
+                    ZFILENAME TEXT,
+                    ZKIND INTEGER,
+                    ZTRASHEDSTATE INTEGER DEFAULT 0
+                );
+                INSERT INTO ZASSET VALUES
+                    (1, '{uuid_both}', 'A', '{uuid_both}.heic', 0, 0),
+                    (2, '{uuid_orig_only}', 'A', '{uuid_orig_only}.heic', 0, 0);"
+            ))
+            .unwrap();
+
+        let connector = ApplePhotosConnector::new(&lib);
+        let loc_both = format!("photos://Preview/{uuid_both}");
+        let loc_only = format!("photos://Preview/{uuid_orig_only}");
+
+        // Full materialize still returns the original HEIC; materialize_preview returns the JPEG derivative.
+        assert_eq!(
+            connector.materialize(&loc_both).unwrap().path(),
+            std::fs::canonicalize(&orig_both).unwrap()
+        );
+        assert_eq!(
+            connector.materialize_preview(&loc_both).unwrap().path(),
+            std::fs::canonicalize(&deriv_both).unwrap()
+        );
+        // When no derivative exists, materialize_preview falls back cleanly to the original.
+        assert_eq!(
+            connector.materialize_preview(&loc_only).unwrap().path(),
+            std::fs::canonicalize(&orig_only).unwrap()
         );
     }
 }

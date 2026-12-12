@@ -35,9 +35,13 @@ const VISUAL_RERANK_MODEL_WEIGHT: f64 = 0.70;
 const VISUAL_RERANK_PRIOR_WEIGHT: f64 = 1.0 - VISUAL_RERANK_MODEL_WEIGHT;
 /// When Stage 1 already crowned a non-visual document at slot 0 with high confidence and a clear
 /// margin over slot 1, skip Stage 2 visual reranking on trailing slots (documents never move in
-/// Stage 2 anyway).
+/// Stage 2 anyway). Likewise, when a text-reranked screenshot or transcribed video at slot 0
+/// already clears `VISUAL_SKIP_VISUAL_TOP_PROB` with a `VISUAL_SKIP_VISUAL_MARGIN` lead, skip
+/// Stage 2 on trailing slots.
 const VISUAL_SKIP_DOC_TOP_PROB: f64 = 0.85;
 const VISUAL_SKIP_DOC_MARGIN: f64 = 0.30;
+const VISUAL_SKIP_VISUAL_TOP_PROB: f64 = 0.95;
+const VISUAL_SKIP_VISUAL_MARGIN: f64 = 0.50;
 /// Visual slots whose Stage-1 text score already clears this floor keep their text probability
 /// without invoking Stage-2 `2B-VL`: Stage 2 combines `max(text_prob, vl_prob)`, and across the
 /// dev suite `vl_prob` never exceeded a `text_prob >= 0.75` (0/177 slots), eliminating ~27% of
@@ -211,17 +215,21 @@ impl Catalog {
             }
         }
         let confident_doc_winner = result.first().is_some_and(|top| {
-            !matches!(top.media_kind, ItemMediaKind::Image | ItemMediaKind::Video)
-                && item_probs.get(&top.item_id).copied().is_some_and(|top_p| {
-                    let second_p = result
-                        .iter()
-                        .skip(1)
-                        .find(|m| m.item_id != top.item_id)
-                        .and_then(|m| item_probs.get(&m.item_id).copied())
-                        .unwrap_or(0.0);
-                    top_p >= VISUAL_SKIP_DOC_TOP_PROB
-                        && (top_p - second_p) >= VISUAL_SKIP_DOC_MARGIN
-                })
+            let is_visual = matches!(top.media_kind, ItemMediaKind::Image | ItemMediaKind::Video);
+            let (min_top, min_margin) = if is_visual {
+                (VISUAL_SKIP_VISUAL_TOP_PROB, VISUAL_SKIP_VISUAL_MARGIN)
+            } else {
+                (VISUAL_SKIP_DOC_TOP_PROB, VISUAL_SKIP_DOC_MARGIN)
+            };
+            item_probs.get(&top.item_id).copied().is_some_and(|top_p| {
+                let second_p = result
+                    .iter()
+                    .skip(1)
+                    .find(|m| m.item_id != top.item_id)
+                    .and_then(|m| item_probs.get(&m.item_id).copied())
+                    .unwrap_or(0.0);
+                top_p >= min_top && (top_p - second_p) >= min_margin
+            })
         });
         Ok(TextRerankStage {
             matches: Some(result),
@@ -303,8 +311,7 @@ impl Catalog {
             if source.kind == SourceKind::Rclone {
                 continue;
             }
-            let connector = self.connector_for_source(&source)?;
-            let Ok(materialized) = connector.materialize(&m.locator) else {
+            let Ok(materialized) = self.materialize_preview_for_source(&source, &m.locator) else {
                 continue;
             };
             let path = materialized.path().to_path_buf();

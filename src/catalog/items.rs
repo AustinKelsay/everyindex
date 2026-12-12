@@ -9,10 +9,11 @@ use super::snippet::normalize_unicode_spaces;
 use super::{Catalog, CatalogError, Result, row_to_source};
 
 use crate::connector::{
-    ApplePhotosConnector, Connector, IcloudDriveConnector, LocalFolderConnector, RcloneConnector,
-    Source, SourceKind,
+    ApplePhotosConnector, Connector, IcloudDriveConnector, LocalFolderConnector, MaterializedItem,
+    RcloneConnector, Source, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
+use std::path::PathBuf;
 
 impl Catalog {
     pub(super) fn lookup_item_locator(&self, item_id: i64) -> Result<Option<String>> {
@@ -39,6 +40,36 @@ impl Catalog {
             )
             .optional()
             .map_err(CatalogError::from)
+    }
+
+    pub(super) fn materialize_preview_for_source(
+        &self,
+        source: &Source,
+        locator: &str,
+    ) -> std::result::Result<MaterializedItem, crate::connector::ConnectorError> {
+        if source.kind == SourceKind::ApplePhotos
+            && let Ok(mut cache) = self.photos_connectors.lock()
+        {
+            let root = PathBuf::from(&source.root_locator);
+            let connector = cache
+                .entry(root.clone())
+                .or_insert_with(|| ApplePhotosConnector::new(root));
+            return connector.materialize_preview(locator);
+        }
+        match source.kind {
+            SourceKind::LocalFolder => {
+                LocalFolderConnector::new(&source.root_locator).materialize_preview(locator)
+            }
+            SourceKind::IcloudDrive => {
+                IcloudDriveConnector::new(&source.root_locator).materialize_preview(locator)
+            }
+            SourceKind::ApplePhotos => {
+                ApplePhotosConnector::new(&source.root_locator).materialize_preview(locator)
+            }
+            SourceKind::Rclone => RcloneConnector::new(&source.root_locator)
+                .with_binary(self.rclone_bin())
+                .materialize_preview(locator),
+        }
     }
 
     pub(super) fn connector_for_source(&self, source: &Source) -> Result<Box<dyn Connector>> {
