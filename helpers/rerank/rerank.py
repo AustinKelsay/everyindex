@@ -8,9 +8,20 @@ import sys
 
 MODEL = "mlx-community/Qwen3-Reranker-0.6B-4bit"
 REVISION = "5f324548f1d20c2b5a450f126fc6ef2fb1126524"
+DEEP_MODEL = "vserifsaglam/Qwen3-Reranker-4B-4bit-MLX"
+DEEP_REVISION = "9655b27c01d2ff1c49f7e672a04b70d630161b46"
 VISUAL_MODEL = "arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit"
 VISUAL_REVISION = "adea566fa8d913bf78bbded001f9419e21c62cf8"
 VISUAL_MAX_DIM = 384
+
+# Escalate ambiguous or tied Stage-1 text queries to the optional cached 4B model while
+# keeping easy queries (top1 >= 0.70 with >= 0.15 lead) and non-text queries (top1 < 0.05)
+# on the fast 0.6B path.
+DEEP_MIN_TOP = 0.05
+DEEP_MAX_TOP = 0.70
+DEEP_MAX_MARGIN = 0.15
+DEEP_BLEND = 0.50
+DEEP_TOPK = 8
 
 
 PATTERNS = ["*.json", "*.safetensors", "*.txt", "*.jinja"]
@@ -24,6 +35,14 @@ def fetch():
         snapshot_download(MODEL, revision=REVISION, allow_patterns=PATTERNS)
 
 
+def fetch_deep():
+    """Download the optional pinned 4B deep text reranker weights into the Hugging Face cache."""
+    from huggingface_hub import snapshot_download
+
+    if not os.environ.get("EIDX_RERANK_DEEP_MODEL_PATH"):
+        snapshot_download(DEEP_MODEL, revision=DEEP_REVISION, allow_patterns=PATTERNS)
+
+
 def fetch_visual():
     """Download the pinned visual reranker weights into the Hugging Face cache."""
     from huggingface_hub import snapshot_download
@@ -33,13 +52,13 @@ def fetch_visual():
 
 
 class Reranker:
-    def __init__(self):
+    def __init__(self, model_path=None):
         import mlx.core as mx
         from mlx_lm import load
         from huggingface_hub import snapshot_download
 
         mx.set_cache_limit(256 * 1024 * 1024)
-        path = os.environ.get("EIDX_RERANK_MODEL_PATH")
+        path = model_path or os.environ.get("EIDX_RERANK_MODEL_PATH")
         if not path:
             # Search never downloads: a missing cache fails here instead (use `--fetch`).
             path = snapshot_download(MODEL, revision=REVISION, allow_patterns=PATTERNS,
@@ -53,8 +72,26 @@ class Reranker:
         self.suffix = self.tok.encode(
             '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
             add_special_tokens=False)
+        self.escalator = None
+        if model_path is None and os.environ.get("EIDX_RERANK_DEEP") != "0":
+            esc_path = os.environ.get("EIDX_RERANK_DEEP_MODEL_PATH")
+            if not esc_path and not os.environ.get("EIDX_RERANK_MODEL_PATH"):
+                try:
+                    esc_path = snapshot_download(
+                        DEEP_MODEL,
+                        revision=DEEP_REVISION,
+                        allow_patterns=PATTERNS,
+                        local_files_only=True,
+                    )
+                except Exception:
+                    esc_path = None
+            if esc_path:
+                try:
+                    self.escalator = Reranker(model_path=esc_path)
+                except Exception:
+                    self.escalator = None
 
-    def score(self, query, documents):
+    def _score_raw(self, query, documents):
         import mlx.core as mx
         seqs = [self.prefix + self.tok.encode(
             '<Instruct>: Given a personal file search query, retrieve the relevant document, screenshot text, or transcript that matches the query.\n<Query>: '
@@ -76,6 +113,21 @@ class Reranker:
             mx.eval(scores)
             for idx, val in zip(idxs, scores.tolist()):
                 out[idx] = val
+        return out
+
+    def score(self, query, documents):
+        out = self._score_raw(query, documents)
+        if self.escalator is None or len(out) < 2:
+            return out
+        ranked = sorted(range(len(out)), key=lambda i: out[i], reverse=True)
+        top1 = out[ranked[0]]
+        top2 = out[ranked[1]]
+        if top1 >= DEEP_MIN_TOP and (top1 < DEEP_MAX_TOP or (top1 - top2) < DEEP_MAX_MARGIN):
+            sub_idxs = ranked[:DEEP_TOPK]
+            sub_docs = [documents[i] for i in sub_idxs]
+            esc_scores = self.escalator._score_raw(query, sub_docs)
+            for idx, es in zip(sub_idxs, esc_scores):
+                out[idx] = (1.0 - DEEP_BLEND) * out[idx] + DEEP_BLEND * es
         return out
 
 
@@ -174,13 +226,16 @@ def main():
     parser = argparse.ArgumentParser(description=f"Local {MODEL} NDJSON ping/rerank helper")
     parser.add_argument("--self-check", action="store_true", help="report protocol metadata without loading weights")
     parser.add_argument("--fetch", action="store_true", help="download the pinned text weights (335 MB) and exit")
+    parser.add_argument("--fetch-deep", action="store_true", help="download the optional 4B deep text escalator weights (2.2 GB) and exit")
     parser.add_argument("--fetch-visual", action="store_true", help="download the pinned visual weights (1.8 GB) and exit")
     args = parser.parse_args()
     os.umask(0o077)
-    if args.fetch or args.fetch_visual:
+    if args.fetch or args.fetch_deep or args.fetch_visual:
         try:
             if args.fetch:
                 fetch()
+            if args.fetch_deep:
+                fetch_deep()
             if args.fetch_visual:
                 fetch_visual()
         except Exception:
@@ -191,6 +246,8 @@ def main():
         "ok": True,
         "model": MODEL,
         "revision": REVISION,
+        "deep_model": DEEP_MODEL,
+        "deep_revision": DEEP_REVISION,
         "visual_model": VISUAL_MODEL,
         "visual_revision": VISUAL_REVISION,
         "max_tokens": 512,

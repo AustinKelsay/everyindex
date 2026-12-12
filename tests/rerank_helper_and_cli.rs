@@ -40,6 +40,15 @@ fn helper_help_and_self_check_need_no_model_or_mlx() {
         "the Rust cache probe and the helper must pin the same revision"
     );
     assert_eq!(
+        metadata["deep_model"],
+        everyindex::interpreter::DEFAULT_DEEP_RERANK_MODEL
+    );
+    assert_eq!(
+        metadata["deep_revision"],
+        everyindex::interpreter::DEEP_RERANK_MODEL_REVISION,
+        "the Rust deep cache probe and the helper must pin the same revision"
+    );
+    assert_eq!(
         metadata["visual_model"],
         everyindex::interpreter::DEFAULT_VISUAL_RERANK_MODEL
     );

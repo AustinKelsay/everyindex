@@ -274,7 +274,12 @@ pub enum Commands {
     /// Mark which Match of your last logged search was the right one (`eidx mark 3`), or that none was (`eidx mark none`); needs the query log (ADR 0015)
     Mark(MarkArgs),
     /// Download the local reranker model (335 MB; pass `--visual` to also download the 1.8 GB visual photo reranker)
-    FetchRerankModel,
+    /// Download the pinned local reranking model (pass --deep for 4B text escalation, --visual for 2B visual reranking)
+    FetchRerankModel {
+        /// Also download the optional 2.2 GB Qwen3-Reranker-4B escalator for vague/ambiguous text queries
+        #[arg(long)]
+        deep: bool,
+    },
     /// Show Catalog totals and a per-Source breakdown (read-only; never creates a Catalog)
     Status,
     /// Reclaim Catalog space: optimize FTS5, VACUUM, and truncate the WAL (Source files are never touched)
@@ -628,10 +633,12 @@ pub(crate) fn prefetch_rerank_model(cli: &Cli) {
 }
 
 /// `eidx fetch-rerank-model`: the explicit, foreground version of the Sync prefetch.
-/// Pass `--visual` to also fetch the optional 1.8 GB visual photo reranker.
-pub(crate) fn run_fetch_rerank_model(cli: &Cli) -> CliResult {
+/// Pass `--deep` to also fetch the optional 2.2 GB 4B text escalator, and `--visual` for the
+/// optional 1.8 GB visual photo reranker.
+pub(crate) fn run_fetch_rerank_model(cli: &Cli, deep: bool) -> CliResult {
     use everyindex::interpreter::{
-        RERANK_MODEL_DOWNLOAD_MB, VISUAL_RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model,
+        DEEP_RERANK_MODEL_DOWNLOAD_MB, RERANK_MODEL_DOWNLOAD_MB, VISUAL_RERANK_MODEL_DOWNLOAD_MB,
+        deep_rerank_model_cached, fetch_deep_rerank_model, fetch_rerank_model,
         fetch_visual_rerank_model, helper_platform_supported, rerank_model_cached,
         visual_rerank_model_cached,
     };
@@ -654,6 +661,17 @@ pub(crate) fn run_fetch_rerank_model(cli: &Cli) -> CliResult {
         );
         fetch_rerank_model(&helper)?;
         println!("Reranker model downloaded.");
+    }
+    if deep {
+        if deep_rerank_model_cached() {
+            println!("Deep reranker model (4B) already cached.");
+        } else {
+            eprintln!(
+                "Downloading the deep reranker model ({DEEP_RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
+            );
+            fetch_deep_rerank_model(&helper)?;
+            println!("Deep reranker model (4B) downloaded.");
+        }
     }
     if cli.visual {
         if visual_rerank_model_cached() {
@@ -871,7 +889,7 @@ pub fn run(cli: Cli) -> CliResult {
             command: QueryLogCommands::Clear,
         } => return query_log::run_clear(&cli),
         Commands::Mark(args) => return query_log::run_mark(&cli, args),
-        Commands::FetchRerankModel => return run_fetch_rerank_model(&cli),
+        Commands::FetchRerankModel { deep } => return run_fetch_rerank_model(&cli, *deep),
         Commands::Status => return maintenance::run_status(&cli),
         Commands::Compact => return maintenance::run_compact(&cli),
         Commands::Completions { shell } => {
@@ -962,7 +980,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Doctor
         | Commands::QueryLog { .. }
         | Commands::Mark(_)
-        | Commands::FetchRerankModel
+        | Commands::FetchRerankModel { .. }
         | Commands::Status
         | Commands::Compact
         | Commands::Completions { .. } => {
