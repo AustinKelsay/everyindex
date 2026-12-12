@@ -41,12 +41,13 @@ impl Catalog {
         bound.push(Value::Integer(limit as i64));
         let sql = format!(
             "SELECT i.id, i.locator, i.relative_path, s.name, i.media_kind,
-                    f.width, f.height, f.duration_ms, f.has_audio, f.format
+                    f.width, f.height, f.duration_ms, f.has_audio, f.format,
+                    f.captured_at_ns, f.latitude, f.longitude, f.place_name
              FROM items i
              JOIN sources s ON s.id = i.source_id
              LEFT JOIN media_facts f ON f.item_id = i.id
              WHERE i.status = 'active' AND (? IS NULL OR s.name = ?){conditions}
-             ORDER BY i.modified_ns DESC, i.id ASC
+             ORDER BY COALESCE(f.captured_at_ns, i.modified_ns) DESC, i.id ASC
              LIMIT ?"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -66,6 +67,10 @@ impl Catalog {
                 duration_ms: row.get(7)?,
                 has_audio: row.get(8)?,
                 format: row.get(9)?,
+                captured_at_ns: row.get(10)?,
+                latitude: row.get(11)?,
+                longitude: row.get(12)?,
+                place_name: row.get(13)?,
             }
             .summary();
             let described = if facts.is_empty() {

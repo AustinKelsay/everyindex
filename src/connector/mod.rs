@@ -255,9 +255,17 @@ pub trait Connector {
 
 /// Media facts a Connector can report from its own metadata (Apple Photos keeps them in
 /// `Photos.sqlite`, so they cover iCloud-only Items as well).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MediaHints {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub duration_ms: Option<i64>,
+    /// Original capture timestamp (Unix epoch nanoseconds), when known.
+    pub captured_at_ns: Option<i64>,
+    /// WGS-84 latitude in degrees (`-90.0..=90.0`), when known.
+    pub latitude: Option<f64>,
+    /// WGS-84 longitude in degrees (`-180.0..=180.0`), when known.
+    pub longitude: Option<f64>,
+    /// Offline-resolved human-readable place name (e.g. `"Austin, Texas, United States"`).
+    pub place_name: Option<String>,
 }

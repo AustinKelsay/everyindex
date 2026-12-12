@@ -1,6 +1,7 @@
 //! Media probing via `ffprobe`: container duration, active video-stream window, and
 //! whether a file has a video stream.
 
+use super::exif::{parse_iso6709_coords, parse_iso8601_to_unix_ns};
 use crate::interpreter::InterpreterError;
 use crate::subprocess::{MEDIA_PROBE_TIMEOUT, run_command_with_timeout};
 use serde::Deserialize;
@@ -8,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// Combined media container metadata returned by a single `ffprobe` JSON invocation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MediaProbe {
     pub duration_ms: i64,
     /// Active video-stream time range `[start_ms, end_ms]` relative to container start when
@@ -19,6 +20,10 @@ pub struct MediaProbe {
     pub has_audio: bool,
     /// Display width and height of the first video stream (rotation applied), when reported.
     pub dimensions: Option<(u32, u32)>,
+    /// Container creation timestamp (Unix epoch nanoseconds), when reported in `format.tags`.
+    pub creation_time_ns: Option<i64>,
+    /// Container GPS coordinates `(latitude, longitude)` parsed from ISO-6709 tags, when present.
+    pub location: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -35,6 +40,8 @@ struct FfprobeFormat {
     start_time: Option<String>,
     #[serde(default)]
     duration: Option<String>,
+    #[serde(default)]
+    tags: Option<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,12 +303,40 @@ fn parse_ffprobe_media_json(bytes: &[u8], path: &Path) -> Result<MediaProbe, Int
             message: "ffprobe JSON output missing valid format/stream duration".to_string(),
         })?;
 
+    let format_tags = parsed.format.as_ref().and_then(|f| f.tags.as_ref());
+    let creation_time_ns = format_tags.and_then(|tags| {
+        for key in ["com.apple.quicktime.creationdate", "creation_time"] {
+            if let Some((_, val)) = tags.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))
+                && let Some(ns) = parse_iso8601_to_unix_ns(val)
+            {
+                return Some(ns);
+            }
+        }
+        None
+    });
+    let location = format_tags.and_then(|tags| {
+        for key in [
+            "com.apple.quicktime.location.iso6709",
+            "location",
+            "location-eng",
+        ] {
+            if let Some((_, val)) = tags.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))
+                && let Some(coords) = parse_iso6709_coords(val)
+            {
+                return Some(coords);
+            }
+        }
+        None
+    });
+
     Ok(MediaProbe {
         duration_ms: (seconds * 1000.0).round() as i64,
         video_window_ms,
         has_video,
         has_audio,
         dimensions: first_video_dimensions(&parsed.streams),
+        creation_time_ns,
+        location,
     })
 }
 

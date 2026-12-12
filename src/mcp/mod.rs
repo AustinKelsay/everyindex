@@ -10,7 +10,7 @@
 use crate::catalog::{
     Catalog, DEFAULT_MAX_SNIPPET_CHARS, DEFAULT_PEEK_KEYFRAME_MAX_DIM, DEFAULT_PEEK_MAX_CHARS,
     DEFAULT_SEARCH_LIMIT, DecisionFilter, MediaFilter, PeekRequest, PeekView, SearchQuery,
-    TriageCandidates, TriageOptions, TriageTextInput, triage_texts,
+    TriageCandidates, TriageOptions, TriageTextInput, parse_date_bound, triage_texts,
 };
 use crate::connector::ItemMediaKind;
 use crate::interpreter::{
@@ -263,12 +263,36 @@ impl McpServer {
             decision_filters.push(parse_decision_filter_input(raw)?);
         }
 
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let created_after_ns = match input.after.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(parse_date_bound(raw, now_secs).ok_or_else(|| {
+                format!("invalid 'after' date '{raw}' (expected YYYY-MM-DD, YYYY-MM, YYYY, 'March 2025', 'last month', or 'yesterday')")
+            })?),
+            _ => None,
+        };
+        let created_before_ns = match input.before.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(parse_date_bound(raw, now_secs).ok_or_else(|| {
+                format!("invalid 'before' date '{raw}' (expected YYYY-MM-DD, YYYY-MM, YYYY, 'April 2025', 'last month', or 'today')")
+            })?),
+            _ => None,
+        };
         let media_filter = MediaFilter {
             kinds: input.kinds,
             has_audio: input.has_audio,
             formats: input.formats,
             min_width: input.min_width,
             min_height: input.min_height,
+            created_after_ns,
+            created_before_ns,
+            place: input
+                .place
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_string),
         };
         let query_text = input.query.filter(|s| !s.trim().is_empty());
         let image_path = input
@@ -725,6 +749,12 @@ struct SearchToolArgs {
     min_width: Option<u32>,
     #[serde(default)]
     min_height: Option<u32>,
+    #[serde(default)]
+    after: Option<String>,
+    #[serde(default)]
+    before: Option<String>,
+    #[serde(default)]
+    place: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -950,6 +980,18 @@ pub fn tool_definitions() -> Vec<Value> {
                         "type": "integer",
                         "minimum": 1,
                         "description": "Minimum pixel height (images and videos)."
+                    },
+                    "after": {
+                        "type": "string",
+                        "description": "Keep only Items captured (or modified when capture date is unknown) at or after this date (YYYY-MM-DD, YYYY-MM, YYYY, 'March 2025', 'last month', 'yesterday')."
+                    },
+                    "before": {
+                        "type": "string",
+                        "description": "Keep only Items captured (or modified when capture date is unknown) strictly before this date (YYYY-MM-DD, YYYY-MM, YYYY, 'April 2025', 'today')."
+                    },
+                    "place": {
+                        "type": "string",
+                        "description": "Keep only Items whose offline-resolved location contains this place name (case-insensitive, e.g. 'Austin', 'Tokyo')."
                     }
                 }
             },

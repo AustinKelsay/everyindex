@@ -290,7 +290,7 @@ pub enum Commands {
 #[derive(Debug, Args)]
 pub struct SearchArgs {
     /// Natural-language search query text
-    #[arg(required_unless_present_any = ["image", "decision", "kind", "has_audio", "format", "min_width", "min_height"])]
+    #[arg(required_unless_present_any = ["image", "decision", "kind", "has_audio", "format", "min_width", "min_height", "after", "before", "place"])]
     pub query: Option<String>,
     /// Reference image path for visual similarity search across Images and video Segments
     #[arg(long, conflicts_with = "query")]
@@ -342,6 +342,15 @@ pub struct SearchArgs {
     /// Minimum pixel height
     #[arg(long)]
     pub min_height: Option<u32>,
+    /// Keep only Items captured/modified at or after this date (e.g. `2025-03-01`, `March 2025`, `2025`, `last month`, `yesterday`)
+    #[arg(long, value_name = "DATE")]
+    pub after: Option<String>,
+    /// Keep only Items captured/modified strictly before this date (e.g. `2025-04-01`, `April 2025`, `2026`)
+    #[arg(long, value_name = "DATE")]
+    pub before: Option<String>,
+    /// Keep only Items whose offline-resolved place matches this location (e.g. `Austin`, `Tokyo`)
+    #[arg(long, value_name = "PLACE")]
+    pub place: Option<String>,
 }
 
 /// Item media kinds for `search --kind`.

@@ -18,8 +18,10 @@ use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 mod media;
+mod revgeo;
 
 use media::{CachedPreviewDir, resolve_local_media_in_root, resolve_still_preview_in_root};
+use revgeo::extract_place_from_revgeo_bplist;
 
 /// Seconds between Unix epoch (1970-01-01T00:00:00Z) and Apple Core Data epoch (2001-01-01T00:00:00Z).
 const CORE_DATA_EPOCH_OFFSET_SECS: f64 = 978_307_200.0;
@@ -383,11 +385,14 @@ impl ApplePhotosConnector {
 }
 
 impl ApplePhotosConnector {
-    /// Pixel size and duration per locator from `ZASSET` (`ZWIDTH`, `ZHEIGHT`, `ZDURATION`),
-    /// for every non-trashed asset, downloaded or not. Missing columns yield no hint.
+    /// Pixel size, duration, capture timestamp, coordinates, and offline place names per locator
+    /// from `ZASSET`, `ZADDITIONALASSETATTRIBUTES`, and `ZMOMENT` for every non-trashed asset,
+    /// downloaded or not. Missing tables or columns yield `None`.
     fn load_media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
         let conn = self.open_readonly_db()?;
         let cols = table_columns(&conn, "ZASSET")?;
+        let addl_cols = table_columns(&conn, "ZADDITIONALASSETATTRIBUTES")?;
+        let moment_cols = table_columns(&conn, "ZMOMENT")?;
         let col = |name: &str| {
             if cols.contains(name) {
                 format!("a.{name}")
@@ -395,17 +400,52 @@ impl ApplePhotosConnector {
                 "NULL".to_string()
             }
         };
+        let addl_join = if !addl_cols.is_empty() {
+            if cols.contains("ZADDITIONALATTRIBUTES") && addl_cols.contains("Z_PK") {
+                "LEFT JOIN ZADDITIONALASSETATTRIBUTES attr ON attr.Z_PK = a.ZADDITIONALATTRIBUTES"
+            } else if addl_cols.contains("ZASSET") && cols.contains("Z_PK") {
+                "LEFT JOIN ZADDITIONALASSETATTRIBUTES attr ON attr.ZASSET = a.Z_PK"
+            } else {
+                ""
+            }
+        } else {
+            ""
+        };
+        let revgeo_expr = if !addl_join.is_empty() && addl_cols.contains("ZREVERSELOCATIONDATA") {
+            "attr.ZREVERSELOCATIONDATA"
+        } else {
+            "NULL"
+        };
+        let moment_join = if !moment_cols.is_empty()
+            && cols.contains("ZMOMENT")
+            && moment_cols.contains("Z_PK")
+        {
+            "LEFT JOIN ZMOMENT m ON m.Z_PK = a.ZMOMENT"
+        } else {
+            ""
+        };
+        let moment_title_expr = if !moment_join.is_empty() && moment_cols.contains("ZTITLE") {
+            "m.ZTITLE"
+        } else {
+            "NULL"
+        };
         let trashed = if cols.contains("ZTRASHEDSTATE") {
             " AND COALESCE(a.ZTRASHEDSTATE, 0) = 0"
         } else {
             ""
         };
         let sql = format!(
-            "SELECT a.ZUUID, {}, {}, {} FROM ZASSET a
+            "SELECT a.ZUUID, {}, {}, {}, {}, {}, {}, {revgeo_expr}, {moment_title_expr}
+             FROM ZASSET a
+             {addl_join}
+             {moment_join}
              WHERE a.ZUUID IS NOT NULL AND a.ZUUID != ''{trashed}",
             col("ZWIDTH"),
             col("ZHEIGHT"),
             col("ZDURATION"),
+            col("ZDATECREATED"),
+            col("ZLATITUDE"),
+            col("ZLONGITUDE"),
         );
         let db_err = |err: rusqlite::Error| ConnectorError::Database(err.to_string());
         let mut stmt = conn.prepare(&sql).map_err(db_err)?;
@@ -415,19 +455,72 @@ impl ApplePhotosConnector {
                 let width: Option<i64> = row.get(1)?;
                 let height: Option<i64> = row.get(2)?;
                 let duration_secs: Option<f64> = row.get(3)?;
-                Ok((uuid, width, height, duration_secs))
+                let date_created: Option<f64> = row.get(4)?;
+                let latitude: Option<f64> = row.get(5)?;
+                let longitude: Option<f64> = row.get(6)?;
+                let revgeo_blob: Option<Vec<u8>> = row.get(7)?;
+                let moment_title: Option<String> = row.get(8)?;
+                Ok((
+                    uuid,
+                    width,
+                    height,
+                    duration_secs,
+                    date_created,
+                    latitude,
+                    longitude,
+                    revgeo_blob,
+                    moment_title,
+                ))
             })
             .map_err(db_err)?;
         let positive = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok()).filter(|v| *v > 0);
         let mut hints = HashMap::new();
         for row in rows {
-            let (uuid, width, height, duration_secs) = row.map_err(db_err)?;
+            let (
+                uuid,
+                width,
+                height,
+                duration_secs,
+                date_created,
+                latitude,
+                longitude,
+                revgeo_blob,
+                moment_title,
+            ) = row.map_err(db_err)?;
+            let captured_at_ns = date_created
+                .map(core_data_secs_to_unix_ns)
+                .filter(|&ns| ns > 0);
+            // Apple Photos uses -180.0 as its "no location" sentinel.
+            let coords = match (latitude, longitude) {
+                (Some(lat), Some(lon))
+                    if lat.is_finite()
+                        && lon.is_finite()
+                        && (-90.0..=90.0).contains(&lat)
+                        && (-180.0..=180.0).contains(&lon)
+                        && !(lat == -180.0 || lon == -180.0) =>
+                {
+                    Some((lat, lon))
+                }
+                _ => None,
+            };
+            let place_name = revgeo_blob
+                .as_deref()
+                .and_then(extract_place_from_revgeo_bplist)
+                .or_else(|| {
+                    moment_title
+                        .map(|t| t.trim().to_string())
+                        .filter(|t| !t.is_empty())
+                });
             let hint = MediaHints {
                 width: positive(width),
                 height: positive(height),
                 duration_ms: duration_secs
                     .filter(|d| d.is_finite() && *d > 0.0)
                     .map(|d| (d * 1000.0).round() as i64),
+                captured_at_ns,
+                latitude: coords.map(|(lat, _)| lat),
+                longitude: coords.map(|(_, lon)| lon),
+                place_name,
             };
             if hint != MediaHints::default() {
                 hints.insert(self.format_locator(&uuid), hint);
@@ -1022,13 +1115,14 @@ mod tests {
         drop(conn);
 
         let hints = ApplePhotosConnector::new(&lib).media_hints().unwrap();
-        let hint = |uuid: &str| hints.get(&format!("photos://Hints/{uuid}")).copied();
+        let hint = |uuid: &str| hints.get(&format!("photos://Hints/{uuid}")).cloned();
         assert_eq!(
             hint("C1111111-1111-1111-1111-111111111111"),
             Some(MediaHints {
                 width: Some(4032),
                 height: Some(3024),
-                duration_ms: None
+                duration_ms: None,
+                ..MediaHints::default()
             })
         );
         assert_eq!(
@@ -1036,7 +1130,8 @@ mod tests {
             Some(MediaHints {
                 width: Some(1080),
                 height: Some(1920),
-                duration_ms: Some(12_250)
+                duration_ms: Some(12_250),
+                ..MediaHints::default()
             })
         );
         // No usable values, or trashed: no hint.

@@ -6,7 +6,7 @@ use super::{
 };
 use everyindex::catalog::{
     Catalog, DecisionFilter, MediaFilter, PeekRequest, SearchQuery, TriageCandidates,
-    TriageOptions, TriageTextInput, triage_texts,
+    TriageOptions, TriageTextInput, parse_date_bound, triage_texts,
 };
 use everyindex::interpreter::{DecisionQuestion, OllamaClefInterpreter};
 use everyindex::query_log::QuerySurface;
@@ -108,12 +108,36 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         )?);
     }
 
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let created_after_ns = match args.after.as_deref() {
+        Some(raw) => Some(parse_date_bound(raw, now_secs).ok_or_else(|| {
+            format!("invalid --after date '{raw}' (expected YYYY-MM-DD, YYYY-MM, YYYY, 'March 2025', 'last month', or 'yesterday')")
+        })?),
+        None => None,
+    };
+    let created_before_ns = match args.before.as_deref() {
+        Some(raw) => Some(parse_date_bound(raw, now_secs).ok_or_else(|| {
+            format!("invalid --before date '{raw}' (expected YYYY-MM-DD, YYYY-MM, YYYY, 'April 2025', 'last month', or 'today')")
+        })?),
+        None => None,
+    };
     let media_filter = MediaFilter {
         kinds: args.kind.iter().map(|&k| k.into()).collect(),
         has_audio: args.has_audio,
         formats: args.format.clone(),
         min_width: args.min_width,
         min_height: args.min_height,
+        created_after_ns,
+        created_before_ns,
+        place: args
+            .place
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_string),
     };
     let mut q = match (&args.query, &args.image) {
         (Some(text), None) => SearchQuery::new(text),
