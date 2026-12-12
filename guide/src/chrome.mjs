@@ -1,23 +1,10 @@
-// Minimal headless Chrome driver over the DevTools Protocol (no npm deps).
+// Minimal headless Ardia driver over the DevTools Protocol (no npm deps).
 // Uses Node's global WebSocket and fetch.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-const CHROME_CANDIDATES = [
-  process.env.CHROME_BIN,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-].filter(Boolean);
-
-export function findChrome() {
-  const hit = CHROME_CANDIDATES.find((c) => fs.existsSync(c));
-  if (!hit) throw new Error('Chrome not found; set CHROME_BIN');
-  return hit;
-}
+import { executable, renderProfile } from '../../marketing/ardia.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,10 +55,17 @@ class Page {
     const url = /^[a-z]+:/.test(fileOrUrl) ? fileOrUrl : pathToFileURL(fileOrUrl).href;
     const loaded = this.once('Page.loadEventFired');
     await this.send('Page.navigate', { url });
-    await Promise.race([loaded, sleep(30000).then(() => { throw new Error(`load timed out: ${url.slice(0, 80)}`); })]);
+    let timer;
+    try {
+      await Promise.race([loaded, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`load timed out: ${url.slice(0, 80)}`)), 30000);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
     await this.eval(`(async () => {
       await document.fonts.ready;
-      const imgs = [...document.images];
+      const imgs = [...document.images].filter((i) => i.getAttribute('src'));
       imgs.forEach((i) => { i.loading = 'eager'; });
       await Promise.all(imgs.map((i) => (i.complete && i.naturalWidth) ? 1 : new Promise((r) => {
         i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true });
@@ -114,9 +108,9 @@ class Page {
   }
 }
 
-export async function launchChrome() {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eidx-guide-chrome-'));
-  const proc = spawn(findChrome(), [
+export async function launchArdia() {
+  const { dir: userDataDir, env } = renderProfile();
+  const proc = spawn(executable, [
     '--headless=new',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
@@ -124,10 +118,13 @@ export async function launchChrome() {
     '--mute-audio',
     '--no-first-run',
     '--no-default-browser-check',
-    '--disable-gpu-sandbox',
+    '--run-all-compositor-stages-before-draw',
+    '--disable-gpu',
+    '--disable-gpu-compositing',
+    '--force-color-profile=srgb',
     '--allow-file-access-from-files',
     'about:blank',
-  ], { stdio: 'ignore' });
+  ], { env, stdio: 'ignore' });
   const portFile = path.join(userDataDir, 'DevToolsActivePort');
   let port;
   for (let i = 0; i < 200; i++) {
@@ -137,7 +134,11 @@ export async function launchChrome() {
     }
     await sleep(50);
   }
-  if (!port) throw new Error('Chrome DevTools did not start');
+  if (!port) {
+    proc.kill();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+    throw new Error('Ardia DevTools did not start');
+  }
   const base = `http://127.0.0.1:${port}`;
   return {
     async newPage() {

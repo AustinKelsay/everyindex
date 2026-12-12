@@ -10,12 +10,12 @@ Open the interactive version at [`index.html`](index.html) or the widescreen PDF
 
 [![Walkthrough video poster](../marketing/out/poster.png)](../marketing/out/poster.png)
 
-The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 26 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
+The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 11 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
 
 | Time | Chapter |
 | --- | --- |
 | 0:00 | Everyindex |
-| 0:05 | Three ideas |
+| 0:05 | How Everyindex works |
 | 0:13 | Index without copying |
 | 0:21 | Search, then Peek |
 | 0:24 | Three frames per Segment |

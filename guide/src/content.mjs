@@ -27,7 +27,7 @@ export const VIDEO_FILE = 'everyindex-explainer.mp4';
 export function videoSpec(repo) {
   const out = path.join(repo, 'marketing/out');
   const mp4 = path.join(out, VIDEO_FILE);
-  const posterName = ['poster.png', 'preview-03-reveal.png'].find((p) => fs.existsSync(path.join(out, p)));
+  const posterName = fs.existsSync(path.join(out, 'poster.png')) ? 'poster.png' : null;
   const sheetName = fs.existsSync(path.join(out, 'video-contact-sheet.png')) ? 'video-contact-sheet.png' : null;
   const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
   const timing = readJson(path.join(repo, 'marketing/timing.json'));

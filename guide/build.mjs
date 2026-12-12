@@ -6,7 +6,7 @@
 //
 // Outputs: guide/annotated/*.png, guide/index.html, guide/GUIDE.md,
 //          guide/everyindex-guide.pdf
-// Requires: Node 22+ (global WebSocket), Google Chrome, jq. Capture also needs
+// Requires: Node 22+ (global WebSocket), Ardia, jq. Capture also needs
 //           target/release/eidx, uv, whisper-cli, Ollama with the Clef model, and a
 //           Whisper GGML model under ~/.cache/eidx-guide/whisper/ (see src/capture.mjs).
 import { spawnSync } from 'node:child_process';
@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCapture } from './src/capture.mjs';
-import { launchChrome } from './src/chrome.mjs';
+import { launchArdia } from './src/chrome.mjs';
 import { guideSpec, videoSpec } from './src/content.mjs';
 import { buildHtml, buildMarkdown, buildPdfHtml, PDF_QA_SCRIPT } from './src/pages.mjs';
 import { FIT_SCRIPT, PLATE_H, PLATE_W, plateSpecs, SPOT_SCRIPT } from './src/plates.mjs';
@@ -24,8 +24,6 @@ const GUIDE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(GUIDE, '..');
 const CAPTURES = path.join(GUIDE, 'captures');
 const ANNOTATED = path.join(GUIDE, 'annotated');
-const ASSETS = path.join(GUIDE, 'assets');
-const FONT = path.join(ASSETS, 'SpaceGrotesk.ttf');
 const PDF_NAME = 'everyindex-guide.pdf';
 const PDF_OUT = path.join(GUIDE, PDF_NAME);
 // Pre-rebrand output; removed so only one PDF ships.
@@ -82,12 +80,6 @@ function assertPdfLinksClean(pdf) {
 async function main() {
   fs.mkdirSync(CAPTURES, { recursive: true });
   fs.mkdirSync(ANNOTATED, { recursive: true });
-  fs.mkdirSync(ASSETS, { recursive: true });
-  // guide/assets/SpaceGrotesk.ttf is the guide's own copy (seeded once from marketing/assets).
-  const fontSrc = path.join(REPO, 'marketing/assets/SpaceGrotesk.ttf');
-  if (!fs.existsSync(FONT) && fs.existsSync(fontSrc)) fs.copyFileSync(fontSrc, FONT);
-  if (!fs.existsSync(FONT)) throw new Error('Missing guide/assets/SpaceGrotesk.ttf');
-
   // 1. Real captures.
   const sessionPath = path.join(CAPTURES, 'session.json');
   let session;
@@ -108,13 +100,14 @@ async function main() {
   spec.parts.forEach((part) => part.steps.forEach((st, idx) => { st.num = ++n; st.idx = idx; st.alt = altById[st.plate]; }));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eidx-guide-build-'));
-  const chrome = await launchChrome();
+  const browser = await launchArdia();
   try {
+    // Keep the tab alive between navigations. Closing the last Ardia tab ends the session.
+    const page = await browser.newPage();
     // 2. Plates.
     log('[2/5] Rendering 2x spotlight plates ...');
     const spots = {};
     for (const p of plates) {
-      const page = await chrome.newPage();
       await page.setViewport(PLATE_W, PLATE_H, 2);
       const file = path.join(tmp, `${p.id}.html`);
       fs.writeFileSync(file, p.html);
@@ -132,7 +125,6 @@ async function main() {
       if (page.errors.length) throw new Error(`Plate ${p.id} JS errors: ${page.errors.join('; ')}`);
       await page.screenshot(path.join(ANNOTATED, `${p.id}.png`), PLATE_W, PLATE_H);
       spots[p.id] = { fonts: fit.map((f) => f.font), rings: rects.map((r) => ({ id: r.id, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })) };
-      await page.close();
       log(`  ${p.id}.png  rings=${rects.length}  fonts=${fit.map((f) => f.font).join('/')}`);
     }
     fs.writeFileSync(path.join(ANNOTATED, 'spots.json'), JSON.stringify(spots, null, 2) + '\n');
@@ -155,20 +147,18 @@ async function main() {
 
     // 4. PDF.
     log('[4/5] Printing 16:9 PDF ...');
-    const { html: pdfHtml, total } = buildPdfHtml(spec, { guideDir: GUIDE, fontPath: FONT });
+    const { html: pdfHtml, total } = buildPdfHtml(spec, { guideDir: GUIDE });
     assertClean('PDF', pdfHtml.replace(/data:[^"')]+/g, ''));
     const pdfFile = path.join(tmp, 'pdf.html');
     fs.writeFileSync(pdfFile, pdfHtml);
-    const pp = await chrome.newPage();
-    await pp.setViewport(1280, 720, 1);
-    await pp.goto(pdfFile);
-    const qa = await pp.eval(PDF_QA_SCRIPT);
+    await page.setViewport(1280, 720, 1);
+    await page.goto(pdfFile);
+    const qa = await page.eval(PDF_QA_SCRIPT);
     if (qa.broken.length) throw new Error(`PDF broken images: ${qa.broken.join(', ')}`);
     if (qa.issues.length) throw new Error(`PDF layout issues: ${JSON.stringify(qa.issues)}`);
     if (qa.pages !== total) throw new Error(`PDF page count ${qa.pages} != ${total}`);
-    if (pp.errors.length) throw new Error(`PDF JS errors: ${pp.errors.join('; ')}`);
-    await pp.pdf(PDF_OUT);
-    await pp.close();
+    if (page.errors.length) throw new Error(`PDF JS errors: ${page.errors.join('; ')}`);
+    await page.pdf(PDF_OUT);
     if (fs.existsSync(OLD_PDF)) { fs.rmSync(OLD_PDF); log('  removed the stale pre-rebrand PDF'); }
     const links = assertPdfLinksClean(PDF_OUT);
     const pdfText = spawnSync('pdftotext', ['-layout', PDF_OUT, '-'], { encoding: 'utf8' });
@@ -179,7 +169,6 @@ async function main() {
     // 5. Interactive HTML QA at desktop and phone widths.
     log('[5/5] QA on index.html ...');
     for (const [w, h] of [[1440, 900], [390, 844]]) {
-      const page = await chrome.newPage();
       await page.setViewport(w, h, 1);
       await page.goto(path.join(GUIDE, 'index.html'));
       const r = await page.eval(`(async () => {
@@ -188,6 +177,8 @@ async function main() {
         await Promise.all(imgs.map((i) => i.complete && i.naturalWidth ? 1 : new Promise((res) => { i.onload = i.onerror = res; if (i.complete) res(); })));
         const broken = imgs.filter((i) => !i.naturalWidth).map((i) => i.getAttribute('src'));
         const overflowX = document.documentElement.scrollWidth > window.innerWidth + 1;
+        const clipped = [...document.querySelectorAll('.cli pre, .card-copy, .nav, .closing-cmd')]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className || el.tagName);
         document.querySelector('.zoom').click();
         const lbOpen = document.getElementById('lb').open;
         const lbImgOk = await new Promise((res) => { const i = document.getElementById('lb-img'); if (i.complete && i.naturalWidth) res(true); else { i.onload = () => res(true); i.onerror = () => res(false); } });
@@ -196,9 +187,9 @@ async function main() {
           const b = el.getBoundingClientRect();
           return b.width > 0 && b.right > window.innerWidth + 1 && !el.closest('.ref-scroll, .cli pre, .nav');
         }).map((el) => el.className || el.tagName).slice(0, 5);
-        return { images: imgs.length, broken, overflowX, wide, lbOpen, lbImgOk, chapters: document.querySelectorAll('.ch').length, copies: document.querySelectorAll('.copy').length };
+        return { images: imgs.length, broken, overflowX, wide, clipped, lbOpen, lbImgOk, chapters: document.querySelectorAll('.ch').length, copies: document.querySelectorAll('.copy').length };
       })()`);
-      if (r.broken.length || r.overflowX || r.wide.length || !r.lbOpen || !r.lbImgOk || page.errors.length) {
+      if (r.broken.length || r.overflowX || r.wide.length || r.clipped.length || !r.lbOpen || !r.lbImgOk || page.errors.length) {
         throw new Error(`index.html QA failed at ${w}x${h}: ${JSON.stringify({ ...r, errors: page.errors })}`);
       }
       log(`  ${w}x${h}: ${r.images} images, 0 broken, no horizontal overflow, lightbox ok, ${r.chapters} chapter buttons, ${r.copies} copy buttons`);
@@ -217,6 +208,24 @@ async function main() {
         if (ok.readyState < 1 || !ok.vidVisible || !ok.missingHidden || page.errors.length) {
           throw new Error(`index.html present-MP4 QA failed at ${w}x${h}: ${JSON.stringify({ ...ok, errors: page.errors })}`);
         }
+        await page.eval(`(async () => {
+          const vid = document.getElementById('guide-video');
+          vid.muted = true;
+          for (const chapter of document.querySelectorAll('.ch[data-seek]')) {
+            const seeked = new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error('Seek timed out at ' + chapter.dataset.seek)), 4000);
+              vid.addEventListener('seeked', () => { clearTimeout(timer); resolve(); }, { once: true });
+            });
+            chapter.click();
+            vid.pause();
+            await seeked;
+            if (Math.round(vid.currentTime * 1000) !== Math.round(Number(chapter.dataset.seek) * 1000)
+              || document.querySelector('.ch[aria-current="time"]') !== chapter) {
+              throw new Error('Incorrect video chapter at ' + chapter.dataset.seek);
+            }
+          }
+        })()`);
+        log(`  ${w}x${h}: all ${r.chapters} chapter seeks and highlights verified`);
         log(`  ${w}x${h}: present-MP4 player visible (readyState=${ok.readyState}, height=${Math.round(ok.vidHeight)}px), fallback hidden`);
       }
       // Fresh-checkout fallback: the MP4 is gitignored, so force a missing source and
@@ -240,11 +249,10 @@ async function main() {
         }
         log(`  ${w}x${h}: missing-MP4 fallback shows poster + render banner${video.sheet ? ' + contact sheet' : ''}, ${fb.chapters} chapters kept`);
       }
-      await page.close();
     }
     log(`  video: mp4 ${video.exists ? 'present' : 'NOT present at build time'}, poster ${video.poster || 'missing'}, ${video.chapters.length} chapters from ${video.chapterSource || 'nowhere'}`);
   } finally {
-    await chrome.close();
+    await browser.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   log('Done.');

@@ -4,227 +4,132 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
 <title>Everyindex: explainer film</title>
+<link rel="stylesheet" href="assets/native.css">
 <style>
-  @font-face { font-family: 'Funnel Sans'; src: url('./assets/fonts/funnel-sans-400.ttf') format('truetype'); font-weight: 400; font-display: block; }
-  @font-face { font-family: 'Funnel Sans'; src: url('./assets/fonts/funnel-sans-500.ttf') format('truetype'); font-weight: 500; font-display: block; }
-  @font-face { font-family: 'Funnel Sans'; src: url('./assets/fonts/funnel-sans-600.ttf') format('truetype'); font-weight: 600; font-display: block; }
-  @font-face { font-family: 'Funnel Sans'; src: url('./assets/fonts/funnel-sans-700.ttf') format('truetype'); font-weight: 700; font-display: block; }
-  @font-face { font-family: 'JetBrains Mono'; src: url('./assets/fonts/jetbrains-mono-400.woff2') format('woff2'); font-weight: 400; font-display: block; }
-  @font-face { font-family: 'JetBrains Mono'; src: url('./assets/fonts/jetbrains-mono-500.woff2') format('woff2'); font-weight: 500; font-display: block; }
-
-  :root {
-    --glass: rgba(22, 29, 28, 0.88);
-    --glass-border: rgba(232, 240, 228, 0.16);
-    --sage: #afc58e;
-    --sage-soft: #c5d8a4;
-    --ivory: #f3f5f0;
-    --muted: #b7c1b4;
-    --dim: #7f8a7d;
-    --sand: #d9c79c;
-    --rose: #e0a493;
-    --sans: 'Funnel Sans', system-ui, sans-serif;
-    --mono: 'JetBrains Mono', ui-monospace, monospace;
-  }
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: 1920px; height: 1080px; overflow: hidden; background: #0b1116;
-    color: var(--ivory); font-family: var(--sans);
-    -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision;
-  }
-  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
-  #sky { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; }
-  #mist {
-    position: absolute; inset: 0; pointer-events: none; opacity: 0; mix-blend-mode: screen;
-    background: radial-gradient(ellipse 68% 48% at 50% 52%, rgba(175, 197, 142, 0.20) 0%, rgba(175, 197, 142, 0.05) 54%, transparent 78%);
-  }
-  #black { position: absolute; inset: 0; background: #000; pointer-events: none; }
-
+  html, body, #stage { width: 1920px; height: 1080px; overflow: hidden; }
+  #stage { position: relative; background: var(--desktop); }
   .scene { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
   .center { display: flex; align-items: center; justify-content: center; }
-
-  /* ---------- Shared type ---------- */
-  .kicker { font-size: 17px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--sage); }
-  .rule { width: 56px; height: 2px; background: rgba(175, 197, 142, 0.58); margin: 0 auto; transform-origin: center; }
-  .glass {
-    background: linear-gradient(145deg, rgba(255,255,255,0.06), rgba(255,255,255,0.015)), var(--glass);
-    border: 1px solid var(--glass-border);
-    box-shadow: 0 36px 96px rgba(0, 0, 0, 0.50);
-    backdrop-filter: blur(18px);
-  }
-
-  /* ---------- Title + chapter cards ---------- */
-  .hero { border-radius: 28px; padding: 66px 110px 62px; text-align: center; width: 1180px; }
-  .hero .emblem { width: 84px; height: 84px; margin: 0 auto 26px; display: block; }
-  .hero .kicker { margin-bottom: 18px; }
-  .hero h1 { font-size: 92px; font-weight: 700; letter-spacing: -0.034em; line-height: 1.02; color: var(--ivory); margin: 24px 0 20px; }
-  .hero .sub { font-size: 31px; color: var(--muted); line-height: 1.4; margin: 0 auto 32px; }
-  .pill {
-    display: inline-block; font-family: var(--mono); font-size: 22px; font-weight: 500; color: var(--sage); font-variant-ligatures: none;
-    border: 1px solid rgba(175, 197, 142, 0.42); border-radius: 999px; padding: 12px 30px; letter-spacing: 0.02em;
-    background: rgba(175, 197, 142, 0.06);
-  }
-
-  .chapter { border-radius: 26px; padding: 62px 110px 64px; text-align: center; width: 1060px; }
-  .chapter .kicker { font-size: 19px; letter-spacing: 0.2em; margin-bottom: 18px; }
-  .chapter h2 { font-size: 72px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.06; margin: 22px 0 16px; color: var(--ivory); }
-  .chapter .sub { font-size: 30px; color: var(--muted); }
-
-  /* ---------- Overview ---------- */
-  .ov-head { position: absolute; left: 0; right: 0; top: 232px; text-align: center; }
-  .ov-head .ov-emb { width: 76px; height: 76px; display: block; margin: 0 auto 26px; }
-  .ov-row { position: absolute; left: 140px; right: 140px; top: 400px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
-  .ov-card { border-radius: 24px; padding: 44px 42px 46px; min-height: 318px; }
   .nw { white-space: nowrap; }
-  .ov-card svg { width: 56px; height: 56px; display: block; margin-bottom: 30px; }
-  .ov-card h3 { font-size: 38px; font-weight: 700; letter-spacing: -0.02em; color: var(--ivory); margin-bottom: 16px; }
-  .ov-card p { font-size: 25px; line-height: 1.45; color: var(--muted); }
-
-  /* ---------- Beats (macOS terminal walkthrough) ---------- */
-  .beat-head { position: absolute; left: 0; right: 0; top: 64px; height: 60px; }
-  .beat-head .hd { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: baseline; justify-content: center; gap: 22px; opacity: 0; }
-  .beat-head .tag { font-family: var(--mono); font-size: 17px; font-weight: 500; letter-spacing: 0.16em; text-transform: uppercase; color: var(--sage); }
-  .beat-head .h { font-size: 44px; font-weight: 700; letter-spacing: -0.025em; color: var(--ivory); white-space: nowrap; }
-
-  .win {
-    position: absolute; left: 240px; top: 150px; width: 1440px; height: 757px; border-radius: 16px; overflow: hidden;
-    background: rgba(12, 17, 16, 0.95); border: 1px solid rgba(232, 240, 228, 0.15);
-    box-shadow: 0 40px 110px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  .hero { text-align: center; }
+  .emblem { display: block; width: 208px; margin: 0 auto 34px; filter: drop-shadow(0 16px 18px #0054ae35); }
+  h1, h2, h3, .h { font-weight: 680; letter-spacing: -.035em; line-height: 1.08; }
+  h1 { font-size: 132px; }
+  .hero .sub { font-size: 41px; letter-spacing: -.018em; margin: 24px 0 58px; color: var(--body); }
+  .query {
+    width: 946px; height: 116px; padding: 0 32px; display: flex; align-items: center;
+    gap: 24px; border-radius: 26px; margin: auto; font-size: 44px; letter-spacing: -.02em;
   }
-  .win .bar {
-    height: 42px; display: flex; align-items: center; padding: 0 18px; position: relative;
-    background: linear-gradient(180deg, rgba(40, 48, 46, 0.96), rgba(30, 37, 35, 0.96));
-    border-bottom: 1px solid rgba(232, 240, 228, 0.09);
-  }
-  .win .dots { display: flex; gap: 9px; }
-  .win .dots i { width: 13px; height: 13px; border-radius: 50%; display: block; }
-  .win .dots i:nth-child(1) { background: #d9695c; }
-  .win .dots i:nth-child(2) { background: #d8ab4c; }
-  .win .dots i:nth-child(3) { background: #79ad5e; }
-  .win .ttl { position: absolute; left: 0; right: 0; text-align: center; font-size: 15px; font-weight: 500; color: #8f9a8d; letter-spacing: 0.02em; }
-  .win .body { position: relative; padding: 24px 36px; height: 715px; }
+  .query svg { width: 48px; color: var(--secondary); }
+  .query span { padding-right: 5px; border-right: 3px solid var(--blue); }
+  .key { margin-left: auto; border-radius: 12px; background: var(--blue); color: white; padding: 5px 17px 8px; font: 34px var(--sans); }
+  .kicker { font-size: 26px; color: var(--deep); font-weight: 550; }
+  .hero .kicker { margin-top: 42px; word-spacing: 8px; }
+  .bar { height: 56px; font-size: 21px; }
+  .lights { font-size: 17px; }
+  .overview { width: 1250px; border-radius: 24px; overflow: hidden; }
+  .overview .bar { height: 77px; font-size: 27px; }
+  .ov-row { padding: 12px 48px; }
+  .ov-item { display: flex; align-items: center; gap: 36px; padding: 42px 10px; }
+  .ov-item + .ov-item { border-top: 1px solid var(--line); }
+  .symbol { display: grid; place-items: center; background: var(--tint); border-radius: 26%; width: 100px; height: 100px; color: var(--blue); }
+  .symbol svg { width: 66%; }
+  h3 { font-size: 43px; }
+  .ov-item p { font-size: 31px; color: var(--body); margin-top: 9px; }
+  .chapter { display: flex; align-items: center; gap: 50px; width: 1230px; }
+  .chapter .symbol { flex: none; width: 212px; height: 212px; background: linear-gradient(#45b3ff, #0065ed); color: white; box-shadow: var(--shadow); }
+  .chapter h2 { margin: 14px 0 18px; font-size: 76px; }
+  .chapter .sub { font-size: 38px; color: var(--body); }
+  .beat-head { position: absolute; inset: 46px 0 auto; }
+  .hd { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 24px; opacity: 0; }
+  .tag { font-size: 26px; font-weight: 600; color: var(--deep); padding: 8px 18px; background: var(--tint); border-radius: 14px; }
+  .h { font-size: 55px; }
+  .win { position: absolute; left: 160px; top: 148px; width: 1600px; border-radius: 21px; overflow: hidden; }
+  .win .body { position: relative; padding: 24px 36px; background: #fff; }
   .clip { position: relative; height: 667px; overflow: hidden; }
   .lines { position: absolute; left: 0; top: 0; width: 100%; }
-  .ln {
-    position: absolute; left: 0; width: 126ch; font-family: var(--mono); font-size: 18px; line-height: 29px;
-    white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; color: var(--muted); opacity: 0;
-    font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0;
-  }
-  .ln.cmd { color: var(--ivory); }
-  .ln.cmd .ps { color: var(--sage); }
-  .ln.dim { color: var(--dim); }
-  .ln .caret { display: inline-block; width: 0.62em; height: 21px; vertical-align: -4px; background: rgba(243, 245, 240, 0.82); margin-left: 1px; }
-  .ln .iv { color: var(--ivory); }
-  .ln .sg { color: var(--sage); }
-  .ln .sd { color: var(--sand); }
-  .ln .rs { color: var(--rose); }
-  .ln .nw { white-space: nowrap; }
-  .ring {
-    position: absolute; border: 1.5px solid var(--sage); border-radius: 10px; opacity: 0; pointer-events: none;
-    background: rgba(175, 197, 142, 0.055);
-  }
-  .measure { position: absolute; visibility: hidden; white-space: pre; font-family: var(--mono); font-size: 18px; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; }
-
-  .cap-wrap { position: absolute; left: 0; right: 0; top: 936px; height: 64px; }
-  .cap {
-    position: absolute; left: 50%; top: 0; transform: translateX(-50%); white-space: nowrap; opacity: 0;
-    font-size: 25px; font-weight: 500; color: #e3e9df; padding: 15px 36px; border-radius: 999px;
-  }
-  .cap b { color: var(--sage-soft); font-weight: 700; }
-
-  /* Synthetic Segment samples and local reranking diagram */
-  .demo {
-    position: absolute; bottom: 46px; left: 52px; right: 52px; opacity: 0;
-    display: grid; gap: 24px; grid-template-columns: repeat(3, 1fr);
-  }
-  .demo figure { padding: 12px; border: 1px solid var(--glass-border); border-radius: 14px; background: #161f1e; }
-  .demo img { display: block; width: 100%; border-radius: 6px; aspect-ratio: 1.6; }
-  .demo figcaption { display: flex; justify-content: space-between; padding: 14px 4px 3px; color: var(--muted); font: 17px var(--mono); }
-  .demo b { color: var(--sage-soft); font-weight: 500; }
-  .demo .hit { border-color: var(--sage); background: #223025; }
-  .rank { grid-template-columns: repeat(2, 1fr); bottom: 76px; }
+  .ln, .measure { position: absolute; font: 20px/29px var(--mono); font-variant-ligatures: none; }
+  .ln { left: 0; width: min(126ch,100%); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); opacity: 0; }
+  .measure { visibility: hidden; white-space: pre; }
+  .ln.cmd, .ln .iv { color: var(--ink); font-weight: 550; }
+  .ps, .ln .sg { color: var(--deep); }
+  .ln .sd, .ln.dim { color: #586270; }
+  .ln .ok { color: var(--ok); font-weight: 600; }
+  .caret { display: inline-block; width: .56em; height: 22px; vertical-align: -4px; background: var(--blue); margin-left: 1px; }
+  .ring { position: absolute; border: 2px solid var(--blue); border-radius: 8px; opacity: 0; pointer-events: none; background: rgba(0,122,255,.055); }
+  .cap-wrap { position: absolute; inset: 956px 0 auto; }
+  .cap { position: absolute; left: 50%; white-space: nowrap; opacity: 0; font-size: 31px; letter-spacing: -.012em; }
+  .cap b { color: var(--deep); font-weight: 620; }
+  .demo { position: absolute; bottom: 40px; left: 48px; right: 48px; opacity: 0; display: grid; gap: 24px; grid-template-columns: repeat(3, 1fr); }
+  #frames { left: 125px; right: 125px; bottom: 26px; }
+  .demo figure { padding: 12px; border: 2px solid var(--edge); border-radius: 16px; background: #f6f8fa; }
+  .demo img { display: block; width: 100%; border-radius: 7px; aspect-ratio: 1.6; }
+  .demo figcaption { display: flex; justify-content: space-between; padding: 14px 4px 3px; color: var(--body); font-size: 23px; }
+  .demo b { color: var(--deep); font-weight: 600; }
+  .demo .hit { border-color: var(--blue); background: #edf6ff; }
+  .rank { grid-template-columns: repeat(2, 1fr); bottom: 52px; }
   .rank figure { padding: 30px; }
-  .rank figcaption { padding: 0; text-transform: uppercase; letter-spacing: .08em; }
-  .rank strong { display: block; margin: 26px 0 16px; font-size: 40px; letter-spacing: -.025em; }
-  .rank p { font-size: 24px; color: var(--muted); }
-  .rank .slots { display: flex; gap: 8px; margin: 24px 0; }
-  .rank .slots span {
-    flex: 1; padding: 13px 0; text-align: center; color: var(--sage-soft);
-    background: #2b382d; border-radius: 7px; font: 18px var(--mono);
-  }
-  .rank .slots .fixed { background: #303637; color: #c6cecb; }
-
-  /* ---------- Dawn outro ---------- */
-  .dawn-card {
-    border-radius: 30px; padding: 70px 112px 66px; text-align: center; width: 1120px;
-    background: rgba(255, 255, 255, 0.975); border: 1px solid rgba(255, 255, 255, 0.98);
-    box-shadow: 0 36px 96px rgba(30, 48, 36, 0.24); color: #141a15;
-  }
-  .dawn-card .emblem { width: 80px; height: 80px; margin: 0 auto 26px; display: block; }
-  .dawn-card h2 { font-size: 74px; font-weight: 700; letter-spacing: -0.032em; line-height: 1.06; margin-bottom: 18px; color: #141a15; }
-  .dawn-card .sub { font-size: 29px; color: #4a584c; line-height: 1.4; margin-bottom: 34px; }
-  .dawn-card .cta { display: inline-block; padding: 16px 44px; border-radius: 999px; background: #171c18; color: #fff; font-family: var(--mono); font-size: 24px; font-weight: 500; }
+  .rank figcaption { padding: 0; }
+  .rank strong { display: block; margin: 24px 0 16px; font-size: 44px; letter-spacing: -.025em; }
+  .rank p { font-size: 24px; color: var(--body); }
+  .rank .slots { display: flex; gap: 8px; margin: 22px 0; }
+  .rank .slots span { flex: 1; padding: 13px 0; text-align: center; color: var(--deep); background: var(--tint); border-radius: 8px; font: 21px var(--mono); }
+  .rank .slots .fixed { background: #e2e7ed; color: #505863; }
+  .decision { bottom: 70px; display: block; padding: 32px 38px 54px; border-radius: 17px; background: #f6f8fa; border: 1px solid var(--edge); }
+  .decision h3 { display: flex; justify-content: space-between; font-size: 33px; margin-bottom: 26px; letter-spacing: -.015em; }
+  .decision .scale { height: 16px; border-radius: 8px; background: #dce2eb; position: relative; }
+  .scale::before { content: ''; display: block; width: 90%; height: 100%; background: var(--blue); border-radius: inherit; }
+  .scale span { position: absolute; left: 80%; top: 27px; transform: translateX(-50%); font-size: 21px; color: var(--body); }
+  .scale span::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 3px; height: 36px; background: var(--ink); }
+  .closing { width: 1320px; border-radius: 28px; text-align: center; overflow: hidden; }
+  .closing .emblem { width: 154px; margin: 70px auto 38px; }
+  .closing h2 { font-size: 85px; }
+  .closing .sub { margin: 28px auto 54px; color: var(--body); font-size: 32px; }
+  .cta { width: 670px; margin-bottom: 76px; font: 35px var(--mono); height: 94px; border-radius: 18px; box-shadow: var(--lift); }
+  .cta::before { content: '$'; color: var(--deep); }
 </style>
 </head>
 <body>
 <div id="stage">
-  <canvas id="sky" width="1920" height="1080"></canvas>
-  <div id="mist"></div>
-
-  <!-- 1. Title poster -->
   <section class="scene center" id="s-title" data-kind="card">
-    <div class="hero glass" id="title-card">
-      <svg class="emblem a-emb" viewBox="0 0 64 64" aria-hidden="true">
-        <rect x="5" y="5" width="54" height="54" rx="15" fill="rgba(175,197,142,0.08)" stroke="#afc58e" stroke-width="2.4"/>
-        <path d="M17 22h28M17 32h16M17 42h20" stroke="#f3f5f0" stroke-width="3.2" stroke-linecap="round"/>
-        <circle cx="42.5" cy="35.5" r="6.2" fill="none" stroke="#afc58e" stroke-width="2.6"/>
-        <path d="M47 40l4.6 4.6" stroke="#afc58e" stroke-width="2.8" stroke-linecap="round"/>
-      </svg>
-      <div class="kicker a-k">Local · Private · Read-only</div>
-      <div class="rule a-r"></div>
+    <div class="hero">
+      <img class="emblem a-emb" src="assets/everyindex.svg" alt="">
       <h1 class="a-h">Everyindex</h1>
       <div class="sub a-s">Find the words on screen and the scene you remember.</div>
-      <div class="pill a-p">eidx --help</div>
+      <div class="query glass a-p"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>ledger 7742</span><div class="key">↵</div></div>
+      <div class="kicker a-k">Local · Private · Read-only</div>
     </div>
   </section>
 
-  <!-- 2. Overview -->
-  <section class="scene" id="s-overview" data-kind="card">
-    <div class="ov-head a-h">
-      <svg class="ov-emb" viewBox="0 0 64 64" aria-hidden="true">
-        <rect x="5" y="5" width="54" height="54" rx="15" fill="rgba(175,197,142,0.08)" stroke="#afc58e" stroke-width="2.4"/>
-        <path d="M17 22h28M17 32h16M17 42h20" stroke="#f3f5f0" stroke-width="3.2" stroke-linecap="round"/>
-        <circle cx="42.5" cy="35.5" r="6.2" fill="none" stroke="#afc58e" stroke-width="2.6"/>
-        <path d="M47 40l4.6 4.6" stroke="#afc58e" stroke-width="2.8" stroke-linecap="round"/>
-      </svg>
-      <div class="rule a-r"></div>
-    </div>
-    <div class="ov-row">
-      <div class="ov-card glass a-c1">
-        <svg viewBox="0 0 56 56" aria-hidden="true"><path d="M8 17a4 4 0 0 1 4-4h10l5 5h17a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4z" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linejoin="round"/><circle cx="28" cy="31" r="4.2" fill="#afc58e"/></svg>
-        <h3>Index in place</h3>
-        <p>Mac, iCloud, Apple Photos, <span class="nw">Google via rclone.</span></p>
-      </div>
-      <div class="ov-card glass a-c2">
-        <svg viewBox="0 0 56 56" aria-hidden="true"><path d="M5 28s8.5-14 23-14 23 14 23 14-8.5 14-23 14S5 28 5 28z" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linejoin="round"/><circle cx="28" cy="28" r="7" fill="none" stroke="#afc58e" stroke-width="2.4"/><circle cx="28" cy="28" r="2.6" fill="#afc58e"/></svg>
-        <h3>Search locally</h3>
-        <p>Search text, photos, speech and <span class="nw">video frames.</span></p>
-      </div>
-      <div class="ov-card glass a-c3">
-        <svg viewBox="0 0 56 56" aria-hidden="true"><rect x="12" y="25" width="32" height="22" rx="5" fill="none" stroke="#afc58e" stroke-width="2.4"/><path d="M19 25v-6a9 9 0 0 1 18 0v6" fill="none" stroke="#afc58e" stroke-width="2.4" stroke-linecap="round"/><circle cx="28" cy="36" r="3" fill="#afc58e"/></svg>
-        <h3>Strictly read-only</h3>
-        <p>Agents can look. <span class="nw">Files stay put.</span></p>
+  <section class="scene center" id="s-overview" data-kind="card">
+    <div class="overview glass">
+      <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="ttl">Everyindex</span></div>
+      <div class="ov-row">
+        <div class="ov-item a-c1">
+          <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9h18"/></svg></div>
+          <div><h3>Index in place</h3><p>Mac, iCloud, Apple Photos, <span class="nw">Google via rclone.</span></p></div>
+        </div>
+        <div class="ov-item a-c2">
+          <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></div>
+          <div><h3>Search locally</h3><p>Search text, photos, speech and <span class="nw">video frames.</span></p></div>
+        </div>
+        <div class="ov-item a-c3">
+          <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
+          <div><h3>Strictly read-only</h3><p>Agents can look. <span class="nw">Files stay put.</span></p></div>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- 3. Part 1 -->
   <section class="scene center" id="s-part1" data-kind="card">
-    <div class="chapter glass">
-      <div class="kicker a-k">Part 1</div>
-      <div class="rule a-r"></div>
-      <h2 class="a-h">Index without copying</h2>
-      <div class="sub a-s">Files never move.</div>
+    <div class="chapter">
+      <div class="symbol a-emb"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9h18"/></svg></div>
+      <div>
+        <div class="kicker a-k">Part 1</div>
+        <h2 class="a-h">Index without copying</h2>
+        <div class="sub a-s">Files never move.</div>
+      </div>
     </div>
   </section>
 
@@ -233,19 +138,21 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Index</span><span class="h">Register Sources, then sync in place</span></div>
     </div>
-    <div class="win" data-term="sync"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="sync"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Four folders, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
+      <div class="cap" data-stage="0">Four folders, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
     </div>
   </section>
 
   <!-- 5. Part 2 -->
   <section class="scene center" id="s-part2" data-kind="card">
-    <div class="chapter glass">
-      <div class="kicker a-k">Part 2</div>
-      <div class="rule a-r"></div>
-      <h2 class="a-h">Search, then Peek</h2>
-      <div class="sub a-s">Small answers first.</div>
+    <div class="chapter">
+      <div class="symbol a-emb"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></div>
+      <div>
+        <div class="kicker a-k">Part 2</div>
+        <h2 class="a-h">Search, then Peek</h2>
+        <div class="sub a-s">Small answers first.</div>
+      </div>
     </div>
   </section>
 
@@ -255,7 +162,7 @@
       <div class="hd" data-stage="0"><span class="tag">Search</span><span class="h">Find a slide by its text</span></div>
       <div class="hd" data-stage="1"><span class="tag">Peek</span><span class="h">The ledger appears at 12 seconds</span></div>
     </div>
-    <div class="win" data-term="search"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · synthetic recording · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="search"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · synthetic recording · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo" id="frames">
         <figure><img src="assets/demo-early.png" alt="Dashboard"><figcaption>Early <b>Dashboard</b></figcaption></figure>
         <figure><img src="assets/demo-middle.png" alt="Dashboard"><figcaption>Midpoint <b>Dashboard</b></figcaption></figure>
@@ -263,8 +170,8 @@
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">OCR reads <b>three frames</b> per 15-second Segment.</div>
-      <div class="cap glass" data-stage="1">The midpoint shows the dashboard. <b>OCR also caught the ledger.</b></div>
+      <div class="cap" data-stage="0">OCR reads <b>three frames</b> per 15-second Segment.</div>
+      <div class="cap" data-stage="1">The midpoint shows the dashboard. <b>OCR also caught the ledger.</b></div>
     </div>
   </section>
 
@@ -273,25 +180,25 @@
       <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">Rerank text on your Mac</span></div>
       <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Compare photos and video locally</span></div>
     </div>
-    <div class="win" data-term="rerank"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="rerank"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo rank" id="rank">
         <figure class="hit">
-          <figcaption>01 / Text <b>Qwen3 · 0.6B</b></figcaption>
+          <figcaption>01 / Text <b>Qwen3-Reranker-0.6B</b></figcaption>
           <strong>10 distinct Items</strong>
           <div class="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
           <p>Passages are grouped by length.</p>
         </figure>
         <figure>
-          <figcaption>02 / Visual <b>Qwen3-VL · 2B</b></figcaption>
+          <figcaption>02 / Visual <b>Qwen3-VL-Reranker-2B</b></figcaption>
           <strong>First 5 results</strong>
           <div class="slots"><span>Photo</span><span class="fixed">PDF</span><span>Video</span><span>Photo</span><span class="fixed">Text</span></div>
-          <p>Documents keep their places.</p>
+          <p>Documents keep their places. Photos decode in parallel.</p>
         </figure>
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">One video counts once, <b>leaving room for documents.</b></div>
-      <div class="cap glass" data-stage="1">Opt in once. <b>A strong document match skips visual scoring.</b></div>
+      <div class="cap" data-stage="0">One video counts once, <b>leaving room for documents.</b></div>
+      <div class="cap" data-stage="1">Opt in once. <b>A strong document match skips visual scoring.</b></div>
     </div>
   </section>
 
@@ -300,19 +207,26 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Triage</span><span class="h">Clef spots a throwaway screenshot</span></div>
     </div>
-    <div class="win" data-term="clef"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="clef"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+      <div class="demo decision" id="confidence">
+        <h3>empty_terminal_tab.png <b>Yes · 0.90 confidence</b></h3>
+        <div class="scale"><span>0.80 minimum</span></div>
+      </div>
+    </div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">Filter by confidence. <b>The screenshot stays on disk.</b></div>
+      <div class="cap" data-stage="0">Filter by confidence. <b>The screenshot stays on disk.</b></div>
     </div>
   </section>
 
   <!-- 8. Part 3 -->
   <section class="scene center" id="s-part3" data-kind="card">
-    <div class="chapter glass">
-      <div class="kicker a-k">Part 3</div>
-      <div class="rule a-r"></div>
-      <h2 class="a-h">Always on,<br><span class="nw">strictly read-only</span></h2>
-      <div class="sub a-s">Zero mutations.</div>
+    <div class="chapter">
+      <div class="symbol a-emb"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
+      <div>
+        <div class="kicker a-k">Part 3</div>
+        <h2 class="a-h">Always on, <span class="nw">strictly read-only</span></h2>
+        <div class="sub a-s">Zero mutations.</div>
+      </div>
     </div>
   </section>
 
@@ -322,29 +236,22 @@
       <div class="hd" data-stage="0"><span class="tag">Background</span><span class="h">The Catalog stays fresh on its own</span></div>
       <div class="hd" data-stage="1"><span class="tag">MCP</span><span class="h">Agents get three read-only tools</span></div>
     </div>
-    <div class="win" data-term="always"><div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="always"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
-      <div class="cap glass" data-stage="0">A LaunchAgent syncs on file changes and every five minutes. <b>Nothing is moved or rewritten.</b></div>
-      <div class="cap glass" data-stage="1">Search, peek, triage. <b>No write or delete tools.</b> Indexing stays local on Apple Silicon.</div>
+      <div class="cap" data-stage="0">A LaunchAgent syncs on file changes and every five minutes. <b>Nothing is moved or rewritten.</b></div>
+      <div class="cap" data-stage="1">Search, peek, triage. <b>No write or delete tools.</b> Indexing stays local on Apple Silicon.</div>
     </div>
   </section>
 
-  <!-- 10. Dawn closing card -->
-  <section class="scene center" id="s-dawn" data-kind="outro">
-    <div class="dawn-card" id="dawn-card">
-      <svg class="emblem a-emb" viewBox="0 0 64 64" aria-hidden="true">
-        <rect x="5" y="5" width="54" height="54" rx="15" fill="rgba(95,125,67,0.08)" stroke="#5f7d43" stroke-width="2.4"/>
-        <path d="M17 22h28M17 32h16M17 42h20" stroke="#141a15" stroke-width="3.2" stroke-linecap="round"/>
-        <circle cx="42.5" cy="35.5" r="6.2" fill="none" stroke="#5f7d43" stroke-width="2.6"/>
-        <path d="M47 40l4.6 4.6" stroke="#5f7d43" stroke-width="2.8" stroke-linecap="round"/>
-      </svg>
-      <h2 class="a-h">Index in place.<br>Find anything.</h2>
+  <section class="scene center" id="s-closing" data-kind="outro">
+    <div class="closing glass">
+      <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="ttl">Everyindex</span></div>
+      <img class="emblem a-emb" src="assets/everyindex.svg" alt="">
+      <h2 class="a-h">Index in place. Find anything.</h2>
       <div class="sub a-s">Give your AI agents local eyes across Mac, iCloud, Photos, and Drive.</div>
-      <div class="cta a-p">eidx --help</div>
+      <div class="cta query glass a-p">eidx --help<div class="key">↵</div></div>
     </div>
   </section>
-
-  <div id="black"></div>
 </div>
 <span class="measure" id="measure"></span>
 
@@ -360,10 +267,6 @@ const sub = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
 const sine = (x) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(x, 0, 1));
 const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
 const easeOutQ = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 4);
-const lerp = (a, b, p) => a + (b - a) * p;
-const mixc = (c1, c2, p) => [lerp(c1[0], c2[0], p), lerp(c1[1], c2[1], p), lerp(c1[2], c2[2], p)];
-const rgba = (c, a = 1) => `rgba(${c[0].toFixed(1)},${c[1].toFixed(1)},${c[2].toFixed(1)},${a.toFixed(4)})`;
-
 function show(el, e, dy = 14, scale0 = null) {
   if (!el) return;
   el.style.opacity = e.toFixed(4);
@@ -371,139 +274,8 @@ function show(el, e, dy = 14, scale0 = null) {
   el.style.transform = `translateY(${((1 - e) * dy).toFixed(2)}px)${s}`;
 }
 
-// ---------- locked twilight sky (100% original, procedural) ----------
-const sky = document.getElementById('sky');
-const ctx = sky.getContext('2d');
-let seed = 20261206;
-const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-const STARS = Array.from({ length: 360 }, () => {
-  const y = Math.pow(rnd(), 1.7) * 780;
-  return { x: rnd() * W, y, r: 0.45 + Math.pow(rnd(), 3.2) * 1.55, a: 0.22 + rnd() * 0.62, w: 0.4 + rnd() * 1.3, p: rnd() * 6.2832 };
-});
-function ridgeFn(base, amps, lens, phases) {
-  const pts = [];
-  for (let x = -20; x <= W + 20; x += 6) {
-    let y = base;
-    for (let k = 0; k < amps.length; k++) y += amps[k] * Math.sin((2 * Math.PI * x) / lens[k] + phases[k]);
-    pts.push([x, y]);
-  }
-  return pts;
-}
-const HILLS = [
-  { pts: ridgeFn(772, [30, 16, 6], [1500, 640, 240], [0.6, 2.1, 4.0]),
-    night: [[22, 35, 37], [16, 26, 28]], day: [[150, 182, 168], [128, 166, 146]], rimN: 0.09, rimD: 0.30 },
-  { pts: ridgeFn(862, [40, 19, 7], [1800, 760, 300], [3.4, 0.9, 1.7]),
-    night: [[16, 27, 27], [12, 20, 20]], day: [[118, 162, 94], [96, 140, 74]], rimN: 0.10, rimD: 0.42 },
-  { pts: ridgeFn(962, [44, 21, 8], [2200, 880, 340], [1.9, 4.4, 0.3]),
-    night: [[11, 19, 18], [8, 13, 13]], day: [[86, 128, 62], [64, 102, 46]], rimN: 0.11, rimD: 0.50 },
-];
-const SKY_N = { top: [7, 11, 16], up: [11, 19, 26], mid: [19, 33, 40], hor: [40, 54, 54] };
-const SKY_D = { top: [118, 172, 222], up: [160, 202, 236], mid: [212, 230, 238], hor: [252, 232, 200] };
-const MOON = (() => {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const m = c.getContext('2d');
-  m.fillStyle = 'rgb(236, 240, 228)'; m.beginPath(); m.arc(32, 32, 17, 0, 6.2832); m.fill();
-  m.globalCompositeOperation = 'destination-out';
-  m.beginPath(); m.arc(40, 26, 15.5, 0, 6.2832); m.fill();
-  return c;
-})();
-const CLOUDS = [[380, 250, 260, 46], [760, 180, 190, 32], [1260, 300, 300, 50], [1640, 210, 220, 36]];
-
-function drawSky(t, d) {
-  const dT = sine(sub(d, 0.18, 1.0)), dU = sine(sub(d, 0.10, 0.92)), dM = sine(sub(d, 0.04, 0.84)), dH = sine(sub(d, 0.0, 0.74));
-  const g = ctx.createLinearGradient(0, 0, 0, 800);
-  g.addColorStop(0.0, rgba(mixc(SKY_N.top, SKY_D.top, dT)));
-  g.addColorStop(0.34, rgba(mixc(SKY_N.up, SKY_D.up, dU)));
-  g.addColorStop(0.70, rgba(mixc(SKY_N.mid, SKY_D.mid, dM)));
-  g.addColorStop(1.0, rgba(mixc(SKY_N.hor, SKY_D.hor, dH)));
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-
-  // faint warm horizon glow (night) that becomes the rising sun (dawn)
-  const sunY = lerp(860, 700, easeOut(d));
-  const glowA = 0.09 + 0.76 * Math.pow(dH, 1.2);
-  const rg = ctx.createRadialGradient(1380, sunY, 0, 1380, sunY, lerp(900, 760, d));
-  rg.addColorStop(0, `rgba(255, 224, 164, ${glowA.toFixed(4)})`);
-  rg.addColorStop(0.35, `rgba(246, 206, 146, ${(glowA * 0.42).toFixed(4)})`);
-  rg.addColorStop(1, 'rgba(240, 200, 140, 0)');
-  ctx.fillStyle = rg;
-  ctx.fillRect(0, 0, W, H);
-
-  // stars + moon fade out at dawn (locked positions, gentle twinkle)
-  const starK = Math.pow(1 - clamp(d * 1.25, 0, 1), 1.5);
-  if (starK > 0.001) {
-    for (const s of STARS) {
-      const tw = 0.80 + 0.20 * Math.sin(t * s.w + s.p);
-      const fadeLow = 1 - sub(s.y, 520, 780) * 0.75;
-      const a = s.a * tw * fadeLow * starK;
-      ctx.fillStyle = `rgba(232, 238, 226, ${a.toFixed(4)})`;
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.2832); ctx.fill();
-      if (s.r > 1.45) {
-        const hg = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r * 5);
-        hg.addColorStop(0, `rgba(220, 232, 214, ${(a * 0.22).toFixed(4)})`);
-        hg.addColorStop(1, 'rgba(220, 232, 214, 0)');
-        ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(s.x, s.y, s.r * 5, 0, 6.2832); ctx.fill();
-      }
-    }
-    const mg = ctx.createRadialGradient(1546, 176, 0, 1546, 176, 120);
-    mg.addColorStop(0, `rgba(226, 234, 214, ${(0.16 * starK).toFixed(4)})`);
-    mg.addColorStop(1, 'rgba(226, 234, 214, 0)');
-    ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(1546, 176, 120, 0, 6.2832); ctx.fill();
-    ctx.globalAlpha = 0.92 * starK;
-    ctx.drawImage(MOON, 1546 - 32, 176 - 32);
-    ctx.globalAlpha = 1;
-  }
-
-  // soft dawn clouds
-  if (d > 0.001) {
-    const ca = 0.55 * sine(sub(d, 0.3, 1.0));
-    for (const [cx, cy, rx, ry] of CLOUDS) {
-      ctx.save(); ctx.translate(cx, cy); ctx.scale(1, ry / rx);
-      const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-      cg.addColorStop(0, `rgba(255, 255, 255, ${ca.toFixed(4)})`);
-      cg.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(0, 0, rx, 0, 6.2832); ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  // rolling hills, back to front, with a quiet rim light and haze between layers
-  HILLS.forEach((hl, i) => {
-    const dl = sine(sub(d, 0.06 + i * 0.07, 0.86 + i * 0.05));
-    const top = mixc(hl.night[0], hl.day[0], dl), bot = mixc(hl.night[1], hl.day[1], dl);
-    let minY = 1e9; for (const p of hl.pts) minY = Math.min(minY, p[1]);
-    const hg = ctx.createLinearGradient(0, minY, 0, H);
-    hg.addColorStop(0, rgba(top)); hg.addColorStop(1, rgba(bot));
-    ctx.beginPath(); ctx.moveTo(hl.pts[0][0], H);
-    for (const p of hl.pts) ctx.lineTo(p[0], p[1]);
-    ctx.lineTo(hl.pts[hl.pts.length - 1][0], H); ctx.closePath();
-    ctx.fillStyle = hg; ctx.fill();
-    ctx.beginPath(); hl.pts.forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-    const rimC = mixc([175, 197, 142], [255, 240, 200], dl);
-    ctx.strokeStyle = rgba(rimC, lerp(hl.rimN, hl.rimD, dl)); ctx.lineWidth = 1.4; ctx.stroke();
-    if (i < 2) {
-      const hz = ctx.createLinearGradient(0, minY + 20, 0, minY + 190);
-      const hc = mixc([120, 150, 146], [236, 236, 214], dl);
-      hz.addColorStop(0, rgba(hc, 0)); hz.addColorStop(0.5, rgba(hc, lerp(0.035, 0.16, dl))); hz.addColorStop(1, rgba(hc, 0));
-      ctx.fillStyle = hz; ctx.fillRect(0, minY + 20, W, 170);
-    }
-  });
-
-  // night scrim + vignette keep glass cards calm and legible
-  const sc = ctx.createLinearGradient(0, 0, 0, H);
-  const nk = 1 - d;
-  sc.addColorStop(0, `rgba(8, 12, 16, ${(0.30 * nk).toFixed(4)})`);
-  sc.addColorStop(0.5, `rgba(8, 12, 14, ${(0.10 * nk).toFixed(4)})`);
-  sc.addColorStop(1, `rgba(6, 10, 10, ${(0.22 * nk).toFixed(4)})`);
-  ctx.fillStyle = sc; ctx.fillRect(0, 0, W, H);
-  const vg = ctx.createRadialGradient(W / 2, H * 0.48, H * 0.35, W / 2, H * 0.48, H * 1.05);
-  vg.addColorStop(0, 'rgba(0,0,0,0)');
-  vg.addColorStop(1, `rgba(0, 0, 0, ${lerp(0.42, 0.10, d).toFixed(4)})`);
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
-}
-
 // ---------- terminal engine ----------
-const LH = 29, CAP = 23, COLS = 126;
+const LH = 29, CAP = 23;
 const PRIV = 'Privacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.';
 const PRIV_MCP = 'Privacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac; source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.';
 const LA = 'com.everyindex.sync';
@@ -583,6 +355,7 @@ const TERMS = {
       { out: "[0.9033] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.90) - empty_terminal_tab.png", id: 'search_decision' },
       { prompt: true },
     ],
+    panel: { el: 'confidence', from: 2.15 },
     rings: [{ a: 'triage_select', b: 'triage_select', to: 3.25 }, { a: 'search_decision', b: 'search_decision', to: 5.6 }],
   },
   always: {
@@ -611,6 +384,7 @@ const TERMS = {
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const HL = [
+  [/^(\[OK +\])/g, 'ok'],
   [/(?<=^Synced [^\n]*)(updated=0)/g, 'iv'],
   [/(non-private|speech-to-text|privacy-preserving)/g, 'nw'],
   [/(\d\.\d{3} total)/g, 'sg'],
@@ -641,7 +415,6 @@ function buildTerm(name, spec) {
   const win = document.querySelector(`[data-term="${name}"]`);
   const host = win.querySelector('.lines');
   const body = win.querySelector('.body');
-  const ringsEl = [];
   const lines = [];
   let cursorT = 0;
   let row = 0;
@@ -695,7 +468,6 @@ function buildTerm(name, spec) {
     const el = document.createElement('div');
     el.className = 'ring';
     body.appendChild(el);
-    ringsEl.push(el);
     const ia = ids[r.a], ib = ids[r.b];
     if (ia == null || ib == null) throw new Error(`ring ids ${r.a}/${r.b} missing in ${name}`);
     const from = Math.max(r.from != null ? r.from : -1, lines[ib].reveal + 0.15);
@@ -735,7 +507,7 @@ function renderTerm(T, u) {
     L.el.style.transform = `translateY(${(-scroll).toFixed(2)}px)`;
     let op = 1;
     for (const r of T.rings) {
-      if (r.k > 0 && (i < r.ia || i > r.ib)) op = Math.min(op, 1 - (L.kind === 'cmd' ? 0.24 : 0.64) * r.k);
+      if (r.k > 0 && (i < r.ia || i > r.ib)) op = Math.min(op, 1 - (L.kind === 'cmd' ? 0.08 : 0.22) * r.k);
     }
     L.el.style.opacity = op.toFixed(4);
   });
@@ -765,14 +537,11 @@ await Promise.all(Array.from(document.images, (img) => img.decode()));
 for (const [name, spec] of Object.entries(TERMS)) TERM[name] = buildTerm(name, spec);
 
 const IN = TIMING.transition.in, OUT = TIMING.transition.out;
-const SUN = TIMING.sunrise;
-const black = document.getElementById('black');
-const mist = document.getElementById('mist');
 const q = (root, sel) => root.querySelector(sel);
 
 function cardIn(root, u, t0 = 0) {
   const k = (a, b) => easeOut(sub(u, t0 + a, t0 + b));
-  const card = root.querySelector('.hero, .chapter, .dawn-card');
+  const card = root.querySelector('.hero, .chapter, .closing');
   if (card) {
     const c = easeOutQ(sub(u, t0, t0 + 0.5));
     card.style.opacity = c.toFixed(4);
@@ -780,17 +549,16 @@ function cardIn(root, u, t0 = 0) {
   }
   show(q(root, '.a-emb'), k(0.08, 0.5), 12);
   show(q(root, '.a-k'), k(0.12, 0.5), 10);
-  const r = q(root, '.a-r'); if (r) r.style.transform = `scaleX(${k(0.18, 0.6).toFixed(4)})`;
+  const query = q(root, '.query span');
+  if (query) query.textContent = 'ledger 7742'.slice(0, 1 + Math.round(10 * sub(u, .8, 1.75)));
   show(q(root, '.a-h'), k(0.2, 0.68), 20);
   show(q(root, '.a-s'), k(0.32, 0.8), 14);
   show(q(root, '.a-p'), k(0.44, 0.92), 10);
 }
 
 function overviewIn(root, u) {
-  const hd = q(root, '.ov-head');
-  show(hd, easeOut(sub(u, 0, 0.45)), 14);
-  const r = q(root, '.a-r'); r.style.transform = `scaleX(${easeOut(sub(u, 0.05, 0.5)).toFixed(4)})`;
-  ['.a-c1', '.a-c2', '.a-c3'].forEach((sel, i) => show(q(root, sel), easeOutQ(sub(u, 0.18 + i * 0.16, 0.7 + i * 0.16)), 26));
+  show(q(root, '.overview'), easeOutQ(sub(u, 0, IN)), 26, .97);
+  ['.a-c1', '.a-c2', '.a-c3'].forEach((sel, i) => show(q(root, sel), easeOutQ(sub(u, 0.18 + i * 1.9, 0.7 + i * 1.9)), 26));
 }
 
 function beatIn(s, u) {
@@ -816,22 +584,12 @@ function beatIn(s, u) {
     root.querySelectorAll('figure').forEach((card, i) => {
       const active = i === (u < stages[1] ? 0 : 1);
       card.classList.toggle('hit', active);
-      card.style.opacity = active ? '1' : '0.55';
+      card.style.opacity = active ? '1' : '0.80';
     });
   }
 }
 
 window.renderAt = function (t) {
-  const d = sine(sub(t, SUN.start, SUN.end));
-  drawSky(t, d);
-  black.style.opacity = (1 - sine(sub(t, 0, 0.7))).toFixed(4);
-  let mistA = 0;
-  for (let i = 1; i < SCN.length - 1; i++) {
-    const b = SCN[i].start;
-    mistA = Math.max(mistA, Math.sin(Math.PI * sub(t, b - 0.3, b + 0.45)) * 0.32);
-  }
-  mist.style.opacity = mistA.toFixed(4);
-
   for (let i = 0; i < SCN.length; i++) {
     const s = SCN[i];
     const isLast = i === SCN.length - 1;
@@ -841,9 +599,9 @@ window.renderAt = function (t) {
     const outE = isLast ? 1 : 1 - sine(sub(u, dur - OUT, dur));
     s.el.style.visibility = 'visible';
     s.el.style.opacity = outE.toFixed(4);
-    if (s.id === 'title') cardIn(s.el, u, 0.3);
+    if (s.id === 'title') cardIn(s.el, u + 0.15);
     else if (s.id === 'overview') overviewIn(s.el, u);
-    else if (s.id === 'dawn') cardIn(s.el, u, SUN.cardIn - s.start);
+    else if (s.kind === 'outro') cardIn(s.el, u);
     else if (s.kind === 'card') cardIn(s.el, u);
     else if (s.kind === 'beat') beatIn(s, u);
   }
@@ -852,6 +610,7 @@ window.renderAt = function (t) {
 // ---------- QA hooks (used by render.ts) ----------
 const words = (str) => String(str || '').replace(/\s+/g, ' ').trim().split(' ').filter((w) => /[A-Za-z0-9]/.test(w)).length;
 window.__copyManifest = function () {
+  window.renderAt(TIMING.poster);
   return SCN.map((s) => {
     if (s.kind === 'beat') {
       const heads = s.el.querySelectorAll('.beat-head .hd');
@@ -865,8 +624,8 @@ window.__copyManifest = function () {
         })),
       };
     }
-    const visible = s.id === 'dawn' ? s.end - TIMING.sunrise.cardIn : s.end - s.start;
-    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.pill,.cta')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ')).join(' ');
+    const visible = s.end - s.start;
+    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query span,.cta')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ')).join(' ');
     return { id: s.id, kind: 'card', start: s.start, end: s.end, visible, text: text.replace(/\s+/g, ' ').trim(), words: words(text) };
   });
 };
@@ -884,7 +643,7 @@ window.__layoutQa = function (t) {
   const vis = (el) => { let e = el; while (e && e !== document.body) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.5) return false; e = e.parentElement; } return true; };
   const live = SCN.filter((s) => s.el.style.visibility === 'visible');
   for (const s of live) {
-    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.pill,.cta,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span');
+    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query span,.cta,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span,.scale span');
     texts.forEach((el) => {
       if (!vis(el)) return;
       if (el.scrollWidth > el.clientWidth + 1) issues.push(`${s.id}: horizontal clip in "${el.textContent.trim().slice(0, 40)}"`);
