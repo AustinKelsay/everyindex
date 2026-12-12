@@ -114,6 +114,8 @@ class ClipstralMlxEngine:
         self._processor: Any = None
         self._root: Path | None = None
         self._preprocess: Any = None
+        self._tokenizer: Any = None
+        self._tokenizer_eos_id: int | None = None
 
     def _resolve_snapshot_dir(self) -> Path:
         local = Path(self.model_id)
@@ -179,6 +181,22 @@ class ClipstralMlxEngine:
             self._model = model
             self._root = snap_dir
             self._preprocess = preprocess_mod
+            # Load the 16 MB tokenizer.json once per worker instead of re-parsing it on every query.
+            tok_path = snap_dir / "tokenizer.json"
+            if tok_path.is_file():
+                try:
+                    from tokenizers import Tokenizer  # type: ignore[import-not-found]
+
+                    tok = Tokenizer.from_file(str(tok_path))
+                    pad_id = tok.token_to_id("<pad>")
+                    eos_id = tok.token_to_id("</s>")
+                    if pad_id is not None and eos_id is not None:
+                        tok.enable_padding(direction="right", pad_id=pad_id, pad_token="<pad>")
+                        self._tokenizer = tok
+                        self._tokenizer_eos_id = eos_id
+                except Exception:
+                    self._tokenizer = None
+                    self._tokenizer_eos_id = None
             return
 
         try:
@@ -204,10 +222,19 @@ class ClipstralMlxEngine:
             import mlx.core as mx  # type: ignore[import-not-found]
             import numpy as np
 
-            inputs = {
-                key: mx.array(val)
-                for key, val in self._preprocess.tokenize([text], self._root).items()
-            }
+            if self._tokenizer is not None and self._tokenizer_eos_id is not None:
+                batch = self._tokenizer.encode_batch([text], add_special_tokens=True)
+                if not all(self._tokenizer_eos_id in item.ids for item in batch):
+                    raise ValueError("Tokenizer did not insert the required EOS token")
+                tokenized = {
+                    "input_ids": np.asarray([item.ids for item in batch], dtype=np.int64),
+                    "attention_mask": np.asarray(
+                        [item.attention_mask for item in batch], dtype=np.int64
+                    ),
+                }
+            else:
+                tokenized = self._preprocess.tokenize([text], self._root)
+            inputs = {key: mx.array(val) for key, val in tokenized.items()}
             out = np.asarray(self._model.get_text_features(**inputs))
             return _l2_normalize(_to_flat_float_list(out))
 

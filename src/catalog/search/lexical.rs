@@ -19,7 +19,8 @@ impl Catalog {
         let Some(and_expr) = build_fts_query(raw_text, false) else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let exact_matches = self.run_fts_query(&and_expr, source, limit, max_snippet_chars)?;
+        let exact_matches =
+            self.run_fts_query(&and_expr, raw_text, source, limit, max_snippet_chars)?;
         let mut or_only = Vec::new();
 
         if exact_matches.len() < limit
@@ -30,7 +31,8 @@ impl Catalog {
                 .iter()
                 .map(|m| (m.item_id, m.segment_id))
                 .collect();
-            let or_matches = self.run_fts_query(&or_expr, source, limit, max_snippet_chars)?;
+            let or_matches =
+                self.run_fts_query(&or_expr, raw_text, source, limit, max_snippet_chars)?;
             for m in or_matches {
                 if seen.insert((m.item_id, m.segment_id)) {
                     or_only.push(m);
@@ -61,43 +63,66 @@ impl Catalog {
         let Some(and_expr) = build_fts_query(raw_text, false) else {
             return Ok(Vec::new());
         };
-        self.run_fts_query(&and_expr, source, limit, max_snippet_chars)
+        self.run_fts_query(&and_expr, raw_text, source, limit, max_snippet_chars)
     }
 
     fn run_fts_query(
         &self,
         fts_expr: &str,
+        raw_text: &str,
         source: Option<&str>,
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<Match>> {
+        // Compute BM25 ranking and LIMIT *before* reading `interpretations.content`, instead of
+        // calling FTS5 `snippet()` inside the pre-LIMIT projection (which forces SQLite to scan
+        // and tokenize every OR-matched document before sorting).
         let sql = r#"
+            WITH matched AS (
+                SELECT
+                    interpretations.id AS interp_id,
+                    items.id AS item_id,
+                    interpretations.segment_id,
+                    segments.segment_index,
+                    segments.start_ms,
+                    segments.end_ms,
+                    items.locator,
+                    items.relative_path,
+                    sources.name AS source_name,
+                    items.media_kind,
+                    interpretations.kind AS interp_kind,
+                    bm25(interpretations_fts) AS rank
+                FROM interpretations_fts
+                JOIN interpretations ON interpretations.id = interpretations_fts.rowid
+                JOIN items ON items.id = interpretations.item_id
+                JOIN sources ON sources.id = items.source_id
+                LEFT JOIN segments ON segments.id = interpretations.segment_id
+                WHERE interpretations_fts MATCH ?1
+                  AND items.status = 'active'
+                  AND (?2 IS NULL OR sources.name = ?2)
+                ORDER BY rank ASC, items.id ASC, COALESCE(interpretations.segment_id, -1) ASC
+                LIMIT ?3
+            )
             SELECT
-                items.id,
-                interpretations.segment_id,
-                segments.segment_index,
-                segments.start_ms,
-                segments.end_ms,
-                items.locator,
-                items.relative_path,
-                sources.name,
-                items.media_kind,
-                interpretations.kind,
-                bm25(interpretations_fts) AS rank,
-                snippet(interpretations_fts, 0, '', '', '...', 24) AS raw_snippet
-            FROM interpretations_fts
-            JOIN interpretations ON interpretations.id = interpretations_fts.rowid
-            JOIN items ON items.id = interpretations.item_id
-            JOIN sources ON sources.id = items.source_id
-            LEFT JOIN segments ON segments.id = interpretations.segment_id
-            WHERE interpretations_fts MATCH ?1
-              AND items.status = 'active'
-              AND (?2 IS NULL OR sources.name = ?2)
-            ORDER BY rank ASC, items.id ASC, COALESCE(interpretations.segment_id, -1) ASC
-            LIMIT ?3
+                m.item_id,
+                m.segment_id,
+                m.segment_index,
+                m.start_ms,
+                m.end_ms,
+                m.locator,
+                m.relative_path,
+                m.source_name,
+                m.media_kind,
+                m.interp_kind,
+                m.rank,
+                interpretations.content
+            FROM matched m
+            JOIN interpretations ON interpretations.id = m.interp_id
+            ORDER BY m.rank ASC, m.item_id ASC, COALESCE(m.segment_id, -1) ASC
         "#;
 
-        let mut stmt = self.conn.prepare(sql)?;
+        let query_terms = extract_query_terms(raw_text);
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = stmt.query_map(params![fts_expr, source, limit as i64], |row| {
             let media_str: String = row.get(8)?;
             let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
@@ -117,8 +142,9 @@ impl Catalog {
                 _ => item_locator,
             };
             let raw_rank: f64 = row.get(10)?;
-            let raw_snippet: String = row.get(11)?;
+            let content: String = row.get(11)?;
             let relative_path: String = row.get(6)?;
+            let raw_snippet = extract_query_snippet(&content, &query_terms, max_snippet_chars);
             let snippet = format_compact_snippet(&raw_snippet, &relative_path, max_snippet_chars);
 
             Ok(Match {
@@ -145,6 +171,79 @@ impl Catalog {
     }
 }
 
+fn extract_query_terms(raw: &str) -> Vec<String> {
+    let mut terms: Vec<String> = raw
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty() && t.chars().any(char::is_alphanumeric))
+        .collect();
+    // Prefer longer/more specific terms first when centering the excerpt.
+    terms.sort_by_key(|t| std::cmp::Reverse(t.chars().count()));
+    terms.dedup();
+    terms
+}
+
+/// Extracts a bounded excerpt centered around the first matched query term in `content`
+/// without invoking SQLite FTS5 `snippet()`.
+fn extract_query_snippet(content: &str, query_terms: &[String], max_chars: usize) -> String {
+    if content.trim().is_empty() {
+        return String::new();
+    }
+    let window_chars = max_chars.max(64);
+    let lowered = content.to_lowercase();
+    // Only use byte offsets from `lowered` directly on `content` when byte lengths match;
+    // otherwise slice `lowered`? No, map via char indices cleanly when lengths differ!
+    let match_char_idx = query_terms.iter().find_map(|term| {
+        let pos = lowered.find(term.as_str())?;
+        Some(lowered[..pos].chars().count())
+    });
+
+    let Some(hit_char) = match_char_idx else {
+        // Fallback: opening window of `content`.
+        return content.chars().take(window_chars + 32).collect();
+    };
+
+    let lead = window_chars / 3;
+    let start_char = hit_char.saturating_sub(lead);
+    let end_char = start_char + window_chars;
+
+    let mut char_iter = content.char_indices();
+    let start_byte = if start_char == 0 {
+        0
+    } else {
+        char_iter.nth(start_char).map_or(content.len(), |(b, _)| b)
+    };
+    // Advance start_byte forward to a word boundary when slicing mid-document, without passing hit.
+    let mut slice_start = start_byte;
+    if slice_start > 0
+        && let Some(rel_ws) = content[slice_start..].find(char::is_whitespace)
+    {
+        let candidate = slice_start + rel_ws;
+        let hit_byte = content
+            .char_indices()
+            .nth(hit_char)
+            .map_or(content.len(), |(b, _)| b);
+        if candidate < hit_byte {
+            slice_start = candidate;
+        }
+    }
+
+    let slice_end = content
+        .char_indices()
+        .nth(end_char)
+        .map_or(content.len(), |(b, _)| b);
+    let excerpt = content[slice_start..slice_end.max(slice_start)].trim();
+    let mut out = String::with_capacity(excerpt.len() + 6);
+    if slice_start > 0 && !excerpt.is_empty() {
+        out.push_str("...");
+    }
+    out.push_str(excerpt);
+    if slice_end < content.len() && !excerpt.is_empty() {
+        out.push_str("...");
+    }
+    out
+}
+
 fn build_fts_query(raw: &str, use_or: bool) -> Option<String> {
     let tokens: Vec<String> = raw
         .split_whitespace()
@@ -164,5 +263,33 @@ fn build_fts_query(raw: &str, use_or: bool) -> Option<String> {
         Some(tokens.join(" OR "))
     } else {
         Some(tokens.join(" "))
+    }
+}
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::*;
+
+    #[test]
+    fn centers_excerpt_around_matched_term_in_long_document() {
+        let prefix = "filler ".repeat(120);
+        let content = format!("{prefix}target marker-zq appears right here in the middle");
+        let terms = extract_query_terms("marker-zq");
+        let snippet = extract_query_snippet(&content, &terms, 120);
+        assert!(snippet.contains("marker-zq"));
+        assert!(snippet.starts_with("..."));
+        assert!(!snippet.contains("filler filler filler filler filler filler filler"));
+    }
+
+    #[test]
+    fn handles_unicode_and_missing_terms_safely() {
+        let content = "Café résumé — naïve façade — İstanbul budget notes 2026";
+        let terms = extract_query_terms("budget");
+        let snippet = extract_query_snippet(content, &terms, 64);
+        assert!(snippet.contains("budget"));
+
+        let fallback = extract_query_snippet(content, &extract_query_terms("unmatched"), 64);
+        assert!(fallback.starts_with("Café"));
+        assert!(extract_query_snippet("   ", &terms, 64).is_empty());
     }
 }

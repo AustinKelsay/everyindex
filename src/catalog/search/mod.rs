@@ -276,10 +276,10 @@ impl Catalog {
             && !dense_confident
             && visual_top < NO_MATCH_VISUAL_COSINE;
         let fused = fuse_dense(base, dense_matches, candidate_limit);
-        Ok(SearchOutcome {
-            matches: self.finalize_text_matches(fused, query, limit)?,
-            confident: !no_confident_match,
-        })
+        let (matches, evidence) = self.finalize_text_matches_with_evidence(fused, query, limit)?;
+        let confident =
+            calibrate_confidence(!no_confident_match, exact_n, dense_confident, evidence);
+        Ok(SearchOutcome { matches, confident })
     }
 
     /// Applies media and Decision filters, pushes exact byte-identical duplicate files behind
@@ -290,16 +290,31 @@ impl Catalog {
         query: &SearchQuery,
         limit: usize,
     ) -> Result<Vec<Match>> {
+        Ok(self
+            .finalize_text_matches_with_evidence(hits, query, limit)?
+            .0)
+    }
+
+    fn finalize_text_matches_with_evidence(
+        &self,
+        hits: Vec<Match>,
+        query: &SearchQuery,
+        limit: usize,
+    ) -> Result<(Vec<Match>, rerank::RerankEvidence)> {
         let filtered = self.apply_item_filters(hits, query, usize::MAX)?;
         let mut reordered = self.demote_exact_duplicate_files(filtered)?;
+        let mut evidence = rerank::RerankEvidence::default();
         if query.rerank.unwrap_or(self.rerank_enabled) && self.reranker.is_some() {
             // All preparation/model errors degrade to the exact original order and scores.
-            if let Ok(Some(reranked)) = self.rerank_matches(&reordered, query) {
-                reordered = self.demote_exact_duplicate_files(reranked)?;
+            if let Ok((reranked, ev)) = self.rerank_matches(&reordered, query) {
+                evidence = ev;
+                if let Some(reranked) = reranked {
+                    reordered = self.demote_exact_duplicate_files(reranked)?;
+                }
             }
         }
         reordered.truncate(limit);
-        Ok(reordered)
+        Ok((reordered, evidence))
     }
 
     /// Pushes later Items that share a non-empty `content_hash` with an earlier Item behind
@@ -670,6 +685,44 @@ const SEMANTIC_DENSE_DEPTH: usize = 20;
 /// 0.21 (Ledger `evals/hillclimb/ledgers/2026-12-09-visual-floor.md`): visual-only scores of
 /// 0.21-0.24 were mostly confident false positives on queries with no answer.
 const NO_MATCH_VISUAL_COSINE: f64 = 0.24;
+/// Post-rerank rescue floors: when pre-rerank signals fell just below cutoff, a strong Stage-1
+/// text or Stage-2 visual cross-encoder confirmation on the top result restores `confident = true`.
+const RERANK_CONFIDENT_TEXT_RESCUE: f64 = 0.50;
+const RERANK_CONFIDENT_VISUAL_RESCUE: f64 = 0.22;
+/// Post-rerank visual-only veto: when confidence rested solely on Clipstral visual cosine
+/// (`exact_n == 0` and `!dense_confident`) and Stage-2 visual reranking ran but rejected every
+/// candidate below `RERANK_VISUAL_VETO_FLOOR` (with no Stage-1 text score >= `RERANK_TEXT_VETO_FLOOR`),
+/// demote to `confident = false`.
+const RERANK_VISUAL_VETO_FLOOR: f64 = 0.08;
+const RERANK_TEXT_VETO_FLOOR: f64 = 0.10;
+
+fn calibrate_confidence(
+    base_confident: bool,
+    exact_n: usize,
+    dense_confident: bool,
+    evidence: rerank::RerankEvidence,
+) -> bool {
+    if !base_confident {
+        let rescued_by_text = evidence
+            .top_text_prob
+            .is_some_and(|p| p >= RERANK_CONFIDENT_TEXT_RESCUE);
+        let rescued_by_visual = evidence
+            .top_visual_prob
+            .is_some_and(|p| p >= RERANK_CONFIDENT_VISUAL_RESCUE);
+        return rescued_by_text || rescued_by_visual;
+    }
+    if exact_n == 0
+        && !dense_confident
+        && let Some(max_vl) = evidence.max_visual_prob
+        && max_vl < RERANK_VISUAL_VETO_FLOOR
+        && evidence
+            .max_text_prob
+            .is_none_or(|p| p < RERANK_TEXT_VETO_FLOOR)
+    {
+        return false;
+    }
+    true
+}
 
 /// Second-stage RRF: the lexical + visual ranking (weight 1) plus the dense Item ranking,
 /// which only counts when its top cosine is confident (a gated fusion; ADR 0012). Each dense
@@ -906,5 +959,68 @@ mod exact_duplicate_pushdown_tests {
         let out = reorder_exact_duplicate_files(input, &hashes);
         let ids: Vec<i64> = out.iter().map(|m| m.item_id).collect();
         assert_eq!(ids, vec![1, 2, 3]);
+    }
+}
+
+#[cfg(test)]
+mod confidence_calibration_tests {
+    use super::rerank::RerankEvidence;
+    use super::*;
+
+    #[test]
+    fn rescues_unconfident_results_confirmed_by_text_or_visual_reranker() {
+        let by_text = RerankEvidence {
+            top_text_prob: Some(0.65),
+            top_visual_prob: None,
+            max_text_prob: Some(0.65),
+            max_visual_prob: None,
+        };
+        assert!(calibrate_confidence(false, 0, false, by_text));
+
+        let by_visual = RerankEvidence {
+            top_text_prob: None,
+            top_visual_prob: Some(0.24),
+            max_text_prob: None,
+            max_visual_prob: Some(0.24),
+        };
+        assert!(calibrate_confidence(false, 0, false, by_visual));
+
+        let weak = RerankEvidence {
+            top_text_prob: Some(0.10),
+            top_visual_prob: Some(0.15),
+            max_text_prob: Some(0.10),
+            max_visual_prob: Some(0.15),
+        };
+        assert!(!calibrate_confidence(false, 0, false, weak));
+    }
+
+    #[test]
+    fn vetoes_visual_only_false_positives_rejected_by_both_rerankers() {
+        let rejected = RerankEvidence {
+            top_text_prob: Some(0.01),
+            top_visual_prob: Some(0.04),
+            max_text_prob: Some(0.02),
+            max_visual_prob: Some(0.05),
+        };
+        assert!(!calibrate_confidence(true, 0, false, rejected));
+        // Never veto when lexical exact or dense retrieval was confident.
+        assert!(calibrate_confidence(true, 1, false, rejected));
+        assert!(calibrate_confidence(true, 0, true, rejected));
+        // Never veto when Stage-2 visual reranking did not run.
+        let no_visual = RerankEvidence {
+            top_text_prob: Some(0.01),
+            top_visual_prob: None,
+            max_text_prob: Some(0.02),
+            max_visual_prob: None,
+        };
+        assert!(calibrate_confidence(true, 0, false, no_visual));
+        // Never veto when Stage-2 visual score clears the floor.
+        let borderline = RerankEvidence {
+            top_text_prob: None,
+            top_visual_prob: Some(0.14),
+            max_text_prob: None,
+            max_visual_prob: Some(0.14),
+        };
+        assert!(calibrate_confidence(true, 0, false, borderline));
     }
 }
