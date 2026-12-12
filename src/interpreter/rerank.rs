@@ -17,12 +17,18 @@ pub const DEFAULT_RERANK_MODEL: &str = "mlx-community/Qwen3-Reranker-0.6B-4bit";
 pub const RERANK_MODEL_REVISION: &str = "5f324548f1d20c2b5a450f126fc6ef2fb1126524";
 /// Size of the one-time text reranker model download, in megabytes, for user-facing notes.
 pub const RERANK_MODEL_DOWNLOAD_MB: u32 = 335;
+pub const DEFAULT_DEEP_RERANK_MODEL: &str = "vserifsaglam/Qwen3-Reranker-4B-4bit-MLX";
+/// Pinned Hugging Face revision of [`DEFAULT_DEEP_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
+pub const DEEP_RERANK_MODEL_REVISION: &str = "9655b27c01d2ff1c49f7e672a04b70d630161b46";
+/// Size of the optional 4B deep text reranker escalator download, in megabytes.
+pub const DEEP_RERANK_MODEL_DOWNLOAD_MB: u32 = 2173;
 pub const DEFAULT_VISUAL_RERANK_MODEL: &str = "arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit";
 /// Pinned Hugging Face revision of [`DEFAULT_VISUAL_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
 pub const VISUAL_RERANK_MODEL_REVISION: &str = "adea566fa8d913bf78bbded001f9419e21c62cf8";
 /// Size of the one-time visual reranker model download, in megabytes, for user-facing notes.
 pub const VISUAL_RERANK_MODEL_DOWNLOAD_MB: u32 = 1796;
 const RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const DEEP_RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const VISUAL_RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const RERANK_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -91,6 +97,25 @@ pub fn rerank_model_cached() -> bool {
     })
 }
 
+/// True when the optional pinned 4B deep text reranker weights (`Qwen3-Reranker-4B-4bit-MLX`)
+/// are complete on disk (via `EIDX_RERANK_DEEP_MODEL_PATH` or the Hugging Face cache).
+/// A filesystem probe only; never spawns or downloads.
+pub fn deep_rerank_model_cached() -> bool {
+    if let Some(path) = std::env::var_os("EIDX_RERANK_DEEP_MODEL_PATH").filter(|v| !v.is_empty()) {
+        return has_cached_model_files(Path::new(&path));
+    }
+    hub_cache_dir().is_some_and(|hub| {
+        has_cached_model_files(
+            &hub.join(format!(
+                "models--{}",
+                DEFAULT_DEEP_RERANK_MODEL.replace('/', "--")
+            ))
+            .join("snapshots")
+            .join(DEEP_RERANK_MODEL_REVISION),
+        )
+    })
+}
+
 /// True when the pinned local visual reranker weights (`Qwen3-VL-Reranker-2B-mlx-4bit`) are
 /// complete on disk (via `EIDX_VISUAL_RERANK_MODEL_PATH` or the Hugging Face cache).
 /// A filesystem probe only; never spawns or downloads.
@@ -149,6 +174,12 @@ fn fetch_launch_error(err: &std::io::Error) -> InterpreterError {
 /// snapshot.
 pub fn fetch_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
     run_fetch_flag(helper_script.as_ref(), "--fetch")
+}
+
+/// Downloads the optional pinned 4B deep text reranker weights (`2.2 GB`) into the Hugging Face
+/// cache in the foreground (`--fetch-deep`). Never called during search.
+pub fn fetch_deep_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
+    run_fetch_flag(helper_script.as_ref(), "--fetch-deep")
 }
 
 /// Downloads the pinned visual reranker weights (`1.8 GB`) into the Hugging Face cache in the
@@ -454,7 +485,10 @@ impl RerankSubprocessInterpreter {
         let script = helper_script.as_ref();
         let probe_script = script.to_path_buf();
         let probe_visual_script = script.to_path_buf();
-        Self::from_command(
+        let deep_active = std::env::var_os("EIDX_RERANK_DEEP").as_deref()
+            != Some(std::ffi::OsStr::new("0"))
+            && deep_rerank_model_cached();
+        let interpreter = Self::from_command(
             "uv",
             uv_helper_args(script),
             DEFAULT_RERANK_MODEL.to_string(),
@@ -463,7 +497,12 @@ impl RerankSubprocessInterpreter {
         .with_availability(move || probe_script.is_file() && rerank_model_cached())
         .with_visual_availability(move || {
             probe_visual_script.is_file() && visual_rerank_model_cached()
-        })
+        });
+        if deep_active {
+            interpreter.with_timeout(DEEP_RERANK_REQUEST_TIMEOUT)
+        } else {
+            interpreter
+        }
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.

@@ -228,6 +228,56 @@ fn check_rerank_model(cli: &Cli) -> DoctorCheck {
     }
 }
 
+fn check_deep_rerank_model(cli: &Cli) -> DoctorCheck {
+    use everyindex::interpreter::{
+        DEEP_RERANK_MODEL_DOWNLOAD_MB, deep_rerank_model_cached, helper_platform_supported,
+    };
+    let name = "deep_rerank_model".to_string();
+    if !cli.rerank_enabled() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "reranking is off".into(),
+            hint: None,
+        };
+    }
+    if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "unavailable: deep reranking needs macOS on Apple Silicon".into(),
+            hint: None,
+        };
+    }
+    if std::env::var_os("EIDX_RERANK_DEEP").as_deref() == Some(std::ffi::OsStr::new("0")) {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "off (EIDX_RERANK_DEEP=0)".into(),
+            hint: None,
+        };
+    }
+    if deep_rerank_model_cached() {
+        DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "cached".into(),
+            hint: None,
+        }
+    } else {
+        DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: format!(
+                "not cached (optional {DEEP_RERANK_MODEL_DOWNLOAD_MB} MB local 4B escalator for vague/ambiguous queries)"
+            ),
+            hint: Some(
+                "Optional: run `eidx fetch-rerank-model --deep` for higher accuracy on vague or ambiguous text queries.".into(),
+            ),
+        }
+    }
+}
+
 fn check_visual_rerank_model(cli: &Cli) -> DoctorCheck {
     use everyindex::interpreter::{
         VISUAL_RERANK_MODEL_DOWNLOAD_MB, helper_platform_supported, visual_rerank_model_cached,
@@ -473,6 +523,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_clipstral_helper(cli),
         check_rerank_helper(cli),
         check_rerank_model(cli),
+        check_deep_rerank_model(cli),
         check_visual_rerank_model(cli),
         check_query_log(cli),
         check_binary(
