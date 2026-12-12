@@ -4,202 +4,489 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Everyindex · Visual Guide</title>
-<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkV2ZXJ5aW5kZXgiPgogIDxyZWN0IHg9IjEuNSIgeT0iMS41IiB3aWR0aD0iNjEiIGhlaWdodD0iNjEiIHJ4PSIxNiIgZmlsbD0iIzE2MWQxYyIgc3Ryb2tlPSJyZ2JhKDE3NSwxOTcsMTQyLDAuNTUpIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxwYXRoIGQ9Ik0xMCAzMiBDMTggMTkuNSAyNSAxNS41IDMyIDE1LjUgQzM5IDE1LjUgNDYgMTkuNSA1NCAzMiBDNDYgNDQuNSAzOSA0OC41IDMyIDQ4LjUgQzI1IDQ4LjUgMTggNDQuNSAxMCAzMiBaIiBmaWxsPSJub25lIiBzdHJva2U9IiNhZmM1OGUiIHN0cm9rZS13aWR0aD0iMi42IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPGNpcmNsZSBjeD0iMzIiIGN5PSIzMiIgcj0iOS41IiBmaWxsPSJub25lIiBzdHJva2U9IiNmM2Y1ZjAiIHN0cm9rZS13aWR0aD0iMiIvPgogIDxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjQuNiIgZmlsbD0iI2FmYzU4ZSIvPgogIDxwYXRoIGQ9Ik0yNy4yIDI3LjYgQTYuNCA2LjQgMCAwIDEgMzEgMjUuNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZjNmNWYwIiBzdHJva2Utd2lkdGg9IjEuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBvcGFjaXR5PSIwLjg1Ii8+CiAgPHBhdGggZD0iTTYgMzIgSDkuNSBNNTQuNSAzMiBINTgiIHN0cm9rZT0iI2FmYzU4ZSIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIG9wYWNpdHk9IjAuNTUiLz4KPC9zdmc+">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNjMGZmNDciLz4KICA8ZyBmaWxsPSIjMGEwYzBiIj4KICAgIDxwYXRoIGQ9Ik0xMyAxM2g0MWwtNiAxMEg3em0wIDE0aDMzbC02IDEwSDd6bTAgMTRoMjNsLTYgMTBIN3oiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDYiIHI9IjYiLz4KICA8L2c+Cjwvc3ZnPgo=">
+<script>
+  const themeKey = 'everyindex.guide.theme';
+  function applyTheme(value) {
+    document.documentElement.dataset.theme = ['light', 'system'].includes(value) ? value : 'dark';
+  }
+  try { applyTheme(localStorage.getItem(themeKey)); } catch { applyTheme('dark'); }
+</script>
 <style>
-  @font-face { font-family: "Space Grotesk"; src: url("assets/SpaceGrotesk.ttf") format("truetype"); font-weight: 300 700; }
-  :root {
-    --bg: #0e1212; --elev: #161d1c; --elev2: #1c2523; --fg: #f3f5f0; --muted: #b7c1b4; --sage: #afc58e;
-    --line: rgba(232,240,228,0.14); --line-strong: rgba(232,240,228,0.24);
-    --display: "Space Grotesk", -apple-system, system-ui, sans-serif;
-    --body: -apple-system, "SF Pro Text", system-ui, "Segoe UI", sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    color-scheme: dark;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; background: var(--bg); color: var(--fg); }
-  body { font-family: var(--body); line-height: 1.58; -webkit-font-smoothing: antialiased; background: var(--bg); }
-  a { color: inherit; }
-  code { font-family: var(--mono); font-size: 0.86em; background: rgba(175,197,142,0.14); color: #dcebc6; padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
-  .topnav { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 40; height: 60px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    background: rgba(14,18,18,0.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-bottom: 1px solid var(--line); }
-  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--display); font-weight: 600; font-size: 15.5px; flex: none; }
-  .brand svg { width: 28px; height: 28px; }
-  .nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
-  .nav a { color: var(--muted); text-decoration: none; font-size: 13.5px; font-weight: 500; padding: 6px 11px; border-radius: 999px; white-space: nowrap; }
-  .nav a:hover { color: var(--fg); background: rgba(255,255,255,0.08); }
-  .hero { position: relative; padding: 76px 20px 64px; text-align: center; border-bottom: 1px solid var(--line);
-    background: linear-gradient(180deg, rgba(8,12,12,0.15) 0%, rgba(10,14,14,0.30) 70%, var(--bg) 100%), url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAwIDkwMCIgcHJlc2VydmVBc3BlY3RSYXRpbz0ieE1pZFlNaWQgc2xpY2UiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJza3ktdHdpbGlnaHQiIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMDUwOTBiIi8+PHN0b3Agb2Zmc2V0PSIyNSUiIHN0b3AtY29sb3I9IiMwYTE0MTciLz48c3RvcCBvZmZzZXQ9IjUwJSIgc3RvcC1jb2xvcj0iIzExMjIxZiIvPjxzdG9wIG9mZnNldD0iNzUlIiBzdG9wLWNvbG9yPSIjMWYzMjJiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjNWI2NjQ4Ii8+PC9saW5lYXJHcmFkaWVudD4KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0iZ2xvdy10d2lsaWdodCIgY3g9IjAuNjIiIGN5PSIwLjcwMCIgcj0iMC41NSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9InJnYmEoMjM5LDIxNCwxNTAsMC41NSkiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIyMiUiIHN0b3AtY29sb3I9InJnYmEoMjE0LDE5MCwxMjgsMC4zNCkiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSJyZ2JhKDAsMCwwLDApIi8+CiAgICA8L3JhZGlhbEdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJoYXplLXR3aWxpZ2h0IiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9InJnYmEoMCwwLDAsMCkiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSJyZ2JhKDE3NSwxOTcsMTQyLDAuMTApIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB3aWR0aD0iMTYwMCIgaGVpZ2h0PSI5MDAiIGZpbGw9InVybCgjc2t5LXR3aWxpZ2h0KSIvPgogIDxyZWN0IHdpZHRoPSIxNjAwIiBoZWlnaHQ9IjkwMCIgZmlsbD0idXJsKCNnbG93LXR3aWxpZ2h0KSIvPgogIDxjaXJjbGUgY3g9IjM4Mi4wIiBjeT0iNDQ3LjAiIHI9IjEuMTUiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMjgiLz48Y2lyY2xlIGN4PSIxMzY5LjMiIGN5PSIxMDEuMiIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4yOSIvPjxjaXJjbGUgY3g9IjE1NzQuMyIgY3k9IjQ5NC4zIiByPSIwLjgyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjU4Ii8+PGNpcmNsZSBjeD0iOTY4LjEiIGN5PSIzNDUuMyIgcj0iMC43OSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41MyIvPjxjaXJjbGUgY3g9IjEzNjMuNCIgY3k9IjEwMS45IiByPSIwLjU2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjcwIi8+PGNpcmNsZSBjeD0iMTMzNC43IiBjeT0iOTkuOSIgcj0iMS4xOSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zMiIvPjxjaXJjbGUgY3g9IjcyNy42IiBjeT0iMTQ3LjIiIHI9IjAuNTgiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjIiLz48Y2lyY2xlIGN4PSIxMjM2LjUiIGN5PSI5LjkiIHI9IjEuMTUiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNDEiLz48Y2lyY2xlIGN4PSI5NDQuOCIgY3k9Ijk3LjUiIHI9IjAuODYiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjgiLz48Y2lyY2xlIGN4PSI0OTUuNiIgY3k9IjI3LjAiIHI9IjAuOTQiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNDgiLz48Y2lyY2xlIGN4PSIxNTk0LjIiIGN5PSIxNjIuMSIgcj0iMC42OCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC44MCIvPjxjaXJjbGUgY3g9Ijk0MC44IiBjeT0iMTY2LjUiIHI9IjAuODAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzYiLz48Y2lyY2xlIGN4PSIzLjMiIGN5PSIyODYuNCIgcj0iMC42MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41OCIvPjxjaXJjbGUgY3g9IjExODcuMCIgY3k9IjQyMy4yIiByPSIwLjc4IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjYzIi8+PGNpcmNsZSBjeD0iMTMyNS44IiBjeT0iMTcyLjQiIHI9IjEuMDUiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuODIiLz48Y2lyY2xlIGN4PSI1MTkuMSIgY3k9IjQyNC43IiByPSIwLjY5IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjgyIi8+PGNpcmNsZSBjeD0iMTE0My44IiBjeT0iNDIuMSIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MyIvPjxjaXJjbGUgY3g9IjEzMjEuNiIgY3k9IjMzMy4wIiByPSIwLjg2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjcwIi8+PGNpcmNsZSBjeD0iNjY3LjciIGN5PSI4Ny42IiByPSIwLjY0IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjc3Ii8+PGNpcmNsZSBjeD0iMzI3LjIiIGN5PSIyNzguMCIgcj0iMC44MSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MSIvPjxjaXJjbGUgY3g9IjgzOC4yIiBjeT0iOTAuNiIgcj0iMC43NyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41MyIvPjxjaXJjbGUgY3g9IjEyMDAuOSIgY3k9IjQwNi45IiByPSIwLjY2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjY2Ii8+PGNpcmNsZSBjeD0iOTM2LjAiIGN5PSI4LjQiIHI9IjEuMDgiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTkiLz48Y2lyY2xlIGN4PSIxMzYzLjQiIGN5PSI1LjMiIHI9IjAuODAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuODUiLz48Y2lyY2xlIGN4PSIxNDU3LjgiIGN5PSIzOC4yIiByPSIxLjA5IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjc0Ii8+PGNpcmNsZSBjeD0iMTU3NS44IiBjeT0iNDc3LjciIHI9IjEuNTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNzgiLz48Y2lyY2xlIGN4PSIzODEuMyIgY3k9IjUwMC42IiByPSIxLjE1IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjc1Ii8+PGNpcmNsZSBjeD0iMTAzNi42IiBjeT0iMjA1LjciIHI9IjAuNjMiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMjciLz48Y2lyY2xlIGN4PSIxNS42IiBjeT0iMjEuMCIgcj0iMC41NiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40NyIvPjxjaXJjbGUgY3g9Ijc4Ni4xIiBjeT0iNTEwLjMiIHI9IjAuODkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTUiLz48Y2lyY2xlIGN4PSI2NTIuOCIgY3k9IjE5MS43IiByPSIxLjUwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjY2Ii8+PGNpcmNsZSBjeD0iMzc1LjQiIGN5PSIxMzkuOSIgcj0iMS4wMiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43MCIvPjxjaXJjbGUgY3g9IjY5MC40IiBjeT0iMTYuNiIgcj0iMC41NiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC42MCIvPjxjaXJjbGUgY3g9IjI0NC4wIiBjeT0iMzk0LjYiIHI9IjAuOTUiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTMiLz48Y2lyY2xlIGN4PSI0MzAuNyIgY3k9IjkzLjIiIHI9IjAuNzEiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMjYiLz48Y2lyY2xlIGN4PSIxMjYwLjAiIGN5PSIyMDUuNSIgcj0iMS4wMyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41NyIvPjxjaXJjbGUgY3g9IjQ2MS4yIiBjeT0iNDAuOSIgcj0iMS4wNSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4yNyIvPjxjaXJjbGUgY3g9IjUyMC40IiBjeT0iMTgwLjUiIHI9IjEuNTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTYiLz48Y2lyY2xlIGN4PSIxNDU1LjgiIGN5PSIxMzIuNSIgcj0iMC41MSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC44NCIvPjxjaXJjbGUgY3g9IjM5Mi4zIiBjeT0iMTM0LjIiIHI9IjAuNjciIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzMiLz48Y2lyY2xlIGN4PSIxNTExLjQiIGN5PSIyMS42IiByPSIwLjUyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjU3Ii8+PGNpcmNsZSBjeD0iMjg4LjEiIGN5PSIyNzkuOCIgcj0iMC44MSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4yOSIvPjxjaXJjbGUgY3g9IjEzOTMuMyIgY3k9IjE0NS44IiByPSIxLjUwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjU2Ii8+PGNpcmNsZSBjeD0iMTE5MC42IiBjeT0iNzEuMCIgcj0iMC45MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43NyIvPjxjaXJjbGUgY3g9IjE1NTkuNyIgY3k9IjI0MS45IiByPSIwLjUxIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjM3Ii8+PGNpcmNsZSBjeD0iMTUwMy43IiBjeT0iMjE3LjYiIHI9IjAuOTgiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjkiLz48Y2lyY2xlIGN4PSIyNTUuNSIgY3k9IjI2My44IiByPSIwLjU0IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjc5Ii8+PGNpcmNsZSBjeD0iODg4LjIiIGN5PSIxMDQuMyIgcj0iMS4wOCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41OSIvPjxjaXJjbGUgY3g9IjYuNSIgY3k9IjEyMy42IiByPSIxLjE0IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjcyIi8+PGNpcmNsZSBjeD0iNDU4LjUiIGN5PSI0OTUuOCIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC44NCIvPjxjaXJjbGUgY3g9IjM3NS45IiBjeT0iMTg2LjAiIHI9IjAuNzkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjQiLz48Y2lyY2xlIGN4PSIxMTYzLjQiIGN5PSIzOTYuOCIgcj0iMC42OCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MSIvPjxjaXJjbGUgY3g9IjYxMi4zIiBjeT0iMTE0LjciIHI9IjEuMDkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTAiLz48Y2lyY2xlIGN4PSIxOTIuMyIgY3k9IjMwNy45IiByPSIwLjk2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjczIi8+PGNpcmNsZSBjeD0iMjc5LjMiIGN5PSI0MjMuMyIgcj0iMC44MyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41MCIvPjxjaXJjbGUgY3g9IjUzOS42IiBjeT0iMTIuMiIgcj0iMC44MSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zOSIvPjxjaXJjbGUgY3g9IjExMTEuNCIgY3k9IjcuMSIgcj0iMS4xOCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC42NyIvPjxjaXJjbGUgY3g9IjUyLjUiIGN5PSIyMzMuMSIgcj0iMC42MiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43MiIvPjxjaXJjbGUgY3g9IjU3My42IiBjeT0iOTcuMiIgcj0iMS4wNiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40NyIvPjxjaXJjbGUgY3g9IjI0LjkiIGN5PSIxMjcuMSIgcj0iMC44NCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43NSIvPjxjaXJjbGUgY3g9IjUwMS43IiBjeT0iMjk1LjAiIHI9IjEuNTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTkiLz48Y2lyY2xlIGN4PSI3NjAuOSIgY3k9IjIyNy4xIiByPSIwLjY2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjUxIi8+PGNpcmNsZSBjeD0iMTQ1MS41IiBjeT0iNDExLjYiIHI9IjAuODEiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzYiLz48Y2lyY2xlIGN4PSIzOTkuNyIgY3k9IjI4MC41IiByPSIxLjEwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjcxIi8+PGNpcmNsZSBjeD0iMTU0NS4zIiBjeT0iMjIuMSIgcj0iMS4wMCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40NyIvPjxjaXJjbGUgY3g9IjMyNC43IiBjeT0iMzEyLjQiIHI9IjAuNjIiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTQiLz48Y2lyY2xlIGN4PSIzODYuMyIgY3k9IjEyMi4zIiByPSIxLjUwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQ0Ii8+PGNpcmNsZSBjeD0iNDA3LjQiIGN5PSI0ODQuNyIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MyIvPjxjaXJjbGUgY3g9IjEyMzkuOCIgY3k9IjE1Ny4xIiByPSIwLjkyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjcyIi8+PGNpcmNsZSBjeD0iMjk5LjYiIGN5PSIyNDQuNiIgcj0iMC44NiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4yNyIvPjxjaXJjbGUgY3g9IjIwNC4wIiBjeT0iNDYxLjUiIHI9IjAuNTkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTAiLz48Y2lyY2xlIGN4PSI0NDEuOSIgY3k9IjM5NC4wIiByPSIwLjUxIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQxIi8+PGNpcmNsZSBjeD0iNDU5LjciIGN5PSI0NzQuMSIgcj0iMC43MiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40NyIvPjxjaXJjbGUgY3g9IjY1LjkiIGN5PSIyMzcuOSIgcj0iMC44MyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC44MyIvPjxjaXJjbGUgY3g9IjYyNy40IiBjeT0iMzkuMSIgcj0iMC41MiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43NyIvPjxjaXJjbGUgY3g9IjEzODcuMSIgY3k9IjE1OC4zIiByPSIwLjYxIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjgyIi8+PGNpcmNsZSBjeD0iMTM4NS4zIiBjeT0iNTkuNSIgcj0iMS4wMCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40NiIvPjxjaXJjbGUgY3g9Ijc3Ni42IiBjeT0iMjA3LjUiIHI9IjEuMjAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzkiLz48Y2lyY2xlIGN4PSIzNjEuOCIgY3k9IjI4Ny40IiByPSIwLjYzIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjY1Ii8+PGNpcmNsZSBjeD0iNzc4LjgiIGN5PSIxNi4wIiByPSIxLjA4IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQ2Ii8+PGNpcmNsZSBjeD0iMzE5LjEiIGN5PSIxLjYiIHI9IjAuODkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzMiLz48Y2lyY2xlIGN4PSI5OTkuNyIgY3k9IjQ1OC4wIiByPSIxLjEwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQ5Ii8+PGNpcmNsZSBjeD0iNDAyLjQiIGN5PSIxMjQuNiIgcj0iMC44NyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC42NCIvPjxjaXJjbGUgY3g9IjE5Ni44IiBjeT0iMzguOSIgcj0iMS4wMCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zNSIvPjxjaXJjbGUgY3g9IjE1MzAuOSIgY3k9IjE0MS4yIiByPSIwLjg1IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjUwIi8+PGNpcmNsZSBjeD0iMTEyNi4wIiBjeT0iNTYuOSIgcj0iMC43NiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40NCIvPjxjaXJjbGUgY3g9IjEwODIuNCIgY3k9IjI3NS41IiByPSIxLjA2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjMwIi8+PGNpcmNsZSBjeD0iMjQxLjciIGN5PSIxMzQuMiIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4yOCIvPjxjaXJjbGUgY3g9IjE5Ni4zIiBjeT0iMTEuOSIgcj0iMS4wMiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MSIvPjxjaXJjbGUgY3g9IjkzMC45IiBjeT0iNDY0LjQiIHI9IjAuNjMiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjMiLz48Y2lyY2xlIGN4PSIxOTAuMCIgY3k9IjEzLjIiIHI9IjAuOTMiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMjYiLz48Y2lyY2xlIGN4PSIxNTkwLjYiIGN5PSI5NC44IiByPSIxLjA3IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQ0Ii8+PGNpcmNsZSBjeD0iMTA3Mi45IiBjeT0iMjI5LjMiIHI9IjEuMDkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuODUiLz48Y2lyY2xlIGN4PSIxMTMwLjkiIGN5PSIzMjQuNSIgcj0iMC41OCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4yNyIvPjxjaXJjbGUgY3g9IjIxMy42IiBjeT0iNDUyLjkiIHI9IjEuMDEiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTQiLz48Y2lyY2xlIGN4PSIxNDM1LjUiIGN5PSIyMTAuMCIgcj0iMC41OCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41MCIvPjxjaXJjbGUgY3g9IjE4Ny42IiBjeT0iMzczLjIiIHI9IjEuMTYiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuODIiLz48Y2lyY2xlIGN4PSIxNTMwLjAiIGN5PSIxODEuNiIgcj0iMC44NSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43MCIvPjxjaXJjbGUgY3g9IjE2Mi44IiBjeT0iMjI1LjIiIHI9IjEuMTEiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzYiLz48Y2lyY2xlIGN4PSIxMTI2LjQiIGN5PSIzODEuMiIgcj0iMC41NSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC42NCIvPjxjaXJjbGUgY3g9IjE1OTQuMCIgY3k9IjI5OC41IiByPSIwLjc4IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQ4Ii8+PGNpcmNsZSBjeD0iOTcyLjciIGN5PSIyMy4zIiByPSIwLjcwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjMzIi8+PGNpcmNsZSBjeD0iMzIzLjUiIGN5PSI3My4xIiByPSIxLjAxIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjM5Ii8+PGNpcmNsZSBjeD0iNjM3LjMiIGN5PSIyNjYuMiIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41NyIvPjxjaXJjbGUgY3g9IjExNy43IiBjeT0iNDQxLjIiIHI9IjAuNzkiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNDQiLz48Y2lyY2xlIGN4PSI4NzMuMyIgY3k9IjM3NS43IiByPSIwLjc2IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjc0Ii8+PGNpcmNsZSBjeD0iMTUwLjYiIGN5PSIzMjYuMiIgcj0iMS4wMSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MiIvPjxjaXJjbGUgY3g9IjgyOC40IiBjeT0iMjE4LjkiIHI9IjEuNTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNzkiLz48Y2lyY2xlIGN4PSIxNjQuMSIgY3k9IjIzMi45IiByPSIwLjgxIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjc2Ii8+PGNpcmNsZSBjeD0iODU5LjgiIGN5PSIwLjAiIHI9IjAuNTQiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNTkiLz48Y2lyY2xlIGN4PSIxNTUwLjkiIGN5PSI0NTYuNSIgcj0iMS4xNSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zMiIvPjxjaXJjbGUgY3g9Ijk1LjUiIGN5PSI0MDcuMCIgcj0iMC44MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC42NCIvPjxjaXJjbGUgY3g9IjExODMuMSIgY3k9IjI0OC40IiByPSIwLjUyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjU3Ii8+PGNpcmNsZSBjeD0iNTg1LjciIGN5PSIyNTkuMSIgcj0iMC44NiIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43MCIvPjxjaXJjbGUgY3g9IjE0OS43IiBjeT0iMTYuMyIgcj0iMS4xOSIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC40MCIvPjxjaXJjbGUgY3g9IjkwOC4wIiBjeT0iNDkuOCIgcj0iMC41MyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43OSIvPjxjaXJjbGUgY3g9IjEwMDQuOCIgY3k9IjE4OC4yIiByPSIxLjEyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjUzIi8+PGNpcmNsZSBjeD0iMTg4LjUiIGN5PSIxMDMuMSIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC43NSIvPjxjaXJjbGUgY3g9IjMwMi44IiBjeT0iNDE0LjUiIHI9IjAuOTQiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuODQiLz48Y2lyY2xlIGN4PSI4ODcuMSIgY3k9IjQ1OS4wIiByPSIwLjgyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjUzIi8+PGNpcmNsZSBjeD0iMTQwNy44IiBjeT0iMTk1LjEiIHI9IjAuNjciIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzAiLz48Y2lyY2xlIGN4PSIyNjAuMiIgY3k9IjI3Ny4wIiByPSIwLjc1IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjI3Ii8+PGNpcmNsZSBjeD0iNjM3LjEiIGN5PSIxNS43IiByPSIwLjU3IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjQzIi8+PGNpcmNsZSBjeD0iMTM0Mi44IiBjeT0iMzguNiIgcj0iMS4xOCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41NCIvPjxjaXJjbGUgY3g9IjYwNy4yIiBjeT0iNDc4LjEiIHI9IjEuNTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjgiLz48Y2lyY2xlIGN4PSIxMDQ0LjkiIGN5PSI5OC41IiByPSIwLjcyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjUxIi8+PGNpcmNsZSBjeD0iMjc1LjQiIGN5PSIzMDkuMCIgcj0iMS4xOCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41NCIvPjxjaXJjbGUgY3g9IjI5MS4wIiBjeT0iNDUyLjEiIHI9IjAuNTQiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzkiLz48Y2lyY2xlIGN4PSI5MjEuNCIgY3k9IjM2LjUiIHI9IjEuMTUiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzEiLz48Y2lyY2xlIGN4PSIxMDA5LjYiIGN5PSIxMTAuMyIgcj0iMC41OCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zNyIvPjxjaXJjbGUgY3g9IjEyNTIuNyIgY3k9IjEuOSIgcj0iMC42NyIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zNCIvPjxjaXJjbGUgY3g9IjEwMzEuNCIgY3k9IjI2My4yIiByPSIwLjU4IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjU2Ii8+PGNpcmNsZSBjeD0iNDA2LjgiIGN5PSIxLjciIHI9IjEuMTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuNjAiLz48Y2lyY2xlIGN4PSIxNTkuNiIgY3k9IjQ5LjAiIHI9IjEuNTAiIGZpbGw9IiNmM2Y1ZjAiIG9wYWNpdHk9IjAuMzciLz48Y2lyY2xlIGN4PSI0MDIuNSIgY3k9IjM3Ni40IiByPSIxLjEwIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjI5Ii8+PGNpcmNsZSBjeD0iMzE5LjgiIGN5PSIyMzguMSIgcj0iMS41MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC4zMiIvPjxjaXJjbGUgY3g9IjIxNS4wIiBjeT0iNS4zIiByPSIwLjc1IiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjYwIi8+PGNpcmNsZSBjeD0iNzIuNSIgY3k9IjQ3NS44IiByPSIwLjkyIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjU4Ii8+PGNpcmNsZSBjeD0iNDkxLjUiIGN5PSIyNC4zIiByPSIwLjYzIiBmaWxsPSIjZjNmNWYwIiBvcGFjaXR5PSIwLjY4Ii8+PGNpcmNsZSBjeD0iMTU4OS4xIiBjeT0iNTguOCIgcj0iMC43MCIgZmlsbD0iI2YzZjVmMCIgb3BhY2l0eT0iMC41NSIvPgogIDxyZWN0IHk9IjQ1MC4wIiB3aWR0aD0iMTYwMCIgaGVpZ2h0PSIxODAuMCIgZmlsbD0idXJsKCNoYXplLXR3aWxpZ2h0KSIvPgogIDxwb2x5Z29uIHBvaW50cz0iMCw5MDAgMC4wLDYwNy4yIDcyLjcsNTQzLjYgMTQ1LjUsNTI4LjMgMjE4LjIsNTE0LjQgMjkwLjksNTE5LjkgMzYzLjYsNTM3LjggNDM2LjQsNTkyLjEgNTA5LjEsNjI2LjQgNTgxLjgsNTk4LjIgNjU0LjUsNjEyLjEgNzI3LjMsNTk0LjAgODAwLjAsNTczLjcgODcyLjcsNTMzLjYgOTQ1LjUsNTE3LjQgMTAxOC4yLDUxNi4xIDEwOTAuOSw1NDAuNCAxMTYzLjYsNTkxLjggMTIzNi40LDYxNy43IDEzMDkuMSw1NTcuNCAxMzgxLjgsNTE3LjIgMTQ1NC41LDUxMC4yIDE1MjcuMyw1MjMuOCAxNjAwLjAsNTU0LjcgMTYwMCw5MDAiIGZpbGw9IiMxYjJiMjciLz48cG9seWdvbiBwb2ludHM9IjAsOTAwIDAuMCw2NzIuOCA1Ny4xLDYxOS4yIDExNC4zLDYwNy44IDE3MS40LDU5NS42IDIyOC42LDYwNS41IDI4NS43LDYyMi4zIDM0Mi45LDY1OS42IDQwMC4wLDY4MC44IDQ1Ny4xLDY3OS4yIDUxNC4zLDY3NS41IDU3MS40LDY2Ni45IDYyOC42LDY0Mi44IDY4NS43LDYxNy42IDc0Mi45LDYwMC40IDgwMC4wLDYwNC44IDg1Ny4xLDYxNy42IDkxNC4zLDY2NS4wIDk3MS40LDY3NS4xIDEwMjguNiw2MjMuNiAxMDg1LjcsNjA0LjggMTE0Mi45LDYwMS4xIDEyMDAuMCw1OTkuOCAxMjU3LjEsNjMyLjggMTMxNC4zLDY2Ny42IDEzNzEuNCw2NzguOCAxNDI4LjYsNjg1LjIgMTQ4NS43LDY3Mi41IDE1NDIuOSw2NjguNCAxNjAwLjAsNjM4LjAgMTYwMCw5MDAiIGZpbGw9IiMxMzIwMWQiLz48cG9seWdvbiBwb2ludHM9IjAsOTAwIDAuMCw3MjkuMiA0Ny4xLDY5Ni4yIDk0LjEsNjg0LjkgMTQxLjIsNjcxLjIgMTg4LjIsNjkyLjAgMjM1LjMsNzE4LjEgMjgyLjQsNzQxLjEgMzI5LjQsNzQ2LjEgMzc2LjUsNzQwLjYgNDIzLjUsNzUyLjggNDcwLjYsNzUwLjcgNTE3LjYsNzI5LjQgNTY0LjcsNjg3LjcgNjExLjgsNjczLjIgNjU4LjgsNjg1LjQgNzA1LjksNjk2LjkgNzUyLjksNzIwLjYgODAwLjAsNzYzLjEgODQ3LjEsNzEyLjcgODk0LjEsNjk2LjQgOTQxLjIsNjcwLjEgOTg4LjIsNjkxLjQgMTAzNS4zLDY5Ni45IDEwODIuNCw3MzQuMCAxMTI5LjQsNzUwLjUgMTE3Ni41LDc0My4zIDEyMjMuNSw3NDAuMyAxMjcwLjYsNzQ3LjcgMTMxNy42LDc0MS41IDEzNjQuNyw3MDIuOSAxNDExLjgsNjg5LjUgMTQ1OC44LDY5Mi41IDE1MDUuOSw3MDYuNiAxNTUyLjksNzI3LjAgMTYwMC4wLDczMy44IDE2MDAsOTAwIiBmaWxsPSIjMGQxNjE1Ii8+PHBvbHlnb24gcG9pbnRzPSIwLDkwMCAwLjAsODA5LjcgNDAuMCw3ODUuNyA4MC4wLDc3NC43IDEyMC4wLDc2NS44IDE2MC4wLDc2Mi44IDIwMC4wLDc5My43IDI0MC4wLDgxMS4yIDI4MC4wLDgxOS4yIDMyMC4wLDgyMi42IDM2MC4wLDgxOS44IDQwMC4wLDgwOS40IDQ0MC4wLDc5OS40IDQ4MC4wLDc4Mi44IDUyMC4wLDc2NS41IDU2MC4wLDc3My4yIDYwMC4wLDc3Ni43IDY0MC4wLDc5My45IDY4MC4wLDgxNy43IDcyMC4wLDc5NS4zIDc2MC4wLDc2Ni41IDgwMC4wLDc2My40IDg0MC4wLDc3MC45IDg4MC4wLDc5NC41IDkyMC4wLDgwNC4wIDk2MC4wLDgyNC42IDEwMDAuMCw4MjEuMSAxMDQwLjAsODI0LjQgMTA4MC4wLDgyNS41IDExMjAuMCw4MDQuMiAxMTYwLjAsNzg2LjAgMTIwMC4wLDc2Ni4zIDEyNDAuMCw3NzEuOSAxMjgwLjAsNzg0LjIgMTMyMC4wLDgwNi44IDEzNjAuMCw4MTUuNCAxNDAwLjAsNzg2LjYgMTQ0MC4wLDc2OS4yIDE0ODAuMCw3NDkuNyAxNTIwLjAsNzY0LjQgMTU2MC4wLDc3OC41IDE2MDAuMCw3OTUuMSAxNjAwLDkwMCIgZmlsbD0iIzA5MGYwZiIvPgo8L3N2Zz4=") center 62% / cover no-repeat; }
-  .hero-inner { max-width: 860px; margin: 0 auto; padding: 40px 34px 34px; border-radius: 22px;
-    background: linear-gradient(150deg, rgba(255,255,255,0.07), rgba(255,255,255,0.01)), rgba(20,28,27,0.74);
-    border: 1px solid rgba(222,236,216,0.20); box-shadow: 0 28px 80px rgba(0,0,0,0.45); backdrop-filter: blur(6px); }
-  .hero-mark svg { width: 64px; height: 64px; }
-  .eyebrow { margin-top: 16px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sage); }
-  .rule { width: 40px; height: 2px; background: rgba(175,197,142,0.5); margin: 12px auto 18px; }
-  .hero h1 { font-family: var(--display); font-size: clamp(32px, 5vw, 52px); font-weight: 600; line-height: 1.05; letter-spacing: -0.025em; margin-bottom: 16px; }
-  .hero p { font-size: 17.5px; color: #d5ded2; max-width: 640px; margin: 0 auto 26px; }
-  .actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; padding: 11px 20px; border-radius: 999px; font-size: 14.5px; font-weight: 600; text-decoration: none; }
-  .btn-primary { background: #f3f5f0; color: #121514; }
-  .btn-ghost { background: rgba(255,255,255,0.09); color: #f3f5f0; border: 1px solid rgba(255,255,255,0.22); }
-  .btn-ghost:hover { background: rgba(175,197,142,0.18); }
-  .pills { margin-top: 22px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
-  .pills a { font-size: 13px; color: #dce5d8; text-decoration: none; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(14,18,18,0.45); }
-  .pills a:hover { border-color: rgba(175,197,142,0.6); color: #fff; }
-  .hero p.captured { margin: 20px auto 0; font-size: 13px; color: #a9b5a6; }
-  main { max-width: 1140px; margin: 0 auto; padding: 12px 20px 40px; }
-  .part { padding: 40px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 72px; }
-  .part-kicker, .kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; color: var(--sage); margin-bottom: 6px; }
-  .part h2 { font-family: var(--display); font-size: clamp(25px, 3.2vw, 34px); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 8px; }
-  .lead { font-size: 16.5px; color: var(--muted); max-width: 780px; margin-bottom: 24px; }
-  .stack { display: flex; flex-direction: column; gap: 24px; }
-  .card { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; align-items: start; padding: 22px; border-radius: 18px;
-    background: var(--elev); border: 1px solid var(--line-strong); box-shadow: 0 18px 48px rgba(0,0,0,0.34); scroll-margin-top: 76px; }
-  .zoom { position: relative; display: block; width: 100%; border: 0; background: transparent; cursor: zoom-in; padding: 0; }
-  .zoom img { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); }
-  .zoom-tag { position: absolute; right: 12px; bottom: 12px; padding: 5px 11px; border-radius: 999px; background: rgba(14,18,18,0.84); border: 1px solid rgba(255,255,255,0.22); color: #f3f5f0; font-size: 12px; font-weight: 600; }
-  .zoom:hover .zoom-tag, .zoom:focus-visible .zoom-tag { background: rgba(175,197,142,0.3); }
-  .card-copy .kicker { display: flex; align-items: center; gap: 8px; }
-  .num { font-family: var(--mono); font-size: 11.5px; color: #0e1212; background: var(--sage); padding: 1px 7px; border-radius: 6px; letter-spacing: 0; }
-  .card-copy h3 { font-family: var(--display); font-size: 22px; font-weight: 600; line-height: 1.2; margin: 4px 0 12px; }
-  .card-copy p { font-size: 15px; color: #ccd6ca; margin-bottom: 10px; }
-  .card-copy strong { color: #f4f7f1; }
-  .facts { list-style: none; display: flex; flex-direction: column; gap: 7px; margin: 14px 0; }
-  .facts li { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--elev2); border: 1px solid var(--line); font-size: 13.8px; color: #cbd5c9; }
-  .facts strong { color: #eaf2de; font-weight: 600; }
-  .note { margin: 12px 0; padding: 12px 14px; border-radius: 11px; background: rgba(175,197,142,0.10); border: 1px solid rgba(175,197,142,0.34); font-size: 13.8px; color: #dce5d8; }
-  .cli { margin-top: 14px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #0a0f0f; }
-  .cli-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px 7px 13px; background: #131a19; border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--sage); }
-  .cli pre { margin: 0; padding: 12px 14px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.55; color: #dfe6dc; }
-  .cli pre code { background: none; padding: 0; color: inherit; font-size: inherit; overflow-wrap: normal; }
-  .copy { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(255,255,255,0.06); color: var(--fg); font: 600 12px var(--body); cursor: pointer; letter-spacing: 0; text-transform: none; }
-  .copy:hover { background: rgba(175,197,142,0.2); }
-  .ref { margin-top: 24px; padding: 22px; border-radius: 18px; background: var(--elev); border: 1px solid var(--line-strong); }
-  .ref h3 { font-family: var(--display); font-size: 20px; font-weight: 600; margin-bottom: 14px; }
-  .ref-scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 520px; }
-  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--sage); background: rgba(255,255,255,0.03); }
-  td { color: #d0d9ce; } td strong { color: #f6f8f2; }
-  tr:last-child td { border-bottom: 0; }
-  .ref-foot { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
-  .video-card { border-radius: 18px; overflow: hidden; background: #0b0e0e; border: 1px solid var(--line-strong); box-shadow: 0 22px 58px rgba(0,0,0,0.44); }
-  .player { position: relative; }
-  .video-card video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
-  .video-card video[hidden], .video-missing[hidden] { display: none; }
-  .video-missing { position: relative; aspect-ratio: 16 / 9; background: #000; }
-  .video-missing img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .vm-banner { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: 12px; background: rgba(14,18,18,0.9); border: 1px solid rgba(175,197,142,0.5); font-size: 14px; color: #dce5d8; }
-  .vm-banner strong { color: #f3f5f0; }
-  .vm-banner a, .video-links a { color: var(--sage); font-weight: 600; }
-  .video-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); background: #101615; font-size: 13px; color: var(--muted); }
-  .chapters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 12px 16px; background: #131918; border-top: 1px solid var(--line); }
-  .ch-label { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--sage); margin-right: 4px; }
-  .ch { font: 500 12.5px/1 var(--body); padding: 7px 11px; border-radius: 999px; cursor: pointer; border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: #d6dfd2; display: inline-flex; gap: 7px; }
-  .ch:hover { background: rgba(175,197,142,0.16); border-color: rgba(175,197,142,0.44); color: #fff; }
-  .ch strong { font-family: var(--mono); font-size: 11.5px; color: var(--sage); }
-  .prompts { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
-  .prompt { padding: 20px; border-radius: 16px; background: var(--elev); border: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 12px; }
-  .pm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .pm-tag { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sage); }
-  .pm-sub { font-family: var(--mono); font-size: 11px; color: #d2e0c4; background: rgba(175,197,142,0.14); padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
-  .prompt blockquote { font-size: 14.8px; color: #eef3ea; padding-left: 12px; border-left: 3px solid rgba(175,197,142,0.65); flex: 1; }
-  .prompt .copy { align-self: flex-start; }
-  .dawn { margin: 8px auto 0; max-width: 1140px; padding: 0 20px 56px; }
-  .dawn-inner { border-radius: 24px; padding: 72px 24px; text-align: center; border: 1px solid rgba(70,100,55,0.25);
-    background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(20,30,22,0.10)), url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAwIDkwMCIgcHJlc2VydmVBc3BlY3RSYXRpbz0ieE1pZFlNaWQgc2xpY2UiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJza3ktZGF3biIgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMCUiIHN0b3AtY29sb3I9IiNjZmRjZDQiLz48c3RvcCBvZmZzZXQ9IjI1JSIgc3RvcC1jb2xvcj0iI2UyZThkYyIvPjxzdG9wIG9mZnNldD0iNTAlIiBzdG9wLWNvbG9yPSIjZWZlZWRmIi8+PHN0b3Agb2Zmc2V0PSI3NSUiIHN0b3AtY29sb3I9IiNmNmU2YzQiLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNmM2NmOTgiLz48L2xpbmVhckdyYWRpZW50PgogICAgPHJhZGlhbEdyYWRpZW50IGlkPSJnbG93LWRhd24iIGN4PSIwLjYyIiBjeT0iMC43MDAiIHI9IjAuNTUiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSJyZ2JhKDI1NSwyNDAsMjA1LDAuOSkiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIyMiUiIHN0b3AtY29sb3I9InJnYmEoMjUwLDIxNCwxNTAsMC41NSkiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSJyZ2JhKDAsMCwwLDApIi8+CiAgICA8L3JhZGlhbEdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJoYXplLWRhd24iIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0icmdiYSgwLDAsMCwwKSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9InJnYmEoMjU1LDI1NSwyNTUsMC4zMCkiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSIxNjAwIiBoZWlnaHQ9IjkwMCIgZmlsbD0idXJsKCNza3ktZGF3bikiLz4KICA8cmVjdCB3aWR0aD0iMTYwMCIgaGVpZ2h0PSI5MDAiIGZpbGw9InVybCgjZ2xvdy1kYXduKSIvPgogIAogIDxyZWN0IHk9IjQ1MC4wIiB3aWR0aD0iMTYwMCIgaGVpZ2h0PSIxODAuMCIgZmlsbD0idXJsKCNoYXplLWRhd24pIi8+CiAgPHBvbHlnb24gcG9pbnRzPSIwLDkwMCAwLjAsNjE3LjQgNzIuNyw1NjYuMCAxNDUuNSw1MTIuOSAyMTguMiw1MDMuNCAyOTAuOSw1MTkuNSAzNjMuNiw1NjYuNCA0MzYuNCw1ODguMyA1MDkuMSw2MTguMyA1ODEuOCw2MDcuOSA2NTQuNSw2MTcuNyA3MjcuMyw2MDguNSA4MDAuMCw1NjcuMSA4NzIuNyw1NDUuMCA5NDUuNSw1MTguMyAxMDE4LjIsNTA0LjIgMTA5MC45LDUzOC42IDExNjMuNiw2MDMuOSAxMjM2LjQsNjA0LjggMTMwOS4xLDU3MS4yIDEzODEuOCw1MjAuMCAxNDU0LjUsNDk2LjAgMTUyNy4zLDUxMi41IDE2MDAuMCw1NTcuNSAxNjAwLDkwMCIgZmlsbD0iI2I0YzRhOCIvPjxwb2x5Z29uIHBvaW50cz0iMCw5MDAgMC4wLDY3NC41IDU3LjEsNjMyLjggMTE0LjMsNjAzLjggMTcxLjQsNjAyLjYgMjI4LjYsNjE3LjYgMjg1LjcsNjE1LjkgMzQyLjksNjU4LjMgNDAwLjAsNjc1LjQgNDU3LjEsNjg0LjUgNTE0LjMsNjc3LjcgNTcxLjQsNjgxLjUgNjI4LjYsNjM2LjggNjg1LjcsNjIwLjQgNzQyLjksNTk4LjIgODAwLjAsNjAyLjcgODU3LjEsNjA4LjMgOTE0LjMsNjc2LjEgOTcxLjQsNjg0LjIgMTAyOC42LDYyOC43IDEwODUuNyw1OTQuMiAxMTQyLjksNTg2LjIgMTIwMC4wLDYxMy45IDEyNTcuMSw2MjkuNyAxMzE0LjMsNjQ5LjAgMTM3MS40LDY4Ni45IDE0MjguNiw2NzQuMiAxNDg1LjcsNjg4LjkgMTU0Mi45LDY3Ny45IDE2MDAuMCw2NTcuOCAxNjAwLDkwMCIgZmlsbD0iIzk0YTk4YSIvPjxwb2x5Z29uIHBvaW50cz0iMCw5MDAgMC4wLDc1My42IDQ3LjEsNzA3LjEgOTQuMSw2ODUuMSAxNDEuMiw2ODAuNCAxODguMiw2OTYuNiAyMzUuMyw3MTEuNSAyODIuNCw3NDUuMSAzMjkuNCw3NTcuMyAzNzYuNSw3NTcuMiA0MjMuNSw3NTQuOSA0NzAuNiw3MzQuOCA1MTcuNiw3MjIuNyA1NjQuNyw2ODkuMSA2MTEuOCw2NzIuMyA2NTguOCw2ODcuMiA3MDUuOSw3MDAuMyA3NTIuOSw3MzMuMCA4MDAuMCw3NDguOCA4NDcuMSw3MTEuMyA4OTQuMSw2ODIuMCA5NDEuMiw2NzQuNyA5ODguMiw2ODAuMyAxMDM1LjMsNzAzLjIgMTA4Mi40LDczMC4yIDExMjkuNCw3NTUuOSAxMTc2LjUsNzQ0LjEgMTIyMy41LDc1Mi40IDEyNzAuNiw3NTIuOCAxMzE3LjYsNzI0LjIgMTM2NC43LDY4OC45IDE0MTEuOCw2ODkuOSAxNDU4LjgsNjc4LjkgMTUwNS45LDY5OC44IDE1NTIuOSw3MTYuNCAxNjAwLjAsNzUzLjIgMTYwMCw5MDAiIGZpbGw9IiM3MTg4NmIiLz48cG9seWdvbiBwb2ludHM9IjAsOTAwIDAuMCw4MTguMiA0MC4wLDc4Mi4xIDgwLjAsNzY3LjQgMTIwLjAsNzcxLjkgMTYwLjAsNzc3LjQgMjAwLjAsNzgzLjEgMjQwLjAsODA1LjQgMjgwLjAsODI5LjUgMzIwLjAsODIxLjAgMzYwLjAsODI1LjAgNDAwLjAsODA5LjEgNDQwLjAsODAxLjEgNDgwLjAsNzc1LjcgNTIwLjAsNzU4LjAgNTYwLjAsNzYyLjggNjAwLjAsNzg3LjcgNjQwLjAsODA0LjIgNjgwLjAsODExLjMgNzIwLjAsNzg1LjggNzYwLjAsNzU5LjcgODAwLjAsNzYzLjggODQwLjAsNzY0LjMgODgwLjAsNzkyLjkgOTIwLjAsNzk1LjAgOTYwLjAsODIwLjIgMTAwMC4wLDgwOS4wIDEwNDAuMCw4MjIuOSAxMDgwLjAsODIwLjIgMTEyMC4wLDc4My41IDExNjAuMCw3NzYuMiAxMjAwLjAsNzc1LjAgMTI0MC4wLDc2NS40IDEyODAuMCw3NzkuNyAxMzIwLjAsNzk3LjggMTM2MC4wLDgxOC4yIDE0MDAuMCw3ODMuMiAxNDQwLjAsNzU5LjggMTQ4MC4wLDc1Ny4wIDE1MjAuMCw3NzEuNCAxNTYwLjAsNzkwLjkgMTYwMC4wLDgwMi43IDE2MDAsOTAwIiBmaWxsPSIjNTI2NjRmIi8+Cjwvc3ZnPg==") center 70% / cover no-repeat; }
-  .dawn-card { max-width: 600px; margin: 0 auto; padding: 42px 32px; border-radius: 22px; background: rgba(255,255,255,0.80); border: 1px solid rgba(255,255,255,0.9); box-shadow: 0 24px 60px rgba(40,50,30,0.25); color: #20251f; }
-  .dawn-card svg { width: 54px; height: 54px; }
-  .dawn-eyebrow { margin-top: 12px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #466437; }
-  .dawn-rule { width: 38px; height: 2px; background: rgba(70,100,55,0.5); margin: 12px auto 18px; }
-  .dawn-card h2 { font-family: var(--display); font-size: clamp(28px, 4vw, 42px); font-weight: 600; letter-spacing: -0.025em; line-height: 1.1; margin-bottom: 22px; }
-  .dawn-cmd { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 8px 8px 16px; border-radius: 999px; background: #20251f; color: #f3f5f0; }
-  .dawn-cmd code { background: none; color: #e7f0da; padding: 0; font-size: 13.5px; overflow-wrap: anywhere; text-align: left; }
-  .dawn-cmd .copy { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.25); }
-  footer { text-align: center; padding: 26px 20px calc(26px + env(safe-area-inset-bottom, 0px)); color: var(--muted); font-size: 13.5px; border-top: 1px solid var(--line); }
-  footer a { color: var(--sage); text-decoration: none; font-weight: 600; }
-  dialog#lb { max-width: 96vw; max-height: 94vh; margin: auto; padding: 12px; border-radius: 16px; border: 1px solid var(--line-strong); background: #0e1313; color: var(--fg); }
-  dialog#lb::backdrop { background: rgba(0,0,0,0.84); }
-  dialog#lb img { max-width: calc(96vw - 26px); max-height: 82vh; display: block; border-radius: 10px; }
-  .lb-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; font-size: 13.5px; color: var(--muted); }
-  .lb-close { padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(255,255,255,0.08); color: var(--fg); cursor: pointer; font: 600 12.5px var(--body); }
-  @media (max-width: 900px) { .card { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 560px) {
-    .vm-banner { position: static; border-radius: 0; border-width: 1px 0 0; }
-    .video-missing { aspect-ratio: auto; }
-    .video-missing img { height: auto; aspect-ratio: 16 / 9; }
-    .brand span { display: none; }
-    .hero { padding: 40px 16px 40px; } .hero-inner { padding: 28px 18px; } .hero p { font-size: 16px; }
-    main { padding: 8px 16px 32px; } .card { padding: 14px; gap: 18px; } .ref { padding: 16px; }
-    .facts li { grid-template-columns: 1fr; gap: 2px; } .dawn { padding: 0 16px 40px; } .dawn-inner { padding: 36px 14px; } .dawn-card { padding: 30px 18px; }
-  }
+:root {
+  color-scheme: dark;
+  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --ink: light-dark(#161b11, #f7f9f6);
+  --body: light-dark(#35402e, #cdd3d2);
+  --secondary: light-dark(#516049, #a2abaa);
+  --accent: light-dark(#366400, #c0ff47);
+  --on-accent: light-dark(white, #090b0b);
+  --tint: light-dark(#e7f2d6, #1b2817);
+  --hot: light-dark(#4e8500, #f1ffb5);
+  --ok: light-dark(#17633d, #8de1ab);
+  --line: light-dark(#d0d8c8, #272d2e);
+  --edge: light-dark(#b9c5af, #363d3c);
+  --surface: light-dark(#fff, #101314);
+  --toolbar: light-dark(#eaf0e2, #181c1d);
+  --base: light-dark(#f5f8f0, #090b0b);
+  --dots: radial-gradient(circle, var(--line) 1px, transparent 1.25px) 0 0 / 22px 22px;
+  --shadow: 0 18px 48px #03060821;
+  --aura: radial-gradient(ellipse at 75% 48%, light-dark(#cde99670, #52761429), transparent 50%);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+.panel, .win { background: var(--surface); border: 1px solid var(--edge); box-shadow: var(--shadow); }
+.bar {
+  display: flex; align-items: center; justify-content: center; position: relative;
+  background: var(--toolbar); border-bottom: 1px solid var(--line);
+  font-family: var(--mono); color: var(--body); flex: none;
+}
+.bar::before { content: ''; position: absolute; left: 1.25em; width: 1.45em; height: .8em; transform: skew(-24deg);
+  background: repeating-linear-gradient(90deg, var(--accent) 0 22%, transparent 22% 37%); }
+.signal { color: var(--accent); display: block; width: 100%; }
+
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="system"] { color-scheme: light dark; }
+html { background: var(--base); scroll-padding-top: 92px; }
+body { background: var(--aura) top center / 100% 640px no-repeat; line-height: 1.5; }
+a { text-decoration: none; color: var(--accent); }
+button { font: inherit; cursor: pointer; border: 0; }
+a:focus-visible, button:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+code { font: .87em var(--mono); padding: 1px 4px; border-radius: 4px; background: var(--tint); color: var(--accent); overflow-wrap: anywhere; }
+.rail, .hero, main, .closing, .chapter-links { width: min(1280px, 89%); margin-inline: auto; }
+.topnav { position: sticky; top: 0; z-index: 4; background: color-mix(in srgb, var(--base) 90%, transparent); backdrop-filter: blur(18px); border-bottom: 1px solid var(--line); }
+.rail, .nav, .brand, .chapter-link, .locator { display: flex; align-items: center; }
+.rail { height: 74px; gap: 24px; }
+.brand { gap: 11px; font-size: 22px; font-weight: bold; letter-spacing: -.055em; color: var(--ink); }
+.brand img { width: 33px; }
+.nav { margin-inline: auto; gap: clamp(18px, 2.5vw, 40px); }
+.nav a, .contents summary, .steps a { font-size: 14px; font-weight: 500; color: var(--body); padding: 9px 0; }
+.nav a:hover, .nav a[aria-current], .contents summary:hover, .steps a:hover { color: var(--accent); }
+.contents { position: relative; margin-left: auto; }
+.contents summary { cursor: pointer; list-style: none; }
+.contents summary::after { content: '⌄'; margin-left: 8px; }
+.steps { position: absolute; top: 100%; right: 0; width: min(380px, 90vw); padding: 14px 20px; background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; box-shadow: var(--shadow); max-height: 75vh; overflow: auto; }
+.steps a { display: flex; align-items: baseline; gap: 14px; }
+.steps a + a { border-top: 1px solid var(--line); }
+.steps small, .chapter-link small { font: 12px var(--mono); letter-spacing: .06em; color: var(--accent); text-transform: uppercase; }
+.hero { display: grid; grid-template-columns: 47% 53%; align-items: center; padding: clamp(44px, 5vw, 84px) 0; }
+.hero-inner { z-index: 1; }
+/* Leave a gutter for the strands that extend beyond the film crop. */
+.sample { display: block; width: 92%; }
+.signal { mask-image: linear-gradient(to right, transparent, black 9%, black 88%, transparent); }
+.locator { justify-content: center; gap: 1ch; color: var(--body); font: 14px var(--mono); }
+.locator span { color: var(--accent); }
+.sample:hover .locator { text-decoration: underline; text-underline-offset: 5px; }
+.chapter-links { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); padding-block: 24px; border-block: 1px solid var(--edge); }
+.chapter-link { column-gap: 5%; padding: 12px 6%; color: var(--ink); font-size: clamp(18px, 1.85vw, 28px); font-weight: 600; letter-spacing: -.045em; line-height: 1.2; }
+.chapter-link + .chapter-link { border-left: 1px solid var(--line); }
+.chapter-link small { display: block; margin-bottom: 11px; }
+.chapter-link b { font-size: 20px; font-weight: 400; color: var(--secondary); margin-left: auto; }
+.chapter-link:hover, .chapter-link:hover b { color: var(--accent); }
+.drawing { width: 32%; color: var(--accent); }
+.drawing [data-plane="1"] { transform: translateY(88px); }
+.drawing [data-plane="0"] { transform: translateY(20px); }
+.drawing [data-plane="-1"] { transform: translateY(-48px); }
+@media (prefers-reduced-motion: no-preference) {
+  .chapter-link .drawing, .chapter-link b { transition: transform .3s; }
+  .chapter-link:hover .drawing { transform: scale(1.12); }
+  .chapter-link:hover b { transform: translate(3px,-3px); }
+  .strands { animation: reveal 1.25s cubic-bezier(.22,.65,.33,1) both; }
+  .scan { animation: lock .4s .7s both; }
+  @keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes lock { from { opacity: 0; } to { opacity: 1; } }
+}
+#theme { font: 13px var(--mono); padding: 6px 10px; border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--body); cursor: pointer; }
+.eyebrow, .part-kicker, .kicker, .pm-tag { color: var(--accent); font: 600 13px var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+h1, h2, h3 { font-weight: 700; letter-spacing: -.035em; line-height: 1.12; }
+h1 { font-size: clamp(48px, 7.7vw, 112px); margin: 20px 0 22px -.045em; letter-spacing: -.065em; }
+.hero p { font-size: clamp(17px, 1.46vw, 21px); color: var(--body); max-width: 520px; text-wrap: pretty; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 34px 0 0; }
+.btn, .copy, .lb-close, .zoom-tag { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 4px;
+  font: 550 14px var(--sans); background: var(--surface); border: 1px solid var(--edge); box-shadow: 0 1px 3px var(--line); color: var(--ink); }
+.btn-primary, .copy:hover, .zoom:hover .zoom-tag { color: var(--on-accent); background: var(--accent); }
+.btn:hover, .lb-close:hover { color: var(--on-accent); background: var(--accent); }
+.captured, .ref-foot, .video-links, footer, .lb-bar { font-size: 13px; color: var(--secondary); }
+.eyebrow, .part-kicker { display: flex; align-items: center; gap: 12px; letter-spacing: .12em; }
+.eyebrow::before, .part-kicker::before { content: ''; width: 20px; height: 12px; transform: skew(-24deg); background: repeating-linear-gradient(90deg, var(--accent) 0 22%, transparent 22% 37%); }
+.btn { padding: 12px 20px; border-radius: 8px; }
+.btn-primary span { font-size: 12px; }
+.btn-ghost { border: 0; background: none; box-shadow: none; color: var(--body); }
+.captured { margin-bottom: 26px; }
+#video { border: 0; padding-bottom: 24px; }
+.part { padding: 66px 0; border-top: 1px solid var(--line); }
+h2 { font-size: clamp(30px, 3.3vw, 52px); letter-spacing: -.045em; margin: 15px 0; }
+.lead { font-size: 17px; color: var(--body); max-width: 780px; margin-bottom: 26px; }
+.stack { display: grid; gap: 26px; }
+.ref, .video-card, .prompt { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.card { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr); gap: 4%; padding: 36px 0; align-items: start; border-top: 1px solid var(--line); }
+.card-media { position: sticky; top: 106px; }
+.zoom { display: block; width: 100%; cursor: zoom-in; background: transparent; text-align: right; }
+.zoom img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; }
+.zoom-tag, .copy, .lb-close { margin-top: 10px; font-size: 12.5px; color: var(--accent); padding: 5px 11px; }
+.kicker { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.num { background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: 2px 7px; }
+h3 { font-size: 30px; margin: 13px 0 18px; }
+.card-copy p { font-size: 16px; color: var(--body); margin-bottom: 12px; }
+.card-copy strong, td strong { color: var(--ink); font-weight: 600; }
+.facts { list-style: none; margin: 14px 0; }
+.facts li { display: grid; grid-template-columns: 108px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--body); }
+.note, .vm-banner { padding: 14px; border-radius: 4px; background: var(--tint); font-size: 14px; color: var(--body); }
+.cli { margin-top: 18px; background: var(--surface); border: 1px solid var(--edge); overflow: hidden; border-radius: 4px; }
+.cli-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 6px 14px; font-weight: 600; font-size: 13px; background: var(--toolbar); border-bottom: 1px solid var(--line); }
+.copy { margin: 0; }
+.cli pre { padding: 14px; font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cli pre code, .closing code { padding: 0; font: inherit; background: transparent; color: inherit; }
+.ref { padding: 26px; margin-top: 26px; }
+.ref-scroll { overflow-x: auto; }
+table { min-width: 540px; border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); color: var(--body); }
+th { background: var(--toolbar); color: var(--ink); font-weight: 600; }
+.ref-foot { margin-top: 16px; }
+.video-card { overflow: hidden; box-shadow: var(--shadow); }
+.ch:hover { background: var(--toolbar); }
+.ch[aria-current] { background: var(--tint); color: var(--accent); }
+.tour { display: grid; grid-template-columns: minmax(0,1fr) 284px; align-items: center; }
+.player { background: var(--base); }
+.player video, .video-missing img { display: block; width: 100%; aspect-ratio: 16/9; height: auto; }
+.player [hidden] { display: none; }
+.vm-banner { display: grid; gap: 4px; border-radius: 0; }
+.chapters { display: grid; gap: 3px; padding: 12px; align-self: stretch; border-left: 1px solid var(--line); }
+.ch-label { color: var(--secondary); font-size: 12px; padding: 0 9px; font-weight: 600; }
+.ch { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 4px; font-size: 13px; line-height: 1.25; background: transparent; color: var(--ink); text-align: left; }
+.ch strong { color: var(--accent); font: 12px var(--mono); }
+.video-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--line); }
+.prompts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.prompt { display: flex; flex-direction: column; gap: 15px; padding: 22px; }
+.pm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pm-sub { font: 12px var(--mono); background: var(--toolbar); color: var(--body); padding: 4px 9px; border-radius: 4px; }
+.prompt blockquote { flex: 1; font-size: 15px; overflow-wrap: anywhere; }
+.prompt .copy { align-self: flex-start; }
+.closing .eyebrow { justify-content: center; }
+.closing { background: var(--aura); padding-top: 54px; border-block: 1px solid var(--line); text-align: center; overflow: hidden; margin-bottom: 42px; }
+.closing img { margin: 40px auto 14px; width: 76px; }
+.closing-cmd { display: inline-flex; text-align: left; align-items: center; gap: 16px; max-width: 90%; padding: 10px 10px 10px 16px; margin: 14px auto 42px; border-radius: 4px; font: 15px var(--mono); }
+.closing-cmd::before { content: '$'; color: var(--accent); }
+footer { text-align: center; padding: 22px 18px 32px; border-top: 1px solid var(--line); }
+dialog { margin: auto; padding: 12px; border-radius: 4px; max-width: 96vw; max-height: 94vh; color: var(--ink); }
+dialog::backdrop { background: #040603ad; backdrop-filter: blur(8px); }
+dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; border-radius: 4px; }
+.lb-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; }
+.lb-close { margin: 0; }
+@media (max-width: 1100px) {
+  .rail, .hero, main, .closing, .chapter-links { width: 92%; }
+  .rail { gap: 18px; }
+  .btn { padding: 11px 13px; }
+  .tour, .card { grid-template-columns: minmax(0,1fr); }
+  .card { gap: 20px; }
+  .chapters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ch-label { grid-column: 1 / -1; }
+  .card-media { position: static; }
+  .locator { font-size: 12px; }
+}
+@media (max-width: 880px) {
+  .nav { display: none; }
+  .steps { right: -96px; }
+  .hero { grid-template-columns: 1fr; padding-bottom: 36px; }
+  .hero h1 { font-size: clamp(48px, 14vw, 92px); }
+  .hero p { max-width: 610px; }
+  .sample { width: min(540px,90%); margin: 18px auto 0; }
+  .chapter-links { padding-block: 12px; }
+  .chapter-link { flex-direction: column; align-items: start; gap: 10px; }
+  .chapter-link b { display: none; }
+  .drawing { width: 110px; }
+}
+@media (max-width: 640px) {
+  .rail { height: 60px; gap: 12px; }
+  .brand { font-size: 18px; gap: 7px; }
+  .brand img { width: 26px; }
+  .steps { right: -88px; }
+  .locator { font-size: clamp(10px, 3vw, 13px); }
+  #theme { padding: 6px; font-size: 12px; }
+  .hero { padding: 36px 0 28px; }
+  .hero h1 { margin-block: 12px 14px; }
+  .actions { margin-top: 21px; gap: 6px; }
+  .btn { font-size: 13px; padding-inline: 10px; }
+  .hero p, .lead { font-size: 16px; }
+  .chapter-links { grid-template-columns: 1fr; padding-block: 0; }
+  .chapter-link { flex-direction: row; align-items: center; padding: 9px 4px; gap: 16px; font-size: 21px; }
+  .chapter-link + .chapter-link { border-left: 0; border-top: 1px solid var(--line); }
+  .chapter-link b { display: block; }
+  .chapter-link small { margin-bottom: 5px; font-size: 11px; }
+  .drawing { width: 74px; }
+  .part { padding: 40px 0; }
+  .prompts, .chapters, .facts li { grid-template-columns: minmax(0,1fr); }
+  .facts li { gap: 2px; }
+  .card { padding: 24px 0; }
+  .ref { padding: 14px; }
+  .closing-cmd { gap: 8px; font-size: 13px; }
+}
+@media (max-width: 374px) {
+  .brand span { display: none; }
+  .btn { padding-inline: 6px; }
+  .locator { font-size: 10px; }
+}
+
 </style>
 </head>
 <body>
 <header class="topnav">
-  <a class="brand" href="#top"><svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 64 64" role="img" aria-label="Everyindex">
-  <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="#161d1c" stroke="rgba(175,197,142,0.55)" stroke-width="1.5"/>
-  <path d="M10 32 C18 19.5 25 15.5 32 15.5 C39 15.5 46 19.5 54 32 C46 44.5 39 48.5 32 48.5 C25 48.5 18 44.5 10 32 Z" fill="none" stroke="#afc58e" stroke-width="2.6" stroke-linejoin="round"/>
-  <circle cx="32" cy="32" r="9.5" fill="none" stroke="#f3f5f0" stroke-width="2"/>
-  <circle cx="32" cy="32" r="4.6" fill="#afc58e"/>
-  <path d="M27.2 27.6 A6.4 6.4 0 0 1 31 25.7" fill="none" stroke="#f3f5f0" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
-  <path d="M6 32 H9.5 M54.5 32 H58" stroke="#afc58e" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
-</svg><span>Everyindex</span></a>
+ <div class="rail">
+  <a class="brand" href="#top"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNjMGZmNDciLz4KICA8ZyBmaWxsPSIjMGEwYzBiIj4KICAgIDxwYXRoIGQ9Ik0xMyAxM2g0MWwtNiAxMEg3em0wIDE0aDMzbC02IDEwSDd6bTAgMTRoMjNsLTYgMTBIN3oiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDYiIHI9IjYiLz4KICA8L2c+Cjwvc3ZnPgo=" alt=""><span>Everyindex</span></a>
   <nav class="nav" aria-label="Guide sections">
-    <a href="#video">Video</a>
-    <a href="#part-1">1. Connect</a><a href="#part-2">2. Search</a><a href="#part-3">3. Always-on</a>
+    <a href="#video">Tour</a>
+    <a href="#part-1">Connect</a><a href="#part-2">Search</a><a href="#part-3">Always-on</a>
     <a href="#prompts">Prompts</a>
   </nav>
+  <details class="contents">
+    <summary>Contents</summary>
+    <div class="steps">
+      <a href="#video">Walkthrough</a>
+      <a href="#step-1"><small>01</small>Register Sources, then sync</a><a href="#step-2"><small>02</small>Check which rerankers are ready</a><a href="#step-3"><small>03</small>How local reranking works</a><a href="#step-4"><small>04</small>Find a slide that appears after the midpoint</a><a href="#step-5"><small>05</small>Triage with calibrated Clef Decisions</a><a href="#step-6"><small>06</small>Keep the Catalog fresh on its own</a><a href="#step-7"><small>07</small>Remove a Source, compact the Catalog, add completions</a><a href="#step-8"><small>08</small>Hand the Catalog to your Agent, read-only</a>
+      <a href="#prompts">Agent prompts</a>
+    </div>
+  </details>
+  <select aria-label="Guide theme" id="theme">
+    <option value="dark">Dark</option>
+    <option value="light">Light</option>
+    <option value="system">System</option>
+  </select>
+ </div>
 </header>
 <section class="hero" id="top">
   <div class="hero-inner">
-    <div class="hero-mark"><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Everyindex">
-  <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="#161d1c" stroke="rgba(175,197,142,0.55)" stroke-width="1.5"/>
-  <path d="M10 32 C18 19.5 25 15.5 32 15.5 C39 15.5 46 19.5 54 32 C46 44.5 39 48.5 32 48.5 C25 48.5 18 44.5 10 32 Z" fill="none" stroke="#afc58e" stroke-width="2.6" stroke-linejoin="round"/>
-  <circle cx="32" cy="32" r="9.5" fill="none" stroke="#f3f5f0" stroke-width="2"/>
-  <circle cx="32" cy="32" r="4.6" fill="#afc58e"/>
-  <path d="M27.2 27.6 A6.4 6.4 0 0 1 31 25.7" fill="none" stroke="#f3f5f0" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
-  <path d="M6 32 H9.5 M54.5 32 H58" stroke="#afc58e" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
-</svg></div>
-    <div class="eyebrow">Everyindex · Visual Guide</div>
-    <div class="rule"></div>
-    <h1>Everyindex, Visually</h1>
-    <p>Index every file, photo, screenshot, and recording in place. Find anything by words, visuals, speech, or Clef Decisions. Strictly read-only.</p>
+    <div class="eyebrow">Visual Guide</div>
+    <h1>Everyindex</h1>
+    <p>Find a slide in a recording, a photo by its scene, or a phrase in a voice note. Everyindex searches in place and leaves your files untouched.</p>
     <div class="actions">
-      <a class="btn btn-primary" href="#video">Watch the walkthrough</a>
-      <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">Widescreen PDF</a>
-      <a class="btn btn-ghost" href="GUIDE.md">Markdown</a>
+      <a class="btn btn-primary" href="#video"><span aria-hidden="true">▶</span> Watch tour</a>
+      <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF ↗</a>
+      <a class="btn btn-ghost" href="GUIDE.md">Markdown ↗</a>
     </div>
-    <div class="pills"><a href="#part-1">Part 1: Connect &amp; Index in Place</a><a href="#part-2">Part 2: Hybrid Search, Bounded Peek &amp; Clef Triage</a><a href="#part-3">Part 3: Always-On Sync, Upkeep &amp; Read-Only MCP</a></div>
-    <p class="captured">Every plate is real <code>eidx</code> output, captured on 2026-12-10 against the synthetic <code>evals/corpus/</code> in a throwaway Catalog.</p>
   </div>
+  <a class="sample" href="#step-4" aria-label="See how Everyindex found Ledger 7742 in the recording at 12 seconds">
+    <svg class="signal" viewBox="0 0 760 480" aria-hidden="true">
+    <defs>
+      <linearGradient id="signal-ramp" gradientUnits="userSpaceOnUse" x1="0" x2="760" y1="0" y2="0">
+        <stop stop-color="currentColor" stop-opacity="0"/>
+        <stop offset=".22" stop-color="currentColor" stop-opacity=".63"/>
+        <stop offset=".48" stop-color="currentColor"/>
+        <stop offset=".56" stop-color="var(--hot)"/>
+        <stop offset=".76" stop-color="currentColor"/>
+        <stop offset="1" stop-color="currentColor" stop-opacity=".24"/>
+      </linearGradient>
+      <radialGradient id="signal-shine">
+        <stop stop-color="currentColor" stop-opacity=".32"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+      </radialGradient>
+      <pattern id="signal-grid" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".95" fill="currentColor" opacity=".23"/></pattern>
+    </defs>
+    <rect x="66" y="46" width="640" height="364" fill="url(#signal-grid)"/>
+    <path d="M60 45h12m-6 -6v12M700 45h12m-6 -6v12M60 408h12m-6 -6v12M700 408h12m-6 -6v12" stroke="currentColor" opacity=".7"/>
+    <path d="M66 427v12M74 427v5M82 427v5M90 427v5M98 427v5M106 427v5M114 427v5M122 427v5M130 427v5M138 427v5M146 427v12M154 427v5M162 427v5M170 427v5M178 427v5M186 427v5M194 427v5M202 427v5M210 427v5M218 427v5M226 427v12M234 427v5M242 427v5M250 427v5M258 427v5M266 427v5M274 427v5M282 427v5M290 427v5M298 427v5M306 427v12M314 427v5M322 427v5M330 427v5M338 427v5M346 427v5M354 427v5M362 427v5M370 427v5M378 427v5M386 427v12M394 427v5M402 427v5M410 427v5M418 427v5M426 427v5M434 427v5M442 427v5M450 427v5M458 427v5M466 427v12M474 427v5M482 427v5M490 427v5M498 427v5M506 427v5M514 427v5M522 427v5M530 427v5M538 427v5M546 427v12M554 427v5M562 427v5M570 427v5M578 427v5M586 427v5M594 427v5M602 427v5M610 427v5M618 427v5M626 427v12M634 427v5M642 427v5M650 427v5M658 427v5M666 427v5M674 427v5M682 427v5M690 427v5M698 427v5M706 427v12" opacity=".46" stroke="currentColor"/>
+    <g class="strands" fill="none" stroke="url(#signal-ramp)"><path d="M-20 289.00 C48 286.00 125.04 334.52 174.00 251.00 C327.00 -10.00 449.00 587.00 622.00 271.00 C689.47 147.76 740 128.00 840 242.00" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 288.91 C48 285.93 126.54 338.29 175.62 254.24 C328.98 -8.42 449.04 585.40 622.00 270.93 C689.45 148.29 740 132.80 840 241.95" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 288.64 C48 285.73 128.04 342.10 177.23 257.47 C330.96 -7.02 449.17 583.62 622.00 270.73 C689.40 148.70 740 137.59 840 241.78" opacity="0.88" stroke-width="1.05"/>
+<path d="M-20 288.19 C48 285.39 129.53 345.95 178.84 260.68 C332.93 -5.80 449.38 581.66 622.00 270.39 C689.32 148.99 740 142.36 840 241.51" opacity="0.86" stroke-width="1.05"/>
+<path d="M-20 287.56 C48 284.91 131.01 349.81 180.43 263.86 C334.88 -4.74 449.67 579.52 622.00 269.91 C689.21 149.17 740 147.08 840 241.13" opacity="0.84" stroke-width="1.05"/>
+<path d="M-20 286.76 C48 284.30 132.47 353.69 182.00 267.01 C336.81 -3.86 450.05 577.20 622.00 269.30 C689.06 149.23 740 151.76 840 240.64" opacity="0.82" stroke-width="1.05"/>
+<path d="M-20 285.79 C48 283.56 133.91 357.56 183.56 270.11 C338.72 -3.14 450.51 574.70 622.00 268.56 C688.88 149.17 740 156.36 840 240.05" opacity="0.79" stroke-width="1.05"/>
+<path d="M-20 284.64 C48 282.69 135.32 361.41 185.08 273.17 C340.59 -2.59 451.05 572.03 622.00 267.69 C688.67 149.00 740 160.89 840 239.36" opacity="0.76" stroke-width="1.05"/>
+<path d="M-20 283.32 C48 281.70 136.71 365.24 186.58 276.16 C342.42 -2.21 451.67 569.19 622.00 266.70 C688.43 148.73 740 165.33 840 238.56" opacity="0.72" stroke-width="1.05"/>
+<path d="M-20 281.84 C48 280.58 138.07 369.02 188.04 279.08 C344.21 -1.98 452.36 566.18 622.00 265.58 C688.16 148.34 740 169.67 840 237.66" opacity="0.68" stroke-width="1.05"/>
+<path d="M-20 280.20 C48 279.33 139.39 372.76 189.47 281.93 C345.96 -1.91 453.13 563.01 622.00 264.33 C687.86 147.85 740 173.90 840 236.67" opacity="0.64" stroke-width="1.05"/>
+<path d="M-20 278.40 C48 277.97 140.67 376.43 190.85 284.70 C347.65 -1.99 453.98 559.68 622.00 262.97 C687.53 147.26 740 178.00 840 235.58" opacity="0.60" stroke-width="1.05"/>
+<path d="M-20 276.45 C48 276.50 141.91 380.03 192.18 287.37 C349.29 -2.21 454.89 556.19 622.00 261.50 C687.17 146.56 740 181.96 840 234.40" opacity="0.57" stroke-width="1.05"/>
+<path d="M-20 274.36 C48 274.91 143.10 383.55 193.47 289.94 C350.87 -2.58 455.88 552.56 622.00 259.91 C686.79 145.78 740 185.78 840 233.13" opacity="0.53" stroke-width="1.05"/>
+<path d="M-20 272.13 C48 273.22 144.25 386.96 194.70 292.40 C352.38 -3.09 456.93 548.79 622.00 258.22 C686.38 144.89 740 189.44 840 231.77" opacity="0.49" stroke-width="1.05"/>
+<path d="M-20 269.76 C48 271.42 145.34 390.27 195.88 294.76 C353.82 -3.72 458.04 544.88 622.00 256.42 C685.95 143.93 740 192.93 840 230.34" opacity="0.46" stroke-width="1.05"/>
+<path d="M-20 267.26 C48 269.53 146.37 393.46 197.00 296.99 C355.19 -4.48 459.21 540.84 622.00 254.53 C685.49 142.87 740 196.24 840 228.83" opacity="0.44" stroke-width="1.05"/>
+<path d="M-20 264.65 C48 267.55 147.35 396.52 198.05 299.10 C356.48 -5.35 460.44 536.67 622.00 252.55 C685.01 141.74 740 199.37 840 227.24" opacity="0.41" stroke-width="1.05"/>
+<path d="M-20 261.91 C48 265.48 148.27 399.45 199.04 301.08 C357.69 -6.34 461.72 532.40 622.00 250.48 C684.51 140.53 740 202.31 840 225.58" opacity="0.40" stroke-width="1.05"/>
+<path d="M-20 259.08 C48 263.33 149.12 402.23 199.96 302.92 C358.82 -7.42 463.05 528.01 622.00 248.33 C683.99 139.26 740 205.04 840 223.87" opacity="0.39" stroke-width="1.05"/>
+<path d="M-20 256.14 C48 261.11 149.91 404.85 200.81 304.62 C359.86 -8.61 464.43 523.53 622.00 246.11 C683.45 137.92 740 207.56 840 222.09" opacity="0.38" stroke-width="1.05"/>
+<path d="M-20 253.12 C48 258.82 150.63 407.30 201.58 306.17 C360.81 -9.88 465.85 518.95 622.00 243.82 C682.90 136.52 740 209.86 840 220.25" opacity="0.38" stroke-width="1.05"/>
+<path d="M-20 250.01 C48 256.46 151.28 409.58 202.28 307.57 C361.67 -11.23 467.31 514.29 622.00 241.46 C682.33 135.06 740 211.94 840 218.37" opacity="0.39" stroke-width="1.05"/>
+<path d="M-20 246.83 C48 254.05 151.86 411.69 202.91 308.82 C362.44 -12.65 468.81 509.55 622.00 239.05 C681.75 133.56 740 213.79 840 216.44" opacity="0.40" stroke-width="1.05"/>
+<path d="M-20 243.59 C48 251.59 152.37 413.60 203.45 309.91 C363.10 -14.14 470.33 504.75 622.00 236.59 C681.15 132.01 740 215.41 840 214.48" opacity="0.42" stroke-width="1.05"/>
+<path d="M-20 240.28 C48 249.09 152.80 415.32 203.92 310.84 C363.67 -15.67 471.88 499.89 622.00 234.09 C680.55 130.43 740 216.79 840 212.47" opacity="0.44" stroke-width="1.05"/>
+<path d="M-20 236.93 C48 246.56 153.15 416.84 204.30 311.60 C364.14 -17.26 473.46 494.99 622.00 231.56 C679.93 128.82 740 217.93 840 210.44" opacity="0.47" stroke-width="1.05"/>
+<path d="M-20 233.55 C48 243.99 153.43 418.15 204.60 312.20 C364.51 -18.88 475.05 490.04 622.00 228.99 C679.31 127.18 740 218.82 840 208.39" opacity="0.50" stroke-width="1.05"/>
+<path d="M-20 230.13 C48 241.40 153.63 419.25 204.82 312.64 C364.78 -20.53 476.65 485.07 622.00 226.40 C678.69 125.52 740 219.46 840 206.32" opacity="0.53" stroke-width="1.05"/>
+<path d="M-20 226.70 C48 238.80 153.75 420.14 204.95 312.90 C364.94 -22.20 478.26 480.08 622.00 223.80 C678.06 123.85 740 219.86 840 204.24" opacity="0.57" stroke-width="1.05"/>
+<path d="M-20 223.25 C48 236.19 153.80 420.80 205.00 313.00 C365.00 -23.88 479.88 475.07 622.00 221.19 C677.43 122.17 740 220.00 840 202.15" opacity="0.61" stroke-width="1.05"/>
+<path d="M-20 219.80 C48 233.58 153.77 421.24 204.96 312.93 C364.96 -25.56 481.50 470.07 622.00 218.58 C676.79 120.50 740 219.89 840 200.06" opacity="0.65" stroke-width="1.05"/>
+<path d="M-20 216.37 C48 230.97 153.65 421.46 204.84 312.69 C364.81 -27.23 483.12 465.07 622.00 215.97 C676.16 118.83 740 219.53 840 197.98" opacity="0.69" stroke-width="1.05"/>
+<path d="M-20 212.95 C48 228.38 153.46 421.45 204.64 312.28 C364.56 -28.88 484.72 460.10 622.00 213.38 C675.54 117.17 740 218.93 840 195.91" opacity="0.73" stroke-width="1.05"/>
+<path d="M-20 209.55 C48 225.81 153.20 421.21 204.35 311.70 C364.20 -30.51 486.32 455.15 622.00 210.81 C674.92 115.52 740 218.07 840 193.85" opacity="0.76" stroke-width="1.05"/>
+<path d="M-20 206.20 C48 223.27 152.85 420.74 203.98 310.96 C363.75 -32.10 487.89 450.23 622.00 208.27 C674.30 113.91 740 216.97 840 191.82" opacity="0.79" stroke-width="1.05"/>
+<path d="M-20 202.89 C48 220.77 152.43 420.03 203.53 310.05 C363.19 -33.64 489.45 445.37 622.00 205.77 C673.70 112.32 740 215.63 840 189.81" opacity="0.82" stroke-width="1.05"/>
+<path d="M-20 199.64 C48 218.30 151.94 419.10 202.99 308.99 C362.54 -35.14 490.97 440.56 622.00 203.30 C673.10 110.77 740 214.04 840 187.84" opacity="0.85" stroke-width="1.05"/>
+<path d="M-20 196.44 C48 215.88 151.37 417.95 202.38 307.76 C361.79 -36.57 492.47 435.81 622.00 200.88 C672.52 109.26 740 212.22 840 185.91" opacity="0.87" stroke-width="1.05"/>
+<path d="M-20 193.33 C48 213.52 150.73 416.56 201.69 306.38 C360.94 -37.93 493.94 431.14 622.00 198.52 C671.94 107.80 740 210.18 840 184.02" opacity="0.88" stroke-width="1.05"/>
+<path d="M-20 190.29 C48 211.22 150.02 414.95 200.92 304.85 C360.00 -39.21 495.36 426.55 622.00 196.22 C671.39 106.39 740 207.91 840 182.18" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 187.34 C48 208.99 149.24 413.12 200.09 303.17 C358.98 -40.41 496.75 422.05 622.00 193.99 C670.85 105.04 740 205.42 840 180.39" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 184.49 C48 206.83 148.40 411.07 199.18 301.35 C357.86 -41.51 498.09 417.65 622.00 191.83 C670.33 103.75 740 202.72 840 178.66" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 181.74 C48 204.75 147.49 408.80 198.20 299.39 C356.66 -42.51 499.38 413.36 622.00 189.75 C669.82 102.54 740 199.81 840 177.00" opacity="0.88" stroke-width="1.05"/>
+<path d="M-20 179.11 C48 202.75 146.52 406.33 197.15 297.30 C355.38 -43.40 500.61 409.18 622.00 187.75 C669.34 101.39 740 196.71 840 175.40" opacity="0.86" stroke-width="1.05"/>
+<path d="M-20 176.60 C48 200.85 145.49 403.65 196.04 295.09 C354.02 -44.18 501.80 405.12 622.00 185.85 C668.88 100.33 740 193.42 840 173.88" opacity="0.84" stroke-width="1.05"/>
+<path d="M-20 174.21 C48 199.04 144.41 400.78 194.88 292.75 C352.59 -44.83 502.92 401.19 622.00 184.04 C668.44 99.35 740 189.96 840 172.43" opacity="0.81" stroke-width="1.05"/>
+<path d="M-20 171.96 C48 197.33 143.27 397.71 193.65 290.30 C351.09 -45.35 503.98 397.40 622.00 182.33 C668.03 98.45 740 186.32 840 171.06" opacity="0.78" stroke-width="1.05"/>
+<path d="M-20 169.84 C48 195.73 142.09 394.46 192.37 287.75 C349.52 -45.74 504.97 393.75 622.00 180.73 C667.64 97.65 740 182.53 840 169.78" opacity="0.75" stroke-width="1.05"/>
+<path d="M-20 167.87 C48 194.24 140.85 391.03 191.04 285.09 C347.89 -45.99 505.89 390.24 622.00 179.24 C667.28 96.94 740 178.58 840 168.59" opacity="0.71" stroke-width="1.05"/>
+<path d="M-20 166.05 C48 192.86 139.58 387.44 189.67 282.34 C346.21 -46.09 506.75 386.89 622.00 177.86 C666.95 96.34 740 174.50 840 167.49" opacity="0.68" stroke-width="1.05"/>
+<path d="M-20 164.39 C48 191.60 138.26 383.68 188.25 279.50 C344.47 -46.04 507.53 383.69 622.00 176.60 C666.64 95.83 740 170.29 840 166.48" opacity="0.64" stroke-width="2.8"/>
+<path d="M-20 162.88 C48 190.46 136.91 379.76 186.79 276.59 C342.68 -45.84 508.24 380.66 622.00 175.46 C666.37 95.43 740 165.97 840 165.57" opacity="0.60" stroke-width="1.05"/>
+<path d="M-20 161.54 C48 189.44 135.53 375.71 185.30 273.61 C340.85 -45.47 508.87 377.79 622.00 174.44 C666.12 95.13 740 161.54 840 164.75" opacity="0.56" stroke-width="1.05"/>
+<path d="M-20 160.37 C48 188.55 134.11 371.52 183.78 270.56 C338.99 -44.95 509.42 375.10 622.00 173.55 C665.91 94.95 740 157.03 840 164.04" opacity="0.52" stroke-width="1.05"/>
+<path d="M-20 159.37 C48 187.79 132.68 367.21 182.23 267.46 C337.09 -44.26 509.89 372.57 622.00 172.79 C665.72 94.88 740 152.43 840 163.44" opacity="0.49" stroke-width="1.05"/>
+<path d="M-20 158.54 C48 187.17 131.22 362.79 180.66 264.32 C335.16 -43.40 510.28 370.23 622.00 172.17 C665.57 94.92 740 147.76 840 162.93" opacity="0.46" stroke-width="1.05"/>
+<path d="M-20 157.89 C48 186.67 129.74 358.26 179.07 261.14 C333.21 -42.37 510.58 368.06 622.00 171.67 C665.45 95.08 740 143.05 840 162.54" opacity="0.43" stroke-width="1.05"/>
+<path d="M-20 157.41 C48 186.31 128.26 353.64 177.47 257.93 C331.25 -41.17 510.81 366.07 622.00 171.31 C665.37 95.36 740 138.29 840 162.25" opacity="0.41" stroke-width="1.05"/>
+<path d="M-20 157.12 C48 186.09 126.76 348.94 175.85 254.71 C329.27 -39.79 510.94 364.26 622.00 171.09 C665.31 95.75 740 133.50 840 162.07" opacity="0.40" stroke-width="1.05"/>
+<path d="M-20 157.00 C48 186.00 125.26 344.18 174.23 251.47 C327.29 -38.24 511.00 362.64 622.00 171.00 C665.29 96.26 740 128.70 840 162.00" opacity="0.38" stroke-width="1.05"/>
+<path d="M-20 157.07 C48 186.05 123.76 339.35 172.62 248.23 C325.30 -36.51 510.97 361.20 622.00 171.05 C665.30 96.89 740 123.89 840 162.04" opacity="0.38" stroke-width="1.05"/>
+<path d="M-20 157.31 C48 186.23 122.26 334.48 171.00 245.00 C323.32 -34.62 510.85 359.94 622.00 171.23 C665.35 97.64 740 119.10 840 162.19" opacity="0.38" stroke-width="1.05"/>
+<path d="M-20 157.73 C48 186.55 120.77 329.57 169.39 241.79 C321.35 -32.54 510.66 358.86 622.00 171.55 C665.42 98.50 740 114.33 840 162.44" opacity="0.39" stroke-width="1.05"/>
+<path d="M-20 158.33 C48 187.01 119.29 324.65 167.80 238.60 C319.40 -30.30 510.37 357.97 622.00 172.01 C665.53 99.49 740 109.60 840 162.81" opacity="0.40" stroke-width="1.05"/>
+<path d="M-20 159.11 C48 187.60 117.82 319.71 166.22 235.44 C317.47 -27.88 510.01 357.25 622.00 172.60 C665.68 100.58 740 104.92 840 163.28" opacity="0.42" stroke-width="1.05"/>
+<path d="M-20 160.06 C48 188.32 116.38 314.77 164.67 232.33 C315.56 -25.30 509.56 356.71 622.00 173.32 C665.85 101.80 740 100.30 840 163.86" opacity="0.44" stroke-width="1.05"/>
+<path d="M-20 161.19 C48 189.17 114.96 309.85 163.14 229.27 C313.68 -22.54 509.03 356.35 622.00 174.17 C666.06 103.12 740 95.76 840 164.54" opacity="0.47" stroke-width="1.05"/>
+<path d="M-20 162.48 C48 190.15 113.57 304.96 161.63 226.27 C311.84 -19.63 508.43 356.15 622.00 175.15 C666.29 104.56 740 91.30 840 165.32" opacity="0.51" stroke-width="1.05"/>
+<path d="M-20 163.93 C48 191.25 112.21 300.10 160.17 223.33 C310.04 -16.55 507.74 356.12 622.00 176.25 C666.56 106.10 740 86.95 840 166.20" opacity="0.54" stroke-width="1.05"/>
+<path d="M-20 165.55 C48 192.48 110.88 295.29 158.74 220.48 C308.29 -13.32 506.98 356.26 622.00 177.48 C666.86 107.75 740 82.71 840 167.18" opacity="0.58" stroke-width="1.05"/>
+<path d="M-20 167.33 C48 193.82 109.59 290.54 157.35 217.70 C306.59 -9.94 506.15 356.56 622.00 178.82 C667.18 109.51 740 78.59 840 168.26" opacity="0.62" stroke-width="1.05"/>
+<path d="M-20 169.25 C48 195.28 108.35 285.87 156.01 215.01 C304.94 -6.41 505.24 357.01 622.00 180.28 C667.53 111.36 740 74.60 840 169.43" opacity="0.66" stroke-width="1.05"/>
+<path d="M-20 171.33 C48 196.85 107.15 281.28 154.71 212.43 C303.36 -2.73 504.27 357.61 622.00 181.85 C667.91 113.31 740 70.76 840 170.68" opacity="0.69" stroke-width="1.05"/>
+<path d="M-20 173.54 C48 198.53 106.00 276.78 153.47 209.95 C301.84 1.08 503.23 358.35 622.00 183.53 C668.32 115.35 740 67.08 840 172.03" opacity="0.73" stroke-width="1.05"/>
+<path d="M-20 175.89 C48 200.31 104.90 272.39 152.29 207.58 C300.39 5.02 502.13 359.23 622.00 185.31 C668.75 117.49 740 63.56 840 173.45" opacity="0.77" stroke-width="1.05"/>
+<path d="M-20 178.37 C48 202.19 103.85 268.12 151.16 205.32 C299.01 9.08 500.96 360.24 622.00 187.19 C669.20 119.70 740 60.22 840 174.95" opacity="0.80" stroke-width="1.05"/>
+<path d="M-20 180.97 C48 204.16 102.87 263.98 150.10 203.20 C297.70 13.27 499.74 361.37 622.00 189.16 C669.68 122.00 740 57.07 840 176.53" opacity="0.83" stroke-width="1.05"/>
+<path d="M-20 183.68 C48 206.21 101.94 259.97 149.10 201.20 C296.48 17.56 498.47 362.62 622.00 191.21 C670.18 124.37 740 54.11 840 178.17" opacity="0.85" stroke-width="1.05"/>
+<path d="M-20 186.50 C48 208.35 101.08 256.10 148.17 199.34 C295.34 21.96 497.14 363.98 622.00 193.35 C670.69 126.81 740 51.35 840 179.88" opacity="0.87" stroke-width="1.05"/>
+<path d="M-20 189.42 C48 210.56 100.28 252.40 147.31 197.62 C294.28 26.45 495.77 365.43 622.00 195.56 C671.23 129.31 740 48.79 840 181.65" opacity="0.88" stroke-width="1.05"/>
+<path d="M-20 192.44 C48 212.85 99.55 248.85 146.52 196.05 C293.32 31.04 494.36 366.99 622.00 197.85 C671.78 131.88 740 46.46 840 183.48" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 195.53 C48 215.19 98.89 245.48 145.81 194.62 C292.45 35.70 492.90 368.62 622.00 200.19 C672.35 134.50 740 44.35 840 185.35" opacity="0.89" stroke-width="1.05"/>
+<path d="M-20 198.70 C48 217.59 98.30 242.29 145.18 193.35 C291.67 40.44 491.41 370.34 622.00 202.59 C672.93 137.17 740 42.46 840 187.28" opacity="0.88" stroke-width="1.05"/></g>
+    <g class="scan" transform="translate(425 0)">
+      <path stroke="currentColor" opacity=".8" d="M0 52V418"/>
+      <path fill="currentColor" d="M-5 418h10l-5 8z"/>
+      <g class="point" transform="translate(0 185.96)">
+        <circle r="104" fill="url(#signal-shine)"/>
+        <circle r="15" fill="var(--base)" stroke="currentColor"/>
+        <circle r="7" fill="currentColor"/>
+      </g>
+      <rect x="-41" y="15" width="82" height="31" rx="4" fill="currentColor"/>
+      <path d="M-4 46h8l-4 5z" fill="currentColor"/>
+      <text y="37" text-anchor="middle" fill="var(--on-accent)" style="font: bold 19px var(--mono)">00:12</text>
+    </g>
+  </svg>
+    <span class="locator"><span>“ledger 7742”</span> → product_demo_clip.mp4</span>
+  </a>
 </section>
+<nav class="chapter-links" aria-label="Explore the three parts">
+    <a href="#part-1" class="chapter-link">
+      <svg class="drawing" viewBox="0 0 480 400" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+    <path d="M24 200h432M240 15v370M26 86l428 228M26 314 454 86" opacity=".24" stroke-dasharray="3 6"/>
+    <path d="M23 40h14m-7 -7v14M443 40h14m-7 -7v14M23 360h14m-7 -7v14M443 360h14m-7 -7v14" opacity=".6"/>
+    <g data-plane="1">
+    <path d="M73 173 228 92 406 181 406 193 250 277 73 186Z" fill="var(--base)" stroke="currentColor"/>
+    <path d="M73 173 228 92 406 181 250 264Z" fill="var(--surface)" stroke="currentColor"/>
+    <path d="M250 264v13M73 180l177 90 156-83" opacity=".5"/>
+    <g transform="matrix(1 .51 -1 .525 228 102)">
+      <rect width="158" height="136" fill="var(--tint)" stroke="none"/>
+      <path d="M14 17h130v32H14Z" fill="currentColor"/>
+      <path d="M14 68h118M14 82h94M14 96h111M14 110h64" stroke-width="3"/>
+    </g>
+  </g><g data-plane="0">
+    <path d="M73 173 228 92 406 181 406 193 250 277 73 186Z" fill="var(--base)" stroke="currentColor"/>
+    <path d="M73 173 228 92 406 181 250 264Z" fill="var(--surface)" stroke="currentColor"/>
+    <path d="M250 264v13M73 180l177 90 156-83" opacity=".5"/>
+    <g transform="matrix(1 .51 -1 .525 228 102)">
+      <rect width="158" height="136" fill="var(--tint)" stroke="none"/>
+      <path d="M14 17h130v32H14Z" fill="currentColor"/>
+      <path d="M14 68h118M14 82h94M14 96h111M14 110h64" stroke-width="3"/>
+    </g>
+  </g><g data-plane="-1">
+    <path d="M73 173 228 92 406 181 406 193 250 277 73 186Z" fill="var(--base)" stroke="currentColor"/>
+    <path d="M73 173 228 92 406 181 250 264Z" fill="var(--surface)" stroke="currentColor"/>
+    <path d="M250 264v13M73 180l177 90 156-83" opacity=".5"/>
+    <g transform="matrix(1 .51 -1 .525 228 102)">
+      <rect width="158" height="136" fill="var(--tint)" stroke="none"/>
+      <path d="M14 17h130v32H14Z" fill="currentColor"/>
+      <path d="M14 68h118M14 82h94M14 96h111M14 110h64" stroke-width="3"/>
+    </g>
+  </g>
+  </svg>
+      <span><small>Part 01</small>Index in place</span>
+      <b aria-hidden="true">↗</b>
+    </a>
+    <a href="#part-2" class="chapter-link">
+      <svg class="drawing" viewBox="0 0 480 400" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+    <path d="M24 200h432M240 15v370M26 86l428 228M26 314 454 86" opacity=".24" stroke-dasharray="3 6"/>
+    <path d="M23 40h14m-7 -7v14M443 40h14m-7 -7v14M23 360h14m-7 -7v14M443 360h14m-7 -7v14" opacity=".6"/>
+    <path d="M296 268l76 76q12 10 30-7t7-31l-74-73" fill="var(--tint)" stroke-width="2"/>
+    <path d="M326 250l77 74M320 256l77 75M314 262l76 75M308 268l76 74" opacity=".7"/>
+    <ellipse cx="190" cy="175" rx="103" ry="120" fill="var(--base)" opacity="0.32"/><ellipse cx="192.7" cy="176.65" rx="103" ry="120" fill="var(--base)" opacity="0.365"/><ellipse cx="195.4" cy="178.3" rx="103" ry="120" fill="var(--base)" opacity="0.41000000000000003"/><ellipse cx="198.1" cy="179.95" rx="103" ry="120" fill="var(--base)" opacity="0.455"/><ellipse cx="200.8" cy="181.6" rx="103" ry="120" fill="var(--base)" opacity="0.5"/><ellipse cx="203.5" cy="183.25" rx="103" ry="120" fill="var(--base)" opacity="0.5449999999999999"/><ellipse cx="206.2" cy="184.9" rx="103" ry="120" fill="var(--base)" opacity="0.5900000000000001"/><ellipse cx="208.9" cy="186.55" rx="103" ry="120" fill="var(--base)" opacity="0.635"/><ellipse cx="211.6" cy="188.2" rx="103" ry="120" fill="var(--base)" opacity="0.6799999999999999"/><ellipse cx="214.3" cy="189.85" rx="103" ry="120" fill="var(--base)" opacity="0.725"/><ellipse cx="217" cy="191.5" rx="103" ry="120" fill="var(--base)" opacity="0.77"/><ellipse cx="219.7" cy="193.15" rx="103" ry="120" fill="var(--base)" opacity="0.815"/><ellipse cx="222.4" cy="194.8" rx="103" ry="120" fill="var(--base)" opacity="0.8600000000000001"/><ellipse cx="225.1" cy="196.45" rx="103" ry="120" fill="var(--base)" opacity="0.905"/><ellipse cx="227.8" cy="198.1" rx="103" ry="120" fill="var(--base)" opacity="0.95"/>
+    <ellipse cx="228" cy="198" rx="93" ry="110" fill="var(--tint)" stroke-width="2"/>
+    <g transform="translate(228 198)">
+      <path d="M-54 -30v-26h22M54 -30v-26H32M-54 30v26h22M54 30v26H32" stroke-width="3"/>
+      <path d="M-33 -29h59M-33 -14h66M-33 1h50M-33 16h62M-33 31h38" opacity=".7" stroke-width="4"/>
+      <g class="read"><path d="M-72 0H72" stroke-width="3"/><circle cx="-72" r="5" fill="currentColor"/></g>
+    </g>
+  </svg>
+      <span><small>Part 02</small>Search locally</span>
+      <b aria-hidden="true">↗</b>
+    </a>
+    <a href="#part-3" class="chapter-link">
+      <svg class="drawing" viewBox="0 0 480 400" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true">
+    <path d="M24 200h432M240 15v370M26 86l428 228M26 314 454 86" opacity=".24" stroke-dasharray="3 6"/>
+    <path d="M23 40h14m-7 -7v14M443 40h14m-7 -7v14M23 360h14m-7 -7v14M443 360h14m-7 -7v14" opacity=".6"/>
+    <g class="shackle"><path d="M152 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.3"/><path d="M155 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.355"/><path d="M158 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.41"/><path d="M161 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.46499999999999997"/><path d="M164 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.52"/><path d="M167 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.575"/><path d="M170 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.63"/><path d="M173 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.685"/><path d="M176 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.74"/><path d="M179 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.7949999999999999"/><path d="M182 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.8500000000000001"/><path d="M185 185v-69a64 64 0 0 1 128 0v69" stroke-width="1.5" opacity="0.905"/></g>
+    <path d="M99 166l216 -37 60 30v132l-216 37-60-30Z" fill="var(--base)" stroke-width="2"/>
+    <path d="M99 166v132" opacity=".66"/><path d="M102 167.5v132" opacity=".66"/><path d="M105 169v132" opacity=".66"/><path d="M108 170.5v132" opacity=".66"/><path d="M111 172v132" opacity=".66"/><path d="M114 173.5v132" opacity=".66"/><path d="M117 175v132" opacity=".66"/><path d="M120 176.5v132" opacity=".66"/><path d="M123 178v132" opacity=".66"/><path d="M126 179.5v132" opacity=".66"/><path d="M129 181v132" opacity=".66"/><path d="M132 182.5v132" opacity=".66"/><path d="M135 184v132" opacity=".66"/><path d="M138 185.5v132" opacity=".66"/><path d="M141 187v132" opacity=".66"/><path d="M144 188.5v132" opacity=".66"/><path d="M147 190v132" opacity=".66"/><path d="M150 191.5v132" opacity=".66"/><path d="M153 193v132" opacity=".66"/><path d="M156 194.5v132" opacity=".66"/><path d="M99 166l60 30 216-37-60-30Z" fill="var(--tint)"/>
+    <g transform="matrix(1 -.17 0 1 159 196)">
+      <rect width="216" height="132" fill="var(--surface)" stroke-width="2"/>
+      <g transform="translate(108 66)">
+        <path transform="rotate(0)" d="M0 -50v9"/><path transform="rotate(10)" d="M0 -50v4"/><path transform="rotate(20)" d="M0 -50v4"/><path transform="rotate(30)" d="M0 -50v9"/><path transform="rotate(40)" d="M0 -50v4"/><path transform="rotate(50)" d="M0 -50v4"/><path transform="rotate(60)" d="M0 -50v9"/><path transform="rotate(70)" d="M0 -50v4"/><path transform="rotate(80)" d="M0 -50v4"/><path transform="rotate(90)" d="M0 -50v9"/><path transform="rotate(100)" d="M0 -50v4"/><path transform="rotate(110)" d="M0 -50v4"/><path transform="rotate(120)" d="M0 -50v9"/><path transform="rotate(130)" d="M0 -50v4"/><path transform="rotate(140)" d="M0 -50v4"/><path transform="rotate(150)" d="M0 -50v9"/><path transform="rotate(160)" d="M0 -50v4"/><path transform="rotate(170)" d="M0 -50v4"/><path transform="rotate(180)" d="M0 -50v9"/><path transform="rotate(190)" d="M0 -50v4"/><path transform="rotate(200)" d="M0 -50v4"/><path transform="rotate(210)" d="M0 -50v9"/><path transform="rotate(220)" d="M0 -50v4"/><path transform="rotate(230)" d="M0 -50v4"/><path transform="rotate(240)" d="M0 -50v9"/><path transform="rotate(250)" d="M0 -50v4"/><path transform="rotate(260)" d="M0 -50v4"/><path transform="rotate(270)" d="M0 -50v9"/><path transform="rotate(280)" d="M0 -50v4"/><path transform="rotate(290)" d="M0 -50v4"/><path transform="rotate(300)" d="M0 -50v9"/><path transform="rotate(310)" d="M0 -50v4"/><path transform="rotate(320)" d="M0 -50v4"/><path transform="rotate(330)" d="M0 -50v9"/><path transform="rotate(340)" d="M0 -50v4"/><path transform="rotate(350)" d="M0 -50v4"/>
+        <circle r="33" fill="currentColor"/>
+        <path d="M-16 0l11 11 21-23" stroke="var(--base)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+  </svg>
+      <span><small>Part 03</small>Stay read-only</span>
+      <b aria-hidden="true">↗</b>
+    </a></nav>
 <main>
 
     <section class="part" id="video">
-      <div class="part-kicker">Watch first · 1080p walkthrough</div>
-      <h2>The 60 second tour</h2>
-      <p class="lead">See the whole flow, from indexing in place to a read-only MCP server your Agent can search. Jump to any chapter below.</p>
+      <div class="part-kicker">Walkthrough &nbsp; / &nbsp; 1080p</div>
+      <h2>The 70-second tour</h2>
+      <p class="lead">Watch OCR catch a slide at 12 seconds, then see how local reranking works. Choose a chapter to jump ahead.</p>
       <div class="video-card">
-        <div class="player">
-          <video id="guide-video" controls playsinline preload="metadata" poster="../marketing/out/poster.png" src="../marketing/out/everyindex-explainer.mp4" aria-label="Everyindex walkthrough video"></video>
-          <div class="video-missing" id="video-missing" hidden>
-            <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
-            <div class="vm-banner" role="status">
-              <strong>Video not rendered yet.</strong>
-              <span>The walkthrough MP4 (about 24 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+        <div class="tour">
+          <div class="player">
+            <video id="guide-video" controls playsinline preload="metadata" poster="../marketing/out/poster.png" src="../marketing/out/everyindex-explainer.mp4" aria-label="Everyindex walkthrough video"></video>
+            <div class="video-missing" id="video-missing" hidden>
+              <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
+              <div class="vm-banner" role="status">
+                <strong>Video not rendered yet.</strong>
+                <span>The walkthrough MP4 (about 21 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="chapters" aria-label="Video chapters">
-          <span class="ch-label">Chapters</span>
-          <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Everyindex</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>Three ideas</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="31.4"><strong>0:31</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="37"><strong>0:37</strong>Always on, strictly read-only</button><button class="ch" type="button" data-seek="46.2"><strong>0:46</strong>Three read-only MCP tools</button><button class="ch" type="button" data-seek="53"><strong>0:53</strong>Index in place. Find anything.</button>
+          <div class="chapters" aria-label="Video chapters">
+            <span class="ch-label">Chapters</span>
+            <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Everyindex</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>How Everyindex works</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="23.8"><strong>0:24</strong>Three frames per Segment</button><button class="ch" type="button" data-seek="32.8"><strong>0:33</strong>Local text and visual reranking</button><button class="ch" type="button" data-seek="41.4"><strong>0:41</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="47"><strong>0:47</strong>Always on, strictly read-only</button><button class="ch" type="button" data-seek="56.2"><strong>0:56</strong>Three read-only MCP tools</button><button class="ch" type="button" data-seek="63"><strong>1:03</strong>Index in place. Find anything.</button>
+          </div>
         </div>
         <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
     </section>
+  <p class="captured">The plates show real <code>eidx</code> output from throwaway Catalogs built on 2026-12-10 and 2026-12-11 with the synthetic <code>evals/corpus/</code>.</p>
 
     <section class="part" id="part-1">
-      <div class="part-kicker">Part 1 of 3</div>
+      <div class="part-kicker">Part 01 &nbsp; / &nbsp; 03</div>
       <h2>Connect &amp; Index in Place</h2>
       <p class="lead">Point <code>eidx</code> at folders you already use. It reads them in place and keeps a small local <strong>Catalog</strong> of what is inside. Your files are never copied, moved, or modified.</p>
       <div class="stack">
@@ -213,9 +500,9 @@
         <div class="card-copy">
           <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 2</div>
           <h3>Register Sources, then sync</h3>
-          <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.</p>
+          <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.</p>
           <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 7.4 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 25 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.6 MB.</span></li></ul>
-          <div class="note"><strong>More Sources:</strong> iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with <code>--kind icloud-drive</code>, <code>--kind apple-photos</code>, or <code>--kind rclone</code>.</div>
+          <div class="note"><strong>More Sources:</strong> Use <code>--kind icloud-drive</code>, <code>--kind apple-photos</code> or <code>--kind rclone</code>. <code>eidx mcp setup</code> preserves an absolute <code>--rclone-bin</code> path even when it points to a symlink.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
 eidx --visual \
@@ -230,53 +517,57 @@ eidx --visual \
       </article>
       <article class="card" id="step-2">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check health, then read the totals" aria-label="Enlarge Check health, then read the totals">
-            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor checks local tools and Catalog health, and eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
+          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check which rerankers are ready" aria-label="Enlarge Check which rerankers are ready">
+            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 2</div>
-          <h3>Check health, then read the totals</h3>
-          <p><code>eidx doctor</code> checks local tools, permissions, the helper lockfile, and Catalog health without creating a Catalog. A missing optional tool is a warning with a hint.</p><p><code>eidx status</code> prints Catalog totals, a per-Source table, and each Source root. It only reads.</p>
-          <ul class="facts"><li><strong>Doctor</strong><span>2 optional warnings here (rclone and an Apple Photos library), every required tool OK</span></li><li><strong>Status</strong><span>4 Sources, 25 active Items, 0 stale</span></li></ul>
-          <div class="note"><strong>Per Source:</strong> ITEMS, STALE, INDEXED, SEGMENTS, INTERPRETATIONS, EMBEDDINGS, DECISIONS, and LAST SYNC.</div>
+          <h3>Check which rerankers are ready</h3>
+          <p>On Apple Silicon, <code>eidx doctor</code> reports two model caches. Search never downloads weights.</p><p>Sync normally fetches the 335 MB text model. Run <code>eidx fetch-rerank-model --visual</code> to cache it and add the optional 1.8 GB visual model.</p>
+          <ul class="facts"><li><strong>Text</strong><span>Look for <code>rerank_model</code> followed by <code>cached</code>.</span></li><li><strong>Visual</strong><span><code>visual_rerank_model</code> can say <code>not cached</code> and still be OK.</span></li><li><strong>Status</strong><span>The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.</span></li></ul>
+          <div class="note"><strong>Two uses of --visual:</strong> On sync and search, <code>--visual</code> enables Clipstral retrieval. On <code>fetch-rerank-model</code>, it adds a model that reorders existing Matches. Use <code>--no-rerank</code> to skip both reranking stages.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx doctor
+eidx fetch-rerank-model --visual
+eidx doctor | grep rerank
 eidx status">Copy</button></div>
             <pre><code>eidx doctor
+eidx fetch-rerank-model --visual
+eidx doctor | grep rerank
 eidx status</code></pre>
           </div>
         </div>
       </article></div>
       <div class="ref">
         <div class="kicker">Quick reference</div>
-        <h3>Interpreters at a glance</h3>
+        <h3>Interpreters and rerankers at a glance</h3>
         <div class="ref-scroll"><table>
-          <thead><tr><th>Interpreter</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
-          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Screenshots, photos, video keyframes</td><td>Exact words inside images</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / Photos DB)</td><td>Images, video, audio</td><td>Dimensions, duration, sound, and format filters</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
+          <thead><tr><th>Local tool</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
+          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Images and up to 3 frames per video Segment</td><td>Searchable text with repeated lines removed across frames</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / Photos DB)</td><td>Images, video, audio</td><td>Dimensions, duration, sound, and format filters</td></tr><tr><td><strong>Text reranker</strong> (<code>Qwen3-Reranker-0.6B-4bit</code>)</td><td>Text within the first 10 distinct Items</td><td>80% text relevance and 20% prior rank</td></tr><tr><td><strong>Visual reranker</strong> (<code>arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit</code>)</td><td>Local images and video thumbnails in the first 5 results</td><td>70% of the stronger text or visual score and 30% prior rank</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
         </table></div>
-        <p class="ref-foot">Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.</p>
+        <p class="ref-foot">Both rerankers run locally on Apple Silicon. The optional visual model (Apache-2.0) skips rclone Items to avoid downloads.</p>
       </div>
     </section>
     <section class="part" id="part-2">
-      <div class="part-kicker">Part 2 of 3</div>
+      <div class="part-kicker">Part 02 &nbsp; / &nbsp; 03</div>
       <h2>Hybrid Search, Bounded Peek &amp; Clef Triage</h2>
       <p class="lead">Your Agent looks in two steps. <strong>Search</strong> returns small <strong>Matches</strong>. <strong>Peek</strong> opens one Match with a bounded view. <strong>Triage</strong> adds calibrated Decisions you can filter by.</p>
       <div class="stack">
       <article class="card" id="step-3">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="3. Search words, visuals, and speech at once" aria-label="Enlarge Search words, visuals, and speech at once">
+          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="3. How local reranking works" aria-label="Enlarge How local reranking works">
             <img src="annotated/02-hybrid-search.png" loading="lazy" width="1440" height="900" alt="eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">03</span> Part 2 · Step 1 of 3</div>
-          <h3>Search words, visuals, and speech at once</h3>
-          <p><code>eidx search</code> fuses exact words, semantic meaning, and <code>--visual</code> Clipstral hits, reranks the top text Matches locally, and puts exact duplicate files last.</p><p>Video hits return <strong>Segments</strong> (<code>#15000-30000</code>). Narrow or list Items with <code>--kind</code>, <code>--has-audio</code>, <code>--format</code>, and <code>--min-width</code>.</p>
-          <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse art with no matching words</span></li><li><strong>Speech</strong><span>A Whisper transcript Match with its exact range</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
-          <div class="note"><strong>Bounded by design:</strong> Snippets cap at 180 characters and <code>--limit</code> defaults to 10.</div>
+          <h3>How local reranking works</h3>
+          <p><code>eidx search</code> combines words, meaning and optional Clipstral Matches.</p><p><strong>Stage 1</strong> checks text in the top 10 distinct Items. The two canary Segments count once, leaving room for the PDF.</p><p><strong>Stage 2</strong> needs a cached model and at least two local images or videos in the top five. Only those slots can move. Documents and audio stay put.</p>
+          <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse by scene</span></li><li><strong>Speech</strong><span>Whisper locates the spoken phrase</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
+          <div class="note"><strong>Faster searches:</strong> Stage 2 skips document-only results and clear document wins. HEIC and video thumbnails load in parallel. JPEG decoding overlaps GPU scoring.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --visual search &quot;canary 503&quot; --limit 4
 eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2">Copy</button></div>
@@ -287,20 +578,22 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
       </article>
       <article class="card" id="step-4">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="4. Peek at one Match, not the whole file" aria-label="Enlarge Peek at one Match, not the whole file">
-            <img src="annotated/03-bounded-peek.png" loading="lazy" width="1440" height="900" alt="eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.">
+          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="4. Find a slide that appears after the midpoint" aria-label="Enlarge Find a slide that appears after the midpoint">
+            <img src="annotated/03-bounded-peek.png" loading="lazy" width="1440" height="900" alt="The first Segment contains Ledger 7742 in its multi-frame OCR even though the midpoint keyframe shows the dashboard.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">04</span> Part 2 · Step 2 of 3</div>
-          <h3>Peek at one Match, not the whole file</h3>
-          <p>Pass any Match locator to <code>eidx peek</code> to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add <code>--keyframe</code> for one JPEG frame or <code>--transcript</code> for a transcript window.</p><p>Every view is bounded. Excerpts cap at 1000 characters by default and page with <code>--offset</code>. Keyframes default to 512 px.</p>
-          <ul class="facts"><li><strong>This Segment</strong><span>109 OCR characters and one 17 KB frame</span></li><li><strong>Over MCP</strong><span>Keyframes arrive as native image blocks your Agent can see</span></li></ul>
+          <h3>Find a slide that appears after the midpoint</h3>
+          <p>Search for <code>ledger 7742</code>. The first Match starts at zero, but its 7.5 s keyframe shows a dashboard. The ledger appears at 12 s.</p><p>With <code>video-ocr-v3</code>, Apple Vision reads early, middle and late frames in each default 15 s <strong>Segment</strong>. It keeps each distinct line once. Text between samples can still be missed.</p><p><code>eidx peek</code> returns the stored OCR excerpt and, with <code>--keyframe</code>, a single JPEG. The excerpt can include words absent from that frame.</p>
+          <ul class="facts"><li><strong>This Segment</strong><span>213 OCR characters and one 11 KB frame</span></li><li><strong>Limits</strong><span>Excerpts default to 1000 characters. Page with <code>--offset</code>. Keyframes default to 512 px.</span></li><li><strong>Speech</strong><span>Use <code>--transcript</code> for a timestamped window of speech.</span></li></ul>
 
           <div class="cli">
-            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx peek ~/&quot;Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000&quot; --keyframe">Copy</button></div>
-            <pre><code>eidx peek ~/&quot;Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000&quot; --keyframe</code></pre>
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --no-semantic --no-rerank search &quot;ledger 7742&quot; --kind video --limit 2
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe">Copy</button></div>
+            <pre><code>eidx --no-semantic --no-rerank search &quot;ledger 7742&quot; --kind video --limit 2
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe</code></pre>
           </div>
         </div>
       </article>
@@ -338,11 +631,11 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
           <thead><tr><th>Command</th><th>Returns</th></tr></thead>
           <tbody><tr><td><code>eidx search &quot;words&quot;</code></td><td>Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end)</td></tr><tr><td><code>eidx --visual search &quot;a scene&quot;</code></td><td>Fuses visual Matches above the 0.18 similarity floor</td></tr><tr><td><code>eidx --visual search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>eidx search --kind video --has-audio</code></td><td>Items filtered by kind, sound, format, or minimum dimensions (standalone or with a query)</td></tr><tr><td><code>eidx search --decision key=outcome</code></td><td>Matches filtered by a stored Decision</td></tr><tr><td><code>eidx peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>eidx peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>eidx triage --source screens --all --question is_clutter --kind noul --instructions &quot;Is this throwaway clutter?&quot; --expect yes --min-confidence 0.85</code></td><td>Calibrated yes or no Decisions at the 0.85 eval bar (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
         </table></div>
-        <p class="ref-foot">Matches stay small on purpose. Your Agent peeks only at what it needs.</p>
+        <p class="ref-foot">The text model batches passages by length. The visual model computes logits only for the last token (<code>logits_to_keep=1</code>). In a synthetic test, parallel LANCZOS decoding of five 12 MP JPEGs took 76.9 ms instead of 566.4 ms (7.37x faster for decoding alone).</p>
       </div>
     </section>
     <section class="part" id="part-3">
-      <div class="part-kicker">Part 3 of 3</div>
+      <div class="part-kicker">Part 03 &nbsp; / &nbsp; 03</div>
       <h2>Always-On Sync, Upkeep &amp; Read-Only MCP</h2>
       <p class="lead">Keep the Catalog fresh without thinking about it, then hand it to your Agent through MCP. Every tool reads. None can change a file.</p>
       <div class="stack">
@@ -436,8 +729,8 @@ eidx mcp serve</code></pre>
 
         <div class="prompt">
           <div class="pm-head"><span class="pm-tag">1. Find a moment</span><span class="pm-sub">search + peek</span></div>
-          <blockquote>Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.</blockquote>
-          <button class="copy" type="button" data-copy="Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number.">Copy prompt</button>
+          <blockquote>Find the first video Segment that mentions ledger 7742. Peek at its OCR and keyframe. Which slide appears after the midpoint?</blockquote>
+          <button class="copy" type="button" data-copy="Find the first video Segment that mentions ledger 7742. Peek at its OCR and keyframe. Which slide appears after the midpoint?">Copy prompt</button>
         </div>
         <div class="prompt">
           <div class="pm-head"><span class="pm-tag">2. Hear it</span><span class="pm-sub">transcript</span></div>
@@ -467,27 +760,46 @@ eidx mcp serve</code></pre>
       </div>
     </section>
 </main>
-<section class="dawn" aria-label="Closing">
-  <div class="dawn-inner">
-    <div class="dawn-card">
-      <svg xmlns="http://www.w3.org/2000/svg" width="54" height="54" viewBox="0 0 64 64" role="img" aria-label="Everyindex">
-  <rect x="1.5" y="1.5" width="61" height="61" rx="16" fill="#f6f7f1" stroke="rgba(70,100,55,0.45)" stroke-width="1.5"/>
-  <path d="M10 32 C18 19.5 25 15.5 32 15.5 C39 15.5 46 19.5 54 32 C46 44.5 39 48.5 32 48.5 C25 48.5 18 44.5 10 32 Z" fill="none" stroke="#466437" stroke-width="2.6" stroke-linejoin="round"/>
-  <circle cx="32" cy="32" r="9.5" fill="none" stroke="#20251f" stroke-width="2"/>
-  <circle cx="32" cy="32" r="4.6" fill="#466437"/>
-  <path d="M27.2 27.6 A6.4 6.4 0 0 1 31 25.7" fill="none" stroke="#20251f" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
-  <path d="M6 32 H9.5 M54.5 32 H58" stroke="#466437" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
-</svg>
-      <div class="dawn-eyebrow">Everyindex</div>
-      <div class="dawn-rule"></div>
-      <h2>What will you find first?</h2>
-      <div class="dawn-cmd"><code>eidx source add ~/Desktop --name desktop</code><button class="copy" type="button" data-copy="eidx source add ~/Desktop --name desktop">Copy</button></div>
-    </div>
-  </div>
+<section class="closing" aria-label="Closing">
+  <div class="eyebrow">Everyindex</div>
+  <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNjMGZmNDciLz4KICA8ZyBmaWxsPSIjMGEwYzBiIj4KICAgIDxwYXRoIGQ9Ik0xMyAxM2g0MWwtNiAxMEg3em0wIDE0aDMzbC02IDEwSDd6bTAgMTRoMjNsLTYgMTBIN3oiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDYiIHI9IjYiLz4KICA8L2c+Cjwvc3ZnPgo=" alt="">
+  <h2>What will you find first?</h2>
+  <div class="closing-cmd panel"><code>eidx source add ~/Desktop --name desktop</code><button class="copy" type="button" data-copy="eidx source add ~/Desktop --name desktop">Copy</button></div>
 </section>
 <footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
-<dialog id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
+<dialog class="panel" id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
 <script>
+  const theme = document.getElementById('theme');
+  theme.value = document.documentElement.dataset.theme;
+  theme.addEventListener('change', () => {
+    applyTheme(theme.value);
+    try { localStorage.setItem(themeKey, theme.value); } catch { /* Storage may be disabled. */ }
+  });
+  const contents = document.querySelector('.contents');
+  document.addEventListener('click', (event) => {
+    if (!contents.contains(event.target) || event.target.closest('a')) contents.open = false;
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && contents.open) {
+      contents.open = false;
+      contents.querySelector('summary').focus();
+    }
+  });
+  const links = [...document.querySelectorAll('.nav a')];
+  let lastSection;
+  const trackSection = () => {
+    const active = links.filter((a) => a.offsetWidth && document.querySelector(a.hash).getBoundingClientRect().top <= 110).at(-1);
+    if (lastSection === active) return;
+    lastSection = active;
+    for (const a of links) {
+      if (a === active) a.setAttribute('aria-current', 'location');
+      else a.removeAttribute('aria-current');
+    }
+  };
+  window.addEventListener('scroll', trackSection, { passive: true });
+  window.addEventListener('resize', trackSection);
+  trackSection();
+
   const lb = document.getElementById('lb');
   const lbImg = document.getElementById('lb-img');
   const lbCap = document.getElementById('lb-cap');
@@ -511,15 +823,26 @@ eidx mcp serve</code></pre>
     vidFailed = true;
     vid.hidden = true;
     missing.hidden = false;
-    document.querySelectorAll('.ch[data-seek]').forEach((b) => { b.title = 'Render the MP4 locally to jump to this chapter'; });
+    document.querySelectorAll('.ch[data-seek]').forEach((b) => { b.removeAttribute('aria-current'); b.title = 'Render the MP4 locally to jump to this chapter'; });
   };
   if (vid) {
+    const chapters = [...document.querySelectorAll('.ch[data-seek]')];
+    vid.addEventListener('timeupdate', () => {
+      if (vidFailed) return;
+      // Media timestamps can land a microsecond before the chapter's millisecond boundary.
+      const timeMs = Math.round(vid.currentTime * 1000);
+      const active = chapters.filter((b) => Math.round(Number(b.dataset.seek) * 1000) <= timeMs).at(-1);
+      for (const b of chapters) {
+        if (b === active) b.setAttribute('aria-current', 'time');
+        else b.removeAttribute('aria-current');
+      }
+    });
     vid.addEventListener('error', showMissing);
     const srcEl = vid.querySelector('source');
     if (srcEl) srcEl.addEventListener('error', showMissing);
     if (vid.error) showMissing();
     else if (vid.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) vid.load();
-    document.querySelectorAll('.ch[data-seek]').forEach((b) => b.addEventListener('click', () => {
+    chapters.forEach((b) => b.addEventListener('click', () => {
       if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
       const t = Number(b.dataset.seek || 0);
       const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };

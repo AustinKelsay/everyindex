@@ -1,27 +1,29 @@
 # Everyindex, Visually
 
-**Index every file, photo, screenshot, and recording in place. Find anything by words, visuals, speech, or Clef Decisions. Strictly read-only.**
+**Find a slide in a recording, a photo by its scene, or a phrase in a voice note. Everyindex searches in place and leaves your files untouched.**
 
 Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).
 
-> For Mac users and the AI Agents they trust to read their files. Every plate is real `eidx` output, captured on 2026-12-10 against the synthetic `evals/corpus/` in a throwaway Catalog.
+> For Mac users and the AI Agents they trust to read their files. The plates show real `eidx` output from throwaway Catalogs built on 2026-12-10 and 2026-12-11 with the synthetic `evals/corpus/`.
 
 ## Walkthrough video
 
 [![Walkthrough video poster](../marketing/out/poster.png)](../marketing/out/poster.png)
 
-The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 24 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
+The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 21 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
 
 | Time | Chapter |
 | --- | --- |
 | 0:00 | Everyindex |
-| 0:05 | Three ideas |
+| 0:05 | How Everyindex works |
 | 0:13 | Index without copying |
 | 0:21 | Search, then Peek |
-| 0:31 | Calibrated Clef triage |
-| 0:37 | Always on, strictly read-only |
-| 0:46 | Three read-only MCP tools |
-| 0:53 | Index in place. Find anything. |
+| 0:24 | Three frames per Segment |
+| 0:33 | Local text and visual reranking |
+| 0:41 | Calibrated Clef triage |
+| 0:47 | Always on, strictly read-only |
+| 0:56 | Three read-only MCP tools |
+| 1:03 | Index in place. Find anything. |
 
 ---
 
@@ -35,13 +37,13 @@ Point `eidx` at folders you already use. It reads them in place and keeps a smal
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
-`eidx sync` runs local **Interpreters** on new or changed Items. Run it again and every unchanged Item is skipped in milliseconds.
+`eidx sync` runs local **Interpreters** on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.
 
 - **First pass:** 25 Items across 4 Sources in 7.4 s
 - **Idle pass:** 25 skipped, updated=0, in 25 ms
 - **Your files:** 0 copied, 0 modified. One Catalog file of 8.6 MB.
 
-> **More Sources:** iCloud Drive, Apple Photos (including local previews and video stills for iCloud-only items, with zero downloads), and rclone remotes work the same way with `--kind icloud-drive`, `--kind apple-photos`, or `--kind rclone`.
+> **More Sources:** Use `--kind icloud-drive`, `--kind apple-photos` or `--kind rclone`. `eidx mcp setup` preserves an absolute `--rclone-bin` path even when it points to a symlink.
 
 ```bash
 eidx source add ~/Desktop/Screens --name screens
@@ -50,37 +52,42 @@ eidx --visual \
   sync
 ```
 
-### 2. Check health, then read the totals
+### 2. Check which rerankers are ready
 
-![eidx doctor checks local tools and Catalog health, and eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.](annotated/07-doctor-and-status.png)
+![eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.](annotated/07-doctor-and-status.png)
 
-`eidx doctor` checks local tools, permissions, the helper lockfile, and Catalog health without creating a Catalog. A missing optional tool is a warning with a hint.
+On Apple Silicon, `eidx doctor` reports two model caches. Search never downloads weights.
 
-`eidx status` prints Catalog totals, a per-Source table, and each Source root. It only reads.
+Sync normally fetches the 335 MB text model. Run `eidx fetch-rerank-model --visual` to cache it and add the optional 1.8 GB visual model.
 
-- **Doctor:** 2 optional warnings here (rclone and an Apple Photos library), every required tool OK
-- **Status:** 4 Sources, 25 active Items, 0 stale
+- **Text:** Look for `rerank_model` followed by `cached`.
+- **Visual:** `visual_rerank_model` can say `not cached` and still be OK.
+- **Status:** The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.
 
-> **Per Source:** ITEMS, STALE, INDEXED, SEGMENTS, INTERPRETATIONS, EMBEDDINGS, DECISIONS, and LAST SYNC.
+> **Two uses of --visual:** On sync and search, `--visual` enables Clipstral retrieval. On `fetch-rerank-model`, it adds a model that reorders existing Matches. Use `--no-rerank` to skip both reranking stages.
 
 ```bash
 eidx doctor
+eidx fetch-rerank-model --visual
+eidx doctor | grep rerank
 eidx status
 ```
 
-### Interpreters at a glance
+### Interpreters and rerankers at a glance
 
-| Interpreter | Reads | Gives your Agent |
+| Local tool | Reads | Gives your Agent |
 | --- | --- | --- |
-| **Apple Vision OCR** | Screenshots, photos, video keyframes | Exact words inside images |
+| **Apple Vision OCR** | Images and up to 3 frames per video Segment | Searchable text with repeated lines removed across frames |
 | **pdftotext** | PDFs | Page text |
 | **Semantic text** (`qwen3-embedding:0.6b`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search, on by default via Ollama |
 | **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
 | **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
 | **Media facts** (`ffprobe` / Photos DB) | Images, video, audio | Dimensions, duration, sound, and format filters |
+| **Text reranker** (`Qwen3-Reranker-0.6B-4bit`) | Text within the first 10 distinct Items | 80% text relevance and 20% prior rank |
+| **Visual reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`) | Local images and video thumbnails in the first 5 results | 70% of the stronger text or visual score and 30% prior rank |
 | **Clef** via Ollama | Items you choose to triage | Calibrated Decisions (Part 2) |
 
-Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies an Item.
+Both rerankers run locally on Apple Silicon. The optional visual model (Apache-2.0) skips rclone Items to avoid downloads.
 
 ---
 
@@ -88,38 +95,44 @@ Every Interpreter runs on this Mac. Indexing never uploads, copies, or modifies 
 
 Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** opens one Match with a bounded view. **Triage** adds calibrated Decisions you can filter by.
 
-### 3. Search words, visuals, and speech at once
+### 3. How local reranking works
 
 ![eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.](annotated/02-hybrid-search.png)
 
-`eidx search` fuses exact words, semantic meaning, and `--visual` Clipstral hits, reranks the top text Matches locally, and puts exact duplicate files last.
+`eidx search` combines words, meaning and optional Clipstral Matches.
 
-Video hits return **Segments** (`#15000-30000`). Narrow or list Items with `--kind`, `--has-audio`, `--format`, and `--min-width`.
+**Stage 1** checks text in the top 10 distinct Items. The two canary Segments count once, leaving room for the PDF.
 
-- **Visual:** Clipstral finds the lighthouse art with no matching words
-- **Speech:** A Whisper transcript Match with its exact range
+**Stage 2** needs a cached model and at least two local images or videos in the top five. Only those slots can move. Documents and audio stay put.
+
+- **Visual:** Clipstral finds the lighthouse by scene
+- **Speech:** Whisper locates the spoken phrase
 - **Look-alike:** `--image` ranks ocean_lighthouse_art.png closest at 0.7210
 
-> **Bounded by design:** Snippets cap at 180 characters and `--limit` defaults to 10.
+> **Faster searches:** Stage 2 skips document-only results and clear document wins. HEIC and video thumbnails load in parallel. JPEG decoding overlaps GPU scoring.
 
 ```bash
 eidx --visual search "canary 503" --limit 4
 eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2
 ```
 
-### 4. Peek at one Match, not the whole file
+### 4. Find a slide that appears after the midpoint
 
-![eidx peek opens one video Segment with a bounded OCR excerpt and a single 512 px keyframe, plus a bounded transcript window.](annotated/03-bounded-peek.png)
+![The first Segment contains Ledger 7742 in its multi-frame OCR even though the midpoint keyframe shows the dashboard.](annotated/03-bounded-peek.png)
 
-Pass any Match locator to `eidx peek` to see stored media facts (dimensions, duration, sound, format) and bounded text excerpts. Add `--keyframe` for one JPEG frame or `--transcript` for a transcript window.
+Search for `ledger 7742`. The first Match starts at zero, but its 7.5 s keyframe shows a dashboard. The ledger appears at 12 s.
 
-Every view is bounded. Excerpts cap at 1000 characters by default and page with `--offset`. Keyframes default to 512 px.
+With `video-ocr-v3`, Apple Vision reads early, middle and late frames in each default 15 s **Segment**. It keeps each distinct line once. Text between samples can still be missed.
 
-- **This Segment:** 109 OCR characters and one 17 KB frame
-- **Over MCP:** Keyframes arrive as native image blocks your Agent can see
+`eidx peek` returns the stored OCR excerpt and, with `--keyframe`, a single JPEG. The excerpt can include words absent from that frame.
+
+- **This Segment:** 213 OCR characters and one 11 KB frame
+- **Limits:** Excerpts default to 1000 characters. Page with `--offset`. Keyframes default to 512 px.
+- **Speech:** Use `--transcript` for a timestamped window of speech.
 
 ```bash
-eidx peek ~/"Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000" --keyframe
+eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe
 ```
 
 ### 5. Triage with calibrated Clef Decisions
@@ -159,7 +172,7 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80
 | `eidx peek <locator> --transcript` | One bounded transcript window |
 | `eidx triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85` | Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`) |
 
-Matches stay small on purpose. Your Agent peeks only at what it needs.
+The text model batches passages by length. The visual model computes logits only for the last token (`logits_to_keep=1`). In a synthetic test, parallel LANCZOS decoding of five 12 MP JPEGs took 76.9 ms instead of 566.4 ms (7.37x faster for decoding alone).
 
 ---
 
@@ -249,7 +262,7 @@ MCP tools: search, peek, triage. No tool changes a file.
 
 Connect your Agent with `eidx mcp setup`, then try:
 
-1. **Find a moment** (search + peek): "Find the screen recording where the canary deploy failed. Peek that Segment with a keyframe and tell me the incident number."
+1. **Find a moment** (search + peek): "Find the first video Segment that mentions ledger 7742. Peek at its OCR and keyframe. Which slide appears after the midpoint?"
 2. **Hear it** (transcript): "Search for the voice note about the reimbursement ledger and quote the transcript with its time range."
 3. **Look-alikes** (image search): "Find pictures that look like sunset_mountain_landscape.png and tell me the closest match."
 4. **Triage** (noul): "Triage my screens Source with the yes or no question is_throwaway_clutter. List only yes answers at 0.80 confidence or higher."

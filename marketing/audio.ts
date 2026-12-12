@@ -1,5 +1,5 @@
 // Procedural ambient soundtrack for the Everyindex (eidx) explainer.
-// Calm detuned pad + scene-locked felt chimes + a soft dawn shimmer, 48 kHz stereo,
+// Calm detuned pad + scene-locked felt chimes + a closing chord, 48 kHz stereo,
 // exactly timing.duration seconds long (frame-locked to the video).
 // Loudness mastering (two-pass ffmpeg loudnorm to -16 LUFS, TP -1.5, LRA <= 5) happens in render.ts.
 //
@@ -22,11 +22,6 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   const wetR = new Float32Array(N);
   const scenes = timing.scenes as Scene[];
 
-  let seed = 7319;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
   const panGains = (pan: number) => [Math.cos(((pan + 1) * Math.PI) / 4), Math.sin(((pan + 1) * Math.PI) / 4)];
 
   // ---- Chord pad, changing on chapter boundaries ----
@@ -44,11 +39,13 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
     [at("overview"), C.Am9],
     [at("part1"), C.Fmaj9],
     [at("part2"), C.G69],
+    [at("search"), C.Em7],
+    [at("rerank"), C.Am9],
     [at("clef"), C.Em7],
     [at("part3"), C.Fmaj9],
     [at("always"), C.G69],
     [scenes.find((s) => s.id === "always")!.stages![1], C.Am9],
-    [at("dawn"), C.CmajBright],
+    [at("closing"), C.CmajBright],
   ];
   const ATT = 2.2;
   const REL = 2.6;
@@ -102,7 +99,7 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
       chime(0.95, 783.99, 0.2, 0.04, 2.2);
       return;
     }
-    if (s.id === "dawn") return; // the dawn has its own swell
+    if (s.id === "closing") return;
     const f = BELL[idx % BELL.length];
     const pan = (idx % 2 === 0 ? -1 : 1) * 0.3;
     chime(s.start + 0.08, f, pan, s.kind === "card" ? 0.05 : 0.04);
@@ -110,24 +107,15 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
     (s.stages || []).slice(1).forEach((st) => chime(st + 0.2, f * 1.25, -pan * 0.6, 0.028, 1.2));
   });
 
-  // ---- Dawn: soft filtered-noise shimmer swell + bright chime pair ----
-  const sr = timing.sunrise;
-  {
-    const i0 = Math.floor(sr.start * SR);
-    const i1 = Math.min(N, Math.floor((sr.end + 3.2) * SR));
-    let lpL = 0, lpR = 0, bpL = 0, bpR = 0;
-    for (let i = i0; i < i1; i++) {
-      const t = i / SR;
-      const x = (t - sr.start) / (sr.end - sr.start);
-      const env = (x < 1 ? 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, x)) : Math.exp(-(t - sr.end) / 1.2)) * 0.022;
-      const nL = rand() * 2 - 1, nR = rand() * 2 - 1;
-      lpL += 0.06 * (nL - lpL); lpR += 0.06 * (nR - lpR);
-      bpL += 0.25 * (lpL - bpL); bpR += 0.25 * (lpR - bpR);
-      wetL[i] += (lpL - bpL) * env * 6; wetR[i] += (lpR - bpR) * env * 6;
-    }
-    chime(sr.cardIn, 659.25, -0.25, 0.045, 2.4);
-    chime(sr.cardIn + 0.22, 987.77, 0.25, 0.035, 2.4);
-  }
+  // Short rising notes follow the three OCR samples, then resolve on the match.
+  chime(2.68, 1046.5, 0.32, 0.027, 0.65);
+  [392, 493.88, 587.33].forEach((hz, i) =>
+    chime(at("search") + 1.64 + i * 0.75, hz, (i - 1) * 0.5, 0.032, 0.48));
+  chime(at("search") + 3.33, 783.99, 0.45, 0.025, 1.1);
+
+  // Resolve as the command field appears.
+  chime(at("closing") + 0.44, 659.25, -0.25, 0.045, 2.4);
+  chime(at("closing") + 0.66, 987.77, 0.25, 0.035, 2.4);
 
   // ---- Simple stereo feedback-delay reverb on the wet bus ----
   const d1 = Math.floor(0.043 * SR), d2 = Math.floor(0.067 * SR), d3 = Math.floor(0.101 * SR);

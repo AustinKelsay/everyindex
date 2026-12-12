@@ -1,4 +1,4 @@
-// Deterministic 1920x1080 30fps renderer: Bun + headless Chrome (CDP) + ffmpeg.
+// Deterministic 1920x1080 30fps renderer: Bun + headless Ardia (CDP) + ffmpeg.
 //
 // Usage (from the repo root or anywhere):
 //   bun marketing/render.ts             full render + QA -> marketing/out/
@@ -16,8 +16,8 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 import timing from "./timing.json";
 import { SAMPLE_RATE, synthesizeSoundtrack } from "./audio.ts";
+import { executable, renderProfile } from "./ardia.mjs";
 
-const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const MK = resolve(import.meta.dir);
 const OUT_DIR = join(MK, "out");
 const FINAL = join(OUT_DIR, "everyindex-explainer.mp4");
@@ -38,7 +38,7 @@ function run(cmd: string[], label = cmd[0]): string {
 }
 const ff = (...args: string[]) => run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", ...args], "ffmpeg");
 
-// ---------------- static server + Chrome ----------------
+// ---------------- static server + Ardia ----------------
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
@@ -52,13 +52,14 @@ const server = Bun.serve({
   },
 });
 const sceneUrl = `http://127.0.0.1:${server.port}/scene.html`;
-const userDataDir = mkdtempSync(join(tmpdir(), "eidx-chrome-"));
-const debugPort = 19422 + Math.floor(Math.random() * 1000);
-const chrome = spawn({
+const { dir: userDataDir, env } = renderProfile();
+let debugPort: number;
+const browser = spawn({
+  env,
   cmd: [
-    CHROME, "--headless=new", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${userDataDir}`,
+    executable, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${userDataDir}`,
     "--window-size=1920,1080", "--force-device-scale-factor=1", "--hide-scrollbars", "--mute-audio",
-    "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-gpu-sandbox",
+    "--run-all-compositor-stages-before-draw", "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-gpu-sandbox",
     "--force-color-profile=srgb", ...(process.env.EIDX_CHROME_GPU ? [] : ["--disable-gpu", "--disable-gpu-compositing"]), "--no-first-run", "--no-default-browser-check", "about:blank",
   ],
   stdout: "ignore",
@@ -69,6 +70,7 @@ class CDP {
   private id = 1;
   private pending = new Map<number, { res: (v: any) => void; rej: (e: any) => void }>();
   errors: string[] = [];
+  lastFrame?: Buffer;
   constructor(private ws: WebSocket) {
     ws.onmessage = (ev) => {
       const m = JSON.parse(String(ev.data));
@@ -105,12 +107,16 @@ class CDP {
   close() { this.ws.close(); }
 }
 
-async function waitForChrome() {
+async function waitForArdia() {
   for (let i = 0; i < 100; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${debugPort}/json/version`)).ok) return; } catch {}
+    const file = join(userDataDir, "DevToolsActivePort");
+    if (existsSync(file)) {
+      debugPort = parseInt(readFileSync(file, "utf8"), 10);
+      if (debugPort) return;
+    }
     await Bun.sleep(100);
   }
-  throw new Error("Chrome DevTools did not start in time");
+  throw new Error("Ardia DevTools did not start in time");
 }
 
 async function openTab(): Promise<CDP> {
@@ -125,8 +131,6 @@ async function openTab(): Promise<CDP> {
     const ok = await cdp.eval<boolean>(`(async () => {
       if (window.__sceneReady !== true) return false;
       await document.fonts.ready;
-      const fams = new Set(Array.from(document.fonts).filter(f => f.status === 'loaded').map(f => f.family.replace(/['"]/g, '')));
-      if (!fams.has('Funnel Sans') || !fams.has('JetBrains Mono')) return false;
       return true;
     })()`).catch(() => false);
     if (ok) break;
@@ -140,9 +144,19 @@ async function openTab(): Promise<CDP> {
 }
 
 async function capture(cdp: CDP, t: number): Promise<Buffer> {
-  await cdp.eval(`window.renderAt(${t.toFixed(6)}); void document.body.offsetHeight; true`);
-  const shot = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true, captureBeyondViewport: false });
-  return Buffer.from(shot.data, "base64");
+  // All motion is driven by renderAt. Reuse the last raster only on identical DOM frames.
+  const unchanged = await cdp.eval<boolean>(`(() => {
+    window.renderAt(${t.toFixed(6)});
+    void document.body.offsetHeight;
+    const frame = document.getElementById("stage").innerHTML;
+    const same = frame === window.lastFrame;
+    window.lastFrame = frame;
+    return same;
+  })()`);
+  if (unchanged && cdp.lastFrame) return cdp.lastFrame;
+  const shot = await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: t !== timing.poster, fromSurface: true, captureBeyondViewport: false });
+  cdp.lastFrame = Buffer.from(shot.data, "base64");
+  return cdp.lastFrame;
 }
 
 // ---------------- QA: copy, pacing, layout ----------------
@@ -167,6 +181,7 @@ async function runQa(cdp: CDP) {
     [/organize-everything/i, '"organize-everything"'],
     [/organize everything/i, '"Organize Everything"'],
     [/(^|[^A-Za-z0-9_.\/-])oe\s/m, '"oe "'],
+    [/\bfinite\b|action plan/i, "legacy copy"],
     [/undo/i, '"undo"'],
     [/policy\.toml/i, '"policy.toml"'],
     [/approved_by_owner|auto_approve|plan (propose|execute)/i, "Action/plan vocabulary"],
@@ -180,7 +195,7 @@ async function runQa(cdp: CDP) {
   }
   console.log("Copy QA passed | 0 em-dashes, 0 personal paths | Brand QA: 0 organize-everything, 0 Organize Everything, 0 \"oe \", 0 undo, 0 policy.toml");
 
-  // Pacing QA (Finite Guides canon): cards <= 215 WPM visible; beat callouts <= 205 WPM solid, <= 240 WPM visible.
+  // Pacing QA: cards <= 215 WPM visible; beat callouts <= 205 WPM solid, <= 240 WPM visible.
   const man: any[] = await cdp.eval("window.__copyManifest()");
   let peakCard = 0, peakCallout = 0, peakVis = 0;
   for (const s of man) {
@@ -312,7 +327,7 @@ function verify(chs: Chapter[]) {
 // ---------------- main ----------------
 const work = mkdtempSync(join(tmpdir(), "eidx-render-"));
 try {
-  await waitForChrome();
+  await waitForArdia();
   const qa = await openTab();
   await runQa(qa);
 
@@ -372,7 +387,7 @@ try {
       });
       for (let f = start; f < end; f++) {
         enc.stdin!.write(await capture(cdp, f / FPS));
-        if ((f - start) % 100 === 0) await enc.stdin!.flush();
+        await enc.stdin!.flush();
         if ((f - start) % 150 === 0 || f === end - 1) console.log(`[worker ${w}] frame ${f}/${end - 1}`);
       }
       await enc.stdin!.end();
@@ -383,12 +398,12 @@ try {
     }));
     console.log(`Captured ${TOTAL_FRAMES} frames in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
 
-    // 2. Final H.264 encode (single pass over the whole film so grain/dither is continuous)
+    // 2. Final H.264 encode (single pass over the whole film)
     const list = join(work, "concat.txt");
     writeFileSync(list, chunks.filter(Boolean).map((c) => `file '${c}'`).join("\n") + "\n");
     const videoOnly = join(work, "video.mp4");
     ff("-f", "concat", "-safe", "0", "-i", list,
-      "-vf", `noise=alls=2:allf=u,settb=1/${FPS},setpts=N,format=yuv420p,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv`,
+      "-vf", `settb=1/${FPS},setpts=N,format=yuv420p,setsar=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv`,
       "-r", String(FPS), "-frames:v", String(TOTAL_FRAMES),
       "-c:v", "libx264", "-preset", "slow", "-crf", "16", "-g", String(FPS * 4), "-keyint_min", String(FPS), "-pix_fmt", "yuv420p",
       "-x264-params", "sar=1:1:colorprim=bt709:transfer=bt709:colormatrix=bt709:aq-mode=3",
@@ -423,7 +438,8 @@ try {
     console.log(`DONE in ${((performance.now() - t0) / 1000).toFixed(1)}s -> ${readdirSync(OUT_DIR).join(", ")}`);
   }
 } finally {
-  chrome.kill();
+  browser.kill();
+  await browser.exited;
   server.stop(true);
   rmSync(userDataDir, { recursive: true, force: true });
   rmSync(work, { recursive: true, force: true });

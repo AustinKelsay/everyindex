@@ -35,13 +35,13 @@
       "ms": 25
     },
     "doctor": {
-      "display": "eidx doctor",
-      "out": "Everyindex v0.2.7 - Local Environment Doctor\n\n[OK     ] apple_vision_ocr   macOS native Apple Vision OCR compiled in\n[OK     ] pdftotext          pdftotext version 26.10.0\n[OK     ] ffmpeg             ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers\n[OK     ] ffprobe            ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers\n[OK     ] uv                 uv 0.13.5 (Homebrew 2026-10-22 aarch64-apple-darwin)\n[OK     ] clipstral_helper   /workspace/everyindex/helpers/clipstral/clipstral_embed.py (uv.lock: present)\n[OK     ] rerank_helper      helpers/rerank/rerank.py (reranking on)\n[OK     ] rerank_model       cached\n[OK     ] query_log          off (opt-in: --query-log or EIDX_QUERY_LOG=1)\n[OK     ] whisper_cli        usage: whisper-cli [options] file0 file1 ...\n[OK     ] ollama_clef        http://127.0.0.1:11434 reachable; model 'clef-flash' available\n[OK     ] semantic_search    on; embedding model 'qwen3-embedding:0.6b' available at http://127.0.0.1:11434\n[WARN   ] rclone             'rclone' not found on PATH\n          hint: Optional: install rclone (`brew install rclone`) to index Google Drive / cloud remotes.\n[WARN   ] apple_photos_fda   no default Apple Photos library at ~/Pictures/Photos Library.photoslibrary\n\nCatalog: ~/.local/share/everyindex/catalog.sqlite (schema v4, 8646656 bytes)\n  Sources: 4 | Items: 25 active, 0 stale | Segments: 7 | Interpretations: 29 | Embeddings: 22 | Decisions: 0",
-      "ms": 108
+      "display": "eidx doctor | grep rerank",
+      "out": "[OK     ] rerank_helper      helpers/rerank/rerank.py (reranking on)\n[WARN   ] rerank_model       missing (335 MB); search skips reranking until it is cached\n          hint: Run `eidx fetch-rerank-model` (also happens during `eidx sync`), or pass --no-rerank.\n[OK     ] visual_rerank_model not cached (optional 1796 MB local visual photo reranker)\n          hint: Optional: run `eidx fetch-rerank-model --visual` to visually rerank top-5 photo and video matches.",
+      "ms": 771
     },
     "status": {
       "display": "eidx status",
-      "out": "Catalog: ~/.local/share/everyindex/catalog.sqlite (schema v4, 8.2 MB)\nTotals:  4 Sources, 25 active Items (0 stale), 7 Segments, 29 Interpretations, 22 Embeddings, 0 Decisions\n\nSOURCE      KIND            ITEMS   STALE    INDEXED  SEGMENTS  INTERPRETATIONS  EMBEDDINGS  DECISIONS  LAST SYNC\nscreens     local_folder       12       0   445.2 KB         0               12          12          0  0s ago\nnotes       local_folder        6       0     5.5 KB         0                6           0          0  0s ago\nrecordings  local_folder        3       0   356.5 KB         7                7           6          0  0s ago\nart         local_folder        4       0    48.2 KB         0                4           4          0  0s ago\n\nRoots (indexed in place, never copied):\n  screens     ~/Desktop/Screens\n  notes       ~/Documents/Notes\n  recordings  ~/Movies/Recordings\n  art         ~/Pictures/Art",
+      "out": "Catalog: ~/Demo/catalog.sqlite (schema v4, 8.2 MB)\nTotals:  4 Sources, 25 active Items (0 stale), 7 Segments, 29 Interpretations, 22 Embeddings, 0 Decisions\n\nSOURCE      KIND            ITEMS   STALE    INDEXED  SEGMENTS  INTERPRETATIONS  EMBEDDINGS  DECISIONS  LAST SYNC\nscreens     local_folder       12       0   445.2 KB         0               12          12          0  0s ago\nnotes       local_folder        6       0     5.5 KB         0                6           0          0  0s ago\nrecordings  local_folder        3       0   356.5 KB         7                7           6          0  0s ago\nart         local_folder        4       0    48.2 KB         0                4           4          0  0s ago\n\nRoots (indexed in place, never copied):\n  screens     ~/Desktop/Screens\n  notes       ~/Documents/Notes\n  recordings  ~/Movies/Recordings\n  art         ~/Pictures/Art",
       "ms": 6
     },
     "search_text": {
@@ -65,9 +65,9 @@
       "ms": 269
     },
     "peek_keyframe": {
-      "display": "eidx peek ~/\"Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\" --keyframe",
-      "out": "~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov [source=recordings, kind=video, status=active, bytes=189530]\nmedia: 960×600 · 45.0 s · no sound · mov\nsegment: id=2 index=1 range=15000ms..30000ms locator=~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000\nkeyframe: 512x320 image/jpeg @ 22500ms (17345 bytes; pass --json for base64 payload)\n--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v2) [offset=0, total_chars=109, truncated=false] ---\nFAILED CANARY 503 ERROR\nCHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS\nScene 2 (15s - 30s) I HTTP STATUS 503",
-      "ms": 44
+      "display": "eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe",
+      "out": "~/Movies/Recordings/product_demo_clip.mp4 [source=recordings, kind=video, status=active, bytes=156103]\nmedia: 960×600 · 36.0 s · no sound · mp4\nsegment: id=4 index=0 range=0ms..15000ms locator=~/Movies/Recordings/product_demo_clip.mp4#0-15000\nkeyframe: 512x320 image/jpeg @ 7500ms (11555 bytes; pass --json for base64 payload)\n--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v3) [offset=0, total_chars=213, truncated=false] ---\nWELCOME TO EVERYINDEX\nLOCAL PRIVATE AGENT CATALOG DASHBOARD\nScene 1(0s - 12s) | Apple Silicon Native Indexing\nAURORA BILLING LEDGER 7742\nQUARTERLY LEDGER SYNC - REI\nScene 2(12s - 24s) | Verified Financial Snapshot",
+      "ms": 83
     },
     "peek_transcript": {
       "display": "eidx peek ~/\"Movies/Recordings/telegram_voice_export.mp4#0-4482\" --transcript",
@@ -116,22 +116,27 @@
     },
     "compact": {
       "display": "eidx compact",
-      "out": "Compacted Catalog ~/.local/share/everyindex/catalog.sqlite: 8.3 MB -> 8.3 MB (24.0 KB reclaimed).\nSource files on disk were not modified.",
+      "out": "Compacted Catalog ~/Demo/catalog.sqlite: 8.3 MB -> 8.3 MB (24.0 KB reclaimed).\nSource files on disk were not modified.",
       "ms": 38
     },
     "completions": {
       "display": "eidx completions zsh | head -n 6",
       "out": "#compdef eidx\n\nautoload -U is-at-least\n\n_eidx() {\n    typeset -A opt_args",
       "ms": 8
+    },
+    "search_ocr": {
+      "display": "eidx --no-semantic --no-rerank search \"ledger 7742\" --kind video --limit 2",
+      "out": "[1.3485] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms] - WELCOME TO EVERYINDEX LOCAL PRIVATE AGENT CATALOG DASHBOARD Scene 1(0s - 12s) | Apple Silicon Native Indexing AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI...\n[1.3485] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot EXPORT COMPLETE - ARCHIVE VERIFIED ALL RECORDS SYNCED WITH ZERO...",
+      "ms": 19
     }
   },
   "keyframe": {
-    "timestamp_ms": 22500,
+    "timestamp_ms": 7500,
     "mime_type": "image/jpeg",
     "width": 512,
     "height": 320,
-    "byte_len": 17345,
-    "locator": "~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000"
+    "byte_len": 11555,
+    "locator": "~/Movies/Recordings/product_demo_clip.mp4#0-15000"
   },
   "board": [
     {
@@ -217,7 +222,7 @@
       "reference": 0.0055967279126682605
     }
   },
-  "plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.everyindex.sync</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>~/.local/bin/eidx</string>\n    <string>--catalog</string>\n    <string>~/.local/share/everyindex/catalog.sqlite</string>\n    <string>--visual</string>\n    <string>--clipstral-helper</string>\n    <string>/workspace/everyindex/helpers/clipstral/clipstral_embed.py</string>\n    <string>sync</string>\n  </array>\n  <key>WatchPaths</key>\n  <array>\n    <string>~/Desktop/Screens</string>\n    <string>~/Documents/Notes</string>\n    <string>~/Movies/Recordings</string>\n    <string>~/Pictures/Art</string>\n  </array>\n  <key>StartInterval</key>\n  <integer>300</integer>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>\n  <key>WorkingDirectory</key>\n  <string>/workspace/everyindex</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>~/.local/bin:~/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n    <key>HF_HOME</key>\n    <string>~/.cache/huggingface</string>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.out.log</string>\n  <key>StandardErrorPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.err.log</string>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n",
+  "plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>com.everyindex.sync</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>~/.local/bin/eidx</string>\n    <string>--catalog</string>\n    <string>~/Demo/catalog.sqlite</string>\n    <string>--visual</string>\n    <string>--clipstral-helper</string>\n    <string>/workspace/everyindex/helpers/clipstral/clipstral_embed.py</string>\n    <string>sync</string>\n  </array>\n  <key>WatchPaths</key>\n  <array>\n    <string>~/Desktop/Screens</string>\n    <string>~/Documents/Notes</string>\n    <string>~/Movies/Recordings</string>\n    <string>~/Pictures/Art</string>\n  </array>\n  <key>StartInterval</key>\n  <integer>300</integer>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>\n  <key>WorkingDirectory</key>\n  <string>/workspace/everyindex</string>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>~/.local/bin:~/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n    <key>HF_HOME</key>\n    <string>~/.cache/huggingface</string>\n  </dict>\n  <key>StandardOutPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.out.log</string>\n  <key>StandardErrorPath</key>\n  <string>~/.local/share/everyindex/logs/com.everyindex.sync.err.log</string>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n",
   "mcp": {
     "tools": [
       {
@@ -303,8 +308,8 @@
     "filesCopied": 0,
     "filesModified": 0,
     "catalogFolder": [
-      "~/.local/share/everyindex/catalog.sqlite",
-      "~/.local/share/everyindex/catalog.sqlite.mutation.lock"
+      "~/Demo/catalog.sqlite",
+      "~/Demo/catalog.sqlite.mutation.lock"
     ],
     "sourcesUnchanged": true,
     "catalogBytes": 8646656,
@@ -319,7 +324,8 @@
     "catalogAfter": "8.3 MB",
     "compactReclaimed": "24.0 KB",
     "watchEvents": 1,
-    "doctorWarnings": 2,
+    "doctorWarnings": 1,
     "sourceFilesAfter": 26
-  }
+  },
+  "refreshedOn": "2026-12-11"
 }

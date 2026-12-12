@@ -85,6 +85,26 @@ function ensureClipstralEnv(repo, uvEnv) {
   if (r.status !== 0) throw new Error(`[capture] uv sync --frozen --project failed: ${r.stderr}`);
 }
 
+// These examples also work on a media-only Catalog with no model downloads.
+export function captureSearchExamples({ run, json, steps, scrub, outDir }) {
+  // Show both cache checks, including the opt-in hint on a fresh install.
+  run('doctor', 'eidx doctor | grep rerank', { shell: true });
+  if (!steps.doctor.out.includes('visual_rerank_model')) throw new Error('[capture] missing visual reranker check');
+
+  // Keep this example lexical so the Segment itself must contain the slide text.
+  run('search_ocr', 'eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2');
+  const segLoc = '~/Movies/Recordings/product_demo_clip.mp4#0-15000';
+  if (!steps.search_ocr.out.includes(segLoc)) throw new Error('[capture] late slide missing from the first Segment');
+
+  run('peek_keyframe', `eidx peek ${segLoc} --keyframe`);
+  const kf = json('peek_keyframe_json', `eidx --json peek ${segLoc} --keyframe`);
+  if (!kf.excerpts.some((e) => e.kind === 'ocr' && /LEDGER 7742/i.test(e.text))) {
+    throw new Error('[capture] first Segment OCR missed the ledger at 12 s');
+  }
+  fs.writeFileSync(path.join(outDir, 'keyframe.jpg'), Buffer.from(kf.keyframe.data_base64, 'base64'));
+  return { ...kf.keyframe, data_base64: undefined, locator: scrub(kf.segment.timestamp_locator) };
+}
+
 export function runCapture({ repo, outDir }) {
   const EIDX = path.join(repo, 'target/release/eidx');
   if (!fs.existsSync(EIDX)) throw new Error('Missing target/release/eidx; run: cargo build --release --bin eidx');
@@ -103,7 +123,7 @@ export function runCapture({ repo, outDir }) {
   };
   ensureClipstralEnv(repo, uvEnv);
 
-  const T = fs.realpathSync(fs.mkdtempSync('/tmp/eidx-guide-'));
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'eidx-guide-')));
   const H = path.join(T, 'home');
 
   const scrub = (s) => {
@@ -116,6 +136,8 @@ export function runCapture({ repo, outDir }) {
       [repo, '/workspace/everyindex'],
       [RH, '~'],
     ]) t = t.split(from).join(to);
+    // Give the throwaway Catalog a distinct display path in status, compact and the plist.
+    t = t.replaceAll(path.join('~', '.local/share/everyindex', 'catalog.sqlite'), '~/Demo/catalog.sqlite');
     // The CLI uses an em-dash as a list separator and in the Privacy boundary notice;
     // plates use an ASCII hyphen.
     t = t.replace(/—/g, '-');
@@ -188,8 +210,7 @@ export function runCapture({ repo, outDir }) {
     const catalogBytes = fs.statSync(path.join(dataDir, 'catalog.sqlite')).size;
     const corpusBytes = Object.keys(before).reduce((a, rel) => a + fs.statSync(path.join(H, rel)).size, 0);
 
-    // Health and totals, read-only: doctor never creates a Catalog, status only reads it.
-    run('doctor', 'eidx doctor', { allowFail: true });
+    const keyframe = captureSearchExamples({ run, json, steps, scrub, outDir });
     run('status', 'eidx status');
 
     // 3. Hybrid search (human output for the plate, JSON for locators).
@@ -197,19 +218,11 @@ export function runCapture({ repo, outDir }) {
     run('search_visual', 'eidx --visual search "red and white striped lighthouse over dark ocean waves" --limit 2');
     run('search_speech', 'eidx --visual search "reimbursement ledger approved" --limit 2');
     run('search_image', 'eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2');
-    const canary = json('search_text_json', 'eidx --visual --json search "canary 503" --limit 4');
-    const seg = canary.find((m) => m.media_kind === 'video' && m.segment_id != null);
-    if (!seg) throw new Error('[capture] no video Segment Match for "canary 503"');
     const speech = json('search_speech_json', 'eidx --visual --json search "reimbursement ledger approved" --limit 2');
     const tr = speech.find((m) => m.interpretation_kind === 'transcript');
     const homeRel = (loc) => '~/"' + path.relative(H, loc) + '"';
 
-    // 4. Bounded peek.
-    const segLoc = seg.locator;
-    run('peek_keyframe', `eidx peek ${homeRel(segLoc)} --keyframe`);
-    const kf = json('peek_keyframe_json', `eidx --json peek ${homeRel(segLoc)} --keyframe`);
-    fs.writeFileSync(path.join(outDir, 'keyframe.jpg'), Buffer.from(kf.keyframe.data_base64, 'base64'));
-    const keyframe = { ...kf.keyframe, data_base64: undefined, locator: scrub(kf.segment.timestamp_locator) };
+    // 4. Bounded transcript window.
     if (tr) run('peek_transcript', `eidx peek ${homeRel(tr.locator)} --transcript`);
 
     // 5. Clef triage: Decisions are stored in the Catalog, never applied to files.
