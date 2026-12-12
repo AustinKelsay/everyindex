@@ -4,10 +4,12 @@
 //! sampling), and `image` (bounded JPEG keyframes and Decision images). Every item is
 //! re-exported here, so `interpreter::video::*` paths are unchanged.
 
+mod exif;
 mod frames;
 mod image;
 mod probe;
 
+pub use exif::*;
 pub use frames::{SampledFrames, sample_segment_frames, slice_video_segments};
 pub use image::*;
 pub use probe::*;

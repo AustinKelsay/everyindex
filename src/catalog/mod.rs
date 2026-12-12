@@ -41,6 +41,7 @@ mod triage;
 mod types;
 
 pub use maintenance::{CompactReport, SourceStats};
+pub use search::time_place::parse_date_bound;
 pub use triage::triage_texts;
 pub use types::*;
 

@@ -814,7 +814,7 @@ fn catalog_open_migrates_populated_legacy_db_deduplicates_decisions_and_preserve
         .unwrap();
     }
 
-    // Open through Catalog::open -> triggers full legacy migration to user_version = 4.
+    // Open through Catalog::open -> triggers full legacy migration to user_version = 5.
     let catalog = Catalog::open(&db_path).unwrap();
 
     // Legacy item remains searchable by both lexical query and deduplicated Decision.
@@ -838,7 +838,7 @@ fn catalog_open_migrates_populated_legacy_db_deduplicates_decisions_and_preserve
     let user_version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(user_version, 4);
+    assert_eq!(user_version, 5);
     let has_media_facts: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_facts')",

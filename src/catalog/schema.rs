@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 4;
+pub const CURRENT_SCHEMA_VERSION: i64 = 5;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -130,6 +130,10 @@ CREATE TABLE IF NOT EXISTS media_facts (
     duration_ms INTEGER,
     has_audio INTEGER,
     format TEXT,
+    captured_at_ns INTEGER,
+    latitude REAL,
+    longitude REAL,
+    place_name TEXT,
     size_bytes INTEGER NOT NULL,
     modified_ns INTEGER NOT NULL,
     facts_version INTEGER NOT NULL,
@@ -212,6 +216,36 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
         )?;
     }
 
+    let mut mf_stmt = conn.prepare("PRAGMA table_info(media_facts)")?;
+    let mf_columns: Vec<String> = mf_stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(mf_stmt);
+    if !mf_columns.is_empty() {
+        for (col, ddl) in [
+            (
+                "captured_at_ns",
+                "ALTER TABLE media_facts ADD COLUMN captured_at_ns INTEGER",
+            ),
+            (
+                "latitude",
+                "ALTER TABLE media_facts ADD COLUMN latitude REAL",
+            ),
+            (
+                "longitude",
+                "ALTER TABLE media_facts ADD COLUMN longitude REAL",
+            ),
+            (
+                "place_name",
+                "ALTER TABLE media_facts ADD COLUMN place_name TEXT",
+            ),
+        ] {
+            if !mf_columns.iter().any(|c| c == col) {
+                conn.execute(ddl, [])?;
+            }
+        }
+    }
+
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_segments_item
              ON segments(item_id, segment_index);
@@ -220,7 +254,9 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
          CREATE UNIQUE INDEX IF NOT EXISTS idx_decisions_unique
              ON decisions(item_id, COALESCE(segment_id, -1), question_key, schema_version, model_name);
          CREATE INDEX IF NOT EXISTS idx_decisions_filter
-             ON decisions(question_key, answer, confidence);",
+             ON decisions(question_key, answer, confidence);
+         CREATE INDEX IF NOT EXISTS idx_media_facts_captured_at
+             ON media_facts(captured_at_ns);",
     )?;
     conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     Ok(())

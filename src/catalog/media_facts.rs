@@ -17,14 +17,14 @@ use super::{
 use crate::connector::{
     Connector, ItemMediaKind, MediaHints, Source, SourceKind, is_still_image_path,
 };
-use crate::interpreter::{probe_image_dimensions, probe_media};
+use crate::interpreter::{probe_image_dimensions, probe_image_exif, probe_media};
 use rusqlite::params;
 use rusqlite::types::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Bump when probing changes so every Item is probed again on the next Sync.
-const MEDIA_FACTS_VERSION: i64 = 1;
+const MEDIA_FACTS_VERSION: i64 = 2;
 
 struct PendingItem {
     id: i64,
@@ -98,8 +98,9 @@ impl Catalog {
             let mut stmt = tx.prepare_cached(
                 "INSERT OR REPLACE INTO media_facts (
                      item_id, width, height, duration_ms, has_audio, format,
+                     captured_at_ns, latitude, longitude, place_name,
                      size_bytes, modified_ns, facts_version, updated_at_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             )?;
             for (item, facts) in &rows {
                 stmt.execute(params![
@@ -109,6 +110,10 @@ impl Catalog {
                     facts.duration_ms,
                     facts.has_audio,
                     facts.format,
+                    facts.captured_at_ns,
+                    facts.latitude,
+                    facts.longitude,
+                    facts.place_name,
                     item.size_bytes,
                     item.modified_ns,
                     MEDIA_FACTS_VERSION,
@@ -123,7 +128,8 @@ impl Catalog {
     /// The stored media facts of one Item, if the `media_facts` stage has run for it.
     pub(super) fn load_media_facts(&self, item_id: i64) -> Result<Option<MediaFacts>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT width, height, duration_ms, has_audio, format
+            "SELECT width, height, duration_ms, has_audio, format,
+                    captured_at_ns, latitude, longitude, place_name
              FROM media_facts WHERE item_id = ?1",
         )?;
         let mut rows = stmt.query_map(params![item_id], |row| {
@@ -133,9 +139,39 @@ impl Catalog {
                 duration_ms: row.get(2)?,
                 has_audio: row.get(3)?,
                 format: row.get(4)?,
+                captured_at_ns: row.get(5)?,
+                latitude: row.get(6)?,
+                longitude: row.get(7)?,
+                place_name: row.get(8)?,
             })
         })?;
         Ok(rows.next().transpose()?)
+    }
+
+    /// True if any active Item in scope has a stored `place_name` matching `place`
+    /// (case-insensitive substring). Used to validate natural-language place mentions against
+    /// real Catalog metadata so ordinary phrases like "notes in markdown" never mis-filter.
+    pub(super) fn has_matching_place(&self, place: &str, source: Option<&str>) -> Result<bool> {
+        let trimmed = place.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let pattern = format!("%{}%", escape_like(&trimmed.to_lowercase()));
+        let exists: i64 = self.conn.query_row(
+            "SELECT EXISTS(
+                 SELECT 1
+                 FROM media_facts f
+                 JOIN items i ON i.id = f.item_id
+                 JOIN sources s ON s.id = i.source_id
+                 WHERE i.status = 'active'
+                   AND (?1 IS NULL OR s.name = ?1)
+                   AND f.place_name IS NOT NULL
+                   AND LOWER(f.place_name) LIKE ?2 ESCAPE '\\'
+             )",
+            params![source, pattern],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
     }
 
     /// The subset of `item_ids` that pass `filter`.
@@ -160,6 +196,44 @@ impl Catalog {
             }
         }
         Ok(passing)
+    }
+
+    /// Subset of `item_ids` whose stored capture timestamp (`media_facts.captured_at_ns`)
+    /// falls within the half-open UTC range `[after_ns, before_ns)`. Used as a non-destructive
+    /// soft boost for topical natural-language time queries so documents mentioning a year in
+    /// text are never excluded.
+    pub(super) fn item_ids_captured_in_range(
+        &self,
+        item_ids: &[i64],
+        after_ns: Option<i64>,
+        before_ns: Option<i64>,
+    ) -> Result<HashSet<i64>> {
+        if item_ids.is_empty() || (after_ns.is_none() && before_ns.is_none()) {
+            return Ok(HashSet::new());
+        }
+        let mut matched = HashSet::new();
+        for chunk in item_ids.chunks(500) {
+            let mut bound: Vec<Value> = chunk.iter().map(|&id| Value::Integer(id)).collect();
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let mut conds = String::from(" AND f.captured_at_ns IS NOT NULL");
+            if let Some(a) = after_ns {
+                conds.push_str(" AND f.captured_at_ns >= ?");
+                bound.push(Value::Integer(a));
+            }
+            if let Some(b) = before_ns {
+                conds.push_str(" AND f.captured_at_ns < ?");
+                bound.push(Value::Integer(b));
+            }
+            let sql = format!(
+                "SELECT f.item_id FROM media_facts f WHERE f.item_id IN ({placeholders}){conds}"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let ids = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| row.get(0))?;
+            for id in ids {
+                matched.insert(id?);
+            }
+        }
+        Ok(matched)
     }
 }
 
@@ -207,7 +281,38 @@ pub(super) fn media_filter_conditions(filter: &MediaFilter, bound: &mut Vec<Valu
         sql.push_str(" AND f.height >= ?");
         bound.push(Value::Integer(i64::from(min)));
     }
+    if let Some(after_ns) = filter.created_after_ns {
+        sql.push_str(" AND COALESCE(f.captured_at_ns, i.modified_ns) >= ?");
+        bound.push(Value::Integer(after_ns));
+    }
+    if let Some(before_ns) = filter.created_before_ns {
+        sql.push_str(" AND COALESCE(f.captured_at_ns, i.modified_ns) < ?");
+        bound.push(Value::Integer(before_ns));
+    }
+    if let Some(ref place) = filter.place {
+        let trimmed = place.trim();
+        if !trimmed.is_empty() {
+            sql.push_str(
+                " AND f.place_name IS NOT NULL AND LOWER(f.place_name) LIKE ? ESCAPE '\\'",
+            );
+            bound.push(Value::Text(format!(
+                "%{}%",
+                escape_like(&trimmed.to_lowercase())
+            )));
+        }
+    }
     sql
+}
+
+fn escape_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// The facts for one Item. Facts are best-effort: when the file can't be materialized or
@@ -231,10 +336,19 @@ fn facts_for_item(
         facts.width = hint.width;
         facts.height = hint.height;
         facts.duration_ms = hint.duration_ms;
+        facts.captured_at_ns = hint.captured_at_ns;
+        facts.latitude = hint.latitude;
+        facts.longitude = hint.longitude;
+        facts.place_name = hint.place_name.clone();
     }
     let needs_probe = match item.media_kind {
-        ItemMediaKind::Image => facts.width.is_none() || facts.height.is_none(),
-        // Sound is only known from the file itself.
+        ItemMediaKind::Image => {
+            facts.width.is_none()
+                || facts.height.is_none()
+                || facts.captured_at_ns.is_none()
+                || facts.latitude.is_none()
+        }
+        // Sound and container tags are only known from the file itself.
         ItemMediaKind::Video | ItemMediaKind::Audio => true,
         _ => false,
     };
@@ -248,9 +362,21 @@ fn facts_for_item(
     let path = materialized.path();
     match item.media_kind {
         ItemMediaKind::Image => {
-            if let Ok((w, h)) = probe_image_dimensions(path) {
+            if (facts.width.is_none() || facts.height.is_none())
+                && let Ok((w, h)) = probe_image_dimensions(path)
+            {
                 facts.width = Some(w);
                 facts.height = Some(h);
+            }
+            if facts.captured_at_ns.is_none() || facts.latitude.is_none() {
+                let exif = probe_image_exif(path);
+                if facts.captured_at_ns.is_none() {
+                    facts.captured_at_ns = exif.captured_at_ns;
+                }
+                if facts.latitude.is_none() && facts.longitude.is_none() {
+                    facts.latitude = exif.latitude;
+                    facts.longitude = exif.longitude;
+                }
             }
         }
         // Only a still preview is local (an iCloud-only Photos video): sound stays unknown.
@@ -264,6 +390,16 @@ fn facts_for_item(
                 if let (None, None, Some((w, h))) = (facts.width, facts.height, probe.dimensions) {
                     facts.width = Some(w);
                     facts.height = Some(h);
+                }
+                if facts.captured_at_ns.is_none() {
+                    facts.captured_at_ns = probe.creation_time_ns;
+                }
+                if facts.latitude.is_none()
+                    && facts.longitude.is_none()
+                    && let Some((lat, lon)) = probe.location
+                {
+                    facts.latitude = Some(lat);
+                    facts.longitude = Some(lon);
                 }
             }
         }

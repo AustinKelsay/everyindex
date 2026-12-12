@@ -16,6 +16,7 @@ mod media;
 mod reference_image;
 mod rerank;
 mod semantic;
+pub(crate) mod time_place;
 mod visual;
 
 use super::snippet::{format_compact_snippet, truncate_chars};
@@ -165,6 +166,122 @@ impl Catalog {
             stripped
         };
 
+        // 2b. Natural-language time & Catalog-grounded place extraction when the caller did not
+        // already supply explicit `--after`/`--before`/`--place` filters.
+        let now_secs = super::now_epoch_ms() / 1000;
+        let has_explicit_time = query.media_filter.created_after_ns.is_some()
+            || query.media_filter.created_before_ns.is_some();
+        let has_explicit_place = query
+            .media_filter
+            .place
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty());
+        let nl = if !has_explicit_time || !has_explicit_place {
+            time_place::extract_nl_time_place(raw_text, now_secs, |cand| {
+                !has_explicit_place
+                    && self
+                        .has_matching_place(cand, query.source.as_deref())
+                        .unwrap_or(false)
+            })
+        } else {
+            time_place::NlConstraints::default()
+        };
+        let mut effective_query = query.clone();
+        let mut nl_applied_time = false;
+        let mut nl_applied_place = false;
+        let mut soft_time_boost: Option<(Option<i64>, Option<i64>)> = None;
+        if !has_explicit_time && !nl.time_range.is_empty() {
+            nl_applied_time = true;
+            if nl.pure_metadata_query {
+                effective_query.media_filter.created_after_ns = nl.time_range.after_ns;
+                effective_query.media_filter.created_before_ns = nl.time_range.before_ns;
+            } else {
+                // Topical queries ("tax return from 2024", "beach photo from March 2025"):
+                // never hard-exclude documents whose content mentions the date; instead promote
+                // candidates with a matching stored `captured_at_ns`.
+                soft_time_boost = Some((nl.time_range.after_ns, nl.time_range.before_ns));
+            }
+        }
+        if !has_explicit_place && let Some(ref place) = nl.place {
+            effective_query.media_filter.place = Some(place.clone());
+            nl_applied_place = true;
+        }
+        if (nl_applied_time || nl_applied_place) && nl.pure_metadata_query {
+            if effective_query.media_filter.kinds.is_empty() && !nl.inferred_kinds.is_empty() {
+                effective_query.media_filter.kinds = nl.inferred_kinds.clone();
+            }
+            if has_decision_filters {
+                let hits = self.search_by_decisions(
+                    &effective_query.decision_filters,
+                    effective_query.source.as_deref(),
+                    limit.max(FILTERED_FETCH_DEPTH),
+                    max_snippet_chars,
+                )?;
+                return confident(self.apply_item_filters(hits, &effective_query, limit));
+            }
+            return confident(self.search_by_media(
+                &effective_query.media_filter,
+                effective_query.source.as_deref(),
+                limit,
+                max_snippet_chars,
+            ));
+        }
+
+        // Only strip grounded place phrases from topical queries up front so FTS/dense retrieval
+        // keeps year/month tokens for document text; fall back to `residual_query` if strict
+        // lexical-only AND finds 0 matches due to a preposition like `"from"`.
+        let effective_text = if nl_applied_place && !nl.residual_query.trim().is_empty() {
+            nl.residual_query.as_str()
+        } else {
+            raw_text
+        };
+
+        let mut outcome = self.search_text_pipeline(
+            effective_text,
+            &effective_query,
+            visual,
+            limit,
+            max_snippet_chars,
+        )?;
+        if outcome.matches.is_empty()
+            && nl_applied_time
+            && !nl.residual_query.trim().is_empty()
+            && nl.residual_query != effective_text
+        {
+            outcome = self.search_text_pipeline(
+                nl.residual_query.as_str(),
+                &effective_query,
+                visual,
+                limit,
+                max_snippet_chars,
+            )?;
+        }
+        if let Some((after_ns, before_ns)) = soft_time_boost
+            && outcome.matches.len() > 1
+        {
+            let ids: Vec<i64> = outcome.matches.iter().map(|m| m.item_id).collect();
+            let in_window = self.item_ids_captured_in_range(&ids, after_ns, before_ns)?;
+            if !in_window.is_empty() && in_window.len() < outcome.matches.len() {
+                let (mut matching, rest): (Vec<Match>, Vec<Match>) = outcome
+                    .matches
+                    .into_iter()
+                    .partition(|m| in_window.contains(&m.item_id));
+                matching.extend(rest);
+                outcome.matches = matching;
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn search_text_pipeline(
+        &self,
+        raw_text: &str,
+        query: &SearchQuery,
+        visual: Option<&dyn VisualEmbeddingInterpreter>,
+        limit: usize,
+        max_snippet_chars: usize,
+    ) -> Result<SearchOutcome> {
+        let filtered = !query.decision_filters.is_empty() || !query.media_filter.is_empty();
         // 3. Check whether we can run hybrid lexical + visual (+ semantic) search for the Source.
         let active_in_scope = if visual.is_some() {
             self.active_embedding_count_for_source(query.source.as_deref())?

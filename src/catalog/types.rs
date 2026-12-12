@@ -267,6 +267,18 @@ pub struct MediaFilter {
     /// Minimum pixel height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_height: Option<u32>,
+    /// Keep only Items captured (or modified when capture date is unknown) at or after this
+    /// Unix epoch nanosecond timestamp (inclusive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_after_ns: Option<i64>,
+    /// Keep only Items captured (or modified when capture date is unknown) before this
+    /// Unix epoch nanosecond timestamp (exclusive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_before_ns: Option<i64>,
+    /// Keep only Items whose offline-resolved `place_name` contains this substring
+    /// (case-insensitive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 impl MediaFilter {
@@ -276,6 +288,9 @@ impl MediaFilter {
             && self.formats.is_empty()
             && self.min_width.is_none()
             && self.min_height.is_none()
+            && self.created_after_ns.is_none()
+            && self.created_before_ns.is_none()
+            && self.place.as_deref().is_none_or(|p| p.trim().is_empty())
     }
 }
 
@@ -305,10 +320,19 @@ pub struct MediaFacts {
     pub has_audio: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captured_at_ns: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_name: Option<String>,
 }
 
 impl MediaFacts {
-    /// A compact line such as `1920×1080 · 12.5 s · sound · mov`; empty when nothing is known.
+    /// A compact line such as `1920×1080 · 12.5 s · sound · mov · 2025-03-14 · Austin, Texas`;
+    /// empty when nothing is known.
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         if let (Some(w), Some(h)) = (self.width, self.height) {
@@ -323,8 +347,43 @@ impl MediaFacts {
             None => {}
         }
         parts.extend(self.format.clone());
+        if let Some(ns) = self.captured_at_ns
+            && let Some(date) = format_unix_ns_date(ns)
+        {
+            parts.push(date);
+        }
+        if let Some(ref place) = self.place_name
+            && !place.trim().is_empty()
+        {
+            parts.push(place.trim().to_string());
+        }
         parts.join(" · ")
     }
+}
+
+pub(crate) fn format_unix_ns_date(ns: i64) -> Option<String> {
+    if ns <= 0 {
+        return None;
+    }
+    let days = (ns / 1_000_000_000).div_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// Converts days since Unix epoch (1970-01-01) to UTC `(year, month 1..=12, day 1..=31)`
+/// using Howard Hinnant's algorithm.
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    (year, m as u32, d as u32)
 }
 
 impl SearchQuery {
@@ -799,6 +858,7 @@ mod tests {
             duration_ms: Some(12_500),
             has_audio: Some(false),
             format: Some("mov".into()),
+            ..MediaFacts::default()
         };
         assert_eq!(facts.summary(), "1920×1080 · 12.5 s · no sound · mov");
         assert_eq!(MediaFacts::default().summary(), "");
