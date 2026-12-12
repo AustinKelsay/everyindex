@@ -107,6 +107,12 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
     (s.stages || []).slice(1).forEach((st) => chime(st + 0.2, f * 1.25, -pan * 0.6, 0.028, 1.2));
   });
 
+  // Short rising notes follow the three OCR samples, then resolve on the match.
+  chime(2.68, 1046.5, 0.32, 0.027, 0.65);
+  [392, 493.88, 587.33].forEach((hz, i) =>
+    chime(at("search") + 1.64 + i * 0.75, hz, (i - 1) * 0.5, 0.032, 0.48));
+  chime(at("search") + 3.33, 783.99, 0.45, 0.025, 1.1);
+
   // Resolve as the command field appears.
   chime(at("closing") + 0.44, 659.25, -0.25, 0.045, 2.4);
   chime(at("closing") + 0.66, 987.77, 0.25, 0.035, 2.4);

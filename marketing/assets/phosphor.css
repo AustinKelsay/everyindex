@@ -2,20 +2,22 @@
   color-scheme: dark;
   --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, monospace;
-  --ink: light-dark(#161b11, #f5f7ef);
-  --body: light-dark(#35402e, #ced6c5);
-  --secondary: light-dark(#516049, #a1ae98);
-  --accent: light-dark(#366400, #c2ff4e);
-  --on-accent: light-dark(white, #0b0e0b);
-  --tint: light-dark(#e7f2d6, #223015);
+  --ink: light-dark(#161b11, #f7f9f6);
+  --body: light-dark(#35402e, #cdd3d2);
+  --secondary: light-dark(#516049, #a2abaa);
+  --accent: light-dark(#366400, #c0ff47);
+  --on-accent: light-dark(white, #090b0b);
+  --tint: light-dark(#e7f2d6, #1b2817);
+  --hot: light-dark(#4e8500, #f1ffb5);
   --ok: light-dark(#17633d, #8de1ab);
-  --line: light-dark(#d0d8c8, #30392a);
-  --edge: light-dark(#b9c5af, #414e36);
-  --surface: light-dark(#fff, #111610);
-  --toolbar: light-dark(#eaf0e2, #192016);
-  --base: light-dark(#f5f8f0, #0b0e0b);
+  --line: light-dark(#d0d8c8, #272d2e);
+  --edge: light-dark(#b9c5af, #363d3c);
+  --surface: light-dark(#fff, #101314);
+  --toolbar: light-dark(#eaf0e2, #181c1d);
+  --base: light-dark(#f5f8f0, #090b0b);
   --dots: radial-gradient(circle, var(--line) 1px, transparent 1.25px) 0 0 / 22px 22px;
-  --shadow: 0 12px 42px #04080221;
+  --shadow: 0 18px 48px #03060821;
+  --aura: radial-gradient(ellipse at 75% 48%, light-dark(#cde99670, #52761429), transparent 50%);
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
@@ -25,5 +27,6 @@ body { font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: anti
   background: var(--toolbar); border-bottom: 1px solid var(--line);
   font-family: var(--mono); color: var(--body); flex: none;
 }
-.bar::before { content: '[ / ]'; position: absolute; left: 1.25em; color: var(--accent); font-weight: bold; }
-.signal { color: var(--accent); background: var(--dots); display: block; width: 100%; }
+.bar::before { content: ''; position: absolute; left: 1.25em; width: 1.45em; height: .8em; transform: skew(-24deg);
+  background: repeating-linear-gradient(90deg, var(--accent) 0 22%, transparent 22% 37%); }
+.signal { color: var(--accent); display: block; width: 100%; }

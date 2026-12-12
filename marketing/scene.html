@@ -11,37 +11,38 @@
   .scene { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
   .center { display: flex; align-items: center; justify-content: center; }
   .nw { white-space: nowrap; }
-  .hero { width: 100%; padding-left: 112px; display: grid; grid-template-columns: 820px 1fr; gap: 35px; align-items: center; }
-  .hero .signal { width: 1030px; }
-  .hero .kicker, .chapter .kicker, .tag { font: 600 27px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
-  h1, h2, h3, .h { font-weight: 700; letter-spacing: -.04em; line-height: 1.08; }
-  h1 { font-size: 154px; letter-spacing: -.065em; margin: 68px 0 66px -8px; }
-  .query { font: 44px var(--mono); color: var(--secondary); display: flex; align-items: center; gap: 1ch; }
+  .hero, .closing { width: 100%; position: relative; padding-left: 126px; }
+  .hero .a-emb, .closing .a-emb { position: absolute; width: 1100px; top: 50%; left: 884px; margin-top: -347px; }
+  .scene { background: var(--aura); }
+  .hero .kicker, .chapter .kicker, .tag, .closing .kicker { display: flex; align-items: center; gap: 22px; font: 600 24px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+  .kicker img { width: 55px; }
+  h1, h2, h3, .h { font-weight: 700; letter-spacing: -.045em; line-height: 1.05; }
+  h1 { font-size: 163px; letter-spacing: -.067em; margin: 62px 0 70px -9px; }
+  .query { font: 39px var(--mono); color: var(--body); display: flex; align-items: center; gap: 1ch; }
+  .query::before { content: '$'; color: var(--accent); }
   .query span { color: var(--accent); }
   .query span::after { content: ''; display: inline-block; background: var(--accent); width: .5em; height: 1em; vertical-align: -.13em; margin-left: .15em; }
-  .hero .sub { font: 37px var(--mono); margin-top: 70px; padding-top: 45px; border-top: 2px solid var(--edge); }
-  .hero .sub::before { content: '↳ '; color: var(--accent); }
-  .key { margin-left: auto; border-radius: 4px; background: var(--accent); color: var(--on-accent); padding: 5px 17px 8px; font: 34px var(--sans); }
-  .scene:not(#s-title) { background: var(--dots); }
-  .bar { height: 56px; font-size: 21px; }
-  .overview { width: 1250px; border-radius: 4px; overflow: hidden; }
-  .overview .bar { height: 77px; font-size: 27px; }
-  .ov-row { padding: 12px 48px; }
-  .ov-item { display: flex; align-items: center; gap: 36px; padding: 42px 10px; }
-  .ov-item + .ov-item { border-top: 1px solid var(--line); }
-  .symbol { display: grid; place-items: center; background: var(--tint); border-radius: 5%; width: 100px; height: 100px; color: var(--accent); }
-  .symbol svg { width: 66%; }
-  h3 { font-size: 43px; }
-  .ov-item p { font-size: 31px; color: var(--body); margin-top: 9px; }
-  .chapter { display: flex; align-items: center; gap: 50px; width: 1230px; }
-  .chapter .symbol { flex: none; width: 212px; height: 212px; background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow); }
-  .chapter h2 { margin: 14px 0 18px; font-size: 76px; }
-  .chapter .sub { font-size: 38px; color: var(--body); }
-  .beat-head { position: absolute; inset: 46px 0 auto; }
-  .hd { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 24px; opacity: 0; }
-  .tag { font-size: 25px; padding: 8px 18px; background: var(--tint); border-radius: 4px; }
-  .h { font-size: 55px; }
-  .win { position: absolute; left: 160px; top: 148px; width: 1600px; border-radius: 4px; overflow: hidden; }
+  .hero .sub { display: flex; align-items: center; gap: 20px; width: 740px; font: 32px var(--mono); margin-top: 36px; padding-top: 34px; border-top: 2px solid var(--edge); }
+  .hero .sub::before { content: '▶'; font-size: 19px; color: var(--on-accent); background: var(--accent); border-radius: 50%; padding: 11px 12px 11px 15px; }
+  .hero .sub::after { content: '00:12'; margin-left: auto; color: var(--accent); }
+  .bar { height: 56px; font-size: 20px; }
+  .overview { width: 1620px; }
+  .ov-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 58px; }
+  .ov-item { position: relative; }
+  .ov-item + .ov-item:before { content: ''; width: 1px; height: 100%; position: absolute; left: -29px; background: var(--edge); }
+  .drawing { display: block; width: 100%; color: var(--accent); margin-bottom: 36px; }
+  h3 { font-size: 51px; }
+  .ov-item p { font-size: 32px; line-height: 1.32; color: var(--body); margin-top: 19px; max-width: 410px; }
+  .chapter { display: grid; width: 1680px; grid-template-columns: 1fr 710px; align-items: center; gap: 30px; }
+  .chapter .a-emb { grid-column: 2; grid-row: 1; }
+  .chapter .drawing { margin: 0; }
+  .chapter h2 { margin: 48px 0 38px -6px; font-size: 115px; letter-spacing: -.06em; }
+  .chapter .sub { font-size: 42px; color: var(--body); }
+  .chapter .kicker::before, .tag::before { content: ''; display: block; width: 40px; height: 24px; transform: skew(-24deg); background: repeating-linear-gradient(90deg, currentColor 0 22%, transparent 22% 37%); }
+  .beat-head { position: absolute; inset: 45px 160px auto; }
+  .hd { position: absolute; inset: 0 0 auto; display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; opacity: 0; }
+  .h { font-size: 61px; }
+  .win { position: absolute; left: 160px; top: 148px; width: 1600px; border-radius: 16px; overflow: hidden; }
   .win .body { position: relative; padding: 24px 36px; background: var(--surface); }
   .clip { position: relative; height: 667px; overflow: hidden; }
   .lines { position: absolute; left: 0; top: 0; width: 100%; }
@@ -53,7 +54,7 @@
   .ln .sd, .ln.dim { color: var(--secondary); }
   .ln .ok { color: var(--ok); font-weight: 600; }
   .caret { display: inline-block; width: .56em; height: 22px; vertical-align: -4px; background: var(--accent); margin-left: 1px; }
-  .ring { position: absolute; border: 2px solid var(--accent); border-radius: 4px; opacity: 0; pointer-events: none; background: rgba(194,255,78,.055); }
+  .ring { position: absolute; opacity: 0; pointer-events: none; }
   .cap-wrap { position: absolute; inset: 956px 0 auto; }
   .cap { position: absolute; left: 50%; white-space: nowrap; opacity: 0; font-size: 31px; letter-spacing: -.012em; }
   .cap b { color: var(--accent); font-weight: 620; }
@@ -78,12 +79,31 @@
   .scale::before { content: ''; display: block; width: 90%; height: 100%; background: var(--accent); border-radius: inherit; }
   .scale span { position: absolute; left: 80%; top: 27px; transform: translateX(-50%); font-size: 21px; color: var(--body); }
   .scale span::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 3px; height: 36px; background: var(--ink); }
-  .closing { width: 1320px; border-radius: 4px; text-align: center; overflow: hidden; }
-  .closing .emblem { width: 154px; margin: 70px auto 38px; }
-  .closing h2 { font-size: 82px; }
-  .closing .sub { margin: 28px auto 54px; color: var(--body); font-size: 32px; }
-  .cta { width: 670px; margin: 0 auto 76px; padding: 0 32px; font: 35px var(--mono); height: 94px; border-radius: 4px; box-shadow: none; }
-  .cta::before { content: '$'; color: var(--accent); }
+  .closing h2 { font-size: 114px; margin: 55px 0 35px -5px; letter-spacing: -.058em; }
+  .closing .sub { max-width: 720px; margin-bottom: 56px; line-height: 1.35; color: var(--body); font-size: 37px; }
+  .cta { width: 550px; padding: 24px 32px; border-radius: 12px; }
+  .key { margin-left: auto; color: var(--accent); }
+  .progress { position: absolute; bottom: 42px; left: 160px; width: 1600px; height: 3px; background: var(--line); }
+  .progress i { display: block; background: var(--accent); height: 100%; transform-origin: left; }
+  .progress b { position: absolute; height: 11px; width: 3px; bottom: -4px; background: var(--secondary); }
+  .ring { border: 0; border-left: 4px solid var(--accent); border-radius: 0; background: linear-gradient(90deg,#bcff4a1c, #bcff4a08); }
+  .demo figure, .decision { border-radius: 12px; }
+  #frames .hit { box-shadow: 0 0 26px #c0ff471f; }
+  #frames figure { position: relative; }
+  .sweep { position: absolute; left: 12px; right: 12px; height: 3px; background: var(--accent); box-shadow: 0 0 14px 3px #c0ff47aa; }
+  .found { position: absolute; left: 4%; top: 6%; width: 56%; height: 10%; border: 2px solid var(--accent); background: #c0ff4733; }
+  .watch-flow { position: absolute; bottom: 178px; left: 100px; right: 100px; display: flex; align-items: center; justify-content: space-between; opacity: 0; }
+  .watch-flow div { font-size: 42px; font-weight: 600; letter-spacing: -.02em; }
+  .watch-flow b { color: var(--accent); display: block; margin-bottom: 18px; font: 26px var(--mono); }
+  .watch-flow i { width: 126px; position: relative; border-bottom: 2px dashed var(--edge); }
+  .watch-flow i::before { position: absolute; top: -7px; left: var(--position); content: ''; width: 16px; height: 16px; border-radius: 100%; background: var(--accent); box-shadow: 0 0 19px var(--accent); }
+  .metrics { display: flex; gap: 0; bottom: 35px; border-top: 1px solid var(--edge); padding-top: 22px; }
+  .metrics div { flex: 1; padding-left: 40px; border-left: 1px solid var(--edge); font: 25px var(--mono); color: var(--body); }
+  .metrics div:first-child { border: 0; padding-left: 0; }
+  .metrics b { display: block; font: bold 82px/1.17 var(--sans); letter-spacing: -.055em; margin-bottom: 8px; }
+  .scale::before { transform-origin: left; transform: scaleX(var(--amount)); }
+  .scale { background-image: repeating-linear-gradient(to right, transparent 0 12px, var(--surface) 12px 15px); }
+  .scale::before { background: repeating-linear-gradient(to right, var(--accent) 0 12px, transparent 12px 15px); }
 </style>
 </head>
 <body>
@@ -91,9 +111,9 @@
   <section class="scene center" id="s-title" data-kind="card">
     <div class="hero">
       <div>
-        <div class="kicker a-k">[ / ] &nbsp; Local search</div>
+        <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Local search</div>
         <h1 class="a-h">Everyindex</h1>
-        <div class="query a-p">$ eidx search <span>"ledger 7742"</span></div>
+        <div class="query a-p">eidx search <span>"ledger 7742"</span></div>
         <div class="sub a-s">product_demo_clip.mp4</div>
       </div>
       <div class="a-emb" id="wave"></div>
@@ -101,20 +121,19 @@
   </section>
 
   <section class="scene center" id="s-overview" data-kind="card">
-    <div class="overview panel">
-      <div class="bar"><span class="ttl">Everyindex</span></div>
+    <div class="overview">
       <div class="ov-row">
         <div class="ov-item a-c1">
-          <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9h18"/></svg></div>
-          <div><h3>Index in place</h3><p>Mac, iCloud, Apple Photos, <span class="nw">Google via rclone.</span></p></div>
+          <div data-drawing="1"></div>
+          <div><h3>Index in place</h3><p>Mac, iCloud, Photos and Google Drive via rclone.</p></div>
         </div>
         <div class="ov-item a-c2">
-          <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></div>
-          <div><h3>Search locally</h3><p>Search text, photos, speech and <span class="nw">video frames.</span></p></div>
+          <div data-drawing="2"></div>
+          <div><h3>Search locally</h3><p>Search text, photos, speech and video frames.</p></div>
         </div>
         <div class="ov-item a-c3">
-          <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
-          <div><h3>Strictly read-only</h3><p>Agents can look. <span class="nw">Files stay put.</span></p></div>
+          <div data-drawing="3"></div>
+          <div><h3>Strictly read-only</h3><p>Files stay put.</p></div>
         </div>
       </div>
     </div>
@@ -123,10 +142,10 @@
   <!-- 3. Part 1 -->
   <section class="scene center" id="s-part1" data-kind="card">
     <div class="chapter">
-      <div class="symbol a-emb"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9h18"/></svg></div>
+      <div class="a-emb" data-drawing="1"></div>
       <div>
-        <div class="kicker a-k">Part 1</div>
-        <h2 class="a-h">Index without copying</h2>
+        <div class="kicker a-k">Part 01</div>
+        <h2 class="a-h">Index without<br>copying</h2>
         <div class="sub a-s">Files never move.</div>
       </div>
     </div>
@@ -137,7 +156,7 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Index</span><span class="h">Register Sources, then sync in place</span></div>
     </div>
-    <div class="win" data-term="sync"><div class="bar"><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="sync"><div class="bar"><div class="ttl">eidx · synthetic session · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div><div class="demo metrics" id="sync-summary"><div><b>4</b>Sources</div><div><b>25</b>Items indexed</div><div><b>25</b>Skipped on resync</div><div><b>0</b>Files copied</div></div></div></div>
     <div class="cap-wrap">
       <div class="cap" data-stage="0">Four folders, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
     </div>
@@ -146,10 +165,10 @@
   <!-- 5. Part 2 -->
   <section class="scene center" id="s-part2" data-kind="card">
     <div class="chapter">
-      <div class="symbol a-emb"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></div>
+      <div class="a-emb" data-drawing="2"></div>
       <div>
-        <div class="kicker a-k">Part 2</div>
-        <h2 class="a-h">Search, then Peek</h2>
+        <div class="kicker a-k">Part 02</div>
+        <h2 class="a-h">Search,<br>then Peek</h2>
         <div class="sub a-s">Small answers first.</div>
       </div>
     </div>
@@ -165,7 +184,7 @@
       <div class="demo" id="frames">
         <figure><img src="assets/demo-early.png" alt="Dashboard"><figcaption>Early <b>Dashboard</b></figcaption></figure>
         <figure><img src="assets/demo-middle.png" alt="Dashboard"><figcaption>Midpoint <b>Dashboard</b></figcaption></figure>
-        <figure class="hit"><img src="assets/demo-late.png" alt="Aurora billing ledger"><figcaption>Late <b>Ledger 7742</b></figcaption></figure>
+        <figure><img src="assets/demo-late.png" alt="Aurora billing ledger"><i class="found"></i><figcaption>Late <b>Ledger 7742</b></figcaption></figure>
       </div>
     </div></div>
     <div class="cap-wrap">
@@ -220,11 +239,11 @@
   <!-- 8. Part 3 -->
   <section class="scene center" id="s-part3" data-kind="card">
     <div class="chapter">
-      <div class="symbol a-emb"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></div>
+      <div class="a-emb" data-drawing="3"></div>
       <div>
-        <div class="kicker a-k">Part 3</div>
-        <h2 class="a-h">Always on, <span class="nw">strictly read-only</span></h2>
-        <div class="sub a-s">Zero mutations.</div>
+        <div class="kicker a-k">Part 03</div>
+        <h2 class="a-h">Always on,<br>strictly read-only</h2>
+        <div class="sub a-s">Automatic sync.</div>
       </div>
     </div>
   </section>
@@ -235,7 +254,9 @@
       <div class="hd" data-stage="0"><span class="tag">Background</span><span class="h">The Catalog stays fresh on its own</span></div>
       <div class="hd" data-stage="1"><span class="tag">MCP</span><span class="h">Agents get three read-only tools</span></div>
     </div>
-    <div class="win" data-term="always"><div class="bar"><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="always"><div class="bar"><div class="ttl">eidx · synthetic session · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div><div class="watch-flow">
+        <div><b>01</b>File changes</div><i></i><div><b>02</b>Sync runs</div><i></i><div><b>03</b>Catalog updates</div>
+      </div><div class="demo metrics" id="always-summary"><div><b>search</b>Find Matches</div><div><b>peek</b>Inspect one Match</div><div><b>triage</b>Record Decisions</div></div></div></div>
     <div class="cap-wrap">
       <div class="cap" data-stage="0">A LaunchAgent syncs on file changes and every five minutes. <b>Nothing is moved or rewritten.</b></div>
       <div class="cap" data-stage="1">Search, peek, triage. <b>No write or delete tools.</b> Indexing stays local on Apple Silicon.</div>
@@ -243,11 +264,12 @@
   </section>
 
   <section class="scene center" id="s-closing" data-kind="outro">
-    <div class="closing panel">
-      <img class="emblem a-emb" src="assets/everyindex.svg" alt="">
-      <h2 class="a-h">Index in place. Find anything.</h2>
-      <div class="sub a-s">Give your AI agents local eyes across Mac, iCloud, Photos, and Drive.</div>
+    <div class="closing">
+      <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Everyindex</div>
+      <h2 class="a-h">Index in place.<br>Find anything.</h2>
+      <div class="sub a-s">Give your agents local search across Mac, iCloud, Photos, and Drive.</div>
       <div class="cta query panel a-p">eidx --help<div class="key">↵</div></div>
+      <div class="a-emb" id="end-wave"></div>
     </div>
   </section>
 </div>
@@ -259,6 +281,11 @@
 const { signal, scan } = await import('./assets/signal.mjs');
 const wave = document.getElementById('wave');
 wave.innerHTML = signal();
+const endWave = document.getElementById('end-wave');
+endWave.innerHTML = signal('closing');
+const { drawing, animateDrawing } = await import('./assets/diagrams.mjs');
+for (const el of document.querySelectorAll('[data-drawing]')) el.innerHTML = drawing(+el.dataset.drawing);
+for (const frame of document.querySelectorAll('#frames figure')) frame.insertAdjacentHTML('beforeend', '<i class="sweep"></i>');
 const TIMING = await (await fetch('./timing.json')).json();
 const W = 1920, H = 1080;
 
@@ -277,25 +304,17 @@ function show(el, e, dy = 14, scale0 = null) {
 
 // ---------- terminal engine ----------
 const LH = 29, CAP = 23;
-const PRIV = 'Privacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.';
 const PRIV_MCP = 'Privacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac; source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.';
 const LA = 'com.everyindex.sync';
 
 const TERMS = {
   sync: {
+    panel: { el: 'sync-summary', from: 2.15 },
     items: [
       { cmd: 'eidx source add ~/Desktop/Screens --name screens', at: 0.45 },
-      { out: "Registered source 'screens' (local_folder) -> ~/Desktop/Screens" },
-      { out: PRIV, cls: 'dim' },
       { cmd: 'eidx source add ~/Documents/Notes --name notes', gap: 0.08 },
-      { out: "Registered source 'notes' (local_folder) -> ~/Documents/Notes" },
-      { out: PRIV, cls: 'dim' },
       { cmd: 'eidx source add ~/Movies/Recordings --name recordings', gap: 0.08 },
-      { out: "Registered source 'recordings' (local_folder) -> ~/Movies/Recordings" },
-      { out: PRIV, cls: 'dim' },
       { cmd: 'eidx source add ~/Pictures/Art --name art', gap: 0.08 },
-      { out: "Registered source 'art' (local_folder) -> ~/Pictures/Art" },
-      { out: PRIV, cls: 'dim' },
       { cmd: 'eidx --visual --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
       { out: "Synced 'screens': indexed=12, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
       { out: "Synced 'notes': indexed=6, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
@@ -360,16 +379,13 @@ const TERMS = {
     rings: [{ a: 'triage_select', b: 'triage_select', to: 3.25 }, { a: 'search_decision', b: 'search_decision', to: 5.6 }],
   },
   always: {
+    panel: { el: 'always-summary', from: 10.75 },
     items: [
       { cmd: 'eidx --visual launchd install', at: 0.45 },
       { out: `Installed LaunchAgent '${LA}' -> ~/Library/LaunchAgents/${LA}.plist (loaded=true)`, id: 'l1' },
       { out: `Logs: ~/.local/share/everyindex/logs/${LA}.out.log | ~/.local/share/everyindex/logs/${LA}.err.log`, id: 'l2', cls: 'dim' },
       { cmd: 'eidx --visual watch --max-runs 2', at: 2.65 },
       { out: "watch: listening for changes under 4 Source root(s) (debounce 2000 ms, full pass every 300 s)", id: 'w1', cls: 'dim', gap: 0.3 },
-      { out: "[watch #1 initial] 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #1 initial] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #1 initial] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0", stagger: 0.1 },
-      { out: "[watch #1 initial] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0", stagger: 0.1 },
       { out: "[watch #2 events] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0", id: 'w4', stagger: 0.1 },
       { cmd: "eidx --visual mcp serve < list-tools.jsonl | jq -r '.result.tools[]?.name'", at: 7.25 },
       { out: 'Everyindex read-only MCP server ready on stdio.', gap: 0.25 },
@@ -532,6 +548,14 @@ function renderTerm(T, u) {
 
 // ---------- scene wiring ----------
 const SCN = TIMING.scenes.map((s) => ({ ...s, el: document.getElementById(`s-${s.id}`) }));
+for (const s of SCN.filter(scene => scene.kind === 'beat')) {
+  const stops = TIMING.chapters.map(c => {
+    const scene = SCN.find(item => item.id === c.startId);
+    const time = c.stage == null ? scene.start : scene.stages[c.stage];
+    return '<b style="left:' + time / TIMING.duration * 100 + '%"></b>';
+  });
+  s.el.insertAdjacentHTML('beforeend', '<div class="progress"><i></i>' + stops.join('') + '</div>');
+}
 const TERM = {};
 await document.fonts.ready;
 await Promise.all(Array.from(document.images, (img) => img.decode()));
@@ -554,8 +578,10 @@ function cardIn(root, u, t0 = 0) {
   if (query) {
     const phrase = '"ledger 7742"';
     query.textContent = phrase.slice(0, 1 + Math.round((phrase.length - 1) * sub(u, .8, 1.75)));
-    scan(wave, sine(sub(u, 1.1, 2.8)));
+    scan(wave, sine(sub(u, 1.1, 2.8)), (u - 3.55) * .49);
   }
+  if (root.id === 's-closing') scan(endWave, 1, Math.sin(u * .85) * .52);
+  if (root.id.startsWith('s-part')) animateDrawing(q(root, '[data-drawing]'), u);
   show(q(root, '.a-h'), k(0.2, 0.68), 20);
   show(q(root, '.a-s'), query ? k(2.8, 3.15) : k(0.32, 0.8), 14);
   show(q(root, '.a-p'), k(0.44, 0.92), 10);
@@ -563,7 +589,11 @@ function cardIn(root, u, t0 = 0) {
 
 function overviewIn(root, u) {
   show(q(root, '.overview'), easeOutQ(sub(u, 0, IN)), 26, .97);
-  ['.a-c1', '.a-c2', '.a-c3'].forEach((sel, i) => show(q(root, sel), easeOutQ(sub(u, 0.18 + i * 1.9, 0.7 + i * 1.9)), 26));
+  root.querySelectorAll('.ov-item').forEach((item, i) => {
+    const local = u - .18 - i * 1.9;
+    show(item, easeOutQ(sub(local, 0, .52)), 26);
+    animateDrawing(q(item, '[data-drawing]'), local);
+  });
 }
 
 function beatIn(s, u) {
@@ -585,11 +615,43 @@ function beatIn(s, u) {
   win.style.opacity = we.toFixed(4);
   win.style.transform = `translateY(${((1 - we) * 16).toFixed(2)}px) scale(${(0.985 + 0.015 * we).toFixed(4)})`;
   renderTerm(TERM[s.id], u);
+  q(root, '.progress i').style.transform = 'scaleX(' + (s.start + u) / TIMING.duration + ')';
+  if (s.id === 'sync') {
+    root.querySelectorAll('.metrics div').forEach((item, i) => {
+      const start = [2.15, 3.35, 4.38, 4.55][i];
+      show(item, easeOut(sub(u, start, start + .38)), 14);
+    });
+  }
+  if (s.id === 'always') {
+    const flow = q(root, '.watch-flow');
+    show(flow, easeOut(sub(u, 1, 1.45)) * (1 - sine(sub(u, 6.4, 6.75))), 15);
+    flow.querySelectorAll('i').forEach((bar, i) => {
+      const p = Math.min(1, Math.max(0, ((u-1) % 2.8) / 1.4 - i));
+      bar.style.setProperty('--position', (100 * p) + '%');
+    });
+  }
+  if (s.id === 'search') {
+    root.querySelectorAll('figure').forEach((frame, i) => {
+      const k = sub(u, 1.55 + i * .75, 2.26 + i * .75);
+      const sweep = q(frame, '.sweep');
+      sweep.style.top = (5 + k * 73) + '%';
+      sweep.style.opacity = Math.sin(k * Math.PI);
+      frame.style.opacity = .54 + .46 * (k === 1 && i < 2 ? .4 : k);
+      frame.classList.toggle('hit', i === 2 && k > .1);
+    });
+    q(root, '.found').style.opacity = sine(sub(u, 3.18, 3.49));
+  }
+  if (s.id === 'clef') q(root, '.scale').style.setProperty('--amount', easeOutQ(sub(u, 2.25, 3.3)));
   if (s.id === 'rerank') {
     root.querySelectorAll('figure').forEach((card, i) => {
       const active = i === (u < stages[1] ? 0 : 1);
       card.classList.toggle('hit', active);
-      card.style.opacity = active ? '1' : '0.80';
+      card.style.opacity = active ? '1' : '0.67';
+      card.querySelectorAll('.slots span').forEach((slot, j) => {
+        const k = sine(sub(u - stages[i] - j * .07, .92, 1.18));
+        slot.style.background = slot.classList.contains('fixed') || !active || k < .5 ? '' : 'var(--accent)';
+        slot.style.color = slot.classList.contains('fixed') || !active || k < .5 ? '' : 'var(--on-accent)';
+      });
     });
   }
 }
@@ -648,7 +710,7 @@ window.__layoutQa = function (t) {
   const vis = (el) => { let e = el; while (e && e !== document.body) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.5) return false; e = e.parentElement; } return true; };
   const live = SCN.filter((s) => s.el.style.visibility === 'visible');
   for (const s of live) {
-    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span,.scale span');
+    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query,.metrics div,.watch-flow div,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span,.scale span');
     texts.forEach((el) => {
       if (!vis(el)) return;
       if (el.scrollWidth > el.clientWidth + 1) issues.push(`${s.id}: horizontal clip in "${el.textContent.trim().slice(0, 40)}"`);
@@ -674,6 +736,8 @@ window.__layoutQa = function (t) {
         const fullyIn = lr.y >= clip.y - 0.5 && lr.b <= clip.b + 0.5;
         const fullyOut = lr.b <= clip.y + 0.5 || lr.y >= clip.b - 0.5;
         if (!fullyIn && !fullyOut && u - L.reveal > 0.25) issues.push(`${s.id}: partially clipped terminal row "${L.text.slice(0, 40)}"`);
+        const flow = q(s.el, '.watch-flow');
+        if (flow && vis(flow) && fullyIn && overlaps(lr, rectOf(flow))) issues.push('watch diagram overlaps output');
         if (T.panel && parseFloat(T.panel.el.style.opacity || '0') > 0.01 && fullyIn) {
           const tr = { x: lr.x, y: lr.y, w: L.width, h: lr.h, r: lr.x + L.width, b: lr.b };
           if (overlaps(tr, rectOf(T.panel.el))) issues.push(`${s.id}: demo panel overlaps "${L.text.slice(0, 40)}"`);
