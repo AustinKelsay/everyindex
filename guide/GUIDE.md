@@ -10,7 +10,7 @@ Open the interactive version at [`index.html`](index.html) or the widescreen PDF
 
 [![Walkthrough video poster](../marketing/out/poster.png)](../marketing/out/poster.png)
 
-The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 21 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
+The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 22 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
 
 | Time | Chapter |
 | --- | --- |
@@ -19,11 +19,12 @@ The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 21 MB) is k
 | 0:13 | Index without copying |
 | 0:21 | Search, then Peek |
 | 0:24 | Three frames per Segment |
-| 0:33 | Local text and visual reranking |
-| 0:41 | Calibrated Clef triage |
-| 0:47 | Always on, strictly read-only |
-| 0:56 | Three read-only MCP tools |
-| 1:03 | Index in place. Find anything. |
+| 0:33 | Offline dates, places and speed |
+| 0:39 | Fast, deep and visual reranking |
+| 0:49 | Calibrated Clef triage |
+| 0:55 | Always on, strictly read-only |
+| 1:04 | Three read-only MCP tools |
+| 1:11 | Index in place. Find anything. |
 
 ---
 

@@ -2,7 +2,7 @@
   "fps": 30,
   "width": 1920,
   "height": 1080,
-  "duration": 70.0,
+  "duration": 78.0,
   "title": "Everyindex: Find the words on screen and the scene you remember",
   "transition": { "in": 0.4, "out": 0.2 },
   "scenes": [
@@ -12,11 +12,12 @@
     { "id": "sync", "kind": "beat", "start": 15.0, "end": 21.4, "stages": [15.0] },
     { "id": "part2", "kind": "card", "start": 21.4, "end": 23.8 },
     { "id": "search", "kind": "beat", "start": 23.8, "end": 32.8, "stages": [23.8, 28.0] },
-    { "id": "rerank", "kind": "beat", "start": 32.8, "end": 41.4, "stages": [32.8, 36.8] },
-    { "id": "clef", "kind": "beat", "start": 41.4, "end": 47.0, "stages": [41.4] },
-    { "id": "part3", "kind": "card", "start": 47.0, "end": 49.4 },
-    { "id": "always", "kind": "beat", "start": 49.4, "end": 63.0, "stages": [49.4, 56.2] },
-    { "id": "closing", "kind": "outro", "start": 63.0, "end": 70.0 }
+    { "id": "filters", "kind": "beat", "start": 32.8, "end": 39.2, "stages": [32.8] },
+    { "id": "rerank", "kind": "beat", "start": 39.2, "end": 49.2, "stages": [39.2, 44.2] },
+    { "id": "clef", "kind": "beat", "start": 49.2, "end": 54.8, "stages": [49.2] },
+    { "id": "part3", "kind": "card", "start": 54.8, "end": 57.2 },
+    { "id": "always", "kind": "beat", "start": 57.2, "end": 70.8, "stages": [57.2, 64.0] },
+    { "id": "closing", "kind": "outro", "start": 70.8, "end": 78.0 }
   ],
   "chapters": [
     { "startId": "title", "title": "Everyindex", "label": "Intro" },
@@ -24,7 +25,8 @@
     { "startId": "part1", "title": "Index without copying", "label": "Part 1" },
     { "startId": "part2", "title": "Search, then Peek", "label": "Part 2" },
     { "startId": "search", "title": "Three frames per Segment", "label": "Part 2" },
-    { "startId": "rerank", "title": "Local text and visual reranking", "label": "Part 2" },
+    { "startId": "filters", "title": "Offline dates, places and speed", "label": "Part 2" },
+    { "startId": "rerank", "title": "Fast, deep and visual reranking", "label": "Part 2" },
     { "startId": "clef", "title": "Calibrated Clef triage", "label": "Part 2" },
     { "startId": "part3", "title": "Always on, strictly read-only", "label": "Part 3" },
     { "startId": "always", "stage": 1, "title": "Three read-only MCP tools", "label": "Part 3" },
@@ -33,7 +35,7 @@
   "poster": 3.4,
   "contactSheet": {
     "grid": [4, 3],
-    "times": [3.4, 10.4, 20.8, 27.4, 32.0, 36.2, 40.7, 46.4, 48.9, 55.5, 62.2, 68.0]
+    "times": [3.4, 10.4, 20.8, 27.4, 32.0, 38.4, 43.2, 48.2, 54.2, 63.3, 70.0, 75.8]
   },
-  "qaTransitions": [4.9, 12.9, 15.4, 21.7, 24.2, 28.15, 28.55, 33.2, 36.95, 37.4, 41.8, 47.3, 49.8, 56.35, 63.20, 63.55, 64.0]
+  "qaTransitions": [4.9, 12.9, 15.4, 21.7, 24.2, 28.15, 28.55, 33.2, 39.6, 44.35, 44.75, 49.6, 55.1, 57.6, 64.15, 71.0, 71.35, 71.8]
 }

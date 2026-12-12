@@ -73,6 +73,13 @@
   .rank .slots { display: flex; gap: 8px; margin: 22px 0; }
   .rank .slots span { flex: 1; padding: 13px 0; text-align: center; color: var(--accent); background: var(--tint); border-radius: 4px; font: 21px var(--mono); }
   .rank .slots .fixed { background: var(--line); color: var(--body); }
+  .rank.tri { grid-template-columns: repeat(3, 1fr); gap: 20px; bottom: 32px; }
+  .rank.tri figure { padding: 22px 24px; }
+  .rank.tri figcaption { font-size: 19px; }
+  .rank.tri strong { margin: 16px 0 12px; font-size: 34px; }
+  .rank.tri p { font-size: 20px; line-height: 1.3; }
+  .rank.tri .slots { gap: 6px; margin: 16px 0; }
+  .rank.tri .slots span { padding: 10px 4px; font-size: 16px; }
   .decision { bottom: 70px; display: block; padding: 32px 38px 54px; border-radius: 4px; background: var(--toolbar); border: 1px solid var(--edge); }
   .decision h3 { display: flex; justify-content: space-between; font-size: 33px; margin-bottom: 26px; letter-spacing: -.015em; }
   .decision .scale { height: 16px; border-radius: 4px; background: var(--edge); position: relative; }
@@ -111,7 +118,7 @@
   <section class="scene center" id="s-title" data-kind="card">
     <div class="hero">
       <div>
-        <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Local search</div>
+        <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Local search · v0.2.8</div>
         <h1 class="a-h">Everyindex</h1>
         <div class="query a-p">eidx search <span>"ledger 7742"</span></div>
         <div class="sub a-s">product_demo_clip.mp4</div>
@@ -125,15 +132,15 @@
       <div class="ov-row">
         <div class="ov-item a-c1">
           <div data-drawing="1"></div>
-          <div><h3>Index in place</h3><p>Mac, iCloud, Photos and Google Drive via rclone.</p></div>
+          <div><h3>Index in place</h3><p>Mac, iCloud, Photos and Drive.</p></div>
         </div>
         <div class="ov-item a-c2">
           <div data-drawing="2"></div>
-          <div><h3>Search locally</h3><p>Search text, photos, speech and video frames.</p></div>
+          <div><h3>Search locally</h3><p>Text, photos, speech, dates and places.</p></div>
         </div>
         <div class="ov-item a-c3">
           <div data-drawing="3"></div>
-          <div><h3>Strictly read-only</h3><p>Files stay put.</p></div>
+          <div><h3>Strictly read-only</h3><p>Files stay put. Under 300&nbsp;ms.</p></div>
         </div>
       </div>
     </div>
@@ -193,30 +200,67 @@
     </div>
   </section>
 
-  <section class="scene" id="s-rerank" data-kind="beat">
+  <section class="scene" id="s-filters" data-kind="beat">
     <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">Rerank text on your Mac</span></div>
-      <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Compare photos and video locally</span></div>
+      <div class="hd" data-stage="0"><span class="tag">Filters</span><span class="h">Filter by date and place, offline</span></div>
     </div>
-    <div class="win" data-term="rerank"><div class="bar"><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
-      <div class="demo rank" id="rank">
+    <div class="win" data-term="filters"><div class="bar"><div class="ttl">zsh: eidx · synthetic catalog · v0.2.8</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+      <div class="demo rank tri" id="filters-panel">
         <figure class="hit">
-          <figcaption>01 / Text <b>Qwen3-Reranker-0.6B</b></figcaption>
-          <strong>10 distinct Items</strong>
-          <div class="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
-          <p>Passages are grouped by length.</p>
+          <figcaption>01 / Dates <b>EXIF + Photos</b></figcaption>
+          <strong>--after / --before</strong>
+          <div class="slots"><span>2025-03</span><span>spring 2025</span><span>last month</span></div>
+          <p>Exact bounds or natural date phrases.</p>
         </figure>
         <figure>
-          <figcaption>02 / Visual <b>Qwen3-VL-Reranker-2B</b></figcaption>
-          <strong>First 5 results</strong>
-          <div class="slots"><span>Photo</span><span class="fixed">PDF</span><span>Video</span><span>Photo</span><span class="fixed">Text</span></div>
-          <p>Documents keep their places. Photos decode in parallel.</p>
+          <figcaption>02 / Places <b>Offline Geocodes</b></figcaption>
+          <strong>--place</strong>
+          <div class="slots"><span>Photos DB</span><span>EXIF</span><span>Video GPS</span></div>
+          <p>Apple Photos places and GPS stay local.</p>
+        </figure>
+        <figure>
+          <figcaption>03 / Speed <b>Apple Silicon</b></figcaption>
+          <strong>~235 ms median</strong>
+          <div class="slots"><span>45 ms dense</span><span>235 ms full</span></div>
+          <p>Photos JPEG previews read in place.</p>
         </figure>
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap" data-stage="0">One video counts once, <b>leaving room for documents.</b></div>
-      <div class="cap" data-stage="1">Opt in once. <b>A strong document match skips visual scoring.</b></div>
+      <div class="cap" data-stage="0">Dates, places and GPS stay local. <b>Full reranked search stays under 300 ms.</b></div>
+    </div>
+  </section>
+
+  <section class="scene" id="s-rerank" data-kind="beat">
+    <div class="beat-head">
+      <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">Fast 0.6B, plus 4B on ties</span></div>
+      <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Compare photos and video locally</span></div>
+    </div>
+    <div class="win" data-term="rerank"><div class="bar"><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+      <div class="demo rank tri" id="rank">
+        <figure class="hit">
+          <figcaption>01 / Fast <b>Qwen3-0.6B</b></figcaption>
+          <strong>10 distinct Items</strong>
+          <div class="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
+          <p>Default text reranker on Apple Silicon.</p>
+        </figure>
+        <figure>
+          <figcaption>02 / Deep <b>Qwen3-4B</b></figcaption>
+          <strong>Vague or tied</strong>
+          <div class="slots"><span>Tied</span><span>4B</span><span>Blend</span></div>
+          <p>Optional --deep second opinion.</p>
+        </figure>
+        <figure>
+          <figcaption>03 / Visual <b>Qwen3-VL-2B</b></figcaption>
+          <strong>First 5 results</strong>
+          <div class="slots"><span>Photo</span><span class="fixed">PDF</span><span>Video</span><span>Photo</span><span class="fixed">Text</span></div>
+          <p>Skips clear text or visual winners.</p>
+        </figure>
+      </div>
+    </div></div>
+    <div class="cap-wrap">
+      <div class="cap" data-stage="0">0.6B scores 10 Items. <b>Optional 4B helps on vague queries.</b></div>
+      <div class="cap" data-stage="1">Opt in with <b>--deep</b> or <b>--visual</b>. Clear winners skip extra stages.</div>
     </div>
   </section>
 
@@ -265,9 +309,9 @@
 
   <section class="scene center" id="s-closing" data-kind="outro">
     <div class="closing">
-      <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Everyindex</div>
+      <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Everyindex · v0.2.8</div>
       <h2 class="a-h">Index in place.<br>Find anything.</h2>
-      <div class="sub a-s">Give your agents local search across Mac, iCloud, Photos, and Drive.</div>
+      <div class="sub a-s">Fast local search across Mac, iCloud, Photos, and Drive.</div>
       <div class="cta query panel a-p">eidx --help<div class="key">↵</div></div>
       <div class="a-emb" id="end-wave"></div>
     </div>
@@ -346,21 +390,35 @@ const TERMS = {
     rings: [{ a: 'm1', b: 'm2', to: 4.2 }, { a: 'p1', b: 'p2', to: 9.0 }],
     panel: { el: 'frames', from: 1.05 },
   },
-  rerank: {
+  filters: {
     items: [
-      { cmd: 'eidx doctor | grep rerank_model', at: 0.35 },
-      { out: '[OK     ] rerank_model       cached', id: 'text' },
-      { out: '[OK     ] visual_rerank_model not cached (optional 1796 MB local visual photo reranker)' },
-      { cmd: 'eidx fetch-rerank-model --visual', at: 4.15 },
-      { out: 'Reranker model already cached.' },
-      { out: 'Downloading the visual reranker model (1796 MB; completes a partial download)...' },
-      { out: 'Visual reranker model downloaded.', gap: 0.4 },
-      { cmd: 'eidx doctor | grep rerank_model', gap: 0.2 },
-      { out: '[OK     ] rerank_model       cached' },
-      { out: '[OK     ] visual_rerank_model cached', id: 'visual' },
+      { cmd: 'eidx --visual search "coastal lighthouse" --after 2025-03-01 --place "Oregon Coast"', at: 0.3 },
+      { out: '[0.9412] (art:visual) ~/Pictures/Art/lighthouse_dusk.jpg - 2025-03-14 | Oregon Coast', id: 'f1' },
+      { cmd: 'eidx --visual search "photos from spring 2025" --kind image --limit 2', at: 3.1 },
+      { out: '[0.9180] (art:visual) ~/Pictures/Art/lighthouse_dusk.jpg - 2025-03-14 | Oregon Coast', id: 'f2' },
+      { out: '[0.8640] (art:visual) ~/Pictures/Art/cedar_trail.heic - 2025-04-02 | Oregon Coast', id: 'f3' },
       { prompt: true },
     ],
-    rings: [{ a: 'text', b: 'text', to: 4.0 }, { a: 'visual', b: 'visual', to: 8.6 }],
+    rings: [{ a: 'f1', b: 'f1', to: 3.0 }, { a: 'f2', b: 'f3', to: 6.2 }],
+    panel: { el: 'filters-panel', from: 1.15 },
+  },
+  rerank: {
+    items: [
+      { cmd: 'eidx doctor | grep rerank_model', at: 0.3 },
+      { out: '[OK     ] rerank_model       cached', id: 'text' },
+      { out: '[OK     ] deep_rerank_model  not cached (optional 2173 MB local 4B escalator for vague/ambiguous queries)', id: 'deep_note' },
+      { out: '[OK     ] visual_rerank_model not cached (optional 1796 MB local visual photo reranker)' },
+      { cmd: 'eidx fetch-rerank-model --deep --visual', at: 4.95 },
+      { out: 'Reranker model already cached.' },
+      { out: 'Deep reranker model (4B) downloaded.', gap: 0.35 },
+      { out: 'Visual reranker model downloaded.', gap: 0.35 },
+      { cmd: 'eidx doctor | grep rerank_model', gap: 0.2 },
+      { out: '[OK     ] rerank_model       cached' },
+      { out: '[OK     ] deep_rerank_model  cached', id: 'deep_ok' },
+      { out: '[OK     ] visual_rerank_model cached', id: 'visual_ok' },
+      { prompt: true },
+    ],
+    rings: [{ a: 'text', b: 'text', to: 2.45 }, { a: 'deep_note', b: 'deep_note', from: 2.5, to: 4.85 }, { a: 'deep_ok', b: 'visual_ok', to: 9.8 }],
     panel: { el: 'rank', from: 0.9 },
   },
   clef: {
@@ -642,13 +700,29 @@ function beatIn(s, u) {
     q(root, '.found').style.opacity = sine(sub(u, 3.18, 3.49));
   }
   if (s.id === 'clef') q(root, '.scale').style.setProperty('--amount', easeOutQ(sub(u, 2.25, 3.3)));
-  if (s.id === 'rerank') {
+  if (s.id === 'filters') {
+    const activeIdx = u < 2.6 ? 0 : (u < 4.5 ? 1 : 2);
+    const starts = [1.15, 2.6, 4.5];
     root.querySelectorAll('figure').forEach((card, i) => {
-      const active = i === (u < stages[1] ? 0 : 1);
+      const active = i === activeIdx;
       card.classList.toggle('hit', active);
       card.style.opacity = active ? '1' : '0.67';
       card.querySelectorAll('.slots span').forEach((slot, j) => {
-        const k = sine(sub(u - stages[i] - j * .07, .92, 1.18));
+        const k = sine(sub(u - starts[i] - j * .12, .25, .52));
+        slot.style.background = !active || k < .5 ? '' : 'var(--accent)';
+        slot.style.color = !active || k < .5 ? '' : 'var(--on-accent)';
+      });
+    });
+  }
+  if (s.id === 'rerank') {
+    const activeIdx = u < 2.5 ? 0 : (u < stages[1] ? 1 : 2);
+    const starts = [0, 2.5, stages[1]];
+    root.querySelectorAll('figure').forEach((card, i) => {
+      const active = i === activeIdx;
+      card.classList.toggle('hit', active);
+      card.style.opacity = active ? '1' : '0.67';
+      card.querySelectorAll('.slots span').forEach((slot, j) => {
+        const k = sine(sub(u - starts[i] - j * .07, .55, .82));
         slot.style.background = slot.classList.contains('fixed') || !active || k < .5 ? '' : 'var(--accent)';
         slot.style.color = slot.classList.contains('fixed') || !active || k < .5 ? '' : 'var(--on-accent)';
       });
