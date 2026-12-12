@@ -246,6 +246,12 @@ pub trait Connector {
         Ok((self.scan()?, Vec::new()))
     }
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError>;
+    /// Materializes a lightweight local preview suitable for bounded thumbnail inspection (e.g.,
+    /// visual reranking) when the Source already keeps a local JPEG preview on disk (ADR 0002).
+    /// Defaults to [`Self::materialize`].
+    fn materialize_preview(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
+        self.materialize(locator)
+    }
     /// Media facts this Connector knows without opening any file, keyed by locator. Used by
     /// the `media_facts` stage before it probes local files; most Connectors know none.
     fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {

@@ -100,6 +100,7 @@ pub struct Catalog {
     reranker: Option<Box<dyn crate::interpreter::RerankInterpreter>>,
     rerank_enabled: bool,
     rclone_bin: Option<PathBuf>,
+    photos_connectors: std::sync::Mutex<std::collections::HashMap<PathBuf, ApplePhotosConnector>>,
 }
 
 impl Catalog {
@@ -125,6 +126,7 @@ impl Catalog {
             reranker: None,
             rerank_enabled: false,
             rclone_bin: None,
+            photos_connectors: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -177,6 +179,7 @@ impl Catalog {
             reranker: None,
             rerank_enabled: false,
             rclone_bin: None,
+            photos_connectors: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 

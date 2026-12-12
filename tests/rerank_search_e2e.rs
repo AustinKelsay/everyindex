@@ -906,3 +906,107 @@ fn visual_stage_skips_when_doc_is_slam_dunk_or_all_top_visuals_are_ocr_screensho
         "non-slam-dunk queries must still run Stage 2 visual"
     );
 }
+
+#[test]
+fn stage2_visual_rerank_skips_slam_dunk_slot0_ocr_screenshot_only() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct CountingVisualScreenshotReranker {
+        alpha_prob: f64,
+        beta_prob: f64,
+        visual_calls: Arc<AtomicUsize>,
+    }
+    impl RerankInterpreter for CountingVisualScreenshotReranker {
+        fn rerank(&self, _: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(documents
+                .iter()
+                .map(|d| {
+                    if d.contains("alpha") {
+                        self.alpha_prob
+                    } else {
+                        self.beta_prob
+                    }
+                })
+                .collect())
+        }
+        fn supports_visual_rerank(&self) -> bool {
+            true
+        }
+        fn rerank_images(
+            &self,
+            _: &str,
+            image_paths: &[std::path::PathBuf],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            self.visual_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(vec![0.20; image_paths.len()]))
+        }
+    }
+
+    let make_ocr_catalog = || {
+        let (tmp, cat) = visual_fixture(true, false);
+        let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+        let long_alpha = "alpha orchard screenshot text ".repeat(8);
+        let long_beta = "beta orchard screenshot text ".repeat(8);
+        db.execute(
+            "UPDATE interpretations SET kind = 'ocr', content = ?1 WHERE item_id = (SELECT id FROM items WHERE relative_path = 'alpha.png')",
+            [&long_alpha],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE interpretations SET kind = 'ocr', content = ?1 WHERE item_id = (SELECT id FROM items WHERE relative_path = 'beta.png')",
+            [&long_beta],
+        )
+        .unwrap();
+        db.execute(
+            "DELETE FROM interpretations WHERE item_id = (SELECT id FROM items WHERE relative_path = 'note.txt')",
+            [],
+        )
+        .unwrap();
+        db.execute("DELETE FROM interpretations_fts", []).unwrap();
+        db.execute(
+            "INSERT INTO interpretations_fts(rowid,content,relative_path) SELECT interpretations.id,content,relative_path FROM interpretations JOIN items ON items.id=interpretations.item_id",
+            [],
+        )
+        .unwrap();
+        (tmp, cat)
+    };
+
+    let q = SearchQuery::new("orchard");
+
+    // Case 1: Slot-0 OCR screenshot clears >= 0.95 with >= 0.50 margin -> skips Stage 2 visual.
+    let calls1 = Arc::new(AtomicUsize::new(0));
+    let (_tmp1, cat1) = make_ocr_catalog();
+    let res1 = cat1
+        .with_reranker(Box::new(CountingVisualScreenshotReranker {
+            alpha_prob: 0.98,
+            beta_prob: 0.15,
+            visual_calls: Arc::clone(&calls1),
+        }))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(res1.matches[0].relative_path, "alpha.png");
+    assert_eq!(
+        calls1.load(Ordering::SeqCst),
+        0,
+        "slam-dunk slot-0 OCR screenshot (>=0.95 with >=0.50 margin) should skip Stage 2 visual"
+    );
+
+    // Case 2: Narrower margin (0.98 vs 0.60, margin 0.38 < 0.50) still runs Stage 2 on beta.png.
+    let calls2 = Arc::new(AtomicUsize::new(0));
+    let (_tmp2, cat2) = make_ocr_catalog();
+    let _res2 = cat2
+        .with_reranker(Box::new(CountingVisualScreenshotReranker {
+            alpha_prob: 0.98,
+            beta_prob: 0.60,
+            visual_calls: Arc::clone(&calls2),
+        }))
+        .search_closest(&q)
+        .unwrap();
+    assert_eq!(
+        calls2.load(Ordering::SeqCst),
+        1,
+        "visual slot-0 without >=0.50 margin must still run Stage 2 visual"
+    );
+}
