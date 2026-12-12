@@ -1,7 +1,8 @@
 // Interactive HTML, Markdown companion, and 16:9 PDF page HTML.
 import fs from 'node:fs';
 import path from 'node:path';
-import { lights, mark, nativeCss } from './brand.mjs';
+import { signal } from '../../marketing/assets/signal.mjs';
+import { mark, phosphorCss } from './brand.mjs';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const inline = (s) => esc(s)
@@ -116,7 +117,7 @@ export function buildHtml(spec) {
       <h2>The ${Math.round(v.duration)}-second tour</h2>
       <p class="lead">Watch OCR catch a slide at 12 seconds, then see how local reranking works. Choose a chapter to jump ahead.</p>
       <div class="video-card">
-        <div class="bar">${lights}Everyindex</div>
+        <div class="bar">Everyindex</div>
         <div class="tour">
           <div class="player">
             <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Everyindex walkthrough video"></video>
@@ -159,14 +160,20 @@ export function buildHtml(spec) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Everyindex · Visual Guide</title>
 <link rel="icon" href="${mark}">
+<script>
+  const themeKey = 'everyindex.guide.theme';
+  function applyTheme(value) {
+    document.documentElement.dataset.theme = ['light', 'system'].includes(value) ? value : 'dark';
+  }
+  try { applyTheme(localStorage.getItem(themeKey)); } catch { applyTheme('dark'); }
+</script>
 <style>
-${nativeCss}
+${phosphorCss}
 ${fs.readFileSync(new URL('./guide.css', import.meta.url), 'utf8')}
 </style>
 </head>
 <body>
 <header class="topnav">
-  ${lights}
   <a class="brand" href="#top"><img src="${mark}" alt=""><span>Everyindex</span></a>
   <nav class="nav" aria-label="Guide sections">
     ${v.chapters.length || v.exists ? `<a href="#video">${videoIcon}Video</a>` : ''}
@@ -175,10 +182,16 @@ ${fs.readFileSync(new URL('./guide.css', import.meta.url), 'utf8')}
   </nav>
 </header>
 <section class="hero" id="top">
-  <img class="hero-mark" src="${mark}" alt="">
   <div class="hero-inner">
-    <div class="eyebrow">${esc(spec.shortTitle)}</div>
-    <h1>${esc(spec.title)}</h1>
+    <div class="hero-tools">
+      <div class="eyebrow">[ / ] &nbsp; ${esc(spec.shortTitle)}</div>
+      <select aria-label="Guide theme" id="theme">
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+        <option value="system">System</option>
+      </select>
+    </div>
+    <h1>Everyindex</h1>
     <p>${esc(spec.subtitle)}</p>
     <div class="actions">
       ${v.chapters.length || v.exists ? '<a class="btn btn-primary" href="#video">Watch the walkthrough</a>' : '<a class="btn btn-primary" href="#part-1">Start reading</a>'}
@@ -187,6 +200,7 @@ ${fs.readFileSync(new URL('./guide.css', import.meta.url), 'utf8')}
     </div>
     <p class="captured">${inline(spec.capturedNote)}</p>
   </div>
+  ${signal()}
 </section>
 <main>
   ${videoHtml}
@@ -194,14 +208,20 @@ ${fs.readFileSync(new URL('./guide.css', import.meta.url), 'utf8')}
   ${prompts}
 </main>
 <section class="closing" aria-label="Closing">
-  <div class="bar">${lights}${esc(spec.closing.eyebrow)}</div>
+  <div class="bar">${esc(spec.closing.eyebrow)}</div>
   <img src="${mark}" alt="">
   <h2>${esc(spec.closing.title)}</h2>
-  <div class="closing-cmd glass"><code>${esc(spec.closing.command)}</code><button class="copy" type="button" data-copy="${esc(spec.closing.command)}">Copy</button></div>
+  <div class="closing-cmd panel"><code>${esc(spec.closing.command)}</code><button class="copy" type="button" data-copy="${esc(spec.closing.command)}">Copy</button></div>
 </section>
 <footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
-<dialog class="glass" id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
+<dialog class="panel" id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>
 <script>
+  const theme = document.getElementById('theme');
+  theme.value = document.documentElement.dataset.theme;
+  theme.addEventListener('change', () => {
+    applyTheme(theme.value);
+    try { localStorage.setItem(themeKey, theme.value); } catch { /* Storage may be disabled. */ }
+  });
   const links = [...document.querySelectorAll('.nav a')];
   let lastSection;
   const trackSection = () => {
@@ -307,14 +327,14 @@ export function buildPdfHtml(spec, { guideDir }) {
   <section class="page cover" id="cover" data-page="1">
     <div class="cover-grid">
       <div class="cover-hero">
-        <img class="cover-logo" src="${mark}" alt="">
-        <div class="eyebrow">${esc(spec.shortTitle)}</div>
-        <h1>${esc(spec.title)}</h1>
+        ${signal()}
+        <div class="eyebrow">[ / ] &nbsp; ${esc(spec.shortTitle)}</div>
+        <h1>Everyindex</h1>
         <p class="cover-sub">${esc(spec.subtitle)}</p>
         <div class="cover-foot">${esc(spec.audience)}. Real <code>eidx</code> output on a synthetic corpus, captured ${esc(spec.capturedOn)}.</div>
       </div>
-      <nav class="toc glass">
-        <div class="bar">${lights}What's inside</div>
+      <nav class="toc panel">
+        <div class="bar">What's inside</div>
         ${toc.map((r) => `<a class="toc-row" href="#${r.id}"><span class="toc-num">${esc(r.num)}</span><span class="toc-txt"><strong>${esc(r.title)}</strong><small>${esc(r.sub)}</small></span><span class="toc-pg">p. ${pad2(r.page)}</span></a>`).join('')}
         <a class="toc-bonus" href="#prompts"><span><strong>Bonus:</strong> ${esc(spec.promptsTitle)}</span><span class="toc-pg">p. ${pad2(promptsPage)}</span></a>
       </nav>
@@ -370,8 +390,8 @@ export function buildPdfHtml(spec, { guideDir }) {
 
   pages.push(`
   <section class="page closing" id="closing" data-page="${total}">
-    <div class="back-card glass">
-      <div class="bar">${lights}${esc(spec.closing.eyebrow)}</div>
+    <div class="back-card panel">
+      <div class="bar">${esc(spec.closing.eyebrow)}</div>
       <img class="back-logo" src="${mark}" alt="">
       <h1>${esc(spec.closing.title)}</h1>
       <div class="back-cta">${esc(spec.closing.command)}</div>
@@ -381,7 +401,7 @@ export function buildPdfHtml(spec, { guideDir }) {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Everyindex · Visual Guide</title>
 <style>
-${nativeCss}
+${phosphorCss}
 ${fs.readFileSync(new URL('./print.css', import.meta.url), 'utf8')}
 </style></head><body>${pages.join('\n')}</body></html>`;
   return { html, total };

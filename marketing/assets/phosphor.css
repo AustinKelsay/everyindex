@@ -1,0 +1,29 @@
+:root {
+  color-scheme: dark;
+  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --ink: light-dark(#161b11, #f5f7ef);
+  --body: light-dark(#35402e, #ced6c5);
+  --secondary: light-dark(#516049, #a1ae98);
+  --accent: light-dark(#366400, #c2ff4e);
+  --on-accent: light-dark(white, #0b0e0b);
+  --tint: light-dark(#e7f2d6, #223015);
+  --ok: light-dark(#17633d, #8de1ab);
+  --line: light-dark(#d0d8c8, #30392a);
+  --edge: light-dark(#b9c5af, #414e36);
+  --surface: light-dark(#fff, #111610);
+  --toolbar: light-dark(#eaf0e2, #192016);
+  --base: light-dark(#f5f8f0, #0b0e0b);
+  --dots: radial-gradient(circle, var(--line) 1px, transparent 1.25px) 0 0 / 22px 22px;
+  --shadow: 0 12px 42px #04080221;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+.panel, .win { background: var(--surface); border: 1px solid var(--edge); box-shadow: var(--shadow); }
+.bar {
+  display: flex; align-items: center; justify-content: center; position: relative;
+  background: var(--toolbar); border-bottom: 1px solid var(--line);
+  font-family: var(--mono); color: var(--body); flex: none;
+}
+.bar::before { content: '[ / ]'; position: absolute; left: 1.25em; color: var(--accent); font-weight: bold; }
+.signal { color: var(--accent); background: var(--dots); display: block; width: 100%; }

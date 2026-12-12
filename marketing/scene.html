@@ -4,106 +4,105 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
 <title>Everyindex: explainer film</title>
-<link rel="stylesheet" href="assets/native.css">
+<link rel="stylesheet" href="assets/phosphor.css">
 <style>
   html, body, #stage { width: 1920px; height: 1080px; overflow: hidden; }
-  #stage { position: relative; background: var(--desktop); }
+  #stage { position: relative; background: var(--base); }
   .scene { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
   .center { display: flex; align-items: center; justify-content: center; }
   .nw { white-space: nowrap; }
-  .hero { text-align: center; }
-  .emblem { display: block; width: 208px; margin: 0 auto 34px; filter: drop-shadow(0 16px 18px #0054ae35); }
-  h1, h2, h3, .h { font-weight: 680; letter-spacing: -.035em; line-height: 1.08; }
-  h1 { font-size: 132px; }
-  .hero .sub { font-size: 41px; letter-spacing: -.018em; margin: 24px 0 58px; color: var(--body); }
-  .query {
-    width: 946px; height: 116px; padding: 0 32px; display: flex; align-items: center;
-    gap: 24px; border-radius: 26px; margin: auto; font-size: 44px; letter-spacing: -.02em;
-  }
-  .query svg { width: 48px; color: var(--secondary); }
-  .query span { padding-right: 5px; border-right: 3px solid var(--blue); }
-  .key { margin-left: auto; border-radius: 12px; background: var(--blue); color: white; padding: 5px 17px 8px; font: 34px var(--sans); }
-  .kicker { font-size: 26px; color: var(--deep); font-weight: 550; }
-  .hero .kicker { margin-top: 42px; word-spacing: 8px; }
+  .hero { width: 100%; padding-left: 112px; display: grid; grid-template-columns: 820px 1fr; gap: 35px; align-items: center; }
+  .hero .signal { width: 1030px; }
+  .hero .kicker, .chapter .kicker, .tag { font: 600 27px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  h1, h2, h3, .h { font-weight: 700; letter-spacing: -.04em; line-height: 1.08; }
+  h1 { font-size: 154px; letter-spacing: -.065em; margin: 68px 0 66px -8px; }
+  .query { font: 44px var(--mono); color: var(--secondary); display: flex; align-items: center; gap: 1ch; }
+  .query span { color: var(--accent); }
+  .query span::after { content: ''; display: inline-block; background: var(--accent); width: .5em; height: 1em; vertical-align: -.13em; margin-left: .15em; }
+  .hero .sub { font: 37px var(--mono); margin-top: 70px; padding-top: 45px; border-top: 2px solid var(--edge); }
+  .hero .sub::before { content: '↳ '; color: var(--accent); }
+  .key { margin-left: auto; border-radius: 4px; background: var(--accent); color: var(--on-accent); padding: 5px 17px 8px; font: 34px var(--sans); }
+  .scene:not(#s-title) { background: var(--dots); }
   .bar { height: 56px; font-size: 21px; }
-  .lights { font-size: 17px; }
-  .overview { width: 1250px; border-radius: 24px; overflow: hidden; }
+  .overview { width: 1250px; border-radius: 4px; overflow: hidden; }
   .overview .bar { height: 77px; font-size: 27px; }
   .ov-row { padding: 12px 48px; }
   .ov-item { display: flex; align-items: center; gap: 36px; padding: 42px 10px; }
   .ov-item + .ov-item { border-top: 1px solid var(--line); }
-  .symbol { display: grid; place-items: center; background: var(--tint); border-radius: 26%; width: 100px; height: 100px; color: var(--blue); }
+  .symbol { display: grid; place-items: center; background: var(--tint); border-radius: 5%; width: 100px; height: 100px; color: var(--accent); }
   .symbol svg { width: 66%; }
   h3 { font-size: 43px; }
   .ov-item p { font-size: 31px; color: var(--body); margin-top: 9px; }
   .chapter { display: flex; align-items: center; gap: 50px; width: 1230px; }
-  .chapter .symbol { flex: none; width: 212px; height: 212px; background: linear-gradient(#45b3ff, #0065ed); color: white; box-shadow: var(--shadow); }
+  .chapter .symbol { flex: none; width: 212px; height: 212px; background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow); }
   .chapter h2 { margin: 14px 0 18px; font-size: 76px; }
   .chapter .sub { font-size: 38px; color: var(--body); }
   .beat-head { position: absolute; inset: 46px 0 auto; }
   .hd { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 24px; opacity: 0; }
-  .tag { font-size: 26px; font-weight: 600; color: var(--deep); padding: 8px 18px; background: var(--tint); border-radius: 14px; }
+  .tag { font-size: 25px; padding: 8px 18px; background: var(--tint); border-radius: 4px; }
   .h { font-size: 55px; }
-  .win { position: absolute; left: 160px; top: 148px; width: 1600px; border-radius: 21px; overflow: hidden; }
-  .win .body { position: relative; padding: 24px 36px; background: #fff; }
+  .win { position: absolute; left: 160px; top: 148px; width: 1600px; border-radius: 4px; overflow: hidden; }
+  .win .body { position: relative; padding: 24px 36px; background: var(--surface); }
   .clip { position: relative; height: 667px; overflow: hidden; }
   .lines { position: absolute; left: 0; top: 0; width: 100%; }
   .ln, .measure { position: absolute; font: 20px/29px var(--mono); font-variant-ligatures: none; }
   .ln { left: 0; width: min(126ch,100%); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); opacity: 0; }
   .measure { visibility: hidden; white-space: pre; }
   .ln.cmd, .ln .iv { color: var(--ink); font-weight: 550; }
-  .ps, .ln .sg { color: var(--deep); }
-  .ln .sd, .ln.dim { color: #586270; }
+  .ps, .ln .sg { color: var(--accent); }
+  .ln .sd, .ln.dim { color: var(--secondary); }
   .ln .ok { color: var(--ok); font-weight: 600; }
-  .caret { display: inline-block; width: .56em; height: 22px; vertical-align: -4px; background: var(--blue); margin-left: 1px; }
-  .ring { position: absolute; border: 2px solid var(--blue); border-radius: 8px; opacity: 0; pointer-events: none; background: rgba(0,122,255,.055); }
+  .caret { display: inline-block; width: .56em; height: 22px; vertical-align: -4px; background: var(--accent); margin-left: 1px; }
+  .ring { position: absolute; border: 2px solid var(--accent); border-radius: 4px; opacity: 0; pointer-events: none; background: rgba(194,255,78,.055); }
   .cap-wrap { position: absolute; inset: 956px 0 auto; }
   .cap { position: absolute; left: 50%; white-space: nowrap; opacity: 0; font-size: 31px; letter-spacing: -.012em; }
-  .cap b { color: var(--deep); font-weight: 620; }
+  .cap b { color: var(--accent); font-weight: 620; }
   .demo { position: absolute; bottom: 40px; left: 48px; right: 48px; opacity: 0; display: grid; gap: 24px; grid-template-columns: repeat(3, 1fr); }
   #frames { left: 125px; right: 125px; bottom: 26px; }
-  .demo figure { padding: 12px; border: 2px solid var(--edge); border-radius: 16px; background: #f6f8fa; }
-  .demo img { display: block; width: 100%; border-radius: 7px; aspect-ratio: 1.6; }
+  .demo figure { padding: 12px; border: 2px solid var(--edge); border-radius: 4px; background: var(--toolbar); }
+  .demo img { display: block; width: 100%; border-radius: 4px; aspect-ratio: 1.6; }
   .demo figcaption { display: flex; justify-content: space-between; padding: 14px 4px 3px; color: var(--body); font-size: 23px; }
-  .demo b { color: var(--deep); font-weight: 600; }
-  .demo .hit { border-color: var(--blue); background: #edf6ff; }
+  .demo b { color: var(--accent); font-weight: 600; }
+  .demo .hit { border-color: var(--accent); background: var(--tint); }
   .rank { grid-template-columns: repeat(2, 1fr); bottom: 52px; }
   .rank figure { padding: 30px; }
   .rank figcaption { padding: 0; }
   .rank strong { display: block; margin: 24px 0 16px; font-size: 44px; letter-spacing: -.025em; }
   .rank p { font-size: 24px; color: var(--body); }
   .rank .slots { display: flex; gap: 8px; margin: 22px 0; }
-  .rank .slots span { flex: 1; padding: 13px 0; text-align: center; color: var(--deep); background: var(--tint); border-radius: 8px; font: 21px var(--mono); }
-  .rank .slots .fixed { background: #e2e7ed; color: #505863; }
-  .decision { bottom: 70px; display: block; padding: 32px 38px 54px; border-radius: 17px; background: #f6f8fa; border: 1px solid var(--edge); }
+  .rank .slots span { flex: 1; padding: 13px 0; text-align: center; color: var(--accent); background: var(--tint); border-radius: 4px; font: 21px var(--mono); }
+  .rank .slots .fixed { background: var(--line); color: var(--body); }
+  .decision { bottom: 70px; display: block; padding: 32px 38px 54px; border-radius: 4px; background: var(--toolbar); border: 1px solid var(--edge); }
   .decision h3 { display: flex; justify-content: space-between; font-size: 33px; margin-bottom: 26px; letter-spacing: -.015em; }
-  .decision .scale { height: 16px; border-radius: 8px; background: #dce2eb; position: relative; }
-  .scale::before { content: ''; display: block; width: 90%; height: 100%; background: var(--blue); border-radius: inherit; }
+  .decision .scale { height: 16px; border-radius: 4px; background: var(--edge); position: relative; }
+  .scale::before { content: ''; display: block; width: 90%; height: 100%; background: var(--accent); border-radius: inherit; }
   .scale span { position: absolute; left: 80%; top: 27px; transform: translateX(-50%); font-size: 21px; color: var(--body); }
   .scale span::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 3px; height: 36px; background: var(--ink); }
-  .closing { width: 1320px; border-radius: 28px; text-align: center; overflow: hidden; }
+  .closing { width: 1320px; border-radius: 4px; text-align: center; overflow: hidden; }
   .closing .emblem { width: 154px; margin: 70px auto 38px; }
-  .closing h2 { font-size: 85px; }
+  .closing h2 { font-size: 82px; }
   .closing .sub { margin: 28px auto 54px; color: var(--body); font-size: 32px; }
-  .cta { width: 670px; margin-bottom: 76px; font: 35px var(--mono); height: 94px; border-radius: 18px; box-shadow: var(--lift); }
-  .cta::before { content: '$'; color: var(--deep); }
+  .cta { width: 670px; margin: 0 auto 76px; padding: 0 32px; font: 35px var(--mono); height: 94px; border-radius: 4px; box-shadow: none; }
+  .cta::before { content: '$'; color: var(--accent); }
 </style>
 </head>
 <body>
 <div id="stage">
   <section class="scene center" id="s-title" data-kind="card">
     <div class="hero">
-      <img class="emblem a-emb" src="assets/everyindex.svg" alt="">
-      <h1 class="a-h">Everyindex</h1>
-      <div class="sub a-s">Find the words on screen and the scene you remember.</div>
-      <div class="query glass a-p"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>ledger 7742</span><div class="key">↵</div></div>
-      <div class="kicker a-k">Local · Private · Read-only</div>
+      <div>
+        <div class="kicker a-k">[ / ] &nbsp; Local search</div>
+        <h1 class="a-h">Everyindex</h1>
+        <div class="query a-p">$ eidx search <span>"ledger 7742"</span></div>
+        <div class="sub a-s">product_demo_clip.mp4</div>
+      </div>
+      <div class="a-emb" id="wave"></div>
     </div>
   </section>
 
   <section class="scene center" id="s-overview" data-kind="card">
-    <div class="overview glass">
-      <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="ttl">Everyindex</span></div>
+    <div class="overview panel">
+      <div class="bar"><span class="ttl">Everyindex</span></div>
       <div class="ov-row">
         <div class="ov-item a-c1">
           <div class="symbol"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9h18"/></svg></div>
@@ -138,7 +137,7 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Index</span><span class="h">Register Sources, then sync in place</span></div>
     </div>
-    <div class="win" data-term="sync"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="sync"><div class="bar"><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
       <div class="cap" data-stage="0">Four folders, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
     </div>
@@ -162,7 +161,7 @@
       <div class="hd" data-stage="0"><span class="tag">Search</span><span class="h">Find a slide by its text</span></div>
       <div class="hd" data-stage="1"><span class="tag">Peek</span><span class="h">The ledger appears at 12 seconds</span></div>
     </div>
-    <div class="win" data-term="search"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · synthetic recording · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="search"><div class="bar"><div class="ttl">zsh: eidx · synthetic recording · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo" id="frames">
         <figure><img src="assets/demo-early.png" alt="Dashboard"><figcaption>Early <b>Dashboard</b></figcaption></figure>
         <figure><img src="assets/demo-middle.png" alt="Dashboard"><figcaption>Midpoint <b>Dashboard</b></figcaption></figure>
@@ -180,7 +179,7 @@
       <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">Rerank text on your Mac</span></div>
       <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Compare photos and video locally</span></div>
     </div>
-    <div class="win" data-term="rerank"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="rerank"><div class="bar"><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo rank" id="rank">
         <figure class="hit">
           <figcaption>01 / Text <b>Qwen3-Reranker-0.6B</b></figcaption>
@@ -207,7 +206,7 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Triage</span><span class="h">Clef spots a throwaway screenshot</span></div>
     </div>
-    <div class="win" data-term="clef"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="clef"><div class="bar"><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo decision" id="confidence">
         <h3>empty_terminal_tab.png <b>Yes · 0.90 confidence</b></h3>
         <div class="scale"><span>0.80 minimum</span></div>
@@ -236,7 +235,7 @@
       <div class="hd" data-stage="0"><span class="tag">Background</span><span class="h">The Catalog stays fresh on its own</span></div>
       <div class="hd" data-stage="1"><span class="tag">MCP</span><span class="h">Agents get three read-only tools</span></div>
     </div>
-    <div class="win" data-term="always"><div class="bar"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
+    <div class="win" data-term="always"><div class="bar"><div class="ttl">zsh: eidx</div></div><div class="body"><div class="clip"><div class="lines"></div></div></div></div>
     <div class="cap-wrap">
       <div class="cap" data-stage="0">A LaunchAgent syncs on file changes and every five minutes. <b>Nothing is moved or rewritten.</b></div>
       <div class="cap" data-stage="1">Search, peek, triage. <b>No write or delete tools.</b> Indexing stays local on Apple Silicon.</div>
@@ -244,12 +243,11 @@
   </section>
 
   <section class="scene center" id="s-closing" data-kind="outro">
-    <div class="closing glass">
-      <div class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="ttl">Everyindex</span></div>
+    <div class="closing panel">
       <img class="emblem a-emb" src="assets/everyindex.svg" alt="">
       <h2 class="a-h">Index in place. Find anything.</h2>
       <div class="sub a-s">Give your AI agents local eyes across Mac, iCloud, Photos, and Drive.</div>
-      <div class="cta query glass a-p">eidx --help<div class="key">↵</div></div>
+      <div class="cta query panel a-p">eidx --help<div class="key">↵</div></div>
     </div>
   </section>
 </div>
@@ -258,6 +256,9 @@
 <script>
 (async function () {
 'use strict';
+const { signal, scan } = await import('./assets/signal.mjs');
+const wave = document.getElementById('wave');
+wave.innerHTML = signal();
 const TIMING = await (await fetch('./timing.json')).json();
 const W = 1920, H = 1080;
 
@@ -550,9 +551,13 @@ function cardIn(root, u, t0 = 0) {
   show(q(root, '.a-emb'), k(0.08, 0.5), 12);
   show(q(root, '.a-k'), k(0.12, 0.5), 10);
   const query = q(root, '.query span');
-  if (query) query.textContent = 'ledger 7742'.slice(0, 1 + Math.round(10 * sub(u, .8, 1.75)));
+  if (query) {
+    const phrase = '"ledger 7742"';
+    query.textContent = phrase.slice(0, 1 + Math.round((phrase.length - 1) * sub(u, .8, 1.75)));
+    scan(wave, sine(sub(u, 1.1, 2.8)));
+  }
   show(q(root, '.a-h'), k(0.2, 0.68), 20);
-  show(q(root, '.a-s'), k(0.32, 0.8), 14);
+  show(q(root, '.a-s'), query ? k(2.8, 3.15) : k(0.32, 0.8), 14);
   show(q(root, '.a-p'), k(0.44, 0.92), 10);
 }
 
@@ -625,7 +630,7 @@ window.__copyManifest = function () {
       };
     }
     const visible = s.end - s.start;
-    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query span,.cta')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ')).join(' ');
+    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ')).join(' ');
     return { id: s.id, kind: 'card', start: s.start, end: s.end, visible, text: text.replace(/\s+/g, ' ').trim(), words: words(text) };
   });
 };
@@ -643,7 +648,7 @@ window.__layoutQa = function (t) {
   const vis = (el) => { let e = el; while (e && e !== document.body) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.5) return false; e = e.parentElement; } return true; };
   const live = SCN.filter((s) => s.el.style.visibility === 'visible');
   for (const s of live) {
-    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query span,.cta,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span,.scale span');
+    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span,.scale span');
     texts.forEach((el) => {
       if (!vis(el)) return;
       if (el.scrollWidth > el.clientWidth + 1) issues.push(`${s.id}: horizontal clip in "${el.textContent.trim().slice(0, 40)}"`);
