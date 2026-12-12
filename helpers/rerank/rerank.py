@@ -143,9 +143,9 @@ class VisualReranker:
         prompt = self.processor.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
-        # Decode and thumbnail all candidate images in parallel on CPU while GPU scores them.
+        # Decode and thumbnail all candidate images in parallel on CPU while GPU pipelines scoring.
         futures = [self._loader.submit(self._load_thumbnail, p) for p in image_paths]
-        out = []
+        score_arrays = []
         for fut in futures:
             img = fut.result()
             inputs = prepare_inputs(
@@ -164,9 +164,10 @@ class VisualReranker:
             score = mx.sigmoid(
                 logits[self.yes].astype(mx.float32) - logits[self.no].astype(mx.float32)
             )
-            mx.eval(score)
-            out.append(float(score.item()))
-        return out
+            mx.async_eval(score)
+            score_arrays.append(score)
+        mx.eval(*score_arrays)
+        return [float(s.item()) for s in score_arrays]
 
 
 def main():

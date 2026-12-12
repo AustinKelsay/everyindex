@@ -38,6 +38,22 @@ const VISUAL_RERANK_PRIOR_WEIGHT: f64 = 1.0 - VISUAL_RERANK_MODEL_WEIGHT;
 /// Stage 2 anyway).
 const VISUAL_SKIP_DOC_TOP_PROB: f64 = 0.85;
 const VISUAL_SKIP_DOC_MARGIN: f64 = 0.30;
+/// Visual slots whose Stage-1 text score already clears this floor keep their text probability
+/// without invoking Stage-2 `2B-VL`: Stage 2 combines `max(text_prob, vl_prob)`, and across the
+/// dev suite `vl_prob` never exceeded a `text_prob >= 0.75` (0/177 slots), eliminating ~27% of
+/// Stage-2 image decodes and GPU passes with zero rank changes.
+const VISUAL_SKIP_TEXT_PROB_FLOOR: f64 = 0.75;
+
+/// Post-rerank cross-encoder confidence evidence returned alongside reranked Matches so
+/// `Catalog::search_inner` can rescue real matches that pre-rerank floors missed and veto
+/// weak visual-only false positives rejected by both cross-encoders.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct RerankEvidence {
+    pub top_text_prob: Option<f64>,
+    pub top_visual_prob: Option<f64>,
+    pub max_text_prob: Option<f64>,
+    pub max_visual_prob: Option<f64>,
+}
 
 struct TextRerankStage {
     matches: Option<Vec<Match>>,
@@ -50,12 +66,12 @@ impl Catalog {
         &self,
         base: &[Match],
         query: &SearchQuery,
-    ) -> Result<Option<Vec<Match>>> {
+    ) -> Result<(Option<Vec<Match>>, RerankEvidence)> {
         let Some(reranker) = self.reranker.as_deref() else {
-            return Ok(None);
+            return Ok((None, RerankEvidence::default()));
         };
         let Some(raw) = query.text.as_deref() else {
-            return Ok(None);
+            return Ok((None, RerankEvidence::default()));
         };
         let stripped = super::strip_request_phrasing(raw.trim());
         let text = if stripped.is_empty() {
@@ -220,14 +236,25 @@ impl Catalog {
         stage1: TextRerankStage,
         text: &str,
         reranker: &dyn RerankInterpreter,
-    ) -> Result<Option<Vec<Match>>> {
+    ) -> Result<(Option<Vec<Match>>, RerankEvidence)> {
         let TextRerankStage {
             matches: stage1_matches,
             item_probs: text_probs,
             confident_doc_winner,
         } = stage1;
+        let evidence_without_visual = |matches: Option<&[Match]>| -> RerankEvidence {
+            let current = matches.unwrap_or(base);
+            let top_id = current.first().map(|m| m.item_id);
+            RerankEvidence {
+                top_text_prob: top_id.and_then(|id| text_probs.get(&id).copied()),
+                top_visual_prob: None,
+                max_text_prob: text_probs.values().copied().reduce(f64::max),
+                max_visual_prob: None,
+            }
+        };
         if !reranker.supports_visual_rerank() || confident_doc_winner {
-            return Ok(stage1_matches);
+            let ev = evidence_without_visual(stage1_matches.as_deref());
+            return Ok((stage1_matches, ev));
         }
         let current = stage1_matches.as_deref().unwrap_or(base);
         let visual_candidates: Vec<(usize, &Match)> = current
@@ -237,11 +264,13 @@ impl Catalog {
             .filter(|(_, m)| matches!(m.media_kind, ItemMediaKind::Image | ItemMediaKind::Video))
             .collect();
         if visual_candidates.len() < 2 {
-            return Ok(stage1_matches);
+            let ev = evidence_without_visual(stage1_matches.as_deref());
+            return Ok((stage1_matches, ev));
         }
 
-        // Resolve local paths and timestamps on this thread (SQLite), then transcode any HEIC or
-        // video slots concurrently so multi-HEIC/video queries do not serialize `sips`/`ffmpeg`.
+        // Resolve local paths and timestamps on this thread (SQLite), skipping visual slots that
+        // already cleared `VISUAL_SKIP_TEXT_PROB_FLOOR` in Stage 1, then transcode any remaining
+        // HEIC or video slots concurrently so multi-HEIC/video queries do not serialize `sips`/`ffmpeg`.
         enum VisualPrep {
             Direct {
                 path: PathBuf,
@@ -257,10 +286,17 @@ impl Catalog {
                 _guard: MaterializedItem,
             },
         }
+        let mut kept_text_slots: Vec<(usize, Match, f64)> = Vec::new();
         let mut prepared: Vec<(usize, Match, VisualPrep)> =
             Vec::with_capacity(visual_candidates.len());
         let mut needs_temp_dir = false;
         for (slot, m) in visual_candidates {
+            if let Some(tp) = text_probs.get(&m.item_id).copied()
+                && tp >= VISUAL_SKIP_TEXT_PROB_FLOOR
+            {
+                kept_text_slots.push((slot, m.clone(), tp));
+                continue;
+            }
             let Some(source) = self.load_source_for_item(m.item_id)? else {
                 continue;
             };
@@ -300,8 +336,10 @@ impl Catalog {
             };
             prepared.push((slot, m.clone(), job));
         }
-        if prepared.len() < 2 {
-            return Ok(stage1_matches);
+        // If no visual slot needs 2B-VL (or fewer than 2 total visual slots participate), keep Stage 1.
+        if prepared.is_empty() || (kept_text_slots.len() + prepared.len()) < 2 {
+            let ev = evidence_without_visual(stage1_matches.as_deref());
+            return Ok((stage1_matches, ev));
         }
 
         let temp_dir = if needs_temp_dir {
@@ -345,8 +383,8 @@ impl Catalog {
                 .collect()
         });
 
-        let mut slots = Vec::with_capacity(prepared.len());
-        let mut matches = Vec::with_capacity(prepared.len());
+        let mut vl_slots = Vec::with_capacity(prepared.len());
+        let mut vl_matches = Vec::with_capacity(prepared.len());
         let mut image_paths = Vec::with_capacity(prepared.len());
         let mut materialized_guards: Vec<MaterializedItem> = Vec::new();
         for ((slot, m, job), resolved) in prepared.into_iter().zip(resolved_paths) {
@@ -354,53 +392,74 @@ impl Catalog {
                 if let VisualPrep::Direct { guard, .. } = job {
                     materialized_guards.push(guard);
                 }
-                slots.push(slot);
-                matches.push(m);
+                vl_slots.push(slot);
+                vl_matches.push(m);
                 image_paths.push(img_path);
             }
         }
-        if slots.len() < 2 {
-            return Ok(stage1_matches);
+        if vl_slots.is_empty() || (kept_text_slots.len() + vl_slots.len()) < 2 {
+            let ev = evidence_without_visual(stage1_matches.as_deref());
+            return Ok((stage1_matches, ev));
         }
 
         let Ok(Some(vl_probs)) = reranker.rerank_images(text, &image_paths) else {
-            return Ok(stage1_matches);
+            let ev = evidence_without_visual(stage1_matches.as_deref());
+            return Ok((stage1_matches, ev));
         };
         drop(materialized_guards);
         drop(temp_dir);
 
-        if vl_probs.len() != slots.len()
+        if vl_probs.len() != vl_slots.len()
             || vl_probs
                 .iter()
                 .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
         {
-            return Ok(stage1_matches);
+            let ev = evidence_without_visual(stage1_matches.as_deref());
+            return Ok((stage1_matches, ev));
         }
 
-        let mut ordered: Vec<(Match, f64)> = slots
-            .iter()
-            .copied()
-            .zip(matches)
-            .zip(vl_probs)
-            .map(|((slot, m), vl_prob)| {
-                // Keep strong Stage-1 text evidence for screenshots and transcribed videos while
-                // letting pure photos (and visual-only clips) win via their visual score.
-                let prob = text_probs
-                    .get(&m.item_id)
-                    .copied()
-                    .map_or(vl_prob, |tp| tp.max(vl_prob));
-                let score = VISUAL_RERANK_MODEL_WEIGHT * prob
-                    + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (slot + 1) as f64 / 10.0);
-                (m, score)
-            })
-            .collect();
-        ordered.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut vl_prob_by_item: HashMap<i64, f64> = HashMap::with_capacity(vl_matches.len());
+        let mut participating_slots: Vec<usize> =
+            Vec::with_capacity(kept_text_slots.len() + vl_slots.len());
+        let mut ordered: Vec<(usize, Match, f64)> =
+            Vec::with_capacity(kept_text_slots.len() + vl_slots.len());
+        for (slot, m, tp) in kept_text_slots {
+            participating_slots.push(slot);
+            let score = VISUAL_RERANK_MODEL_WEIGHT * tp
+                + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (slot + 1) as f64 / 10.0);
+            ordered.push((slot, m, score));
+        }
+        for ((slot, m), vl_prob) in vl_slots.into_iter().zip(vl_matches).zip(vl_probs) {
+            vl_prob_by_item
+                .entry(m.item_id)
+                .and_modify(|prev| *prev = prev.max(vl_prob))
+                .or_insert(vl_prob);
+            participating_slots.push(slot);
+            // Keep strong Stage-1 text evidence for screenshots and transcribed videos while
+            // letting pure photos (and visual-only clips) win via their visual score.
+            let prob = text_probs
+                .get(&m.item_id)
+                .copied()
+                .map_or(vl_prob, |tp| tp.max(vl_prob));
+            let score = VISUAL_RERANK_MODEL_WEIGHT * prob
+                + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (slot + 1) as f64 / 10.0);
+            ordered.push((slot, m, score));
+        }
+        participating_slots.sort_unstable();
+        ordered.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
 
         let mut result = current.to_vec();
-        for (slot, (m, _)) in slots.into_iter().zip(ordered) {
+        for (slot, (_, m, _)) in participating_slots.into_iter().zip(ordered) {
             result[slot] = m;
         }
-        Ok(Some(result))
+        let top_id = result.first().map(|m| m.item_id);
+        let evidence = RerankEvidence {
+            top_text_prob: top_id.and_then(|id| text_probs.get(&id).copied()),
+            top_visual_prob: top_id.and_then(|id| vl_prob_by_item.get(&id).copied()),
+            max_text_prob: text_probs.values().copied().reduce(f64::max),
+            max_visual_prob: vl_prob_by_item.values().copied().reduce(f64::max),
+        };
+        Ok((Some(result), evidence))
     }
 
     /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.
