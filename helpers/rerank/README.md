@@ -12,8 +12,11 @@ eidx search "quarterly budget notes"
 
 The Rust client launches `uv run --project <helper-directory> --frozen rerank.py`
 and keeps a single worker warm. NDJSON requests and responses share one locked
-transaction. `ping` and `--self-check` report metadata without loading weights;
-`rerank` takes a query and a list of passages and returns only yes probabilities.
+transaction. `ping` and `--self-check` report metadata without loading weights.
+`rerank` returns raw 0.6B probabilities. For ambiguous results Rust can send up
+to eight passages to `rerank_deep`, which loads the optional cached 4B model on
+first use. Rust blends valid scores equally and keeps the 0.6B scores on failure.
+Set `EIDX_RERANK_DEEP=0` to disable the second pass.
 The helper never logs query/document content or exception messages. An unavailable
 helper, invalid response, or timeout silently retains the original search results. If
 the helper fails before its first successful model request, `eidx` stops launching it

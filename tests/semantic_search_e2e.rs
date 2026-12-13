@@ -959,3 +959,41 @@ fn visual_and_text_query_embeddings_run_concurrently_and_keep_error_precedence()
     assert!(arm(true, || Ok(embed_words("invoice"))).is_err());
     assert!(arm(true, || panic!("text embedder bug")).is_err());
 }
+
+#[test]
+fn dense_search_only_uses_chunks_from_the_active_model_and_version() {
+    let fx = fixture();
+    let mut catalog = Catalog::open(&fx.catalog_path).unwrap();
+    catalog
+        .register_local_source(&fx.root, Some("docs"))
+        .unwrap();
+    let (index, _, _) = FakeTextEmbedder::new("v1");
+    catalog.sync_source("docs", &suite(Some(index))).unwrap();
+    let (query, _, calls) = FakeTextEmbedder::new("v1");
+    catalog.set_text_interpreter(Some(Box::new(query)));
+    let paraphrase = SearchQuery::new("bill owed");
+    assert!(!catalog.search(&paraphrase).unwrap().is_empty());
+
+    let db = Connection::open(&fx.catalog_path).unwrap();
+    // Keep other compatible chunks active so the kNN query really runs.
+    for (name, version) in [("other", "v1"), ("fake_text_embed", "v2")] {
+        db.execute(
+            "UPDATE text_chunks SET interpreter_name=?1, interpreter_version=?2
+                    WHERE item_id=(SELECT id FROM items WHERE relative_path='taxes.txt')",
+            [name, version],
+        )
+        .unwrap();
+        assert!(
+            catalog
+                .search_closest(&paraphrase)
+                .unwrap()
+                .matches
+                .is_empty()
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    db.execute("UPDATE text_chunks SET interpreter_version='obsolete'", [])
+        .unwrap();
+    assert!(catalog.search(&paraphrase).unwrap().is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}

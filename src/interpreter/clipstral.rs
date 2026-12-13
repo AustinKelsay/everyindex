@@ -42,14 +42,20 @@ struct HelperResponse {
 
 struct WorkerProcess {
     child: Child,
+    cache_only: bool,
     stdin: Option<ChildStdin>,
     stdout: ChildStdout,
     pending_stdout: Vec<u8>,
 }
 
 impl WorkerProcess {
-    fn spawn(program: &str, args: &[String]) -> Result<Self, InterpreterError> {
+    fn spawn(program: &str, args: &[String], cache_only: bool) -> Result<Self, InterpreterError> {
         let mut cmd = Command::new(program);
+        if cache_only {
+            cmd.env("EIDX_CLIPSTRAL_CACHE_ONLY", "1")
+                .env("HF_HUB_OFFLINE", "1")
+                .env("UV_OFFLINE", "1");
+        }
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -82,6 +88,7 @@ impl WorkerProcess {
 
         Ok(Self {
             child,
+            cache_only,
             stdin: Some(stdin),
             stdout,
             pending_stdout: Vec::new(),
@@ -236,7 +243,7 @@ impl ClipstralSubprocessInterpreter {
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
     pub fn ping(&self) -> Result<String, InterpreterError> {
-        let resp = self.call(&HelperRequest::Ping)?;
+        let resp = self.call(&HelperRequest::Ping, true)?;
         if !resp.ok {
             return Err(InterpreterError::VisualEmbedding {
                 message: resp
@@ -247,7 +254,11 @@ impl ClipstralSubprocessInterpreter {
         Ok(resp.model.unwrap_or_else(|| self.model_id.clone()))
     }
 
-    fn call(&self, req: &HelperRequest<'_>) -> Result<HelperResponse, InterpreterError> {
+    fn call(
+        &self,
+        req: &HelperRequest<'_>,
+        cache_only: bool,
+    ) -> Result<HelperResponse, InterpreterError> {
         let mut guard = self
             .worker
             .lock()
@@ -255,8 +266,14 @@ impl ClipstralSubprocessInterpreter {
                 message: "Clipstral worker mutex poisoned".to_string(),
             })?;
 
-        if guard.is_none() {
-            *guard = Some(WorkerProcess::spawn(&self.program, &self.args)?);
+        // A shared adapter may switch from Sync to Search or vice versa.
+        // Never reuse a download-enabled process for a query.
+        if guard
+            .as_ref()
+            .is_none_or(|worker| worker.cache_only != cache_only)
+        {
+            *guard = None;
+            *guard = Some(WorkerProcess::spawn(&self.program, &self.args, cache_only)?);
         }
 
         let worker = guard.as_mut().expect("worker initialized above");
@@ -297,15 +314,27 @@ impl VisualEmbeddingInterpreter for ClipstralSubprocessInterpreter {
     }
 
     fn embed_text(&self, text: &str) -> Result<Vec<f32>, InterpreterError> {
-        let resp = self.call(&HelperRequest::EmbedText { text })?;
+        let resp = self.call(&HelperRequest::EmbedText { text }, true)?;
         self.expect_embedding(resp)
     }
 
     fn embed_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError> {
-        let path_str = path.to_string_lossy();
-        let resp = self.call(&HelperRequest::EmbedImage {
-            path: path_str.as_ref(),
-        })?;
+        let resp = self.call(
+            &HelperRequest::EmbedImage {
+                path: &path.to_string_lossy(),
+            },
+            false,
+        )?;
+        self.expect_embedding(resp)
+    }
+
+    fn embed_query_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError> {
+        let resp = self.call(
+            &HelperRequest::EmbedImage {
+                path: &path.to_string_lossy(),
+            },
+            true,
+        )?;
         self.expect_embedding(resp)
     }
 
@@ -314,7 +343,7 @@ impl VisualEmbeddingInterpreter for ClipstralSubprocessInterpreter {
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        let resp = self.call(&HelperRequest::EmbedVideoFrames { frames: &frames })?;
+        let resp = self.call(&HelperRequest::EmbedVideoFrames { frames: &frames }, false)?;
         self.expect_embedding(resp)
     }
 }

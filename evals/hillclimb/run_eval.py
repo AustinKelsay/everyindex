@@ -209,6 +209,9 @@ def metrics(qs):
     if pos:
         n = len(pos)
         m["hit@1"] = sum(q["rank"] == 1 for q in pos) / n
+        # Earlier scorecards predate the flag and behave like strict results.
+        m["strict_hit@1"] = sum(q["rank"] == 1 and q.get("confident", True) for q in pos) / n
+        m["pos_abstentions"] = sum(not q.get("confident", True) for q in pos)
         m["R@5"] = sum(q["rank"] is not None and q["rank"] <= 5 for q in pos) / n
         m["R@10"] = sum(q["rank"] is not None and q["rank"] <= 10 for q in pos) / n
         m["MRR@20"] = sum(1 / q["rank"] for q in pos if q["rank"]) / n
@@ -249,12 +252,14 @@ def report(res):
                 print("  %-26s n=%-3d fp=%.3f top_visual=%.3f p50=%.0f p95=%.0f err=%d" % (
                     name, m["n"], m["neg_fp"], m["neg_top_visual"], m["p50_ms"], m["p95_ms"], m["errors"]))
             else:
-                print("  %-26s n=%-3d hit@1=%.3f R@5=%.3f R@10=%.3f MRR@20=%.3f p50=%.0f p95=%.0f err=%d" % (
-                    name, m["n"], m["hit@1"], m["R@5"], m["R@10"], m["MRR@20"], m["p50_ms"], m["p95_ms"], m["errors"]))
+                print("  %-26s n=%-3d hit@1=%.3f strict_hit@1=%.3f pos_abstentions=%d R@5=%.3f R@10=%.3f MRR@20=%.3f p50=%.0f p95=%.0f err=%d" % (
+                    name, m["n"], m["hit@1"], m["strict_hit@1"], m["pos_abstentions"],
+                    m["R@5"], m["R@10"], m["MRR@20"], m["p50_ms"], m["p95_ms"], m["errors"]))
 
 
 def compare(a_path, b_path):
-    a, b = json.load(open(a_path)), json.load(open(b_path))
+    with open(a_path) as before, open(b_path) as after:
+        a, b = json.load(before), json.load(after)
     A = {q["id"]: q for q in a["queries"]}
     B = {q["id"]: q for q in b["queries"]}
     common = [i for i in A if i in B]
@@ -267,7 +272,7 @@ def compare(a_path, b_path):
         bb = buckets([B[i] for i in ids])
         for name in ba:
             ma, mb = metrics(ba[name]), metrics(bb[name])
-            keys = ["neg_fp"] if name == "mod:negative" else ["hit@1", "R@5", "R@10", "MRR@20"]
+            keys = ["neg_fp"] if name == "mod:negative" else ["hit@1", "strict_hit@1", "pos_abstentions", "R@5", "R@10", "MRR@20"]
             keys += ["p50_ms", "p95_ms"]
             print("  %-26s " % name + " ".join("%s %.3f->%.3f(%+.3f)" % (k, ma[k], mb[k], mb[k] - ma[k]) for k in keys))
         win = loss = tie = 0
@@ -351,7 +356,8 @@ def write_baseline(path, sources, merge=False):
 
 def check(res, baseline_path, config):
     """Gate a run against the committed baseline. Returns a process exit code."""
-    base = json.load(open(baseline_path))
+    with open(baseline_path) as file:
+        base = json.load(file)
     if config not in base["configs"]:
         print("CHECK ERROR: config %r not in baseline (have: %s)" % (config, ", ".join(base["configs"])))
         return 2

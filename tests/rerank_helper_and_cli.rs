@@ -557,3 +557,73 @@ for line in sys.stdin:
         vec![0.8]
     );
 }
+
+#[test]
+fn raw_text_ops_load_each_model_once_and_only_on_demand() {
+    let script = r#"
+import io, json, runpy, sys, types, os
+from unittest.mock import Mock
+module = runpy.run_path(sys.argv[1])
+loaded = []
+def load(path):
+    loaded.append(path)
+    return path, Mock()
+mx = types.ModuleType("mlx.core")
+mx.set_cache_limit = lambda _: None
+sys.modules.update({"mlx": types.SimpleNamespace(core=mx), "mlx.core": mx,
+                    "mlx_lm": types.SimpleNamespace(load=load),
+                    "huggingface_hub": types.SimpleNamespace(snapshot_download=None)})
+os.environ.update(EIDX_RERANK_MODEL_PATH="small", EIDX_RERANK_DEEP_MODEL_PATH="deep", EIDX_RERANK_DEEP="1")
+def score(self, query, docs):
+    return [0.4 if self.model == "small" else 0.9] * len(docs)
+module["Reranker"].score = score
+def requests():
+    for op in ["rerank", "rerank_deep", "rerank_deep", "rerank"]:
+        yield json.dumps(dict(op=op, query="test", documents=["a","b"]))
+        assert loaded == (["small"] if len(output.getvalue().splitlines()) == 1 else ["small","deep"])
+sys.argv = ["helper"]
+sys.stdin = requests()
+sys.stdout = output = io.StringIO()
+module["main"]()
+assert [json.loads(line)["scores"][0] for line in output.getvalue().splitlines()] == [0.4,0.9,0.9,0.4]
+"#;
+    assert!(
+        Command::new("python3")
+            .args(["-I", "-c", script])
+            .arg(helper())
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn first_deep_rerank_uses_startup_timeout_then_warm_timeout() {
+    let code = r#"
+import json, sys, time
+deep_calls = 0
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req.get("op")
+    if op == "rerank":
+        print(json.dumps({"ok": True, "scores": [0.4 for _ in req["documents"]]}), flush=True)
+    elif op == "rerank_deep":
+        deep_calls += 1
+        time.sleep(0.35)
+        print(json.dumps({"ok": True, "scores": [0.9 for _ in req["documents"]]}), flush=True)
+"#;
+    let client = RerankSubprocessInterpreter::from_command(
+        "python3",
+        vec!["-c".into(), code.into()],
+        "fake",
+    )
+    .with_timeout(std::time::Duration::from_millis(120))
+    .with_startup_timeout(std::time::Duration::from_secs(2));
+
+    let docs = vec!["doc one".into()];
+    assert_eq!(client.rerank("q", &docs).unwrap(), vec![0.4]);
+    // First deep call lazily loads 4B and gets startup_timeout (2s > 0.35s).
+    assert_eq!(client.rerank_deep("q", &docs).unwrap(), Some(vec![0.9]));
+    // Subsequent warm deep call uses deep_request_timeout (120ms < 0.35s).
+    assert!(client.rerank_deep("q", &docs).is_err());
+}

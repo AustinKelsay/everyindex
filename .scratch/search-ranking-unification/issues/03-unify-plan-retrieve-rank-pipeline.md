@@ -1,6 +1,6 @@
 # 03 — Unify Search Pipeline (`Plan → Retrieve → Rank`) & Fix Limit-Stable Dates + Post-Filter Confidence
 
-**Status:** ready
+**Status:** done
 **Blocked by:** 01, 02
 
 ## Why

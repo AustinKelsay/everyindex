@@ -252,6 +252,16 @@ pub fn fetch_rerank_model_with_timeout(
 pub trait RerankInterpreter: Send + Sync {
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError>;
 
+    /// Optional raw scores for a second pass over selected documents.
+    /// Existing single-model implementations need no additional backend.
+    fn rerank_deep(
+        &self,
+        _query: &str,
+        _documents: &[String],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        Ok(None)
+    }
+
     /// Cheap precondition indicating whether [`Self::rerank_images`] is ready to score images.
     /// Checked before materializing local thumbnails or keyframes so uncached setups do zero
     /// disk/ffmpeg work.
@@ -277,6 +287,10 @@ enum HelperRequest<'a> {
         query: &'a str,
         documents: &'a [String],
     },
+    RerankDeep {
+        query: &'a str,
+        documents: &'a [String],
+    },
     RerankImages {
         query: &'a str,
         image_paths: &'a [String],
@@ -295,6 +309,7 @@ struct WorkerProcess {
     stdout: ChildStdout,
     pending_stdout: Vec<u8>,
     model_loaded: bool,
+    deep_model_loaded: bool,
     visual_model_loaded: bool,
 }
 
@@ -334,6 +349,7 @@ impl WorkerProcess {
             stdout,
             pending_stdout: Vec::new(),
             model_loaded: false,
+            deep_model_loaded: false,
             visual_model_loaded: false,
         })
     }
@@ -397,6 +413,8 @@ pub struct RerankSubprocessInterpreter {
     args: Vec<String>,
     model_id: String,
     request_timeout: Duration,
+    deep_request_timeout: Duration,
+    deep_enabled: bool,
     visual_request_timeout: Duration,
     startup_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
@@ -425,6 +443,8 @@ impl RerankSubprocessInterpreter {
             args,
             model_id,
             request_timeout: RERANK_REQUEST_TIMEOUT,
+            deep_request_timeout: DEEP_RERANK_REQUEST_TIMEOUT,
+            deep_enabled: true,
             visual_request_timeout: VISUAL_RERANK_REQUEST_TIMEOUT,
             startup_timeout: RERANK_STARTUP_TIMEOUT,
             worker: Mutex::new(None),
@@ -466,6 +486,7 @@ impl RerankSubprocessInterpreter {
     /// Overrides request and startup deadlines, including the first model-loading request.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
+        self.deep_request_timeout = timeout;
         self.visual_request_timeout = timeout;
         self.startup_timeout = timeout;
         self
@@ -488,7 +509,7 @@ impl RerankSubprocessInterpreter {
         let deep_active = std::env::var_os("EIDX_RERANK_DEEP").as_deref()
             != Some(std::ffi::OsStr::new("0"))
             && deep_rerank_model_cached();
-        let interpreter = Self::from_command(
+        let mut interpreter = Self::from_command(
             "uv",
             uv_helper_args(script),
             DEFAULT_RERANK_MODEL.to_string(),
@@ -498,11 +519,8 @@ impl RerankSubprocessInterpreter {
         .with_visual_availability(move || {
             probe_visual_script.is_file() && visual_rerank_model_cached()
         });
-        if deep_active {
-            interpreter.with_timeout(DEEP_RERANK_REQUEST_TIMEOUT)
-        } else {
-            interpreter
-        }
+        interpreter.deep_enabled = deep_active;
+        interpreter
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
@@ -554,9 +572,15 @@ impl RerankSubprocessInterpreter {
         }
 
         let worker = guard.as_mut().expect("worker initialized above");
-        let loading = matches!(req, HelperRequest::Rerank { .. }) && !worker.model_loaded;
+        let loading = match req {
+            HelperRequest::Rerank { .. } => !worker.model_loaded,
+            HelperRequest::RerankDeep { .. } => !worker.deep_model_loaded,
+            _ => false,
+        };
         let timeout = if loading {
             self.startup_timeout
+        } else if matches!(req, HelperRequest::RerankDeep { .. }) {
+            self.deep_request_timeout
         } else {
             self.request_timeout
         };
@@ -576,6 +600,16 @@ impl RerankSubprocessInterpreter {
                 }
                 worker.model_loaded = true;
                 self.started.store(true, Ordering::SeqCst);
+            } else if let HelperRequest::RerankDeep { documents, .. } = req
+                && resp.ok
+                && resp.scores.as_ref().is_some_and(|scores| {
+                    scores.len() == documents.len()
+                        && scores
+                            .iter()
+                            .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+                })
+            {
+                worker.deep_model_loaded = true;
             }
             Ok(resp)
         });
@@ -599,6 +633,28 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError> {
         let response = self.call(&HelperRequest::Rerank { query, documents })?;
         Ok(response.scores.expect("validated under the worker lock"))
+    }
+
+    fn rerank_deep(
+        &self,
+        query: &str,
+        documents: &[String],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        if !self.deep_enabled {
+            return Ok(None);
+        }
+        let response = self.call(&HelperRequest::RerankDeep { query, documents })?;
+        // A model error is a valid protocol response. Keep the warm small
+        // model alive. Transport failures are handled by call() as usual.
+        if !response.ok {
+            return Ok(None);
+        }
+        Ok(response.scores.filter(|scores| {
+            scores.len() == documents.len()
+                && scores
+                    .iter()
+                    .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+        }))
     }
 
     fn supports_visual_rerank(&self) -> bool {

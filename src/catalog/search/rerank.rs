@@ -3,26 +3,32 @@
 //! - Stage 2: optional visual reranking (`Qwen3-VL-Reranker-2B-mlx-4bit`) over visual
 //!   (`Image | Video`) slots in the top five, combining `max(text_prob, vl_prob)` so photos
 //!   improve without disturbing OCR-rich screenshots, transcripts, or documents.
-use super::super::{Catalog, Match, Result, SearchQuery};
+use super::{Candidate, Catalog, Pool, Result};
 use crate::connector::{ItemMediaKind, MaterializedItem, SourceKind, is_still_image_path};
 use crate::interpreter::{RerankInterpreter, extract_keyframe_jpeg, render_bounded_image_jpeg};
-use rusqlite::params;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// An image takes part in text reranking when its stored OCR text is at least this long. On the dev
 /// split of the private hill climb, every photo target had at most 59 OCR characters and every
 /// screenshot target at least 79, so 100 keeps photos out and nearly every screenshot in.
-const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
+pub(super) const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
 /// Leading distinct Items from the fused ranking eligible for text reranking (chosen on the
 /// private hill-climb dev split; non-rerankable photos stay pinned in place, and repeated
 /// Segments of one Item share a single slot budget so long multi-segment videos cannot starve
 /// later documents).
-const RERANK_CANDIDATE_ITEMS: usize = 10;
+pub(super) const RERANK_CANDIDATE_ITEMS: usize = 10;
 /// Weight on the text cross-encoder relevance probability vs the fused base-rank prior.
 const RERANK_MODEL_WEIGHT: f64 = 0.80;
 const RERANK_PRIOR_WEIGHT: f64 = 1.0 - RERANK_MODEL_WEIGHT;
+
+// The optional second text pass sees only close or ambiguous leaders.
+const DEEP_MIN_TOP: f64 = 0.05;
+const DEEP_MAX_TOP: f64 = 0.70;
+const DEEP_MAX_MARGIN: f64 = 0.15;
+const DEEP_TOPK: usize = 8;
+const DEEP_BLEND: f64 = 0.50;
 
 /// Leading ranked slots inspected for Stage 2 visual reranking (chosen on the private hill-climb
 /// dev split: bounds latency to at most five images while covering ~90%+ top-5 photo recall).
@@ -59,221 +65,92 @@ pub(super) struct RerankEvidence {
     pub max_visual_prob: Option<f64>,
 }
 
-struct TextRerankStage {
-    matches: Option<Vec<Match>>,
-    item_probs: HashMap<i64, f64>,
-    confident_doc_winner: bool,
+#[derive(Default)]
+pub(super) struct Scores {
+    text_small: Option<f64>,
+    text_deep: Option<f64>,
+    pub visual: Option<f64>,
+}
+
+impl Scores {
+    pub(super) fn text(&self) -> Option<f64> {
+        self.text_small.map(|small| {
+            self.text_deep
+                .map_or(small, |deep| (1.0 - DEEP_BLEND) * small + DEEP_BLEND * deep)
+        })
+    }
+}
+
+fn valid(scores: &[f64], expected: usize) -> bool {
+    scores.len() == expected
+        && scores
+            .iter()
+            .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+}
+
+fn skip_visual(current: &[Candidate]) -> bool {
+    let mut distinct = current.iter().filter(|c| !c.duplicate);
+    let Some(top) = distinct.next() else {
+        return true;
+    };
+    let Some(prob) = top.rerank.text() else {
+        return false;
+    };
+    let second = distinct
+        .find(|c| c.hit.item_id != top.hit.item_id)
+        .and_then(|c| c.rerank.text());
+    if matches!(
+        top.hit.media_kind,
+        ItemMediaKind::Image | ItemMediaKind::Video
+    ) {
+        // An unscored photo can still displace a screenshot. No measured
+        // runner-up means there is no margin to justify skipping Stage 2.
+        prob >= VISUAL_SKIP_VISUAL_TOP_PROB
+            && second.is_some_and(|p| prob - p >= VISUAL_SKIP_VISUAL_MARGIN)
+    } else {
+        // A document is pinned in Stage 2, even against an unscored photo.
+        prob >= VISUAL_SKIP_DOC_TOP_PROB
+            && second.is_none_or(|p| prob - p >= VISUAL_SKIP_DOC_MARGIN)
+    }
 }
 
 impl Catalog {
-    pub(super) fn rerank_matches(
+    pub(super) fn rerank_pool(
         &self,
-        base: &[Match],
-        query: &SearchQuery,
-    ) -> Result<(Option<Vec<Match>>, RerankEvidence)> {
-        let Some(reranker) = self.reranker.as_deref() else {
-            return Ok((None, RerankEvidence::default()));
-        };
-        let Some(raw) = query.text.as_deref() else {
-            return Ok((None, RerankEvidence::default()));
-        };
-        let stripped = super::strip_request_phrasing(raw.trim());
-        let text = if stripped.is_empty() {
-            raw.trim()
-        } else {
-            stripped
-        };
-        let stage1 = self.text_rerank_stage(base, text, query, reranker)?;
-        self.visual_rerank_stage(base, stage1, text, reranker)
-    }
-
-    fn text_rerank_stage(
-        &self,
-        base: &[Match],
+        pool: &mut Pool,
         text: &str,
-        query: &SearchQuery,
         reranker: &dyn RerankInterpreter,
-    ) -> Result<TextRerankStage> {
-        let mut candidates = Vec::new();
-        let mut documents = Vec::new();
-        let mut slots = Vec::new();
-        let mut document_indices = HashMap::new();
-        let mut distinct_items = HashSet::new();
-        for (slot, m) in base.iter().enumerate() {
-            if !distinct_items.contains(&m.item_id)
-                && distinct_items.len() >= RERANK_CANDIDATE_ITEMS
-            {
-                break;
-            }
-            distinct_items.insert(m.item_id);
-            if m.media_kind == ItemMediaKind::Image && !self.image_has_rerankable_text(m.item_id)? {
-                continue;
-            }
-            let passage = self.rerank_passage(m.item_id, text)?;
-            if passage.trim().chars().count() < 20 {
-                continue;
-            }
-            slots.push(slot);
-            let index = *document_indices.entry(m.item_id).or_insert_with(|| {
-                documents.push(passage);
-                documents.len() - 1
-            });
-            candidates.push((m.clone(), slot + 1, index));
+    ) {
+        if !text_stage(pool, text, reranker) {
+            pool.candidates.truncate(pool.base_len);
         }
-        if slots.is_empty() {
-            return Ok(TextRerankStage {
-                matches: None,
-                item_probs: HashMap::new(),
-                confident_doc_winner: false,
-            });
+        if reranker.supports_visual_rerank() && !skip_visual(&pool.candidates) {
+            // Visual preparation never invalidates a completed text pass.
+            let _ = self.visual_rerank_stage(&mut pool.candidates, text, reranker);
         }
-        for (or_rank, m) in self
-            .transcript_or_candidates(text, query)?
-            .into_iter()
-            .enumerate()
-        {
-            if document_indices.contains_key(&m.item_id)
-                || m.media_kind == ItemMediaKind::Image
-                || self
-                    .apply_item_filters(vec![m.clone()], query, 1)?
-                    .is_empty()
-            {
-                continue;
-            }
-            let passage = self.rerank_passage(m.item_id, text)?;
-            if passage.trim().chars().count() < 20 {
-                continue;
-            }
-            let rank = base
-                .iter()
-                .position(|b| b.item_id == m.item_id)
-                .map_or(21 + or_rank, |i| i + 1);
-            let candidate = base
-                .iter()
-                .find(|b| b.item_id == m.item_id)
-                .cloned()
-                .unwrap_or(m);
-            document_indices.insert(candidate.item_id, documents.len());
-            candidates.push((candidate, rank, documents.len()));
-            documents.push(passage);
-        }
-        let Ok(probabilities) = reranker.rerank(text, &documents) else {
-            return Ok(TextRerankStage {
-                matches: None,
-                item_probs: HashMap::new(),
-                confident_doc_winner: false,
-            });
-        };
-        if probabilities.len() != documents.len()
-            || probabilities
-                .iter()
-                .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
-        {
-            return Ok(TextRerankStage {
-                matches: None,
-                item_probs: HashMap::new(),
-                confident_doc_winner: false,
-            });
-        }
-        let item_probs: HashMap<i64, f64> = document_indices
-            .into_iter()
-            .map(|(item_id, idx)| (item_id, probabilities[idx]))
-            .collect();
-        let mut ordered: Vec<_> = candidates
-            .into_iter()
-            .map(|(m, rank, index)| {
-                (
-                    m,
-                    RERANK_MODEL_WEIGHT * probabilities[index]
-                        + RERANK_PRIOR_WEIGHT / (1.0 + rank as f64 / 10.0),
-                )
-            })
-            .collect();
-        ordered.sort_by(|a, b| b.1.total_cmp(&a.1));
-        // Each Segment has its own fused prior, while sharing its Item's model probability.
-        let replacements: Vec<_> = ordered.into_iter().map(|(m, _)| m).collect();
-        let assigned: HashSet<_> = replacements
-            .iter()
-            .take(slots.len())
-            .map(|m| (m.item_id, m.segment_id))
-            .collect();
-        let mut result = Vec::new();
-        let mut replacement = replacements.iter().take(slots.len());
-        for (i, m) in base.iter().enumerate() {
-            if slots.contains(&i) {
-                result.push(replacement.next().expect("one candidate per slot").clone());
-            } else if !assigned.contains(&(m.item_id, m.segment_id)) {
-                result.push(m.clone());
-            }
-        }
-        for m in replacements {
-            if !result
-                .iter()
-                .any(|b| b.item_id == m.item_id && b.segment_id == m.segment_id)
-            {
-                result.push(m);
-            }
-        }
-        let confident_doc_winner = result.first().is_some_and(|top| {
-            let is_visual = matches!(top.media_kind, ItemMediaKind::Image | ItemMediaKind::Video);
-            let (min_top, min_margin) = if is_visual {
-                (VISUAL_SKIP_VISUAL_TOP_PROB, VISUAL_SKIP_VISUAL_MARGIN)
-            } else {
-                (VISUAL_SKIP_DOC_TOP_PROB, VISUAL_SKIP_DOC_MARGIN)
-            };
-            item_probs.get(&top.item_id).copied().is_some_and(|top_p| {
-                let second_p = result
-                    .iter()
-                    .skip(1)
-                    .find(|m| m.item_id != top.item_id)
-                    .and_then(|m| item_probs.get(&m.item_id).copied())
-                    .unwrap_or(0.0);
-                top_p >= min_top && (top_p - second_p) >= min_margin
-            })
-        });
-        Ok(TextRerankStage {
-            matches: Some(result),
-            item_probs,
-            confident_doc_winner,
-        })
     }
 
     fn visual_rerank_stage(
         &self,
-        base: &[Match],
-        stage1: TextRerankStage,
+        current: &mut [Candidate],
         text: &str,
         reranker: &dyn RerankInterpreter,
-    ) -> Result<(Option<Vec<Match>>, RerankEvidence)> {
-        let TextRerankStage {
-            matches: stage1_matches,
-            item_probs: text_probs,
-            confident_doc_winner,
-        } = stage1;
-        let evidence_without_visual = |matches: Option<&[Match]>| -> RerankEvidence {
-            let current = matches.unwrap_or(base);
-            let top_id = current.first().map(|m| m.item_id);
-            RerankEvidence {
-                top_text_prob: top_id.and_then(|id| text_probs.get(&id).copied()),
-                top_visual_prob: None,
-                max_text_prob: text_probs.values().copied().reduce(f64::max),
-                max_visual_prob: None,
-            }
-        };
-        if !reranker.supports_visual_rerank() || confident_doc_winner {
-            let ev = evidence_without_visual(stage1_matches.as_deref());
-            return Ok((stage1_matches, ev));
-        }
-        let current = stage1_matches.as_deref().unwrap_or(base);
-        let visual_candidates: Vec<(usize, &Match)> = current
+    ) -> Result<()> {
+        let visual_candidates: Vec<_> = current
             .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.duplicate)
             .take(VISUAL_RERANK_CANDIDATE_SLOTS)
             .enumerate()
-            .filter(|(_, m)| matches!(m.media_kind, ItemMediaKind::Image | ItemMediaKind::Video))
+            .filter(|(_, (_, c))| {
+                matches!(
+                    c.hit.media_kind,
+                    ItemMediaKind::Image | ItemMediaKind::Video
+                )
+            })
             .collect();
         if visual_candidates.len() < 2 {
-            let ev = evidence_without_visual(stage1_matches.as_deref());
-            return Ok((stage1_matches, ev));
+            return Ok(());
         }
 
         // Resolve local paths and timestamps on this thread (SQLite), skipping visual slots that
@@ -282,7 +159,7 @@ impl Catalog {
         enum VisualPrep {
             Direct {
                 path: PathBuf,
-                guard: MaterializedItem,
+                _guard: MaterializedItem,
             },
             RenderStill {
                 path: PathBuf,
@@ -294,15 +171,15 @@ impl Catalog {
                 _guard: MaterializedItem,
             },
         }
-        let mut kept_text_slots: Vec<(usize, Match, f64)> = Vec::new();
-        let mut prepared: Vec<(usize, Match, VisualPrep)> =
-            Vec::with_capacity(visual_candidates.len());
+        let mut participating = Vec::new();
+        let mut prepared = Vec::with_capacity(visual_candidates.len());
         let mut needs_temp_dir = false;
-        for (slot, m) in visual_candidates {
-            if let Some(tp) = text_probs.get(&m.item_id).copied()
+        for (rank, (slot, candidate)) in visual_candidates {
+            let m = &candidate.hit;
+            if let Some(tp) = candidate.rerank.text()
                 && tp >= VISUAL_SKIP_TEXT_PROB_FLOOR
             {
-                kept_text_slots.push((slot, m.clone(), tp));
+                participating.push((slot, rank, tp));
                 continue;
             }
             let Some(source) = self.load_source_for_item(m.item_id)? else {
@@ -311,7 +188,9 @@ impl Catalog {
             if source.kind == SourceKind::Rclone {
                 continue;
             }
-            let Ok(materialized) = self.materialize_preview_for_source(&source, &m.locator) else {
+            let Ok(materialized) =
+                self.materialize_preview_for_source(&source, &candidate.item_locator)
+            else {
                 continue;
             };
             let path = materialized.path().to_path_buf();
@@ -319,7 +198,7 @@ impl Catalog {
             let job = if still && is_pil_native_image_path(&path) {
                 VisualPrep::Direct {
                     path,
-                    guard: materialized,
+                    _guard: materialized,
                 }
             } else if still {
                 needs_temp_dir = true;
@@ -341,12 +220,11 @@ impl Catalog {
                     _guard: materialized,
                 }
             };
-            prepared.push((slot, m.clone(), job));
+            prepared.push((slot, rank, job));
         }
         // If no visual slot needs 2B-VL (or fewer than 2 total visual slots participate), keep Stage 1.
-        if prepared.is_empty() || (kept_text_slots.len() + prepared.len()) < 2 {
-            let ev = evidence_without_visual(stage1_matches.as_deref());
-            return Ok((stage1_matches, ev));
+        if prepared.is_empty() || (participating.len() + prepared.len()) < 2 {
+            return Ok(());
         }
 
         let temp_dir = if needs_temp_dir {
@@ -391,166 +269,133 @@ impl Catalog {
         });
 
         let mut vl_slots = Vec::with_capacity(prepared.len());
-        let mut vl_matches = Vec::with_capacity(prepared.len());
         let mut image_paths = Vec::with_capacity(prepared.len());
-        let mut materialized_guards: Vec<MaterializedItem> = Vec::new();
-        for ((slot, m, job), resolved) in prepared.into_iter().zip(resolved_paths) {
+        // Keep all materialization guards alive through inference.
+        for ((slot, rank, _), resolved) in prepared.iter().zip(resolved_paths) {
             if let Some(img_path) = resolved {
-                if let VisualPrep::Direct { guard, .. } = job {
-                    materialized_guards.push(guard);
-                }
-                vl_slots.push(slot);
-                vl_matches.push(m);
+                vl_slots.push((*slot, *rank));
                 image_paths.push(img_path);
             }
         }
-        if vl_slots.is_empty() || (kept_text_slots.len() + vl_slots.len()) < 2 {
-            let ev = evidence_without_visual(stage1_matches.as_deref());
-            return Ok((stage1_matches, ev));
+        if vl_slots.is_empty() || participating.len() + vl_slots.len() < 2 {
+            return Ok(());
         }
-
-        let Ok(Some(vl_probs)) = reranker.rerank_images(text, &image_paths) else {
-            let ev = evidence_without_visual(stage1_matches.as_deref());
-            return Ok((stage1_matches, ev));
+        let Ok(Some(probs)) = reranker.rerank_images(text, &image_paths) else {
+            return Ok(());
         };
-        drop(materialized_guards);
-        drop(temp_dir);
-
-        if vl_probs.len() != vl_slots.len()
-            || vl_probs
-                .iter()
-                .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
-        {
-            let ev = evidence_without_visual(stage1_matches.as_deref());
-            return Ok((stage1_matches, ev));
+        if !valid(&probs, vl_slots.len()) {
+            return Ok(());
         }
-
-        let mut vl_prob_by_item: HashMap<i64, f64> = HashMap::with_capacity(vl_matches.len());
-        let mut participating_slots: Vec<usize> =
-            Vec::with_capacity(kept_text_slots.len() + vl_slots.len());
-        let mut ordered: Vec<(usize, Match, f64)> =
-            Vec::with_capacity(kept_text_slots.len() + vl_slots.len());
-        for (slot, m, tp) in kept_text_slots {
-            participating_slots.push(slot);
-            let score = VISUAL_RERANK_MODEL_WEIGHT * tp
-                + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (slot + 1) as f64 / 10.0);
-            ordered.push((slot, m, score));
+        for ((slot, rank), prob) in vl_slots.into_iter().zip(probs) {
+            let scores = &mut current[slot].rerank;
+            scores.visual = Some(prob);
+            participating.push((slot, rank, scores.text().map_or(prob, |p| p.max(prob))));
         }
-        for ((slot, m), vl_prob) in vl_slots.into_iter().zip(vl_matches).zip(vl_probs) {
-            vl_prob_by_item
-                .entry(m.item_id)
-                .and_modify(|prev| *prev = prev.max(vl_prob))
-                .or_insert(vl_prob);
-            participating_slots.push(slot);
-            // Keep strong Stage-1 text evidence for screenshots and transcribed videos while
-            // letting pure photos (and visual-only clips) win via their visual score.
-            let prob = text_probs
-                .get(&m.item_id)
-                .copied()
-                .map_or(vl_prob, |tp| tp.max(vl_prob));
-            let score = VISUAL_RERANK_MODEL_WEIGHT * prob
-                + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (slot + 1) as f64 / 10.0);
-            ordered.push((slot, m, score));
-        }
-        participating_slots.sort_unstable();
-        ordered.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-
-        let mut result = current.to_vec();
-        for (slot, (_, m, _)) in participating_slots.into_iter().zip(ordered) {
-            result[slot] = m;
-        }
-        let top_id = result.first().map(|m| m.item_id);
-        let evidence = RerankEvidence {
-            top_text_prob: top_id.and_then(|id| text_probs.get(&id).copied()),
-            top_visual_prob: top_id.and_then(|id| vl_prob_by_item.get(&id).copied()),
-            max_text_prob: text_probs.values().copied().reduce(f64::max),
-            max_visual_prob: vl_prob_by_item.values().copied().reduce(f64::max),
+        let mut slots: Vec<_> = participating.iter().map(|&(slot, _, _)| slot).collect();
+        slots.sort_unstable();
+        let score = |rank: usize, prob: f64| {
+            VISUAL_RERANK_MODEL_WEIGHT * prob
+                + VISUAL_RERANK_PRIOR_WEIGHT / (1.0 + (rank + 1) as f64 / 10.0)
         };
-        Ok((Some(result), evidence))
-    }
-
-    /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.
-    /// Only images with at least [`IMAGE_RERANK_MIN_OCR_CHARS`] characters of OCR take part.
-    fn image_has_rerankable_text(&self, item_id: i64) -> Result<bool> {
-        let chars: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(LENGTH(content)), 0) FROM interpretations WHERE item_id=?1 AND kind='ocr'",
-            [item_id],
-            |r| r.get(0),
-        )?;
-        Ok(chars >= IMAGE_RERANK_MIN_OCR_CHARS)
-    }
-
-    fn transcript_or_candidates(&self, text: &str, query: &SearchQuery) -> Result<Vec<Match>> {
-        let tokens: Vec<_> = text
-            .split_whitespace()
-            .map(|w| w.replace('"', ""))
-            .filter(|w| w.chars().any(char::is_alphanumeric))
-            .map(|w| format!("\"{w}\""))
-            .collect();
-        if tokens.is_empty() {
-            return Ok(Vec::new());
-        }
-        let expression = format!("content : ({})", tokens.join(" OR "));
-        let mut stmt = self.conn.prepare("SELECT interpretations.item_id, items.locator FROM interpretations_fts JOIN interpretations ON interpretations.id=interpretations_fts.rowid JOIN items ON items.id=interpretations.item_id JOIN sources ON sources.id=items.source_id WHERE interpretations_fts MATCH ?1 AND interpretations.kind='transcript' AND items.status='active' AND (?2 IS NULL OR sources.name=?2) ORDER BY bm25(interpretations_fts), items.id")?;
-        let rows = stmt.query_map(params![expression, query.source], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, locator) = row?;
-            if seen.insert(id) {
-                let candidate = self.match_for_locator(&locator, query.max_snippet_chars)?;
-                if candidate.media_kind == ItemMediaKind::Image
-                    || self
-                        .apply_item_filters(vec![candidate.clone()], query, 1)?
-                        .is_empty()
-                    || self.rerank_passage(id, text)?.trim().chars().count() < 20
-                {
-                    continue;
-                }
-                out.push(candidate);
-                if out.len() == 3 {
-                    break;
-                }
+        participating.sort_by(|a, b| {
+            score(b.1, b.2)
+                .total_cmp(&score(a.1, a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        // At most five slots. Track where each original candidate moved.
+        for (i, &slot) in slots.iter().enumerate() {
+            let from = participating[i].0;
+            current.swap(slot, from);
+            if let Some(moved) = participating[i + 1..].iter_mut().find(|m| m.0 == slot) {
+                moved.0 = from;
             }
         }
-        Ok(out)
-    }
-
-    fn rerank_passage(&self, item_id: i64, query: &str) -> Result<String> {
-        let mut stmt = self.conn.prepare("SELECT content FROM interpretations WHERE item_id=?1 AND kind IN ('text','pdf_text','ocr','transcript') ORDER BY id")?;
-        let rows = stmt.query_map([item_id], |r| r.get::<_, String>(0))?;
-        let query_words = words(query);
-        let mut best = String::new();
-        let mut best_score = -1.0;
-        for row in rows {
-            let content = row?;
-            let tokens: Vec<_> = content.split_whitespace().collect();
-            for start in (0..tokens.len()).step_by(160) {
-                let passage = tokens[start..tokens.len().min(start + 240)].join(" ");
-                let passage_words = words(&passage);
-                let score: f64 = query_words
-                    .intersection(&passage_words)
-                    .filter(|t| t.chars().count() > 2)
-                    .map(|t| (t.chars().count() as f64).sqrt())
-                    .sum();
-                if score > best_score {
-                    best_score = score;
-                    best = passage;
-                }
-            }
-        }
-        Ok(best)
+        Ok(())
     }
 }
 
-fn words(text: &str) -> HashSet<String> {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|w| !w.is_empty())
-        .map(str::to_string)
-        .collect()
+fn deep_scores(
+    reranker: &dyn RerankInterpreter,
+    text: &str,
+    documents: &[String],
+    small: &[f64],
+) -> Vec<Option<f64>> {
+    let mut scores = vec![None; small.len()];
+    let mut ranked: Vec<_> = (0..small.len()).collect();
+    ranked.sort_by(|&a, &b| small[b].total_cmp(&small[a]));
+    let [first, second, ..] = ranked.as_slice() else {
+        return scores;
+    };
+    let top = small[*first];
+    if top < DEEP_MIN_TOP || (top >= DEEP_MAX_TOP && top - small[*second] >= DEEP_MAX_MARGIN) {
+        return scores;
+    }
+    ranked.truncate(DEEP_TOPK);
+    let subset: Vec<_> = ranked.iter().map(|&i| documents[i].clone()).collect();
+    if let Ok(Some(deep)) = reranker.rerank_deep(text, &subset)
+        && valid(&deep, ranked.len())
+    {
+        for (i, p) in ranked.into_iter().zip(deep) {
+            scores[i] = Some(p);
+        }
+    }
+    scores
+}
+
+fn text_stage(pool: &mut Pool, text: &str, reranker: &dyn RerankInterpreter) -> bool {
+    let Some(mut batch) = pool.text.take() else {
+        return false;
+    };
+    let Ok(small) = reranker.rerank(text, &batch.documents) else {
+        return false;
+    };
+    if !valid(&small, batch.documents.len()) {
+        return false;
+    }
+    let deep = deep_scores(reranker, text, &batch.documents, &small);
+    for c in &mut pool.candidates {
+        if let Some(&index) = batch.indices.get(&c.hit.item_id) {
+            c.rerank.text_small = Some(small[index]);
+            c.rerank.text_deep = deep[index];
+        }
+    }
+    let score = |&(slot, rank): &(usize, usize)| {
+        RERANK_MODEL_WEIGHT
+            * pool.candidates[slot]
+                .rerank
+                .text()
+                .expect("scored competitor")
+            + RERANK_PRIOR_WEIGHT / (1.0 + rank as f64 / 10.0)
+    };
+    batch
+        .competitors
+        .sort_by(|a, b| score(b).total_cmp(&score(a)));
+    // Pin non-text slots. An admitted transcript can win a text slot, in
+    // which case its former position disappears and the displaced hit trails.
+    let assigned: HashSet<_> = batch
+        .competitors
+        .iter()
+        .take(batch.slots.len())
+        .map(|&(i, _)| pool.candidates[i].key())
+        .collect();
+    let mut order = Vec::new();
+    let mut slots = batch.slots.into_iter().peekable();
+    let mut ranked = batch.competitors.into_iter().map(|(i, _)| i);
+    for (i, c) in pool.candidates[..pool.base_len].iter().enumerate() {
+        if slots.next_if_eq(&i).is_some() {
+            order.push(ranked.next().expect("one competitor per slot"));
+        } else if !assigned.contains(&c.key()) {
+            order.push(i);
+        }
+    }
+    order.extend(ranked);
+    // Copies discovered through transcript OR are included on success but
+    // never receive a score or take a slot from a distinct Item.
+    order.extend((pool.base_len..pool.candidates.len()).filter(|&i| pool.candidates[i].duplicate));
+    let mut old: Vec<_> = pool.candidates.drain(..).map(Some).collect();
+    pool.candidates
+        .extend(order.into_iter().filter_map(|i| old[i].take()));
+    true
 }
 
 /// Image formats Pillow opens directly without spawning `ffmpeg`/`sips` for transcoding.
@@ -559,4 +404,47 @@ fn is_pil_native_image_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| PIL_EXTS.iter().any(|c| ext.eq_ignore_ascii_case(c)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Scores, deep_scores};
+    use crate::interpreter::{InterpreterError, RerankInterpreter};
+
+    struct Deep;
+    impl RerankInterpreter for Deep {
+        fn rerank(&self, _: &str, _: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            unreachable!()
+        }
+
+        fn rerank_deep(
+            &self,
+            _: &str,
+            documents: &[String],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            assert_eq!(documents, ["9", "8", "7", "6", "5", "4", "3", "2"]);
+            Ok(Some(vec![0.1; 8]))
+        }
+    }
+
+    #[test]
+    fn deep_pass_only_scores_the_leading_eight_and_blends_in_input_order() {
+        let documents: Vec<_> = (0..10).map(|i| i.to_string()).collect();
+        let small: Vec<_> = (0..10).map(|i| i as f64 / 10.0).collect();
+        let deep = deep_scores(&Deep, "test", &documents, &small);
+        assert_eq!(&deep[..2], &[None, None]);
+        assert_eq!(&deep[2..], &[Some(0.1); 8]);
+        let scores = Scores {
+            text_small: Some(small[9]),
+            text_deep: deep[9],
+            visual: None,
+        };
+        assert_eq!(scores.text(), Some(0.5));
+        for easy in [&[0.7, 0.4][..], &[0.049, 0.048], &[0.5]] {
+            assert_eq!(
+                deep_scores(&Deep, "test", &documents[..easy.len()], easy),
+                vec![None; easy.len()]
+            );
+        }
+    }
 }

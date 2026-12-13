@@ -679,3 +679,58 @@ fn clipstral_helper_transcodes_heic_images_to_bounded_jpeg() {
         String::from_utf8_lossy(&py.stderr)
     );
 }
+
+#[test]
+fn search_is_cache_only_for_text_and_reference_images_but_sync_can_fetch() {
+    let stub = r#"
+import json, os, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    offline = all(os.environ.get(k) == "1" for k in
+                  ("EIDX_CLIPSTRAL_CACHE_ONLY", "UV_OFFLINE", "HF_HUB_OFFLINE"))
+    axis = [1., 0.] if offline else [0., 1.]
+    print(json.dumps({"ok": True, "embedding": axis + [0.] * 1022}), flush=True)
+"#;
+    let adapter = ClipstralSubprocessInterpreter::from_command(
+        "python3",
+        vec!["-c".into(), stub.into()],
+        "synthetic",
+    );
+    let image = Path::new("test.png");
+    assert_eq!(adapter.embed_image(image).unwrap()[1], 1.);
+    assert_eq!(adapter.embed_text("test").unwrap()[0], 1.);
+    assert_eq!(adapter.embed_query_image(image).unwrap()[0], 1.);
+    assert_eq!(adapter.embed_image(image).unwrap()[1], 1.);
+}
+
+#[test]
+fn cache_miss_never_retries_online_in_search_helper() {
+    let script = r#"
+import runpy, sys, types
+engine = runpy.run_path(sys.argv[1])["ClipstralMlxEngine"]
+calls = []
+def download(model, **kwargs):
+    calls.append(kwargs.get("local_files_only", False))
+    if calls[-1]:
+        raise FileNotFoundError()
+    return "."
+sys.modules["huggingface_hub"] = types.SimpleNamespace(snapshot_download=download)
+try:
+    engine("synthetic/model", cache_only=True)._resolve_snapshot_dir()
+except FileNotFoundError:
+    pass
+else:
+    raise AssertionError("miss must fail locally")
+assert calls == [True]
+engine("synthetic/model")._resolve_snapshot_dir()
+assert calls == [True, True, False]
+"#;
+    assert!(
+        Command::new("python3")
+            .args(["-I", "-c", script])
+            .arg(helper_script_path())
+            .status()
+            .unwrap()
+            .success()
+    );
+}

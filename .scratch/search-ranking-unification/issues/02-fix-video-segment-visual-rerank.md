@@ -1,6 +1,6 @@
 # 02 — Fix Timestamped Video Segment Visual Reranking & Per-Segment VL Evidence
 
-**Status:** ready
+**Status:** done
 **Blocked by:** 01
 
 ## Why

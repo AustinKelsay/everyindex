@@ -21,6 +21,11 @@ pub trait VisualEmbeddingInterpreter: Send + Sync {
 
     fn embed_text(&self, text: &str) -> Result<Vec<f32>, InterpreterError>;
     fn embed_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError>;
+    /// A reference image comes from Search, where model downloads are disallowed.
+    fn embed_query_image(&self, path: &Path) -> Result<Vec<f32>, InterpreterError> {
+        self.embed_image(path)
+    }
+
     fn embed_video_frames(&self, frame_paths: &[PathBuf]) -> Result<Vec<f32>, InterpreterError>;
 }
 
