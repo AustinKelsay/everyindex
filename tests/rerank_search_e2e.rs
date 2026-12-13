@@ -1129,7 +1129,7 @@ mod invariants {
                 .unwrap()
                 .extend(paths.iter().map(|p| std::fs::read(p).unwrap()));
             // Only B clears 0.22. The prior still keeps A at slot zero.
-            Ok(Some(vec![0.21, 0.23][..paths.len()].to_vec()))
+            Ok(Some([0.21, 0.23][..paths.len()].to_vec()))
         }
     }
 
@@ -1153,29 +1153,45 @@ mod invariants {
 
     #[test]
     fn t2_topical_date_promotes_before_limit() {
-        let (tmp, catalog) = fixture();
-        let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("docs");
+        std::fs::create_dir(&root).unwrap();
+        for i in 0..55 {
+            std::fs::write(
+                root.join(format!("{i:02}.txt")),
+                format!("orchard budget entry {i:02}"),
+            )
+            .unwrap();
+        }
+        let path = tmp.path().join("catalog.sqlite");
+        let mut catalog = Catalog::open(&path).unwrap();
+        catalog.register_local_source(&root, Some("docs")).unwrap();
+        catalog
+            .sync_source("docs", &common::fast_stub_interpreters())
+            .unwrap();
+        let db = rusqlite::Connection::open(path).unwrap();
         let target = catalog
-            .search(&SearchQuery::new("orchard budget"))
+            .search(&SearchQuery::new("orchard budget").with_limit(55))
             .unwrap()
             .pop()
             .unwrap();
         db.execute("INSERT OR REPLACE INTO media_facts(item_id,captured_at_ns,size_bytes,modified_ns,facts_version,updated_at_ms) VALUES (?1,1717200000000000000,0,0,1,0)",[target.item_id]).unwrap();
         let q = SearchQuery::new("orchard budget from 2024");
         let full = catalog.search(&q.clone().with_limit(50)).unwrap();
+        assert_eq!(full.len(), 50);
         assert_eq!(full[0].item_id, target.item_id);
         for k in [1, 5, 10, 20, 50] {
-            assert_eq!(
-                catalog.search(&q.clone().with_limit(k)).unwrap(),
-                full[..k.min(full.len())]
-            );
+            assert_eq!(catalog.search(&q.clone().with_limit(k)).unwrap(), full[..k]);
         }
     }
 
     #[test]
     fn t3_filtered_exact_and_dense_hits_cannot_certify_video() {
-        let (_tmp, catalog) = video();
-        for query in ["orchard", "trees"] {
+        let (_tmp, mut catalog) = video();
+        for (query, semantic) in [("orchard", true), ("trees", true), ("orchard", false)] {
+            if !semantic {
+                catalog.set_text_interpreter(None);
+            }
             let q = SearchQuery::new(query);
             assert!(catalog.search_closest(&q).unwrap().confident);
             let q = q.with_media_filter(MediaFilter {

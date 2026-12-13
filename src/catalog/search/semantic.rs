@@ -1,5 +1,6 @@
 //! sqlite-vec kNN over stored text-chunk embeddings (`--semantic`), max-sim per Item.
 
+use super::ReadSnapshotGuard;
 use crate::catalog::snippet::{format_compact_snippet, truncate_chars};
 use crate::catalog::{Catalog, CatalogError, Match, Result};
 
@@ -18,15 +19,21 @@ pub(super) struct DenseMatch {
 
 impl Catalog {
     pub(super) fn active_text_chunk_count_for_source(&self, source: Option<&str>) -> Result<usize> {
+        let Some(model) = self.text_interpreter.as_deref() else {
+            return Ok(0);
+        };
         let mut stmt = self.conn.prepare_cached(
             "SELECT COUNT(*)
              FROM text_chunks
              JOIN items ON items.id = text_chunks.item_id
              JOIN sources ON sources.id = items.source_id
              WHERE items.status = 'active'
+               AND text_chunks.interpreter_name = ?2 AND text_chunks.interpreter_version = ?3
                AND (?1 IS NULL OR sources.name = ?1)",
         )?;
-        let count: i64 = stmt.query_row(params![source], |row| row.get(0))?;
+        let count: i64 = stmt.query_row(params![source, model.name(), model.version()], |row| {
+            row.get(0)
+        })?;
         Ok(count.max(0) as usize)
     }
 
@@ -41,6 +48,11 @@ impl Catalog {
         // Hard limit enforced by sqlite-vec on `vec0` `k = ?` queries.
         const SQLITE_VEC_MAX_K: usize = 4096;
 
+        let Some(model) = self.text_interpreter.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;
+        // k is global across the vec0 table, including out-of-scope models.
         let total: i64 = self
             .conn
             .query_row("SELECT COUNT(*) FROM text_chunks", [], |row| row.get(0))?;
@@ -64,6 +76,7 @@ impl Catalog {
             JOIN items ON items.id = text_chunks.item_id
             JOIN sources ON sources.id = items.source_id
             WHERE items.status = 'active'
+              AND text_chunks.interpreter_name = ?4 AND text_chunks.interpreter_version = ?5
               AND (?3 IS NULL OR sources.name = ?3)
             ORDER BY knn.distance ASC, items.id ASC
         "#;
@@ -75,9 +88,10 @@ impl Catalog {
             matches = Vec::new();
             let mut seen = HashSet::new();
             let mut stmt = self.conn.prepare_cached(knn_sql)?;
-            let rows = stmt.query_map(params![&query_blob, k as i64, source], |row| {
-                map_dense_row(row, max_snippet_chars)
-            })?;
+            let rows = stmt.query_map(
+                params![&query_blob, k as i64, source, model.name(), model.version()],
+                |row| map_dense_row(row, max_snippet_chars),
+            )?;
             for row in rows {
                 let dense = row?;
                 if seen.insert(dense.item.item_id) {
@@ -106,15 +120,17 @@ impl Catalog {
                 JOIN items ON items.id = text_chunks.item_id
                 JOIN sources ON sources.id = items.source_id
                 WHERE items.status = 'active'
+                  AND text_chunks.interpreter_name = ?3 AND text_chunks.interpreter_version = ?4
                   AND (?2 IS NULL OR sources.name = ?2)
                 ORDER BY distance ASC, items.id ASC
             "#;
             matches = Vec::new();
             let mut seen = HashSet::new();
             let mut stmt = self.conn.prepare_cached(exact_sql)?;
-            let rows = stmt.query_map(params![&query_blob, source], |row| {
-                map_dense_row(row, max_snippet_chars)
-            })?;
+            let rows = stmt.query_map(
+                params![&query_blob, source, model.name(), model.version()],
+                |row| map_dense_row(row, max_snippet_chars),
+            )?;
             for row in rows {
                 let dense = row?;
                 if seen.insert(dense.item.item_id) {

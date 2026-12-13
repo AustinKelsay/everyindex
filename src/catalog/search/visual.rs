@@ -1,5 +1,6 @@
 //! sqlite-vec visual kNN search over Clipstral embeddings, read inside one snapshot.
 
+use super::ReadSnapshotGuard;
 use crate::catalog::items::format_segment_locator;
 use crate::catalog::snippet::{format_compact_snippet, format_timestamp_ms, truncate_chars};
 use crate::catalog::{Catalog, CatalogError, Match, Result};
@@ -187,36 +188,6 @@ impl Catalog {
         }
 
         Ok(matches)
-    }
-}
-
-struct ReadSnapshotGuard<'a> {
-    conn: &'a rusqlite::Connection,
-    started_tx: bool,
-}
-
-impl<'a> ReadSnapshotGuard<'a> {
-    fn begin(conn: &'a rusqlite::Connection) -> rusqlite::Result<Self> {
-        if conn.is_autocommit() {
-            conn.execute_batch("BEGIN DEFERRED")?;
-            Ok(Self {
-                conn,
-                started_tx: true,
-            })
-        } else {
-            Ok(Self {
-                conn,
-                started_tx: false,
-            })
-        }
-    }
-}
-
-impl Drop for ReadSnapshotGuard<'_> {
-    fn drop(&mut self) {
-        if self.started_tx {
-            let _ = self.conn.execute_batch("ROLLBACK");
-        }
     }
 }
 

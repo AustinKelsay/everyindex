@@ -99,8 +99,10 @@ class ClipstralMlxEngine:
         image_size: int = DEFAULT_IMAGE_SIZE,
         frame_batch: int = DEFAULT_FRAME_BATCH,
         revision: str | None = None,
+        cache_only: bool = False,
     ) -> None:
         self.model_id = model_id
+        self.cache_only = cache_only
         self.preset = preset
         self.image_size = image_size
         self.frame_batch = frame_batch
@@ -141,6 +143,8 @@ class ClipstralMlxEngine:
                     **download_kwargs,
                 )
             except Exception:
+                if self.cache_only:
+                    raise
                 snap = snapshot_download(
                     self.model_id,
                     **download_kwargs,
@@ -477,6 +481,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Optional HuggingFace commit SHA or ref (default pinned SHA for {DEFAULT_MODEL_ID}: {DEFAULT_MODEL_REVISION})",
     )
     parser.add_argument(
+        "--cache-only", action="store_true",
+        default=os.environ.get("EIDX_CLIPSTRAL_CACHE_ONLY") == "1",
+        help="Require local weights and disable network access for search",
+    )
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="Validate helper CLI, protocol contract, and optional MLX dependency status without loading weights",
@@ -494,10 +503,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_check:
         return run_self_check(args.model)
 
+    if args.cache_only:
+        os.environ["HF_HUB_OFFLINE"] = "1"
     engine = ClipstralMlxEngine(
         args.model,
         preset=args.preset,
         revision=args.revision,
+        cache_only=args.cache_only,
     )
     for raw_line in sys.stdin:
         line = raw_line.strip()

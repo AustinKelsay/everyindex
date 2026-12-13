@@ -65,6 +65,36 @@ fn embed_semantic_query(text: &dyn TextEmbeddingInterpreter, query: &str) -> Opt
     }
 }
 
+struct ReadSnapshotGuard<'a> {
+    conn: &'a rusqlite::Connection,
+    started_tx: bool,
+}
+
+impl<'a> ReadSnapshotGuard<'a> {
+    fn begin(conn: &'a rusqlite::Connection) -> rusqlite::Result<Self> {
+        if conn.is_autocommit() {
+            conn.execute_batch("BEGIN DEFERRED")?;
+            Ok(Self {
+                conn,
+                started_tx: true,
+            })
+        } else {
+            Ok(Self {
+                conn,
+                started_tx: false,
+            })
+        }
+    }
+}
+
+impl Drop for ReadSnapshotGuard<'_> {
+    fn drop(&mut self) {
+        if self.started_tx {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
 type CandidateKey = (i64, Option<i64>);
 
 #[derive(Default)]
@@ -149,7 +179,7 @@ impl Catalog {
             } else {
                 None
             };
-            let raw_embedding = visual.embed_image(prepared.embed_path())?;
+            let raw_embedding = visual.embed_query_image(prepared.embed_path())?;
             drop(prepared);
             let normalized = l2_normalize_embedding(raw_embedding, visual.dimension())?;
             let knn_limit = fetch_limit.saturating_add(usize::from(self_item_id.is_some()));
@@ -241,8 +271,14 @@ impl Catalog {
                 .visual_cosine
                 .is_some_and(|v| v >= NO_MATCH_VISUAL_COSINE)
         });
-        // Preserve the existing availability fallback when a backend is absent.
-        let base = !pool.both_embeddings || exact_n > 0 || dense || visual;
+        // Unfiltered single-backend searches historically accept relaxed
+        // neighbors, including explicit low visual floors. Hard filters must
+        // never let such neighbors inherit confidence from a removed hit.
+        let accept_relaxed = !pool.both_embeddings
+            && plan.query.media_filter.is_empty()
+            && plan.query.decision_filters.is_empty()
+            && !candidates.is_empty();
+        let base = accept_relaxed || exact_n > 0 || dense || visual;
         let evidence = rerank::RerankEvidence {
             top_text_prob: candidates.first().and_then(|c| c.rerank.text()),
             top_visual_prob: candidates.first().and_then(|c| c.rerank.visual),

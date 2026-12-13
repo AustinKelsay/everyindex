@@ -12,6 +12,10 @@ python3 helpers/clipstral/clipstral_embed.py --self-check
 uv run --project helpers/clipstral helpers/clipstral/clipstral_embed.py --self-check
 ```
 
+Search runs text and reference-image queries with `EIDX_CLIPSTRAL_CACHE_ONLY=1`
+and offline settings for uv and Hugging Face. Use `--cache-only` for the same
+weight resolution when running the helper directly. Sync can populate the cache.
+
 ## Protocol (NDJSON over stdin/stdout)
 
 - `{"op": "ping"}` -> `{"ok": true, "model": "...", "dim": 1024}`
