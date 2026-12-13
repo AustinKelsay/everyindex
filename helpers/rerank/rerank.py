@@ -14,16 +14,6 @@ VISUAL_MODEL = "arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit"
 VISUAL_REVISION = "adea566fa8d913bf78bbded001f9419e21c62cf8"
 VISUAL_MAX_DIM = 384
 
-# Escalate ambiguous or tied Stage-1 text queries to the optional cached 4B model while
-# keeping easy queries (top1 >= 0.70 with >= 0.15 lead) and non-text queries (top1 < 0.05)
-# on the fast 0.6B path.
-DEEP_MIN_TOP = 0.05
-DEEP_MAX_TOP = 0.70
-DEEP_MAX_MARGIN = 0.15
-DEEP_BLEND = 0.50
-DEEP_TOPK = 8
-
-
 PATTERNS = ["*.json", "*.safetensors", "*.txt", "*.jinja"]
 
 
@@ -72,26 +62,23 @@ class Reranker:
         self.suffix = self.tok.encode(
             '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
             add_special_tokens=False)
-        self.escalator = None
-        if model_path is None and os.environ.get("EIDX_RERANK_DEEP") != "0":
-            esc_path = os.environ.get("EIDX_RERANK_DEEP_MODEL_PATH")
-            if not esc_path and not os.environ.get("EIDX_RERANK_MODEL_PATH"):
-                try:
-                    esc_path = snapshot_download(
-                        DEEP_MODEL,
-                        revision=DEEP_REVISION,
-                        allow_patterns=PATTERNS,
-                        local_files_only=True,
-                    )
-                except Exception:
-                    esc_path = None
-            if esc_path:
-                try:
-                    self.escalator = Reranker(model_path=esc_path)
-                except Exception:
-                    self.escalator = None
 
-    def _score_raw(self, query, documents):
+    @classmethod
+    def deep(cls):
+        """Resolve the optional model only when Rust requests a deep score."""
+        if os.environ.get("EIDX_RERANK_DEEP") == "0":
+            raise RuntimeError("deep_disabled")
+        path = os.environ.get("EIDX_RERANK_DEEP_MODEL_PATH")
+        if not path:
+            if os.environ.get("EIDX_RERANK_MODEL_PATH"):
+                raise RuntimeError("deep_not_configured")
+            from huggingface_hub import snapshot_download
+
+            path = snapshot_download(DEEP_MODEL, revision=DEEP_REVISION,
+                                     allow_patterns=PATTERNS, local_files_only=True)
+        return cls(model_path=path)
+
+    def score(self, query, documents):
         import mlx.core as mx
         seqs = [self.prefix + self.tok.encode(
             '<Instruct>: Given a personal file search query, retrieve the relevant document, screenshot text, or transcript that matches the query.\n<Query>: '
@@ -114,22 +101,6 @@ class Reranker:
             for idx, val in zip(idxs, scores.tolist()):
                 out[idx] = val
         return out
-
-    def score(self, query, documents):
-        out = self._score_raw(query, documents)
-        if self.escalator is None or len(out) < 2:
-            return out
-        ranked = sorted(range(len(out)), key=lambda i: out[i], reverse=True)
-        top1 = out[ranked[0]]
-        top2 = out[ranked[1]]
-        if top1 >= DEEP_MIN_TOP and (top1 < DEEP_MAX_TOP or (top1 - top2) < DEEP_MAX_MARGIN):
-            sub_idxs = ranked[:DEEP_TOPK]
-            sub_docs = [documents[i] for i in sub_idxs]
-            esc_scores = self.escalator._score_raw(query, sub_docs)
-            for idx, es in zip(sub_idxs, esc_scores):
-                out[idx] = (1.0 - DEEP_BLEND) * out[idx] + DEEP_BLEND * es
-        return out
-
 
 class VisualReranker:
     INSTRUCT = (
@@ -256,22 +227,23 @@ def main():
     if args.self_check:
         print(json.dumps(metadata))
         return
-    reranker = None
+    text_models = {}
     visual_reranker = None
     for line in sys.stdin:
         try:
             request = json.loads(line)
             if request.get("op") == "ping":
                 response = metadata
-            elif request.get("op") == "rerank":
+            elif request.get("op") in ("rerank", "rerank_deep"):
                 query, documents = request["query"], request["documents"]
                 if not isinstance(query, str) or not isinstance(documents, list) or not all(isinstance(d, str) for d in documents):
                     raise ValueError("invalid_request")
                 # Library diagnostics are never allowed onto the protocol or to echo inputs.
                 with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
-                    if reranker is None:
-                        reranker = Reranker()
-                    scores = reranker.score(query, documents)
+                    op = request["op"]
+                    if op not in text_models:
+                        text_models[op] = Reranker.deep() if op == "rerank_deep" else Reranker()
+                    scores = text_models[op].score(query, documents)
                 response = {"ok": True, "scores": scores}
             elif request.get("op") == "rerank_images":
                 query, image_paths = request["query"], request["image_paths"]

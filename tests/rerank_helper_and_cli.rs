@@ -557,3 +557,42 @@ for line in sys.stdin:
         vec![0.8]
     );
 }
+
+#[test]
+fn raw_text_ops_load_each_model_once_and_only_on_demand() {
+    let script = r#"
+import io, json, runpy, sys, types, os
+from unittest.mock import Mock
+module = runpy.run_path(sys.argv[1])
+loaded = []
+def load(path):
+    loaded.append(path)
+    return path, Mock()
+mx = types.ModuleType("mlx.core")
+mx.set_cache_limit = lambda _: None
+sys.modules.update({"mlx": types.SimpleNamespace(core=mx), "mlx.core": mx,
+                    "mlx_lm": types.SimpleNamespace(load=load),
+                    "huggingface_hub": types.SimpleNamespace(snapshot_download=None)})
+os.environ.update(EIDX_RERANK_MODEL_PATH="small", EIDX_RERANK_DEEP_MODEL_PATH="deep", EIDX_RERANK_DEEP="1")
+def score(self, query, docs):
+    return [0.4 if self.model == "small" else 0.9] * len(docs)
+module["Reranker"].score = score
+def requests():
+    for op in ["rerank", "rerank_deep", "rerank_deep", "rerank"]:
+        yield json.dumps(dict(op=op, query="test", documents=["a","b"]))
+        assert loaded == (["small"] if len(output.getvalue().splitlines()) == 1 else ["small","deep"])
+sys.argv = ["helper"]
+sys.stdin = requests()
+sys.stdout = output = io.StringIO()
+module["main"]()
+assert [json.loads(line)["scores"][0] for line in output.getvalue().splitlines()] == [0.4,0.9,0.9,0.4]
+"#;
+    assert!(
+        Command::new("python3")
+            .args(["-I", "-c", script])
+            .arg(helper())
+            .status()
+            .unwrap()
+            .success()
+    );
+}

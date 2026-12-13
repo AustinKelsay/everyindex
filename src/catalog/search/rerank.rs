@@ -23,6 +23,13 @@ pub(super) const RERANK_CANDIDATE_ITEMS: usize = 10;
 const RERANK_MODEL_WEIGHT: f64 = 0.80;
 const RERANK_PRIOR_WEIGHT: f64 = 1.0 - RERANK_MODEL_WEIGHT;
 
+// The optional second text pass sees only close or ambiguous leaders.
+const DEEP_MIN_TOP: f64 = 0.05;
+const DEEP_MAX_TOP: f64 = 0.70;
+const DEEP_MAX_MARGIN: f64 = 0.15;
+const DEEP_TOPK: usize = 8;
+const DEEP_BLEND: f64 = 0.50;
+
 /// Leading ranked slots inspected for Stage 2 visual reranking (chosen on the private hill-climb
 /// dev split: bounds latency to at most five images while covering ~90%+ top-5 photo recall).
 const VISUAL_RERANK_CANDIDATE_SLOTS: usize = 5;
@@ -61,12 +68,16 @@ pub(super) struct RerankEvidence {
 #[derive(Default)]
 pub(super) struct Scores {
     text_small: Option<f64>,
+    text_deep: Option<f64>,
     pub visual: Option<f64>,
 }
 
 impl Scores {
     pub(super) fn text(&self) -> Option<f64> {
-        self.text_small
+        self.text_small.map(|small| {
+            self.text_deep
+                .map_or(small, |deep| (1.0 - DEEP_BLEND) * small + DEEP_BLEND * deep)
+        })
     }
 }
 
@@ -88,15 +99,19 @@ fn skip_visual(current: &[Candidate]) -> bool {
     let second = distinct
         .find(|c| c.hit.item_id != top.hit.item_id)
         .and_then(|c| c.rerank.text());
-    let (floor, margin) = if matches!(
+    if matches!(
         top.hit.media_kind,
         ItemMediaKind::Image | ItemMediaKind::Video
     ) {
-        (VISUAL_SKIP_VISUAL_TOP_PROB, VISUAL_SKIP_VISUAL_MARGIN)
+        // An unscored photo can still displace a screenshot. No measured
+        // runner-up means there is no margin to justify skipping Stage 2.
+        prob >= VISUAL_SKIP_VISUAL_TOP_PROB
+            && second.is_some_and(|p| prob - p >= VISUAL_SKIP_VISUAL_MARGIN)
     } else {
-        (VISUAL_SKIP_DOC_TOP_PROB, VISUAL_SKIP_DOC_MARGIN)
-    };
-    prob >= floor && prob - second.unwrap_or(0.0) >= margin
+        // A document is pinned in Stage 2, even against an unscored photo.
+        prob >= VISUAL_SKIP_DOC_TOP_PROB
+            && second.is_none_or(|p| prob - p >= VISUAL_SKIP_DOC_MARGIN)
+    }
 }
 
 impl Catalog {
@@ -299,6 +314,34 @@ impl Catalog {
     }
 }
 
+fn deep_scores(
+    reranker: &dyn RerankInterpreter,
+    text: &str,
+    documents: &[String],
+    small: &[f64],
+) -> Vec<Option<f64>> {
+    let mut scores = vec![None; small.len()];
+    let mut ranked: Vec<_> = (0..small.len()).collect();
+    ranked.sort_by(|&a, &b| small[b].total_cmp(&small[a]));
+    let [first, second, ..] = ranked.as_slice() else {
+        return scores;
+    };
+    let top = small[*first];
+    if top < DEEP_MIN_TOP || (top >= DEEP_MAX_TOP && top - small[*second] >= DEEP_MAX_MARGIN) {
+        return scores;
+    }
+    ranked.truncate(DEEP_TOPK);
+    let subset: Vec<_> = ranked.iter().map(|&i| documents[i].clone()).collect();
+    if let Ok(Some(deep)) = reranker.rerank_deep(text, &subset)
+        && valid(&deep, ranked.len())
+    {
+        for (i, p) in ranked.into_iter().zip(deep) {
+            scores[i] = Some(p);
+        }
+    }
+    scores
+}
+
 fn text_stage(pool: &mut Pool, text: &str, reranker: &dyn RerankInterpreter) -> bool {
     let Some(mut batch) = pool.text.take() else {
         return false;
@@ -309,9 +352,11 @@ fn text_stage(pool: &mut Pool, text: &str, reranker: &dyn RerankInterpreter) -> 
     if !valid(&small, batch.documents.len()) {
         return false;
     }
+    let deep = deep_scores(reranker, text, &batch.documents, &small);
     for c in &mut pool.candidates {
         if let Some(&index) = batch.indices.get(&c.hit.item_id) {
             c.rerank.text_small = Some(small[index]);
+            c.rerank.text_deep = deep[index];
         }
     }
     let score = |&(slot, rank): &(usize, usize)| {
@@ -359,4 +404,47 @@ fn is_pil_native_image_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| PIL_EXTS.iter().any(|c| ext.eq_ignore_ascii_case(c)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::InterpreterError;
+
+    struct Deep;
+    impl RerankInterpreter for Deep {
+        fn rerank(&self, _: &str, _: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            unreachable!()
+        }
+
+        fn rerank_deep(
+            &self,
+            _: &str,
+            documents: &[String],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            assert_eq!(documents, ["9", "8", "7", "6", "5", "4", "3", "2"]);
+            Ok(Some(vec![0.1; 8]))
+        }
+    }
+
+    #[test]
+    fn deep_pass_only_scores_the_leading_eight_and_blends_in_input_order() {
+        let documents: Vec<_> = (0..10).map(|i| i.to_string()).collect();
+        let small: Vec<_> = (0..10).map(|i| i as f64 / 10.0).collect();
+        let deep = deep_scores(&Deep, "test", &documents, &small);
+        assert_eq!(&deep[..2], &[None, None]);
+        assert_eq!(&deep[2..], &[Some(0.1); 8]);
+        let scores = Scores {
+            text_small: Some(small[9]),
+            text_deep: deep[9],
+            visual: None,
+        };
+        assert_eq!(scores.text(), Some(0.5));
+        for easy in [&[0.7, 0.4][..], &[0.049, 0.048], &[0.5]] {
+            assert_eq!(
+                deep_scores(&Deep, "test", &documents[..easy.len()], easy),
+                vec![None; easy.len()]
+            );
+        }
+    }
 }
