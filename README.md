@@ -16,7 +16,7 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 | --- | --- | --- |
 | **Connectors** | Read **Items** in place across local and cloud **Sources**, never changing or hoarding them | Local Mac folders, macOS iCloud Drive (`SF_DATALESS`-aware; evicted placeholders are never downloaded), Apple Photos (read-only `Photos.sqlite` + media-filtered derivatives; iCloud-only videos are analysed from their local still), `rclone` remotes (Google Drive) |
 | **Interpreters** | Extract searchable meaning locally on Apple Silicon; cached per stage in `interpreter_runs` | **Apple Vision OCR**, **`pdftotext`**, **Clipstral MLX** (`8bit` default, `15s` video **Segments**, macOS `sips`/`ffmpeg` fallback for `.HEIC` & oversized PNGs), **Whisper** (`whisper-cli -mc 0 -sns`), **Clef** (`clef-flash` 9B default; `clef` 27B via `--clef-model clef`, `<= 1024px` JPEG render) |
-| **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**), reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
+| **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**) + dense semantic text + local MLX reranking (`0.6B` default, optional `--deep` `4B` and `--visual` `2B-VL`), offline date/place & media filters, reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
 | **Triage** | Typed, calibrated **Decisions** over **Matches** or message lists | Clef `noul` / `choice` / `score` questions with confidence and score thresholds; **Decisions** are stored in the **Catalog** only, never written to a **Source** |
 
 ---
@@ -130,20 +130,16 @@ eidx peek "/abs/path/to/recording.mov#15000-30000" --keyframe --transcript
 
 #### Local reranking, on by default
 
-`search` runs a local Qwen3-Reranker-0.6B (MLX 4-bit) pass over the top five Matches, with up to three
-transcript candidates added. Text, PDF, transcript and OCR-rich screenshot
-slots can reorder (an image needs at least 100 characters of stored OCR text; photos keep their
-position), and search confidence is unchanged. On the private eval it lifts held-out hit@1 from 0.691 to 0.729 (documents 0.662 to 0.738). It adds about
-50 ms to a search. Any helper failure silently returns the original Matches.
+`search` runs a local two-stage MLX reranking pass on Apple Silicon (sub-300 ms median full reranked search, ~235 ms across the private eval):
 
-It needs Apple Silicon and `uv`. The model is a one-time **335 MB** download of Apache-2.0
-weights into the Hugging Face cache, and **search never downloads it**: `eidx sync`
-(so the LaunchAgent) fetches it in the background after indexing when it is missing, and until it
-is cached, search simply skips reranking. To fetch it yourself, run `eidx fetch-rerank-model`;
-`eidx doctor` shows whether it is cached. Turn reranking off with `--no-rerank` (or
-`EIDX_RERANK=0`), which also stops Sync from downloading it. `EIDX_RERANK_MODEL_PATH`
-reuses an existing local model directory, and `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER`
-overrides the helper. See [helper setup and caching](helpers/rerank/README.md).
+- **Stage 1 (text, on by default once cached):** `Qwen3-Reranker-0.6B` (4-bit MLX, **335 MB**) scores the top **10 distinct Items** plus up to three transcript candidates. Text, PDF, transcript, and OCR-rich screenshot slots can reorder (an image needs at least 100 characters of stored OCR text; multi-segment videos count once so they cannot crowd out documents).
+- **Optional deep text escalation (`--deep`):** `Qwen3-Reranker-4B` (4-bit MLX, **2.2 GB**, fetched via `eidx fetch-rerank-model --deep`) steps in automatically *only* when a Stage-1 text query is vague, ambiguous, or closely tied (`0.05 <= top1` and `top1 < 0.70` or `top1 - top2 < 0.15`), blending `0.5/0.5` over the top 8 text candidates with zero slowdown on clear queries.
+- **Optional Stage 2 (visual, `--visual`):** `Qwen3-VL-Reranker-2B` (4-bit MLX, **1.8 GB**, fetched via `eidx fetch-rerank-model --visual`) compares local photos and video frames inside the top 5 results using `max(text_prob, vl_prob)` (70/30 blend with rank prior). Documents and audio keep their places, Apple Photos local JPEG previews are read in place without copying, remote `rclone` items are never downloaded, and slam-dunk text winners skip Stage 2 automatically.
+- **Confidence calibration:** Post-rerank cross-encoder scores rescue real matches that fell just below pre-rerank floors and veto weak visual-only false positives.
+
+On the private held-out eval, full reranking lifts `hit@1` to **0.768** (`R@5 = 0.928`, `MRR@20 = 0.842`; documents `0.800`, screenshots `0.778`, audio/video `1.000`, `neg_fp = 0.000`). Any helper failure silently returns the original Matches.
+
+It needs Apple Silicon and `uv`. All weights are Apache-2.0 downloads into the Hugging Face cache, and **search never downloads weights**: `eidx sync` (and the LaunchAgent) fetches the default 335 MB text model in the background when missing; opt into the optional 4B deep and 2B visual models once with `eidx fetch-rerank-model --deep --visual`. `eidx doctor` reports `rerank_model`, `deep_rerank_model`, and `visual_rerank_model`. Turn reranking off with `--no-rerank` (or `EIDX_RERANK=0`, or `EIDX_RERANK_DEEP=0` to disable only 4B escalation). `EIDX_RERANK_MODEL_PATH`, `EIDX_RERANK_DEEP_MODEL_PATH`, and `EIDX_VISUAL_RERANK_MODEL_PATH` reuse existing local model directories, and `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER` overrides the helper. See [helper setup and caching](helpers/rerank/README.md).
 MCP search accepts `"rerank": true` or `false` per request, overriding the server's setting;
 `eidx mcp setup` carries `--no-rerank` only when you turned it off. If the helper fails before
 its first successful model request, reranking stays off for the rest of that process, so restart
@@ -182,17 +178,22 @@ eidx --clef-model clef triage --source screens --all \
 eidx search --decision is_throwaway_clutter=yes --min-confidence 0.85 --source screens
 ```
 
-### 4. Filter by Media Facts
+### 4. Filter by Media Facts, Dates & Offline Places
 
-Every Sync records each Item's width, height, duration, whether it has sound, and its format. Filter any search by them, or list Items by them alone (newest first):
+Every Sync records each Item's width, height, duration, whether it has sound, format, capture date, GPS coordinates, and offline place names (read locally in pure Rust from Apple Photos reverse-geocoded places & moment titles, JPEG/TIFF EXIF, and `ffprobe` video tags — zero cloud geocoding). Filter any search by them, use natural-language date/place phrasing directly in your query, or list Items by them alone (newest first):
 
 ```bash
 eidx search --kind video --has-audio=false              # videos without sound
 eidx search "conference talk" --kind video --has-audio  # narrow a query
 eidx search --kind image --min-width 400 --min-height 400 --format jpeg,png,gif
+
+# Explicit or natural-language dates and offline places
+eidx --visual search "coastal lighthouse" --after 2025-03-01 --place "Oregon Coast"
+eidx --visual search --after "March 2025" --before "April 2025" --kind image
+eidx --visual search "photos from last month"
 ```
 
-A fact Everyindex could not check is unknown and matches no filter. For example, the sound of an Apple Photos video whose original is only in iCloud is unknown, because Everyindex never downloads it. MCP `search` takes the same filters (`kinds`, `has_audio`, `formats`, `min_width`, `min_height`), and `peek` shows the stored facts under `media`.
+A fact Everyindex could not check is unknown and matches no filter (when capture date is unavailable, `--after`/`--before` falls back to file modification time). For example, the sound of an Apple Photos video whose original is only in iCloud is unknown, because Everyindex never downloads it. MCP `search` takes the same filters (`kinds`, `has_audio`, `formats`, `min_width`, `min_height`, `after`, `before`, `place`), and `peek` shows the stored facts under `media`.
 
 `eidx triage` stores its **Decisions** in the **Catalog** (pass `--no-persist` to skip). It reports what to look at; it never touches the files themselves.
 
@@ -280,7 +281,7 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0011)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0015)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

@@ -57,19 +57,19 @@ eidx --visual \
 
 ![eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.](annotated/07-doctor-and-status.png)
 
-On Apple Silicon, `eidx doctor` reports two model caches. Search never downloads weights.
+On Apple Silicon, `eidx doctor` reports three local model caches. Search never downloads weights.
 
-Sync normally fetches the 335 MB text model. Run `eidx fetch-rerank-model --visual` to cache it and add the optional 1.8 GB visual model.
+Sync normally fetches the 335 MB text model. Run `eidx fetch-rerank-model --deep --visual` to add the optional 2.2 GB 4B deep text escalator and 1.8 GB visual photo reranker.
 
-- **Text:** Look for `rerank_model` followed by `cached`.
-- **Visual:** `visual_rerank_model` can say `not cached` and still be OK.
+- **Fast text:** Look for `rerank_model` followed by `cached`.
+- **Optional:** `deep_rerank_model` (4B) and `visual_rerank_model` (2B-VL) can say `not cached` and still be OK.
 - **Status:** The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.
 
-> **Two uses of --visual:** On sync and search, `--visual` enables Clipstral retrieval. On `fetch-rerank-model`, it adds a model that reorders existing Matches. Use `--no-rerank` to skip both reranking stages.
+> **Two uses of --visual:** On sync and search, `--visual` enables Clipstral retrieval. On `fetch-rerank-model`, `--deep` adds 4B text tie-breaking and `--visual` adds 2B photo reranking. Use `--no-rerank` to skip all reranking stages.
 
 ```bash
 eidx doctor
-eidx fetch-rerank-model --visual
+eidx fetch-rerank-model --deep --visual
 eidx doctor | grep rerank
 eidx status
 ```
@@ -83,12 +83,12 @@ eidx status
 | **Semantic text** (`qwen3-embedding:0.6b`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search, on by default via Ollama |
 | **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
 | **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
-| **Media facts** (`ffprobe` / Photos DB) | Images, video, audio | Dimensions, duration, sound, and format filters |
-| **Text reranker** (`Qwen3-Reranker-0.6B-4bit`) | Text within the first 10 distinct Items | 80% text relevance and 20% prior rank |
+| **Media facts** (`ffprobe` / EXIF / Photos) | Images, video, audio | Size, duration, sound, dates (`--after`/`--before`), and offline places (`--place`) |
+| **Text reranker** (`Qwen3-0.6B` / `4B`) | Top 10 distinct Items (`--deep` 4B on ties) | 80% text relevance and 20% prior rank |
 | **Visual reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`) | Local images and video thumbnails in the first 5 results | 70% of the stronger text or visual score and 30% prior rank |
 | **Clef** via Ollama | Items you choose to triage | Calibrated Decisions (Part 2) |
 
-Both rerankers run locally on Apple Silicon. The optional visual model (Apache-2.0) skips rclone Items to avoid downloads.
+All three rerankers run locally on Apple Silicon (Apache-2.0). The optional visual model skips rclone Items to avoid downloads.
 
 ---
 
@@ -102,15 +102,15 @@ Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** op
 
 `eidx search` combines words, meaning and optional Clipstral Matches.
 
-**Stage 1** checks text in the top 10 distinct Items. The two canary Segments count once, leaving room for the PDF.
+**Stage 1** checks text in the top 10 distinct Items (`0.6B`). The two canary Segments count once, leaving room for the PDF. Optional `--deep` `4B` steps in on vague or tied queries.
 
-**Stage 2** needs a cached model and at least two local images or videos in the top five. Only those slots can move. Documents and audio stay put.
+**Stage 2** scores local images and videos in the top five when cached. Documents and audio stay put. Post-rerank calibration filters weak false positives.
 
 - **Visual:** Clipstral finds the lighthouse by scene
 - **Speech:** Whisper locates the spoken phrase
 - **Look-alike:** `--image` ranks ocean_lighthouse_art.png closest at 0.7210
 
-> **Faster searches:** Stage 2 skips document-only results and clear document wins. HEIC and video thumbnails load in parallel. JPEG decoding overlaps GPU scoring.
+> **Sub-300 ms search:** Stage 2 skips slam-dunk winners. Apple Photos JPEG previews load in place, keeping full reranked search near 235 ms median.
 
 ```bash
 eidx --visual search "canary 503" --limit 4
@@ -167,7 +167,7 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80
 | `eidx search "words"` | Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end) |
 | `eidx --visual search "a scene"` | Fuses visual Matches above the 0.18 similarity floor |
 | `eidx --visual search --image <file>` | Look-alike Images and video Segments |
-| `eidx search --kind video --has-audio` | Items filtered by kind, sound, format, or minimum dimensions (standalone or with a query) |
+| `eidx search --kind image --after 2025-03-01 --place "Oregon Coast"` | Items filtered by kind, sound, format, size, offline dates (`--after`/`--before`), or local places (`--place`) |
 | `eidx search --decision key=outcome` | Matches filtered by a stored Decision |
 | `eidx peek <locator> --keyframe` | One bounded JPEG frame |
 | `eidx peek <locator> --transcript` | One bounded transcript window |
