@@ -7,12 +7,13 @@
 //! (`resources/derivatives/...`) on demand without copying the library, and
 //! refuses any in-library mutation.
 
+use super::sqlite_ro::{core_data_secs_to_unix_ns, open_readonly, table_columns};
 use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, LocalFolderConnector, MaterializedItem, MediaHints,
     ScannedItem, SourceKind,
 };
-use rusqlite::{Connection, OpenFlags};
-use std::collections::{HashMap, HashSet};
+use rusqlite::Connection;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
@@ -25,9 +26,6 @@ use media::{
     resolve_still_preview_in_root,
 };
 use revgeo::extract_place_from_revgeo_bplist;
-
-/// Seconds between Unix epoch (1970-01-01T00:00:00Z) and Apple Core Data epoch (2001-01-01T00:00:00Z).
-const CORE_DATA_EPOCH_OFFSET_SECS: f64 = 978_307_200.0;
 
 pub const PHOTOS_SCHEME: &str = "photos://";
 
@@ -143,11 +141,7 @@ impl ApplePhotosConnector {
                 )));
             }
         }
-        let conn = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|err| {
+        let conn = open_readonly(&db_path).map_err(|err| {
             let msg = err.to_string();
             if msg.contains("unable to open database file") || msg.contains("authorization denied") {
                 ConnectorError::Database(format!(
@@ -688,26 +682,6 @@ impl Connector for ApplePhotosConnector {
     fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
         self.load_media_hints()
     }
-}
-
-fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>, ConnectorError> {
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .map_err(|err| ConnectorError::Database(err.to_string()))?;
-    let cols = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| ConnectorError::Database(err.to_string()))?
-        .collect::<rusqlite::Result<HashSet<_>>>()
-        .map_err(|err| ConnectorError::Database(err.to_string()))?;
-    Ok(cols)
-}
-
-fn core_data_secs_to_unix_ns(secs: f64) -> i64 {
-    let unix_secs = secs + CORE_DATA_EPOCH_OFFSET_SECS;
-    if !unix_secs.is_finite() || unix_secs <= 0.0 {
-        return 0;
-    }
-    (unix_secs * 1_000_000_000.0) as i64
 }
 
 #[cfg(test)]

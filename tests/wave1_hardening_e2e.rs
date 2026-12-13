@@ -2,9 +2,10 @@
 
 use everyindex::catalog::{Catalog, PeekRequest, PeekView, SearchQuery, TriageOptions};
 use everyindex::connector::{
-    Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
-    RcloneConnector, SourceKind,
+    Connector, ConnectorError, IcloudDriveConnector, RcloneConnector, SourceKind,
 };
+#[cfg(target_os = "macos")]
+use everyindex::connector::{ItemMediaKind, LocalFolderConnector};
 #[cfg(feature = "eval")]
 use everyindex::eval::{
     BaselineDiff, ClefScorecard, DiffStatus, EvalConfig, MetricDiff, Scorecard, SyncMetrics,

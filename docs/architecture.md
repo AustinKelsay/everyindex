@@ -11,7 +11,7 @@ How `src/` is carved into deep **Modules**, where each **Seam** sits, and which 
 - **Leverage**: what callers get from Depth.
 - **Locality**: what maintainers get from Depth.
 
-> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the four storage Adapters are each a **Connector**. Write "Connector" there.
+> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the seven storage Adapters are each a **Connector**. Write "Connector" there.
 
 ## Layers
 
@@ -21,6 +21,9 @@ flowchart TB
         LF[LocalFolderConnector]
         IC[IcloudDriveConnector]
         AP[ApplePhotosConnector]
+        AN[AppleNotesConnector]
+        AVM[AppleVoiceMemosConnector]
+        BR[BrowserConnector]
         RC[RcloneConnector]
     end
     subgraph L2["2 · Interpreters (local models and extractors)"]
@@ -86,20 +89,25 @@ flowchart TB
 
 ### Connector (`src/connector/`)
 
-- **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, media_hints }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `MaterializedItem`, `MediaHints`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method. `media_hints` defaults to none; Apple Photos reads `ZWIDTH`, `ZHEIGHT` and `ZDURATION`.
-- **Seam:** a real one, with four production Adapters.
+- **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, materialize_preview, media_hints }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `MaterializedItem`, `MediaHints`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method. `media_hints` defaults to none; Apple Photos reads `ZWIDTH`, `ZHEIGHT` and `ZDURATION`.
+- **Seam:** a real one, with seven production Adapters.
 
   | Adapter | Locator | Notes |
   | --- | --- | --- |
   | `LocalFolderConnector` | absolute path | Walks the folder in place. |
   | `IcloudDriveConnector` | absolute path | Evicted (`SF_DATALESS` / `.<name>.icloud`) placeholders are scanned as `cloud_only` and never downloaded; materializing one fails with `CloudOnlyItem`. |
   | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only with a 5 s `busy_timeout`, caches schema queries and stat-fingerprint-validated hex derivative bucket listings across `scan()` and `materialize()`, and filters derivatives by media-kind-compatible extension at a clean `<uuid>` boundary. Local media and preview resolution lives in `apple_photos/media.rs`; the small `derivatives/masters/<bucket>` thumbnails are an Image's last local resort. A Video whose original is only in iCloud scans with `still_preview: true` when a still is local (its `masters` poster, else the middle `derivatives/cvt/<bucket>/<uuid>/` frame): `materialize` returns that image, Sync interprets it as an Image via `ScannedItem::for_interpretation` (OCR and visual embedding, no speech), the Item keeps `media_kind = video`, and `peek --keyframe` renders the still. |
+  | `AppleNotesConnector` | `notes://<root-hash>/note/<id>` or `notes://<root-hash>/attachment/<id>` | Reads active, unlocked notes from a Notes container or its `NoteStore.sqlite`. Decodes gzip and protobuf in Rust, falling back to the snippet or title. Uses local images and PDFs in Media and FallbackImages. Visual reranking shares one attachment inventory per Source per query. |
+  | `AppleVoiceMemosConnector` | `voicememos://<root-hash>/<id>` | Matches local M4A recordings with labels, capture dates and durations from `CloudRecordings.db`. Unlisted files use their names. Deleted and evicted rows suppress fallback. Renaming a recording updates search while retaining its transcript. |
+  | `BrowserConnector` | `browser://<root-hash>/<url-hash>` | Reads Ardia or other Chromium profiles (`Bookmarks`, `History`) and Safari (`Bookmarks.plist`, `History.db`). Each HTTP(S) bookmark or titled history page becomes a text Item. Saved titles and folders win over visits to the same URL. |
   | `RcloneConnector` | `rclone://<remote>/<path>` | Wraps local `rclone` (`lsjson --hash`). Items are materialized into a temp dir that is deleted on drop. |
 
 - **Invariants:**
   - `MaterializedItem` is either `Borrowed` (an existing local file) or `Temporary` (an owned `TempDir`, deleted on drop). Interpreters never leave copies behind.
   - No Connector can move, rename, copy, or delete an **Item** (ADR 0011).
-- **Tests:** `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
+  - For Notes, Voice Memos and Browser, `sqlite_ro.rs` takes a private temporary snapshot of each app database and its WAL. SQLite runs read-only on the snapshot and rebuilds shared memory there. A checkpoint or WAL reset during the copy causes a retry. Sync fails before marking Items stale if it cannot get a stable snapshot.
+  - `native.rs` keeps one inventory per scan. The SHA-256 hint covers the same UTF-8 text that Interpreters read. Local attachments and recordings stay in place. Media hints supply capture dates for time filters. When a note becomes locked or disappears, Sync drops its stale text and embeddings so Peek cannot return its previous body.
+- **Tests:** `native_connectors_e2e.rs` (synthetic app stores, exclusive WAL writers, CLI defaults under a temporary home, date filters, speech and visual reranking), `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
 
 ### Interpreter (`src/interpreter/`)
 
@@ -169,7 +177,7 @@ flowchart TB
 
 ## Where to change what
 
-- **A new Source kind:** add a read-only `Connector` Adapter, a `SourceKind` variant, and a `Catalog::register_*_source`, then extend `external_connectors_e2e.rs`. Record the substrate choice as an ADR.
+- **A new Source kind:** add a read-only `Connector` Adapter, a `SourceKind` variant, and a `Catalog::register_*_source`, then extend `external_connectors_e2e.rs` or `native_connectors_e2e.rs`. Record the substrate choice as an ADR.
 - **A new model or Interpreter:** add an Adapter behind the matching Interpreter trait, and bump `version()` so `interpreter_runs` re-runs it once. A/B it with `eidx-eval compare`.
 - **A new MCP tool:** add it to `tool_definitions()` with an honest `readOnlyHint`, bounded by an explicit cap. It must not mutate a **Source**; anything that would needs a new ADR overturning ADR 0011.
 - **File moves, renames, or cleanup:** out of scope. Leave them to the **Agent**'s own shell/`rclone` tools or a separate tool (ADR 0011).

@@ -462,6 +462,15 @@ impl Catalog {
             SourceKind::LocalFolder => self.register_local_source(Path::new(root), name),
             SourceKind::IcloudDrive => self.register_icloud_source(Path::new(root), name),
             SourceKind::ApplePhotos => self.register_apple_photos_source(Path::new(root), name),
+            SourceKind::AppleNotes => {
+                self.register_directory_source(kind, Path::new(root), name, "notes")
+            }
+            SourceKind::AppleVoiceMemos => {
+                self.register_directory_source(kind, Path::new(root), name, "voicememos")
+            }
+            SourceKind::Browser => {
+                self.register_directory_source(kind, Path::new(root), name, "browser")
+            }
             SourceKind::Rclone => self.register_rclone_source(root, name),
         }
     }
@@ -479,7 +488,18 @@ impl Catalog {
                 reason: "path does not exist".to_string(),
             });
         }
-        let canonical = std::fs::canonicalize(raw_path)?;
+        let mut canonical = std::fs::canonicalize(raw_path)?;
+        if kind == SourceKind::AppleNotes {
+            if canonical.is_file() && canonical.ends_with("NoteStore.sqlite") {
+                canonical.pop();
+            }
+            if !canonical.join("NoteStore.sqlite").is_file() {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: raw_path.display().to_string(),
+                    reason: "expected a Notes container or NoteStore.sqlite".into(),
+                });
+            }
+        }
         if !canonical.is_dir() {
             return Err(CatalogError::InvalidSourcePath {
                 path: canonical.display().to_string(),

@@ -233,6 +233,17 @@ impl Catalog {
             }
 
             let existing = existing_items.get(&scanned.locator);
+            let mut metadata_changed = false;
+            if let Some(existing) = existing
+                && existing.status == ItemStatus::Active
+                && matches!(
+                    source.kind,
+                    SourceKind::AppleVoiceMemos | SourceKind::AppleNotes
+                )
+                && scanned.media_kind != ItemMediaKind::Text
+            {
+                metadata_changed = self.refresh_native_metadata(existing.id, &scanned, now)?;
+            }
             // Interpreters see a still preview as an Image; the Item row keeps `scanned`.
             let interp_scanned = scanned.for_interpretation();
             if let Some(existing) = existing {
@@ -243,7 +254,8 @@ impl Catalog {
                     && existing.size_bytes == scanned.size_bytes
                     && scanned.content_hash_hint.as_deref() == Some(existing.content_hash.as_str());
 
-                if unchanged_stat || unchanged_by_hash_hint {
+                if unchanged_by_hash_hint || (unchanged_stat && scanned.content_hash_hint.is_none())
+                {
                     if !unchanged_stat {
                         metadata_only_updates.push((
                             existing.id,
@@ -261,7 +273,7 @@ impl Catalog {
                         now,
                         &mut report.errors,
                     )?;
-                    if outcome.updated {
+                    if outcome.updated || metadata_changed {
                         report.updated += 1;
                     } else if !outcome.had_error {
                         if unchanged_stat {
@@ -312,7 +324,7 @@ impl Catalog {
                     now,
                     &mut report.errors,
                 )?;
-                if outcome.updated {
+                if outcome.updated || metadata_changed {
                     report.updated += 1;
                 } else if !outcome.had_error {
                     report.skipped += 1;
@@ -442,6 +454,13 @@ impl Catalog {
             // stage marker, so a reactivated Item re-embeds) go with them.
             for item_id in stale_ids {
                 invalidate_item_text_embedding(&tx, item_id)?;
+                // A disappearing note may have just been password protected.
+                // Keep the stale locator, but never return the old body from Peek.
+                if source.kind == SourceKind::AppleNotes {
+                    clear_item_level_interpretations(&tx, item_id)?;
+                    clear_item_embeddings(&tx, item_id)?;
+                    clear_item_interpreter_runs(&tx, item_id)?;
+                }
             }
         }
         if !runs_cache.pending_markers.is_empty() {
@@ -464,9 +483,52 @@ impl Catalog {
         let embedded = self.run_text_embedding_stage(source.id, &source.name, interpreters)?;
         report.errors.extend(embedded.errors);
         // Width, height, duration, sound and format for search filters.
-        report.errors.extend(self.run_media_facts_stage(source)?);
+        report
+            .errors
+            .extend(self.run_media_facts_stage(source, connector.as_ref())?);
 
         Ok(report)
+    }
+
+    // A memo label or an attachment's parent can change without touching the
+    // audio/image. Preserve transcripts and OCR while refreshing searchable metadata.
+    fn refresh_native_metadata(&mut self, id: i64, item: &ScannedItem, now: i64) -> Result<bool> {
+        let unchanged: bool = self
+            .conn
+            .prepare_cached(
+                "SELECT relative_path=?2 AND (?3 IS NULL OR EXISTS (
+                SELECT 1 FROM interpretations WHERE item_id=?1 AND segment_id IS NULL
+                AND kind='locator_summary' AND content=?3)) FROM items WHERE id=?1",
+            )?
+            .query_row(params![id, item.relative_path, item.metadata_note], |r| {
+                r.get(0)
+            })?;
+        if unchanged {
+            return Ok(false);
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE items SET relative_path=?2,indexed_at_ms=?3,last_seen_at_ms=?3 WHERE id=?1",
+            params![id, item.relative_path, now],
+        )?;
+        tx.execute(
+            "UPDATE interpretations_fts SET relative_path=?2 WHERE rowid IN
+            (SELECT id FROM interpretations WHERE item_id=?1)",
+            params![id, item.relative_path],
+        )?;
+        if let Some(note) = &item.metadata_note {
+            let summary = Interpretation {
+                interpreter_name: "connector_locator_summary".into(),
+                interpreter_version: "1".into(),
+                kind: InterpretationKind::LocatorSummary,
+                content: note.clone(),
+            };
+            replace_item_interpretation(&tx, id, &item.relative_path, Some(&summary), now)?;
+        }
+        invalidate_item_text_embedding(&tx, id)?;
+        tx.execute("DELETE FROM media_facts WHERE item_id=?1", [id])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Reconciles legacy iCloud Drive `.name.icloud` placeholder locators onto their stable
@@ -840,6 +902,8 @@ fn persist_item_outputs(
     is_update: bool,
 ) -> rusqlite::Result<()> {
     if is_update {
+        // Same-length rendered edits may also change the capture timestamp.
+        tx.execute("DELETE FROM media_facts WHERE item_id=?1", [item_id])?;
         clear_item_level_interpretations(tx, item_id)?;
     }
     replace_item_interpretation(

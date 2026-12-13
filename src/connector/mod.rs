@@ -1,13 +1,20 @@
-//! Connectors provide the strictly read-only boundary for Sources (local folders, Apple
-//! iCloud/Photos, rclone clouds): they scan and temporarily materialize Items in place but
-//! never move, rename, copy, or delete them.
+//! Read-only Sources. Connectors scan in place and materialize Items for
+//! inspection without changing the Owner's files or app databases.
 
+pub mod apple_notes;
 pub mod apple_photos;
+pub mod apple_voice_memos;
+pub mod browser;
 pub mod icloud;
 pub mod local;
+mod native;
 pub mod rclone;
+mod sqlite_ro;
 
+pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
 pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
+pub use apple_voice_memos::{AppleVoiceMemosConnector, VOICEMEMOS_SCHEME};
+pub use browser::{BROWSER_SCHEME, BrowserConnector};
 pub use icloud::IcloudDriveConnector;
 pub use local::LocalFolderConnector;
 pub use rclone::{RCLONE_SCHEME, RcloneConnector};
@@ -25,6 +32,9 @@ pub enum SourceKind {
     LocalFolder,
     IcloudDrive,
     ApplePhotos,
+    AppleNotes,
+    AppleVoiceMemos,
+    Browser,
     Rclone,
 }
 
@@ -34,6 +44,9 @@ impl SourceKind {
             SourceKind::LocalFolder => "local_folder",
             SourceKind::IcloudDrive => "icloud_drive",
             SourceKind::ApplePhotos => "apple_photos",
+            SourceKind::AppleNotes => "apple_notes",
+            SourceKind::AppleVoiceMemos => "apple_voice_memos",
+            SourceKind::Browser => "browser",
             SourceKind::Rclone => "rclone",
         }
     }
@@ -44,6 +57,9 @@ impl SourceKind {
             "local" | "local_folder" => Some(SourceKind::LocalFolder),
             "icloud" | "icloud_drive" => Some(SourceKind::IcloudDrive),
             "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
+            "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
+            "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),
+            "browser" | "safari" | "ardia" => Some(SourceKind::Browser),
             "rclone" => Some(SourceKind::Rclone),
             _ => None,
         }
