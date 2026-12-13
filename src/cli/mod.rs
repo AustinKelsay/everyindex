@@ -633,14 +633,12 @@ pub(crate) fn prefetch_rerank_model(cli: &Cli) {
 }
 
 /// `eidx fetch-rerank-model`: the explicit, foreground version of the Sync prefetch.
-/// Pass `--deep` to also fetch the optional 2.2 GB 4B text escalator, and `--visual` for the
-/// optional 1.8 GB visual photo reranker.
+/// Downloads the single unified multimodal reranker (`Qwen3-VL-Reranker-2B-mlx-4bit`, `1.8 GB`)
+/// used for text, joint screenshot/video, and photo reranking.
 pub(crate) fn run_fetch_rerank_model(cli: &Cli, deep: bool) -> CliResult {
     use everyindex::interpreter::{
-        DEEP_RERANK_MODEL_DOWNLOAD_MB, RERANK_MODEL_DOWNLOAD_MB, VISUAL_RERANK_MODEL_DOWNLOAD_MB,
-        deep_rerank_model_cached, fetch_deep_rerank_model, fetch_rerank_model,
-        fetch_visual_rerank_model, helper_platform_supported, rerank_model_cached,
-        visual_rerank_model_cached,
+        RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model, helper_platform_supported,
+        rerank_model_cached,
     };
     if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
         return Err("local reranking needs macOS on Apple Silicon".into());
@@ -654,35 +652,18 @@ pub(crate) fn run_fetch_rerank_model(cli: &Cli, deep: bool) -> CliResult {
         .into());
     }
     if rerank_model_cached() {
-        println!("Reranker model already cached.");
+        println!("Unified multimodal reranker model already cached.");
     } else {
         eprintln!(
-            "Downloading the reranker model ({RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
+            "Downloading the unified multimodal reranker model ({RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
         );
         fetch_rerank_model(&helper)?;
-        println!("Reranker model downloaded.");
+        println!("Unified multimodal reranker model downloaded.");
     }
     if deep {
-        if deep_rerank_model_cached() {
-            println!("Deep reranker model (4B) already cached.");
-        } else {
-            eprintln!(
-                "Downloading the deep reranker model ({DEEP_RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
-            );
-            fetch_deep_rerank_model(&helper)?;
-            println!("Deep reranker model (4B) downloaded.");
-        }
-    }
-    if cli.visual {
-        if visual_rerank_model_cached() {
-            println!("Visual reranker model already cached.");
-        } else {
-            eprintln!(
-                "Downloading the visual reranker model ({VISUAL_RERANK_MODEL_DOWNLOAD_MB} MB; completes a partial download)..."
-            );
-            fetch_visual_rerank_model(&helper)?;
-            println!("Visual reranker model downloaded.");
-        }
+        println!(
+            "Note: --deep is no longer needed; the unified 2B-VL multimodal reranker handles text, screenshots, photos, and video in one model."
+        );
     }
     Ok(())
 }

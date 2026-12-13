@@ -495,16 +495,14 @@ const SEMANTIC_DENSE_DEPTH: usize = 20;
 /// 0.21 (Ledger `evals/hillclimb/ledgers/2026-12-09-visual-floor.md`): visual-only scores of
 /// 0.21-0.24 were mostly confident false positives on queries with no answer.
 const NO_MATCH_VISUAL_COSINE: f64 = 0.24;
-/// Post-rerank rescue floors: when pre-rerank signals fell just below cutoff, a strong Stage-1
-/// text or Stage-2 visual cross-encoder confirmation on the top result restores `confident = true`.
-const RERANK_CONFIDENT_TEXT_RESCUE: f64 = 0.50;
-const RERANK_CONFIDENT_VISUAL_RESCUE: f64 = 0.22;
+/// Post-rerank rescue floor: when pre-rerank signals fell just below cutoff, a strong unified
+/// `2B-VL` cross-encoder confirmation (text or visual) on the top result restores `confident = true`.
+const RERANK_CONFIDENT_RESCUE: f64 = 0.22;
 /// Post-rerank visual-only veto: when confidence rested solely on Clipstral visual cosine
 /// (`exact_n == 0` and `!dense_confident`) and Stage-2 visual reranking ran but rejected every
-/// candidate below `RERANK_VISUAL_VETO_FLOOR` (with no Stage-1 text score >= `RERANK_TEXT_VETO_FLOOR`),
+/// candidate below `RERANK_VETO_FLOOR` (with no Stage-1 text score >= `RERANK_VETO_FLOOR`),
 /// demote to `confident = false`.
-const RERANK_VISUAL_VETO_FLOOR: f64 = 0.08;
-const RERANK_TEXT_VETO_FLOOR: f64 = 0.10;
+const RERANK_VETO_FLOOR: f64 = 0.08;
 
 fn calibrate_confidence(
     base_confident: bool,
@@ -515,19 +513,17 @@ fn calibrate_confidence(
     if !base_confident {
         let rescued_by_text = evidence
             .top_text_prob
-            .is_some_and(|p| p >= RERANK_CONFIDENT_TEXT_RESCUE);
+            .is_some_and(|p| p >= RERANK_CONFIDENT_RESCUE);
         let rescued_by_visual = evidence
             .top_visual_prob
-            .is_some_and(|p| p >= RERANK_CONFIDENT_VISUAL_RESCUE);
+            .is_some_and(|p| p >= RERANK_CONFIDENT_RESCUE);
         return rescued_by_text || rescued_by_visual;
     }
     if exact_n == 0
         && !dense_confident
         && let Some(max_vl) = evidence.max_visual_prob
-        && max_vl < RERANK_VISUAL_VETO_FLOOR
-        && evidence
-            .max_text_prob
-            .is_none_or(|p| p < RERANK_TEXT_VETO_FLOOR)
+        && max_vl < RERANK_VETO_FLOOR
+        && evidence.max_text_prob.is_none_or(|p| p < RERANK_VETO_FLOOR)
     {
         return false;
     }

@@ -222,100 +222,8 @@ fn check_rerank_model(cli: &Cli) -> DoctorCheck {
         DoctorCheck {
             name,
             status: CheckStatus::Warn,
-            detail: format!("missing ({RERANK_MODEL_DOWNLOAD_MB} MB); search skips reranking until it is cached"),
+            detail: format!("missing ({RERANK_MODEL_DOWNLOAD_MB} MB unified multimodal model); search skips reranking until it is cached"),
             hint: Some("Run `eidx fetch-rerank-model` (also happens during `eidx sync`), or pass --no-rerank.".into()),
-        }
-    }
-}
-
-fn check_deep_rerank_model(cli: &Cli) -> DoctorCheck {
-    use everyindex::interpreter::{
-        DEEP_RERANK_MODEL_DOWNLOAD_MB, deep_rerank_model_cached, helper_platform_supported,
-    };
-    let name = "deep_rerank_model".to_string();
-    if !cli.rerank_enabled() {
-        return DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "reranking is off".into(),
-            hint: None,
-        };
-    }
-    if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
-        return DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "unavailable: deep reranking needs macOS on Apple Silicon".into(),
-            hint: None,
-        };
-    }
-    if std::env::var_os("EIDX_RERANK_DEEP").as_deref() == Some(std::ffi::OsStr::new("0")) {
-        return DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "off (EIDX_RERANK_DEEP=0)".into(),
-            hint: None,
-        };
-    }
-    if deep_rerank_model_cached() {
-        DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "cached".into(),
-            hint: None,
-        }
-    } else {
-        DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: format!(
-                "not cached (optional {DEEP_RERANK_MODEL_DOWNLOAD_MB} MB local 4B escalator for vague/ambiguous queries)"
-            ),
-            hint: Some(
-                "Optional: run `eidx fetch-rerank-model --deep` for higher accuracy on vague or ambiguous text queries.".into(),
-            ),
-        }
-    }
-}
-
-fn check_visual_rerank_model(cli: &Cli) -> DoctorCheck {
-    use everyindex::interpreter::{
-        VISUAL_RERANK_MODEL_DOWNLOAD_MB, helper_platform_supported, visual_rerank_model_cached,
-    };
-    let name = "visual_rerank_model".to_string();
-    if !cli.rerank_enabled() {
-        return DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "reranking is off".into(),
-            hint: None,
-        };
-    }
-    if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
-        return DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "unavailable: visual reranking needs macOS on Apple Silicon".into(),
-            hint: None,
-        };
-    }
-    if visual_rerank_model_cached() {
-        DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: "cached".into(),
-            hint: None,
-        }
-    } else {
-        DoctorCheck {
-            name,
-            status: CheckStatus::Ok,
-            detail: format!(
-                "not cached (optional {VISUAL_RERANK_MODEL_DOWNLOAD_MB} MB local visual photo reranker)"
-            ),
-            hint: Some(
-                "Optional: run `eidx fetch-rerank-model --visual` to visually rerank top-5 photo and video matches.".into(),
-            ),
         }
     }
 }
@@ -523,8 +431,6 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_clipstral_helper(cli),
         check_rerank_helper(cli),
         check_rerank_model(cli),
-        check_deep_rerank_model(cli),
-        check_visual_rerank_model(cli),
         check_query_log(cli),
         check_binary(
             "whisper_cli",

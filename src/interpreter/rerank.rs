@@ -12,23 +12,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_RERANK_MODEL: &str = "mlx-community/Qwen3-Reranker-0.6B-4bit";
+pub const DEFAULT_RERANK_MODEL: &str = "arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit";
 /// Pinned Hugging Face revision of [`DEFAULT_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
-pub const RERANK_MODEL_REVISION: &str = "5f324548f1d20c2b5a450f126fc6ef2fb1126524";
-/// Size of the one-time text reranker model download, in megabytes, for user-facing notes.
-pub const RERANK_MODEL_DOWNLOAD_MB: u32 = 335;
-pub const DEFAULT_DEEP_RERANK_MODEL: &str = "vserifsaglam/Qwen3-Reranker-4B-4bit-MLX";
-/// Pinned Hugging Face revision of [`DEFAULT_DEEP_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
-pub const DEEP_RERANK_MODEL_REVISION: &str = "9655b27c01d2ff1c49f7e672a04b70d630161b46";
-/// Size of the optional 4B deep text reranker escalator download, in megabytes.
-pub const DEEP_RERANK_MODEL_DOWNLOAD_MB: u32 = 2173;
-pub const DEFAULT_VISUAL_RERANK_MODEL: &str = "arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit";
-/// Pinned Hugging Face revision of [`DEFAULT_VISUAL_RERANK_MODEL`]; keep in step with `helpers/rerank/rerank.py`.
-pub const VISUAL_RERANK_MODEL_REVISION: &str = "adea566fa8d913bf78bbded001f9419e21c62cf8";
-/// Size of the one-time visual reranker model download, in megabytes, for user-facing notes.
-pub const VISUAL_RERANK_MODEL_DOWNLOAD_MB: u32 = 1796;
+pub const RERANK_MODEL_REVISION: &str = "adea566fa8d913bf78bbded001f9419e21c62cf8";
+/// Size of the one-time unified multimodal reranker download, in megabytes, for user-facing notes.
+pub const RERANK_MODEL_DOWNLOAD_MB: u32 = 1796;
+/// Backwards-compatible aliases pointing to the unified multimodal reranker model.
+pub const DEFAULT_VISUAL_RERANK_MODEL: &str = DEFAULT_RERANK_MODEL;
+pub const VISUAL_RERANK_MODEL_REVISION: &str = RERANK_MODEL_REVISION;
+pub const VISUAL_RERANK_MODEL_DOWNLOAD_MB: u32 = RERANK_MODEL_DOWNLOAD_MB;
 const RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
-const DEEP_RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const VISUAL_RERANK_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const RERANK_STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -78,11 +71,15 @@ fn has_cached_model_files(dir: &Path) -> bool {
     })
 }
 
-/// True when everything the helper needs to load the text reranker model is on disk, so a search
-/// can use it without downloading anything: `EIDX_RERANK_MODEL_PATH` names a model directory, or
-/// the pinned revision is complete in the Hugging Face cache. A filesystem probe only; never spawns.
+/// True when everything the helper needs to load the unified multimodal reranker model is on disk,
+/// so a search can use it without downloading anything: `EIDX_RERANK_MODEL_PATH` (or legacy
+/// `EIDX_VISUAL_RERANK_MODEL_PATH`) names a model directory, or the pinned revision is complete in
+/// the Hugging Face cache. A filesystem probe only; never spawns.
 pub fn rerank_model_cached() -> bool {
-    if let Some(path) = std::env::var_os("EIDX_RERANK_MODEL_PATH").filter(|v| !v.is_empty()) {
+    if let Some(path) = std::env::var_os("EIDX_RERANK_MODEL_PATH")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("EIDX_VISUAL_RERANK_MODEL_PATH").filter(|v| !v.is_empty()))
+    {
         return has_cached_model_files(Path::new(&path));
     }
     hub_cache_dir().is_some_and(|hub| {
@@ -97,43 +94,9 @@ pub fn rerank_model_cached() -> bool {
     })
 }
 
-/// True when the optional pinned 4B deep text reranker weights (`Qwen3-Reranker-4B-4bit-MLX`)
-/// are complete on disk (via `EIDX_RERANK_DEEP_MODEL_PATH` or the Hugging Face cache).
-/// A filesystem probe only; never spawns or downloads.
-pub fn deep_rerank_model_cached() -> bool {
-    if let Some(path) = std::env::var_os("EIDX_RERANK_DEEP_MODEL_PATH").filter(|v| !v.is_empty()) {
-        return has_cached_model_files(Path::new(&path));
-    }
-    hub_cache_dir().is_some_and(|hub| {
-        has_cached_model_files(
-            &hub.join(format!(
-                "models--{}",
-                DEFAULT_DEEP_RERANK_MODEL.replace('/', "--")
-            ))
-            .join("snapshots")
-            .join(DEEP_RERANK_MODEL_REVISION),
-        )
-    })
-}
-
-/// True when the pinned local visual reranker weights (`Qwen3-VL-Reranker-2B-mlx-4bit`) are
-/// complete on disk (via `EIDX_VISUAL_RERANK_MODEL_PATH` or the Hugging Face cache).
-/// A filesystem probe only; never spawns or downloads.
+/// Alias for [`rerank_model_cached`] since text and visual reranking share one unified model.
 pub fn visual_rerank_model_cached() -> bool {
-    if let Some(path) = std::env::var_os("EIDX_VISUAL_RERANK_MODEL_PATH").filter(|v| !v.is_empty())
-    {
-        return has_cached_model_files(Path::new(&path));
-    }
-    hub_cache_dir().is_some_and(|hub| {
-        has_cached_model_files(
-            &hub.join(format!(
-                "models--{}",
-                DEFAULT_VISUAL_RERANK_MODEL.replace('/', "--")
-            ))
-            .join("snapshots")
-            .join(VISUAL_RERANK_MODEL_REVISION),
-        )
-    })
+    rerank_model_cached()
 }
 
 fn uv_helper_args(script: &Path) -> Vec<String> {
@@ -168,24 +131,16 @@ fn fetch_launch_error(err: &std::io::Error) -> InterpreterError {
     }
 }
 
-/// Downloads the pinned reranker weights into the Hugging Face cache by running the helper's
-/// `--fetch` mode, in the foreground with its progress on this process's stderr and no deadline
-/// (the user can interrupt). Sends no Catalog, query or Source content. Also completes a partial
-/// snapshot.
+/// Downloads the pinned unified multimodal reranker weights (`1.8 GB`) into the Hugging Face cache
+/// by running the helper's `--fetch` mode in the foreground with progress on stderr.
+/// Sends no Catalog, query or Source content. Also completes a partial snapshot.
 pub fn fetch_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
     run_fetch_flag(helper_script.as_ref(), "--fetch")
 }
 
-/// Downloads the optional pinned 4B deep text reranker weights (`2.2 GB`) into the Hugging Face
-/// cache in the foreground (`--fetch-deep`). Never called during search.
-pub fn fetch_deep_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
-    run_fetch_flag(helper_script.as_ref(), "--fetch-deep")
-}
-
-/// Downloads the pinned visual reranker weights (`1.8 GB`) into the Hugging Face cache in the
-/// foreground (`--fetch-visual`). Never called during search.
+/// Alias for [`fetch_rerank_model`] since text and visual reranking share one unified model.
 pub fn fetch_visual_rerank_model(helper_script: impl AsRef<Path>) -> Result<(), InterpreterError> {
-    run_fetch_flag(helper_script.as_ref(), "--fetch-visual")
+    fetch_rerank_model(helper_script)
 }
 
 fn run_fetch_flag(helper_script: &Path, flag: &str) -> Result<(), InterpreterError> {
@@ -252,16 +207,6 @@ pub fn fetch_rerank_model_with_timeout(
 pub trait RerankInterpreter: Send + Sync {
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError>;
 
-    /// Optional raw scores for a second pass over selected documents.
-    /// Existing single-model implementations need no additional backend.
-    fn rerank_deep(
-        &self,
-        _query: &str,
-        _documents: &[String],
-    ) -> Result<Option<Vec<f64>>, InterpreterError> {
-        Ok(None)
-    }
-
     /// Cheap precondition indicating whether [`Self::rerank_images`] is ready to score images.
     /// Checked before materializing local thumbnails or keyframes so uncached setups do zero
     /// disk/ffmpeg work.
@@ -278,6 +223,18 @@ pub trait RerankInterpreter: Send + Sync {
     ) -> Result<Option<Vec<f64>>, InterpreterError> {
         Ok(None)
     }
+
+    /// Optional joint multimodal visual+text reranking. Each entry in `texts` pairs with the
+    /// corresponding entry in `image_paths`; empty strings score image-only (photos), while
+    /// non-empty passages score jointly (screenshots with OCR, video frames with transcript/OCR).
+    fn rerank_images_with_texts(
+        &self,
+        query: &str,
+        image_paths: &[PathBuf],
+        _texts: &[String],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        self.rerank_images(query, image_paths)
+    }
 }
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -287,13 +244,11 @@ enum HelperRequest<'a> {
         query: &'a str,
         documents: &'a [String],
     },
-    RerankDeep {
-        query: &'a str,
-        documents: &'a [String],
-    },
     RerankImages {
         query: &'a str,
         image_paths: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        texts: Option<&'a [String]>,
     },
 }
 #[derive(Deserialize)]
@@ -309,8 +264,6 @@ struct WorkerProcess {
     stdout: ChildStdout,
     pending_stdout: Vec<u8>,
     model_loaded: bool,
-    deep_model_loaded: bool,
-    visual_model_loaded: bool,
 }
 
 impl WorkerProcess {
@@ -349,8 +302,6 @@ impl WorkerProcess {
             stdout,
             pending_stdout: Vec::new(),
             model_loaded: false,
-            deep_model_loaded: false,
-            visual_model_loaded: false,
         })
     }
 
@@ -413,8 +364,6 @@ pub struct RerankSubprocessInterpreter {
     args: Vec<String>,
     model_id: String,
     request_timeout: Duration,
-    deep_request_timeout: Duration,
-    deep_enabled: bool,
     visual_request_timeout: Duration,
     startup_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
@@ -443,8 +392,6 @@ impl RerankSubprocessInterpreter {
             args,
             model_id,
             request_timeout: RERANK_REQUEST_TIMEOUT,
-            deep_request_timeout: DEEP_RERANK_REQUEST_TIMEOUT,
-            deep_enabled: true,
             visual_request_timeout: VISUAL_RERANK_REQUEST_TIMEOUT,
             startup_timeout: RERANK_STARTUP_TIMEOUT,
             worker: Mutex::new(None),
@@ -486,7 +433,6 @@ impl RerankSubprocessInterpreter {
     /// Overrides request and startup deadlines, including the first model-loading request.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = timeout;
-        self.deep_request_timeout = timeout;
         self.visual_request_timeout = timeout;
         self.startup_timeout = timeout;
         self
@@ -506,21 +452,14 @@ impl RerankSubprocessInterpreter {
         let script = helper_script.as_ref();
         let probe_script = script.to_path_buf();
         let probe_visual_script = script.to_path_buf();
-        let deep_active = std::env::var_os("EIDX_RERANK_DEEP").as_deref()
-            != Some(std::ffi::OsStr::new("0"))
-            && deep_rerank_model_cached();
-        let mut interpreter = Self::from_command(
+        Self::from_command(
             "uv",
             uv_helper_args(script),
             DEFAULT_RERANK_MODEL.to_string(),
         )
         .with_platform(std::env::consts::OS, std::env::consts::ARCH)
         .with_availability(move || probe_script.is_file() && rerank_model_cached())
-        .with_visual_availability(move || {
-            probe_visual_script.is_file() && visual_rerank_model_cached()
-        });
-        interpreter.deep_enabled = deep_active;
-        interpreter
+        .with_visual_availability(move || probe_visual_script.is_file() && rerank_model_cached())
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
@@ -572,15 +511,8 @@ impl RerankSubprocessInterpreter {
         }
 
         let worker = guard.as_mut().expect("worker initialized above");
-        let loading = match req {
-            HelperRequest::Rerank { .. } => !worker.model_loaded,
-            HelperRequest::RerankDeep { .. } => !worker.deep_model_loaded,
-            _ => false,
-        };
-        let timeout = if loading {
+        let timeout = if matches!(req, HelperRequest::Rerank { .. }) && !worker.model_loaded {
             self.startup_timeout
-        } else if matches!(req, HelperRequest::RerankDeep { .. }) {
-            self.deep_request_timeout
         } else {
             self.request_timeout
         };
@@ -600,16 +532,6 @@ impl RerankSubprocessInterpreter {
                 }
                 worker.model_loaded = true;
                 self.started.store(true, Ordering::SeqCst);
-            } else if let HelperRequest::RerankDeep { documents, .. } = req
-                && resp.ok
-                && resp.scores.as_ref().is_some_and(|scores| {
-                    scores.len() == documents.len()
-                        && scores
-                            .iter()
-                            .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
-                })
-            {
-                worker.deep_model_loaded = true;
             }
             Ok(resp)
         });
@@ -635,28 +557,6 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
         Ok(response.scores.expect("validated under the worker lock"))
     }
 
-    fn rerank_deep(
-        &self,
-        query: &str,
-        documents: &[String],
-    ) -> Result<Option<Vec<f64>>, InterpreterError> {
-        if !self.deep_enabled {
-            return Ok(None);
-        }
-        let response = self.call(&HelperRequest::RerankDeep { query, documents })?;
-        // A model error is a valid protocol response. Keep the warm small
-        // model alive. Transport failures are handled by call() as usual.
-        if !response.ok {
-            return Ok(None);
-        }
-        Ok(response.scores.filter(|scores| {
-            scores.len() == documents.len()
-                && scores
-                    .iter()
-                    .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
-        }))
-    }
-
     fn supports_visual_rerank(&self) -> bool {
         self.platform_supported
             && !self.visual_startup_failed.load(Ordering::SeqCst)
@@ -670,6 +570,26 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
         &self,
         query: &str,
         image_paths: &[PathBuf],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        self.rerank_images_inner(query, image_paths, None)
+    }
+
+    fn rerank_images_with_texts(
+        &self,
+        query: &str,
+        image_paths: &[PathBuf],
+        texts: &[String],
+    ) -> Result<Option<Vec<f64>>, InterpreterError> {
+        self.rerank_images_inner(query, image_paths, Some(texts))
+    }
+}
+
+impl RerankSubprocessInterpreter {
+    fn rerank_images_inner(
+        &self,
+        query: &str,
+        image_paths: &[PathBuf],
+        texts: Option<&[String]>,
     ) -> Result<Option<Vec<f64>>, InterpreterError> {
         if image_paths.is_empty() {
             return Ok(Some(Vec::new()));
@@ -690,6 +610,7 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
         let req = HelperRequest::RerankImages {
             query,
             image_paths: &path_strings,
+            texts,
         };
         let mut guard = self.worker.lock().map_err(|_| InterpreterError::Rerank {
             message: "Reranker worker mutex poisoned".to_string(),
@@ -707,7 +628,7 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
             }
         }
         let worker = guard.as_mut().expect("worker initialized above");
-        let timeout = if !worker.visual_model_loaded {
+        let timeout = if !worker.model_loaded {
             self.startup_timeout
         } else {
             self.visual_request_timeout
@@ -725,7 +646,7 @@ impl RerankInterpreter for RerankSubprocessInterpreter {
                     message: "invalid visual reranker scores".into(),
                 });
             }
-            worker.visual_model_loaded = true;
+            worker.model_loaded = true;
             self.visual_started.store(true, Ordering::SeqCst);
             Ok(resp)
         });

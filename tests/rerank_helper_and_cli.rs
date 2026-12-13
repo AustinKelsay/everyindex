@@ -39,24 +39,7 @@ fn helper_help_and_self_check_need_no_model_or_mlx() {
         everyindex::interpreter::RERANK_MODEL_REVISION,
         "the Rust cache probe and the helper must pin the same revision"
     );
-    assert_eq!(
-        metadata["deep_model"],
-        everyindex::interpreter::DEFAULT_DEEP_RERANK_MODEL
-    );
-    assert_eq!(
-        metadata["deep_revision"],
-        everyindex::interpreter::DEEP_RERANK_MODEL_REVISION,
-        "the Rust deep cache probe and the helper must pin the same revision"
-    );
-    assert_eq!(
-        metadata["visual_model"],
-        everyindex::interpreter::DEFAULT_VISUAL_RERANK_MODEL
-    );
-    assert_eq!(
-        metadata["visual_revision"],
-        everyindex::interpreter::VISUAL_RERANK_MODEL_REVISION,
-        "the Rust visual cache probe and the helper must pin the same revision"
-    );
+    assert_eq!(metadata["multimodal"], true);
     assert_eq!(metadata["max_tokens"], 512);
     assert_eq!(metadata["batch_size"], 8);
 }
@@ -559,7 +542,7 @@ for line in sys.stdin:
 }
 
 #[test]
-fn raw_text_ops_load_each_model_once_and_only_on_demand() {
+fn unified_helper_loads_one_multimodal_model_once_for_text_and_images() {
     let script = r#"
 import io, json, runpy, sys, types, os
 from unittest.mock import Mock
@@ -567,25 +550,36 @@ module = runpy.run_path(sys.argv[1])
 loaded = []
 def load(path):
     loaded.append(path)
-    return path, Mock()
+    proc = Mock()
+    proc.tokenizer.convert_tokens_to_ids.side_effect = lambda t: 1 if t == "yes" else 2
+    proc.tokenizer.encode.return_value = [1, 2]
+    return path, proc
 mx = types.ModuleType("mlx.core")
 mx.set_cache_limit = lambda _: None
 sys.modules.update({"mlx": types.SimpleNamespace(core=mx), "mlx.core": mx,
-                    "mlx_lm": types.SimpleNamespace(load=load),
+                    "mlx_vlm": types.SimpleNamespace(load=load),
                     "huggingface_hub": types.SimpleNamespace(snapshot_download=None)})
-os.environ.update(EIDX_RERANK_MODEL_PATH="small", EIDX_RERANK_DEEP_MODEL_PATH="deep", EIDX_RERANK_DEEP="1")
+os.environ.update(EIDX_RERANK_MODEL_PATH="unified_vl")
+seen_texts = []
 def score(self, query, docs):
-    return [0.4 if self.model == "small" else 0.9] * len(docs)
+    return [0.4] * len(docs)
+def score_images(self, query, image_paths, texts=None):
+    seen_texts.append(texts)
+    return [0.8 if (texts and texts[i]) else 0.5 for i in range(len(image_paths))]
 module["Reranker"].score = score
+module["Reranker"].score_images = score_images
 def requests():
-    for op in ["rerank", "rerank_deep", "rerank_deep", "rerank"]:
-        yield json.dumps(dict(op=op, query="test", documents=["a","b"]))
-        assert loaded == (["small"] if len(output.getvalue().splitlines()) == 1 else ["small","deep"])
+    yield json.dumps(dict(op="rerank", query="test", documents=["a", "b"]))
+    yield json.dumps(dict(op="rerank_images", query="test", image_paths=["p.png", "s.png"], texts=["", "ocr snippet"]))
+    yield json.dumps(dict(op="rerank", query="test", documents=["c"]))
 sys.argv = ["helper"]
 sys.stdin = requests()
 sys.stdout = output = io.StringIO()
 module["main"]()
-assert [json.loads(line)["scores"][0] for line in output.getvalue().splitlines()] == [0.4,0.9,0.9,0.4]
+assert loaded == ["unified_vl"], loaded
+assert seen_texts == [["", "ocr snippet"]], seen_texts
+rows = [json.loads(line)["scores"] for line in output.getvalue().splitlines()]
+assert rows == [[0.4, 0.4], [0.5, 0.8], [0.4]], rows
 "#;
     assert!(
         Command::new("python3")
@@ -598,19 +592,22 @@ assert [json.loads(line)["scores"][0] for line in output.getvalue().splitlines()
 }
 
 #[test]
-fn first_deep_rerank_uses_startup_timeout_then_warm_timeout() {
+fn rerank_images_with_texts_roundtrips_joint_passages_and_uses_shared_startup_timeout() {
     let code = r#"
 import json, sys, time
-deep_calls = 0
+first = True
 for line in sys.stdin:
     req = json.loads(line)
     op = req.get("op")
-    if op == "rerank":
+    if first:
+        first = False
+        time.sleep(0.30)
+    if op == "rerank_images":
+        texts = req.get("texts") or [""] * len(req["image_paths"])
+        scores = [0.9 if t else 0.2 for t in texts]
+        print(json.dumps({"ok": True, "scores": scores}), flush=True)
+    elif op == "rerank":
         print(json.dumps({"ok": True, "scores": [0.4 for _ in req["documents"]]}), flush=True)
-    elif op == "rerank_deep":
-        deep_calls += 1
-        time.sleep(0.35)
-        print(json.dumps({"ok": True, "scores": [0.9 for _ in req["documents"]]}), flush=True)
 "#;
     let client = RerankSubprocessInterpreter::from_command(
         "python3",
@@ -620,10 +617,18 @@ for line in sys.stdin:
     .with_timeout(std::time::Duration::from_millis(120))
     .with_startup_timeout(std::time::Duration::from_secs(2));
 
-    let docs = vec!["doc one".into()];
-    assert_eq!(client.rerank("q", &docs).unwrap(), vec![0.4]);
-    // First deep call lazily loads 4B and gets startup_timeout (2s > 0.35s).
-    assert_eq!(client.rerank_deep("q", &docs).unwrap(), Some(vec![0.9]));
-    // Subsequent warm deep call uses deep_request_timeout (120ms < 0.35s).
-    assert!(client.rerank_deep("q", &docs).is_err());
+    let paths = vec![PathBuf::from("photo.jpg"), PathBuf::from("shot.png")];
+    let texts = vec!["".to_string(), "invoice total 42".to_string()];
+    // First call (visual) gets startup_timeout (2s > 0.30s) and marks the shared model loaded.
+    assert_eq!(
+        client
+            .rerank_images_with_texts("invoice", &paths, &texts)
+            .unwrap(),
+        Some(vec![0.2, 0.9])
+    );
+    // Warm text call reuses the already-loaded model within 120ms.
+    assert_eq!(
+        client.rerank("invoice", &["doc".into()]).unwrap(),
+        vec![0.4]
+    );
 }

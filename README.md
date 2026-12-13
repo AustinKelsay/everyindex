@@ -16,7 +16,7 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 | --- | --- | --- |
 | **Connectors** | Read **Items** in place across local and cloud **Sources**, never changing or hoarding them | Local Mac folders, macOS iCloud Drive (`SF_DATALESS`-aware; evicted placeholders are never downloaded), Apple Photos (read-only `Photos.sqlite` + media-filtered derivatives; iCloud-only videos are analysed from their local still), `rclone` remotes (Google Drive) |
 | **Interpreters** | Extract searchable meaning locally on Apple Silicon; cached per stage in `interpreter_runs` | **Apple Vision OCR**, **`pdftotext`**, **Clipstral MLX** (`8bit` default, `15s` video **Segments**, macOS `sips`/`ffmpeg` fallback for `.HEIC` & oversized PNGs), **Whisper** (`whisper-cli -mc 0 -sns`), **Clef** (`clef-flash` 9B default; `clef` 27B via `--clef-model clef`, `<= 1024px` JPEG render) |
-| **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**) + dense semantic text + local MLX reranking (`0.6B` default, optional `--deep` `4B` and `--visual` `2B-VL`), offline date/place & media filters, reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
+| **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**) + dense semantic text + unified local MLX multimodal reranking (`Qwen3-VL-Reranker-2B` for text, joint image+OCR screenshots, photos & video frames), offline date/place & media filters, reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
 | **Triage** | Typed, calibrated **Decisions** over **Matches** or message lists | Clef `noul` / `choice` / `score` questions with confidence and score thresholds; **Decisions** are stored in the **Catalog** only, never written to a **Source** |
 
 ---
@@ -128,16 +128,18 @@ eidx --visual search --image ~/Desktop/Screens/sample.png
 eidx peek "/abs/path/to/recording.mov#15000-30000" --keyframe --transcript
 ```
 
-#### Local reranking, on by default
+#### Unified local multimodal reranking, on by default
 
-`search` runs a local two-stage MLX reranking pass on Apple Silicon (sub-300 ms median full reranked search, ~235 ms across the private eval):
+`search` runs a local two-stage MLX reranking pass on Apple Silicon powered by **one unified model** — **`Qwen3-VL-Reranker-2B`** (4-bit MLX, **1.8 GB**, Apache-2.0, fetched via `eidx fetch-rerank-model` or automatically on `eidx sync`):
 
-- **Stage 1 (text, on by default once cached):** `Qwen3-Reranker-0.6B` (4-bit MLX, **335 MB**) scores the top **10 distinct Items** plus up to three transcript candidates. Text, PDF, transcript, and OCR-rich screenshot slots can reorder (an image needs at least 100 characters of stored OCR text; multi-segment videos count once so they cannot crowd out documents).
-- **Optional deep text escalation (`--deep`):** `Qwen3-Reranker-4B` (4-bit MLX, **2.2 GB**, fetched via `eidx fetch-rerank-model --deep`) steps in automatically *only* when a Stage-1 text query is vague, ambiguous, or closely tied (`0.05 <= top1` and `top1 < 0.70` or `top1 - top2 < 0.15`), blending `0.5/0.5` over the top 8 text candidates with zero slowdown on clear queries.
-- **Optional Stage 2 (visual, `--visual`):** `Qwen3-VL-Reranker-2B` (4-bit MLX, **1.8 GB**, fetched via `eidx fetch-rerank-model --visual`) compares local photos and video frames inside the top 5 results using `max(text_prob, vl_prob)` (70/30 blend with rank prior). Documents and audio keep their places, Apple Photos local JPEG previews are read in place without copying, remote `rclone` items are never downloaded, and slam-dunk text winners skip Stage 2 automatically.
-- **Confidence calibration:** Post-rerank cross-encoder scores rescue real matches that fell just below pre-rerank floors and veto weak visual-only false positives.
+- **Stage 1 (batched text pass):** Scores the top **10 distinct Items** plus up to three transcript candidates directly through the Qwen3-VL language backbone (batches of 8, zero vision-tower overhead). Text, PDF, transcript, and OCR-rich screenshot slots reorder (`0.90/0.10` blend with fused rank prior; multi-segment videos count once so they cannot crowd out documents).
+- **Stage 2 (joint multimodal & visual pass):** Scores visual (`Image` / `Video`) slots inside the top 5 using `max(text_prob, vl_prob)` (`0.70/0.30` blend with rank prior):
+  - **Screenshots** (OCR >= 100 chars): joint **`(image + OCR)`** scoring so both visual layout and screen text contribute together.
+  - **Video Segments:** joint **`(midpoint frame + transcript/OCR)`** scoring when Stage-1 text is uncertain (`< 0.30`).
+  - **Photos:** image-only (`384 px`) scoring. Apple Photos local JPEG previews are read in place without copying, remote `rclone` items are never downloaded, and confident text winners skip Stage 2 automatically.
+- **Unified confidence calibration:** Because Stage 1 and Stage 2 share one model and one native probability scale, a single rescue floor (`0.22`) rescues real matches that fell just below pre-rerank cutoffs and a single veto floor (`0.08`) vetoes weak visual-only false positives.
 
-On the private held-out eval, full reranking lifts `hit@1` to **0.768** (`R@5 = 0.928`, `MRR@20 = 0.842`; documents `0.800`, screenshots `0.778`, audio/video `1.000`, `neg_fp = 0.000`). Any helper failure silently returns the original Matches.
+On the private held-out eval, unified `2B-VL` lifts held-out `hit@1` to **0.790** (`R@5 = 0.923`, `R@10 = 0.967`, `MRR@20 = 0.853`; documents `0.815`, screenshots `0.778`, photos `0.759`, audio/video `0.893` on `extra`, `neg_fp = 0.000` on `main`) while replacing the earlier three-model stack (`-2.51 GB` disk/RAM). Any helper failure silently returns the original Matches.
 
 It needs Apple Silicon and `uv`. All weights are Apache-2.0 downloads into the Hugging Face cache, and **search never downloads weights**: `eidx sync` (and the LaunchAgent) fetches the default 335 MB text model in the background when missing; opt into the optional 4B deep and 2B visual models once with `eidx fetch-rerank-model --deep --visual`. `eidx doctor` reports `rerank_model`, `deep_rerank_model`, and `visual_rerank_model`. Turn reranking off with `--no-rerank` (or `EIDX_RERANK=0`, or `EIDX_RERANK_DEEP=0` to disable only 4B escalation). `EIDX_RERANK_MODEL_PATH`, `EIDX_RERANK_DEEP_MODEL_PATH`, and `EIDX_VISUAL_RERANK_MODEL_PATH` reuse existing local model directories, and `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER` overrides the helper. See [helper setup and caching](helpers/rerank/README.md).
 MCP search accepts `"rerank": true` or `false` per request, overriding the server's setting;

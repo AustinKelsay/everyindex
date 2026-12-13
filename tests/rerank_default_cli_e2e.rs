@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 
 /// Pinned model revision; `rerank_helper_and_cli.rs` checks it against the helper.
-const REVISION: &str = "5f324548f1d20c2b5a450f126fc6ef2fb1126524";
+const REVISION: &str = "adea566fa8d913bf78bbded001f9419e21c62cf8";
 
 /// Whether this host can run the reranker helper at all (the tests below that expect the
 /// helper to be launched only hold there).
@@ -88,7 +88,7 @@ for line in sys.stdin:
     fn cache_model(&self) {
         let snapshot = self
             .hub()
-            .join("models--mlx-community--Qwen3-Reranker-0.6B-4bit/snapshots")
+            .join("models--arthurcollet--Qwen3-VL-Reranker-2B-mlx-4bit/snapshots")
             .join(REVISION);
         std::fs::create_dir_all(&snapshot).unwrap();
         for file in [
@@ -106,7 +106,7 @@ for line in sys.stdin:
         self.cache_model();
         let snapshot = self
             .hub()
-            .join("models--mlx-community--Qwen3-Reranker-0.6B-4bit/snapshots")
+            .join("models--arthurcollet--Qwen3-VL-Reranker-2B-mlx-4bit/snapshots")
             .join(REVISION);
         std::fs::remove_file(snapshot.join("tokenizer.json")).unwrap();
     }
@@ -240,7 +240,7 @@ fn sync_fetches_a_missing_model_only_when_reranking_is_on() {
     );
     assert_eq!(f.fetches(), 1);
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("335 MB"),
+        String::from_utf8_lossy(&out.stderr).contains("1796 MB"),
         "sync says what it is downloading: {}",
         String::from_utf8_lossy(&out.stderr)
     );
