@@ -1,57 +1,42 @@
 [
   {
-    "title": "Everyindex",
+    "title": "You know you saved it",
     "startSec": 0,
     "label": "Intro"
   },
   {
-    "title": "How Everyindex works",
-    "startSec": 4.6,
-    "label": "Overview"
+    "title": "One private search",
+    "startSec": 5,
+    "label": "Everyindex"
   },
   {
-    "title": "Index without copying",
-    "startSec": 12.6,
-    "label": "Part 1"
+    "title": "Find a slide in a recording",
+    "startSec": 11,
+    "label": "Video"
   },
   {
-    "title": "Search, then Peek",
-    "startSec": 21.4,
-    "label": "Part 2"
+    "title": "Find a photo from memory",
+    "startSec": 21,
+    "label": "Photos"
   },
   {
-    "title": "Three frames per Segment",
-    "startSec": 23.8,
-    "label": "Part 2"
+    "title": "One model ranks words and images",
+    "startSec": 30,
+    "label": "New in v0.2.9"
   },
   {
-    "title": "Offline dates, places and speed",
-    "startSec": 32.8,
-    "label": "Part 2"
+    "title": "Three tools for AI agents",
+    "startSec": 40,
+    "label": "Agents"
   },
   {
-    "title": "One unified multimodal reranker",
-    "startSec": 39.2,
-    "label": "Part 2"
+    "title": "Read-only by design",
+    "startSec": 46,
+    "label": "Privacy"
   },
   {
-    "title": "Calibrated Clef triage",
-    "startSec": 49.2,
-    "label": "Part 2"
-  },
-  {
-    "title": "Always on, strictly read-only",
-    "startSec": 54.8,
-    "label": "Part 3"
-  },
-  {
-    "title": "Three read-only MCP tools",
-    "startSec": 64,
-    "label": "Part 3"
-  },
-  {
-    "title": "Index in place. Find anything.",
-    "startSec": 70.8,
-    "label": "Outro"
+    "title": "Install Everyindex",
+    "startSec": 50,
+    "label": "Get started"
   }
 ]

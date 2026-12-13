@@ -1,5 +1,5 @@
 // Procedural ambient soundtrack for the Everyindex (eidx) explainer.
-// Calm detuned pad + scene-locked felt chimes + a closing chord, 48 kHz stereo,
+// 120 BPM bass and keys, soft percussion, UI foley and a closing chord, 48 kHz stereo,
 // exactly timing.duration seconds long (frame-locked to the video).
 // Loudness mastering (two-pass ffmpeg loudnorm to -16 LUFS, TP -1.5, LRA <= 5) happens in render.ts.
 //
@@ -10,8 +10,6 @@ import timing from "./timing.json";
 
 export const SAMPLE_RATE = 48000;
 
-type Scene = { id: string; kind: string; start: number; end: number; stages?: number[] };
-
 export function synthesizeSoundtrack(outWav: string): { samples: number; seconds: number } {
   const SR = SAMPLE_RATE;
   const DUR = timing.duration;
@@ -20,7 +18,7 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   const R = new Float32Array(N);
   const wetL = new Float32Array(N);
   const wetR = new Float32Array(N);
-  const scenes = timing.scenes as Scene[];
+  const scenes = timing.scenes;
 
   const panGains = (pan: number) => [Math.cos(((pan + 1) * Math.PI) / 4), Math.sin(((pan + 1) * Math.PI) / 4)];
 
@@ -35,21 +33,17 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   };
   const at = (id: string) => scenes.find((s) => s.id === id)!.start;
   const changes: [number, number[]][] = [
-    [0, C.Cmaj9],
-    [at("overview"), C.Am9],
-    [at("part1"), C.Fmaj9],
-    [at("part2"), C.G69],
-    [at("search"), C.Em7],
-    [at("filters"), C.Fmaj9],
-    [at("rerank"), C.Am9],
-    [at("clef"), C.Em7],
-    [at("part3"), C.Fmaj9],
-    [at("always"), C.G69],
-    [scenes.find((s) => s.id === "always")!.stages![1], C.Am9],
+    [0, C.Am9], [3, C.G69],
+    [at("reveal"), C.Cmaj9], [8, C.Fmaj9],
+    [at("video"), C.Am9], [14, C.G69], [16, C.Cmaj9], [19, C.Em7],
+    [at("photo"), C.Fmaj9], [24, C.Cmaj9], [27, C.G69],
+    [at("model"), C.Am9], [33, C.Em7],
+    [at("size"), C.Fmaj9], [38, C.G69],
+    [at("tools"), C.Am9], [43, C.Fmaj9],
+    [at("privacy"), C.G69],
     [at("closing"), C.CmajBright],
   ];
-  const ATT = 2.2;
-  const REL = 2.6;
+  const ATT = .43, REL = .76;
   changes.forEach(([t0, notes], ci) => {
     const t1 = ci + 1 < changes.length ? changes[ci + 1][0] : DUR;
     const dur = Math.min(DUR - t0, t1 - t0 + REL);
@@ -78,7 +72,7 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   });
 
   // ---- Felt chimes: one per scene start, a softer one per beat stage swap ----
-  const BELL = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+
   function chime(t: number, f: number, pan: number, amp: number, decay = 1.6) {
     const [gL, gR] = panGains(pan);
     const i0 = Math.floor(t * SR);
@@ -94,29 +88,95 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
       ph += w;
     }
   }
-  scenes.forEach((s, idx) => {
-    if (s.id === "title") {
-      chime(0.6, 523.25, -0.2, 0.05, 2.2);
-      chime(0.95, 783.99, 0.2, 0.04, 2.2);
-      return;
+  // Keep the percussive transients dry. Seed the noise so two passes
+  // produce the same waveform, including the quiet stereo swells.
+  let seed = 7742;
+  function noise() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2147483648 - 1;
+  }
+  function voice(start: number, length: number, pan: number, sample: (t: number) => number) {
+    const [l, r] = panGains(pan);
+    const first = Math.round(start * SR);
+    const end = Math.min(N, first + Math.round(length * SR));
+    for (let i = Math.max(first, 0); i < end; i++) {
+      const t = (i - first) / SR;
+      const v = sample(t) * Math.min(1, t * 1500, (end - i) / (SR * .006));
+      L[i] += v * l;
+      R[i] += v * r;
     }
-    if (s.id === "closing") return;
-    const f = BELL[idx % BELL.length];
-    const pan = (idx % 2 === 0 ? -1 : 1) * 0.3;
-    chime(s.start + 0.08, f, pan, s.kind === "card" ? 0.05 : 0.04);
-    if (s.kind === "card" && s.id.startsWith("part")) chime(s.start + 0.32, f * 1.5, -pan, 0.03);
-    (s.stages || []).slice(1).forEach((st) => chime(st + 0.2, f * 1.25, -pan * 0.6, 0.028, 1.2));
-  });
+  }
+  const tau = 2 * Math.PI;
+  function tap(t: number, f: number, pan: number, amp: number) {
+    voice(t, .079, pan, x => amp * Math.exp(-83*x) *
+      (.58*Math.sin(tau*f*x) + .28*Math.sin(tau*f*1.65*x) + .34*noise()));
+  }
+  function rise(t: number, length: number) {
+    for (const pan of [-.65,.65]) {
+      let low = 0, high = 0;
+      voice(t-length, length+.18, pan, x => {
+        const u = Math.min(x/length, 1);
+        const n = noise();
+        low += (.02 + .21*u*u) * (n-low);
+        high += .016 * (low-high);
+        return .068 * u*u * Math.exp(-20*Math.max(0,x-length)) * (low-high);
+      });
+    }
+  }
 
-  // Short rising notes follow the three OCR samples, then resolve on the match.
-  chime(2.68, 1046.5, 0.32, 0.027, 0.65);
-  [392, 493.88, 587.33].forEach((hz, i) =>
-    chime(at("search") + 1.64 + i * 0.75, hz, (i - 1) * 0.5, 0.032, 0.48));
-  chime(at("search") + 3.33, 783.99, 0.45, 0.025, 1.1);
-
-  // Resolve as the command field appears.
-  chime(at("closing") + 0.44, 659.25, -0.25, 0.045, 2.4);
-  chime(at("closing") + 0.66, 987.77, 0.25, 0.035, 2.4);
+  // Offbeat bass answers the soft kick. Leave space above it for each query.
+  for (let beat = 0; beat*.5 < at("closing"); beat++) {
+    const t = beat*.5;
+    const notes = changes.filter(([start]) => start<=t).at(-1)![1];
+    const bass = notes[0] / (notes[0] > 100 ? 2 : 1);
+    const sparse = t < at("reveal") || t >= at("privacy");
+    const typing = scenes.some(s => s.query && t>=s.start && t<s.start+s.snap!);
+    if (!sparse || beat%2===0) {
+      voice(t, .36, 0, x => .125*Math.exp(-14*x)*Math.sin(tau*(52*x+2.5*(1-Math.exp(-44*x)))));
+      voice(t+.035, .42, 0, x => {
+        const p = tau*bass*x;
+        return .096 * Math.min(1,x*50) * Math.exp(-6*x) *
+          (Math.sin(p) + .39*Math.sin(2*p) + .15*Math.sin(3*p));
+      });
+    }
+    if (!sparse && !typing) {
+      if (beat%2) tap(t, 355, .12, .046);
+      let prev = 0;
+      voice(t+.25, .093, beat%2 ? -.28 : .28, x => {
+        const next = noise(), hat = next-prev;
+        prev = next;
+        return .012*hat*Math.exp(-41*x);
+      });
+      const index = [1,3,2,4,1,2,3,2][beat%8];
+      chime(t+(beat%4===3 ? .125 : .25), notes[index]*2, beat%2 ? -.43 : .43, .029, .18);
+    }
+  }
+  for (const s of scenes) {
+    if (s.start) rise(s.start, s.id==="reveal" || s.id==="closing" ? .83 : .4);
+    if (s.query) {
+      [...s.query].forEach((_, i) =>
+        tap(s.start+s.typeAt!+i*s.interval!, 615+(i*83)%233, (i%5-2)*.1, .046));
+      tap(s.start+s.typeAt!+s.query.length*s.interval!, 310, 0, .086);
+      rise(s.start+s.snap!, .42);
+      chime(s.start+s.snap!, 659.25, -.15, .062, .45);
+      chime(s.start+s.snap!+.125, 987.77, .15, .042, .61);
+    }
+    s.samples?.forEach((dt,i) => tap(s.start+dt, 400+160*i, (i-1)*.38, .07));
+    s.cards?.forEach((dt,i) => {
+      tap(s.start+dt, 380, (i-1)*.36, .048);
+      chime(s.start+dt, [392,493.88,659.25][i], (i-1)*.36, .048, .45);
+    });
+  }
+  // The same three-note signature opens the wordmark and resolves the film.
+  for (const id of ["reveal", "closing"]) {
+    [392,523.25,659.25].forEach((f,i) => chime(at(id)+i*.125, f, (i-1)*.27, .055, id==="reveal" ? .76 : 1.6));
+  }
+  chime(.07, 523.25, -.3, .056, .75);
+  chime(.32, 659.25, .3, .041, .75);
+  chime(2.1, 493.88, 0, .046, .58);
+  chime(at("size"), 523.25, 0, .058, .95);
+  chime(at("privacy")+.25, 587.33, 0, .056, 1);
+  chime(at("closing")+.85, 783.99, 0, .055, 1.9);
 
   // ---- Simple stereo feedback-delay reverb on the wet bus ----
   const d1 = Math.floor(0.043 * SR), d2 = Math.floor(0.067 * SR), d3 = Math.floor(0.101 * SR);
@@ -129,7 +189,7 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   }
 
   // ---- Mix, fade in/out, clean silent tail, 16-bit PCM WAV ----
-  const fadeIn = 1.2, fadeOut = 2.0, tail = 0.08;
+  const fadeIn = .04, fadeOut = 2.0, tail = 0.08;
   const pcm = Buffer.alloc(44 + N * 4);
   pcm.write("RIFF", 0); pcm.writeUInt32LE(36 + N * 4, 4); pcm.write("WAVEfmt ", 8);
   pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(2, 22);

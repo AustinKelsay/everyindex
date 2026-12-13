@@ -120,7 +120,7 @@ export function buildHtml(spec) {
     <section class="part" id="video">
       <div class="part-kicker">Walkthrough &nbsp; / &nbsp; 1080p</div>
       <h2>The ${Math.round(v.duration)}-second tour</h2>
-      <p class="lead">Watch OCR catch a slide at 12 seconds, then see how local reranking works. Choose a chapter to jump ahead.</p>
+      <p class="lead">Find a slide in a recording and a photo from memory. See how three read-only tools help AI agents search your files.</p>
       <div class="video-card">
         <div class="tour">
           <div class="player">
@@ -374,7 +374,7 @@ export function buildPdfHtml(spec, { guideDir }) {
         <aside class="copy">
           <div class="cp-kicker">Walkthrough video</div>
           <h2>The ${Math.round(v.duration)}-second tour</h2>
-          <div class="cp-body"><p>Find a slide between keyframes and see how local models rank text, photos and video.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
+          <div class="cp-body"><p>Find a slide, rediscover a photo and see what an AI agent can read.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>
         </aside>
       </div>`, 'video'));

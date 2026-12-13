@@ -2,40 +2,35 @@
   "fps": 30,
   "width": 1920,
   "height": 1080,
-  "duration": 78.0,
-  "title": "Everyindex: Find the words on screen and the scene you remember",
-  "transition": { "in": 0.4, "out": 0.2 },
+  "duration": 56,
+  "title": "Everyindex v0.2.9 | Index in place. Find anything.",
   "scenes": [
-    { "id": "title", "kind": "card", "start": 0.0, "end": 4.6 },
-    { "id": "overview", "kind": "card", "start": 4.6, "end": 12.6 },
-    { "id": "part1", "kind": "card", "start": 12.6, "end": 15.0 },
-    { "id": "sync", "kind": "beat", "start": 15.0, "end": 21.4, "stages": [15.0] },
-    { "id": "part2", "kind": "card", "start": 21.4, "end": 23.8 },
-    { "id": "search", "kind": "beat", "start": 23.8, "end": 32.8, "stages": [23.8, 28.0] },
-    { "id": "filters", "kind": "beat", "start": 32.8, "end": 39.2, "stages": [32.8] },
-    { "id": "rerank", "kind": "beat", "start": 39.2, "end": 49.2, "stages": [39.2, 44.2] },
-    { "id": "clef", "kind": "beat", "start": 49.2, "end": 54.8, "stages": [49.2] },
-    { "id": "part3", "kind": "card", "start": 54.8, "end": 57.2 },
-    { "id": "always", "kind": "beat", "start": 57.2, "end": 70.8, "stages": [57.2, 64.0] },
-    { "id": "closing", "kind": "outro", "start": 70.8, "end": 78.0 }
+    { "id": "lost", "kind": "card", "start": 0, "end": 5 },
+    { "id": "reveal", "kind": "card", "start": 5, "end": 11 },
+    { "id": "video", "kind": "beat", "start": 11, "end": 21,
+      "query": "ledger 7742", "typeAt": 0.5, "interval": 0.12, "snap": 5, "samples": [2.5, 3.5, 5] },
+    { "id": "photo", "kind": "beat", "start": 21, "end": 30,
+      "query": "coastal lighthouse, Oregon", "typeAt": 0.4, "interval": 0.085, "snap": 3 },
+    { "id": "model", "kind": "card", "start": 30, "end": 35 },
+    { "id": "size", "kind": "card", "start": 35, "end": 40 },
+    { "id": "tools", "kind": "beat", "start": 40, "end": 46, "cards": [0.5, 1.25, 2] },
+    { "id": "privacy", "kind": "card", "start": 46, "end": 50 },
+    { "id": "closing", "kind": "card", "start": 50, "end": 56 }
   ],
   "chapters": [
-    { "startId": "title", "title": "Everyindex", "label": "Intro" },
-    { "startId": "overview", "title": "How Everyindex works", "label": "Overview" },
-    { "startId": "part1", "title": "Index without copying", "label": "Part 1" },
-    { "startId": "part2", "title": "Search, then Peek", "label": "Part 2" },
-    { "startId": "search", "title": "Three frames per Segment", "label": "Part 2" },
-    { "startId": "filters", "title": "Offline dates, places and speed", "label": "Part 2" },
-    { "startId": "rerank", "title": "One unified multimodal reranker", "label": "Part 2" },
-    { "startId": "clef", "title": "Calibrated Clef triage", "label": "Part 2" },
-    { "startId": "part3", "title": "Always on, strictly read-only", "label": "Part 3" },
-    { "startId": "always", "stage": 1, "title": "Three read-only MCP tools", "label": "Part 3" },
-    { "startId": "closing", "title": "Index in place. Find anything.", "label": "Outro" }
+    { "startId": "lost", "title": "You know you saved it", "label": "Intro" },
+    { "startId": "reveal", "title": "One private search", "label": "Everyindex" },
+    { "startId": "video", "title": "Find a slide in a recording", "label": "Video" },
+    { "startId": "photo", "title": "Find a photo from memory", "label": "Photos" },
+    { "startId": "model", "title": "One model ranks words and images", "label": "New in v0.2.9" },
+    { "startId": "tools", "title": "Three tools for AI agents", "label": "Agents" },
+    { "startId": "privacy", "title": "Read-only by design", "label": "Privacy" },
+    { "startId": "closing", "title": "Install Everyindex", "label": "Get started" }
   ],
-  "poster": 3.4,
+  "poster": 8.4,
   "contactSheet": {
     "grid": [4, 3],
-    "times": [3.4, 10.4, 20.8, 27.4, 32.0, 38.4, 43.2, 48.2, 54.2, 63.3, 70.0, 75.8]
+    "times": [3.7, 8.4, 12.9, 15.3, 19.1, 23.8, 28.1, 33.5, 38.4, 44.7, 48.8, 54.4]
   },
-  "qaTransitions": [4.9, 12.9, 15.4, 21.7, 24.2, 28.15, 28.55, 33.2, 39.6, 44.35, 44.75, 49.6, 55.1, 57.6, 64.15, 71.0, 71.35, 71.8]
+  "qaTransitions": [0, 1.2, 4.8, 5.3, 10.8, 11.8, 13.3, 16.2, 17.3, 21.5, 24.3, 25.5, 30.4, 35.5, 40.8, 42.2, 46.4, 50.5, 55.96]
 }
