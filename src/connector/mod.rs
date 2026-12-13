@@ -1,6 +1,8 @@
 //! Read-only Sources. Connectors scan in place and materialize Items for
 //! inspection without changing the Owner's files or app databases.
 
+pub mod apple_mail;
+pub mod apple_messages;
 pub mod apple_notes;
 pub mod apple_photos;
 pub mod apple_voice_memos;
@@ -11,6 +13,8 @@ mod native;
 pub mod rclone;
 mod sqlite_ro;
 
+pub use apple_mail::{AppleMailConnector, MAIL_SCHEME};
+pub use apple_messages::{AppleMessagesConnector, MESSAGES_SCHEME};
 pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
 pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
 pub use apple_voice_memos::{AppleVoiceMemosConnector, VOICEMEMOS_SCHEME};
@@ -32,6 +36,8 @@ pub enum SourceKind {
     LocalFolder,
     IcloudDrive,
     ApplePhotos,
+    AppleMessages,
+    AppleMail,
     AppleNotes,
     AppleVoiceMemos,
     Browser,
@@ -44,6 +50,8 @@ impl SourceKind {
             SourceKind::LocalFolder => "local_folder",
             SourceKind::IcloudDrive => "icloud_drive",
             SourceKind::ApplePhotos => "apple_photos",
+            SourceKind::AppleMessages => "apple_messages",
+            SourceKind::AppleMail => "apple_mail",
             SourceKind::AppleNotes => "apple_notes",
             SourceKind::AppleVoiceMemos => "apple_voice_memos",
             SourceKind::Browser => "browser",
@@ -57,6 +65,8 @@ impl SourceKind {
             "local" | "local_folder" => Some(SourceKind::LocalFolder),
             "icloud" | "icloud_drive" => Some(SourceKind::IcloudDrive),
             "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
+            "apple_messages" | "messages" | "imessage" => Some(SourceKind::AppleMessages),
+            "apple_mail" | "mail" => Some(SourceKind::AppleMail),
             "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
             "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),
             "browser" | "safari" | "ardia" => Some(SourceKind::Browser),
