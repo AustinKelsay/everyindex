@@ -57,6 +57,7 @@ required-features = ["eval"]
 clap = { version = "4.5", features = ["derive", "env"] }
 clap_complete = "4.5"
 flate2 = "1"
+getrandom = "0.4"
 httparse = "1"
 mailparse = "0.19"
 notify = "8"

@@ -6,12 +6,21 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: Build and publish macOS release
-    runs-on: macos-15
+  build:
+    name: Build and test ${{ matrix.target }}
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,21 +43,41 @@ jobs:
         run: cargo build --release --locked --bin eidx
 
       - name: Package tarball and checksum
-        run: scripts/package-release.sh --out dist
+        run: scripts/package-release.sh --target "${{ matrix.target }}" --out dist
 
       - name: Smoke-test the packaged install
         run: |
           prefix="$RUNNER_TEMP/prefix"
-          HOME="$RUNNER_TEMP/home" ./install.sh --tarball dist/eidx-*-aarch64-apple-darwin.tar.gz --prefix "$prefix"
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME"
+          ./install.sh --tarball dist/eidx-*-${{ matrix.target }}.tar.gz --prefix "$prefix"
           "$prefix/bin/eidx" --version
           "$prefix/bin/eidx" --catalog "$RUNNER_TEMP/c.sqlite" status
           test ! -e "$RUNNER_TEMP/c.sqlite"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
+          (cd dist && sha256sum -c *.tar.gz.sha256)
+          gh release create --repo "$GITHUB_REPOSITORY" "${GITHUB_REF_NAME}" dist/* \
             --title "Everyindex ${GITHUB_REF_NAME}" \
             --generate-notes \
             --verify-tag

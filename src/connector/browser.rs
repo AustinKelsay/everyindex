@@ -29,14 +29,18 @@ impl BrowserConnector {
         }
     }
 
-    pub fn default_root() -> Option<PathBuf> {
+    /// Default Ardia (Chromium) and Safari profiles, in discovery order.
+    pub fn default_profiles() -> Option<(PathBuf, PathBuf)> {
         let library = native::library()?;
-        let ardia = library.join("Application Support/Ardia/Default");
-        if ardia.is_dir() {
-            Some(ardia)
-        } else {
-            Some(library.join("Safari"))
-        }
+        Some((
+            library.join("Application Support/Ardia/Default"),
+            library.join("Safari"),
+        ))
+    }
+
+    pub fn default_root() -> Option<PathBuf> {
+        let (ardia, safari) = Self::default_profiles()?;
+        Some(if ardia.is_dir() { ardia } else { safari })
     }
 }
 

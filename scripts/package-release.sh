@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages a built `eidx` into a release tarball plus a SHA-256 checksum file.
 #
-#   scripts/package-release.sh [--bin target/release/eidx] [--out dist]
+#   scripts/package-release.sh [--bin target/release/eidx] [--out dist] [--target TRIPLE]
 #
 # Layout (mirrors an install prefix, so `install.sh` and the Homebrew formula
 # copy it as-is and `eidx` finds its helper at <prefix>/share/everyindex/...):
@@ -18,9 +18,11 @@ set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bin="$repo/target/release/eidx"
 out="$repo/dist"
+target=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin) bin="$2"; shift 2 ;;
+    --target) target="${2:?--target requires a triple}"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -31,8 +33,16 @@ done
 version="$("$bin" --version | awk '{print $2}')"
 cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -n1)"
 [[ "$version" == "$cargo_version" ]] || { echo "binary version $version != Cargo.toml $cargo_version" >&2; exit 1; }
-target="$(uname -m | sed 's/arm64/aarch64/')-apple-darwin"
-[[ "$(uname -s)" == "Darwin" ]] || target="$(uname -m)-unknown-linux-gnu"
+if [[ -z "$target" ]]; then
+  platform="$(uname -s)/$(uname -m)"
+  case "$platform" in
+    Darwin/arm64) target=aarch64-apple-darwin ;;
+    Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
+    Linux/aarch64|Linux/arm64) target=aarch64-unknown-linux-gnu ;;
+    *) echo "unsupported platform $platform (expected macOS arm64 or Linux x86_64/arm64 with glibc)" >&2; exit 1 ;;
+  esac
+fi
+[[ "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || { echo "invalid target triple" >&2; exit 2; }
 name="eidx-$version-$target"
 
 stage="$(mktemp -d)"
@@ -60,6 +70,16 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd -P)"
 tarball="$out/$name.tar.gz"
 # Root-owned entries; COPYFILE_DISABLE keeps macOS AppleDouble (._*) files out.
-(cd "$stage" && COPYFILE_DISABLE=1 tar -czf "$tarball" --uid 0 --gid 0 "$name")
-(cd "$out" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+if tar --version | grep -q 'GNU tar'; then
+  owner=(--owner=0 --group=0)
+else
+  owner=(--uid 0 --gid 0)
+fi
+(cd "$stage" && COPYFILE_DISABLE=1 tar -czf "$tarball" "${owner[@]}" "$name")
+if command -v sha256sum >/dev/null; then
+  checksum=(sha256sum)
+else
+  checksum=(shasum -a 256)
+fi
+(cd "$out" && "${checksum[@]}" "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "$tarball"

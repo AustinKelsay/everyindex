@@ -29,10 +29,11 @@ impl AppleVoiceMemosConnector {
     pub fn default_root() -> Option<PathBuf> {
         let library = native::library()?;
         let shared = library.join("Group Containers/group.com.apple.VoiceMemos.shared/Recordings");
-        if shared.is_dir() {
-            Some(shared)
-        } else {
-            Some(library.join("Application Support/com.apple.voicememos/Recordings"))
+        // Do not mistake a privacy denial on the current store for an absent store.
+        match fs::metadata(&shared) {
+            Ok(meta) if meta.is_dir() => Some(shared),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Some(shared),
+            _ => Some(library.join("Application Support/com.apple.voicememos/Recordings")),
         }
     }
 }

@@ -106,6 +106,10 @@ mod imp {
 }
 
 impl OcrInterpreter for AppleVisionOcrInterpreter {
+    fn available(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
     fn name(&self) -> &str {
         "apple_vision_ocr"
     }

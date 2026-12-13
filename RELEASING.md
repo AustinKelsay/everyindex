@@ -1,8 +1,6 @@
 # Releasing Everyindex
 
-Releases are tag-driven. `.github/workflows/release.yml` builds `eidx` on `macos-15`
-(Apple Silicon), packages it with `scripts/package-release.sh`, smoke-tests `install.sh`
-against the tarball, and publishes the GitHub release with the tarball and its `.sha256`.
+Releases are tag-driven. `.github/workflows/release.yml` builds `eidx` natively on Apple Silicon macOS and x86_64 and arm64 Ubuntu. Each runner packages its binary with `scripts/package-release.sh` and smoke-tests `install.sh`. Once all three succeed, one job publishes the three tarballs and their `.sha256` files.
 
 1. Bump `version` in `Cargo.toml` (and `Cargo.lock` via `cargo check`) on a branch, merge it.
 2. Tag `main` and push the tag:

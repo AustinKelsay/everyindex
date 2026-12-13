@@ -4,6 +4,7 @@ mod client;
 mod protocol;
 mod registry;
 mod server;
+pub mod service;
 
 pub(crate) use client::enabled;
 pub use client::{FederatedSearch, PeerStatus, PeerWarning, peek, search};

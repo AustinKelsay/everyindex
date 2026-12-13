@@ -243,7 +243,7 @@ pub(super) fn compute_video_segment_ocr(
     ocr: &dyn OcrInterpreter,
     media_probe: Option<&MediaProbe>,
 ) -> std::result::Result<Vec<SegmentOcrText>, InterpreterError> {
-    if media_kind != ItemMediaKind::Video || segments.is_empty() {
+    if !ocr.available() || media_kind != ItemMediaKind::Video || segments.is_empty() {
         return Ok(Vec::new());
     }
     let has_video = match media_probe {

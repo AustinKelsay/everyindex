@@ -1,18 +1,27 @@
+mod service;
 use super::{Cli, CliResult};
 use clap::Subcommand;
 use everyindex::peer::{PeerServer, Registry, is_tailnet_or_loopback};
 use std::{
-    net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Debug, Subcommand)]
 pub enum PeerCommands {
+    /// Run a persistent read-only peer at login (launchd or systemd --user)
+    Service {
+        #[command(subcommand)]
+        command: service::ServiceCommand,
+    },
     /// Serve this Catalog read-only (default: tailscale ip -4, port 7742)
     Serve {
         #[arg(long)]
         bind: Option<String>,
+        /// Port when omitted from --bind (default 7742)
+        #[arg(long)]
+        port: Option<u16>,
         #[arg(long)]
         name: Option<String>,
         #[arg(long, conflicts_with_all=["token_file","no_auth"])]
@@ -49,15 +58,17 @@ pub enum PeerCommands {
 pub fn run(cli: &Cli, cmd: &PeerCommands) -> CliResult {
     let registry = Registry::beside(&cli.catalog_path());
     match cmd {
+        PeerCommands::Service { command } => return service::run(cli, command),
         PeerCommands::Serve {
             bind,
+            port,
             name,
             token,
             token_file,
             no_auth,
             allow_non_tailnet,
         } => {
-            let addr = bind_addr(bind.as_deref(), *allow_non_tailnet)?;
+            let addr = bind_addr(bind.as_deref(), *port, *allow_non_tailnet)?;
             let token = match (token, token_file) {
                 (Some(t), _) => Some(t.clone()),
                 (_, Some(path)) => Some(std::fs::read_to_string(path)?.trim().to_owned()),
@@ -154,29 +165,34 @@ extern "C" fn stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
-fn bind_addr(raw: Option<&str>, allow: bool) -> CliResult<SocketAddr> {
+fn bind_addr(raw: Option<&str>, port: Option<u16>, allow: bool) -> CliResult<SocketAddr> {
+    let default_port = port.unwrap_or(7742);
     let Some(raw) = raw else {
-        let ip = std::process::Command::new("tailscale")
-            .args(["ip", "-4"])
-            .output()
+        let ip = everyindex::peer::service::tailscale_ipv4()
             .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| s.lines().next()?.trim().parse::<Ipv4Addr>().ok())
-            .filter(|ip| !ip.is_loopback() && is_tailnet_or_loopback(&ip.to_string()))
+            .flatten()
             .ok_or("cannot detect Tailscale IPv4; connect Tailscale or pass --bind <ip>:7742")?;
-        return Ok(SocketAddr::from((ip, 7742)));
+        return Ok(SocketAddr::from((ip, default_port)));
     };
+    if let Ok(ip) = raw.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, default_port));
+    }
+    if port.is_some() && raw.contains(':') {
+        return Err("specify the port once, in --bind or --port".into());
+    }
     if let Ok(addr) = raw.parse::<SocketAddr>() {
         return Ok(addr);
     }
-    let (host, port) = raw.rsplit_once(':').ok_or("expected --bind <ip>:7742")?;
+    let (host, port) = match raw.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>()?),
+        None => (raw, default_port),
+    };
     if !allow && !is_tailnet_or_loopback(host) {
         return Err(
             "expected a Tailnet or loopback host (override with --allow-non-tailnet)".into(),
         );
     }
-    (host, port.parse::<u16>()?)
+    (host, port)
         .to_socket_addrs()?
         .next()
         .ok_or_else(|| "cannot resolve bind address".into())

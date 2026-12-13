@@ -1,4 +1,4 @@
-//! macOS `launchd` LaunchAgent plist generation and lifecycle helpers for background Catalog sync.
+//! macOS `launchd` LaunchAgent plist generation and lifecycle helpers for background Catalog sync and peer serving.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -13,6 +13,8 @@ pub const DEFAULT_LAUNCHD_THROTTLE_SECS: u64 = 30;
 pub struct LaunchdConfig {
     pub label: String,
     pub program_arguments: Vec<String>,
+    /// Start at login and restart on exit, independently of periodic Sync triggers.
+    pub keep_alive: bool,
     pub watch_paths: Vec<String>,
     pub start_interval_secs: u64,
     pub throttle_interval_secs: u64,
@@ -151,7 +153,7 @@ fn xml_escape(input: &str) -> String {
     out
 }
 
-/// Renders a standard Apple LaunchAgent XML property list for incremental Catalog sync.
+/// Renders a standard Apple LaunchAgent XML property list for a periodic or persistent job.
 pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -172,6 +174,10 @@ pub fn render_launchd_plist(config: &LaunchdConfig) -> String {
         xml.push_str(&format!("    <string>{}</string>\n", xml_escape(arg)));
     }
     xml.push_str("  </array>\n");
+
+    if config.keep_alive {
+        xml.push_str("  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n");
+    }
 
     let unique_watch_paths: Vec<&String> = {
         let mut seen = BTreeSet::new();
@@ -418,6 +424,7 @@ mod tests {
                 "/tmp/a & b/catalog.sqlite".to_string(),
                 "sync".to_string(),
             ],
+            keep_alive: false,
             watch_paths: vec![
                 "/Users/demo/Screens & Pics".to_string(),
                 "/Users/demo/Screens & Pics".to_string(),
