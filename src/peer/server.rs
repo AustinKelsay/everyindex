@@ -35,6 +35,16 @@ pub struct PeerServer {
 }
 
 impl PeerServer {
+    /// Check the resolved address before installing a service or opening a listener.
+    pub fn validate_bind(addr: SocketAddr, allow_non_tailnet: bool) -> io::Result<()> {
+        if !allow_non_tailnet && !safe_ip(addr.ip()) {
+            return Err(io::Error::other(
+                "bind must be Tailnet or loopback (override with --allow-non-tailnet)",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn start(
         path: PathBuf,
         addr: SocketAddr,
@@ -43,11 +53,7 @@ impl PeerServer {
         no_auth: bool,
         allow_non_tailnet: bool,
     ) -> io::Result<Self> {
-        if !allow_non_tailnet && !safe_ip(addr.ip()) {
-            return Err(io::Error::other(
-                "bind must be Tailnet or loopback (override with --allow-non-tailnet)",
-            ));
-        }
+        Self::validate_bind(addr, allow_non_tailnet)?;
         if !addr.ip().is_loopback() && token.is_none() && !no_auth {
             return Err(io::Error::other(
                 "non-loopback bind requires a token (--token-file, EIDX_PEER_TOKEN, --token or explicit --no-auth)",

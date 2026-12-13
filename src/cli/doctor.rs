@@ -1,18 +1,24 @@
 //! `eidx doctor` — non-destructive local environment and Catalog diagnostics.
 //!
 //! Checks required and optional local tools, Apple Vision OCR support, Clipstral
-//! helper resolution, local Ollama / Clef and semantic-search model reachability, Apple Photos Full Disk
-//! Access readability, and local Catalog stats without creating or modifying any
-//! files on disk.
+//! helper resolution, local Ollama models, native app permissions, local Tailnet
+//! configuration and aggregate Catalog statistics. No peer probes or Source scans.
 
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
-use everyindex::connector::ApplePhotosConnector;
+use everyindex::connector::{
+    AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
+    AppleVoiceMemosConnector, BrowserConnector,
+};
+use everyindex::peer::{Registry, service};
 use everyindex::query_log::{query_log_path, query_log_size};
 use serde::Serialize;
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +51,6 @@ struct DoctorCheck {
 struct DoctorReport {
     version: String,
     ok: bool,
-    catalog_path: String,
     catalog_exists: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     catalog_stats: Option<CatalogStats>,
@@ -56,23 +61,12 @@ struct DoctorReport {
 
 fn check_binary(name: &str, bin: &Path, args: &[&str], hint: &str) -> DoctorCheck {
     match Command::new(bin).args(args).output() {
-        Ok(out) if out.status.success() => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let first_line = stdout
-                .lines()
-                .chain(stderr.lines())
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .unwrap_or("available")
-                .to_string();
-            DoctorCheck {
-                name: name.to_string(),
-                status: CheckStatus::Ok,
-                detail: first_line,
-                hint: None,
-            }
-        }
+        Ok(out) if out.status.success() => DoctorCheck {
+            name: name.to_string(),
+            status: CheckStatus::Ok,
+            detail: "available".into(),
+            hint: None,
+        },
         Ok(out) => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Warn,
@@ -82,13 +76,13 @@ fn check_binary(name: &str, bin: &Path, args: &[&str], hint: &str) -> DoctorChec
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Warn,
-            detail: format!("'{}' not found on PATH", bin.display()),
+            detail: "not found on PATH".into(),
             hint: Some(hint.to_string()),
         },
         Err(err) => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Warn,
-            detail: format!("failed to run '{}': {err}", bin.display()),
+            detail: format!("cannot run tool ({})", err.kind()),
             hint: Some(hint.to_string()),
         },
     }
@@ -127,8 +121,7 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
             name: "clipstral_helper".to_string(),
             status: CheckStatus::Ok,
             detail: format!(
-                "{} (uv.lock: {})",
-                resolved.display(),
+                "available (uv.lock: {})",
                 if has_lock { "present" } else { "absent" }
             ),
             hint: None,
@@ -137,7 +130,7 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
         DoctorCheck {
             name: "clipstral_helper".to_string(),
             status: CheckStatus::Warn,
-            detail: format!("not found at {}", helper.display()),
+            detail: "not found".into(),
             hint: Some(
                 "Run from the repository checkout, symlink `eidx` from target/release, or pass --clipstral-helper <PATH>."
                     .to_string(),
@@ -155,9 +148,8 @@ fn check_query_log(cli: &Cli) -> DoctorCheck {
             name,
             status: CheckStatus::Ok,
             detail: format!(
-                "on, {} bytes at {} (query text and result ids, mode 0600, never leaves this machine)",
-                size.unwrap_or(0),
-                path.display()
+                "on, {} bytes (query text and result ids, mode 0600, never leaves this machine)",
+                size.unwrap_or(0)
             ),
             hint: Some(
                 "`eidx query-log clear` deletes it; unset EIDX_QUERY_LOG to stop logging.".into(),
@@ -166,7 +158,7 @@ fn check_query_log(cli: &Cli) -> DoctorCheck {
         (false, Some(size)) => DoctorCheck {
             name,
             status: CheckStatus::Ok,
-            detail: format!("off, but a {size}-byte log remains at {}", path.display()),
+            detail: format!("off, but a {size}-byte log remains"),
             hint: Some("Run `eidx query-log clear` to delete it.".into()),
         },
         (false, None) => DoctorCheck {
@@ -184,7 +176,7 @@ fn check_rerank_helper(cli: &Cli) -> DoctorCheck {
     DoctorCheck {
         name: "rerank_helper".into(),
         status: if present || !cli.rerank_enabled() { CheckStatus::Ok } else { CheckStatus::Warn },
-        detail: format!("{} (reranking {})", helper.display(), if cli.rerank_enabled() { "on" } else { "off (--no-rerank or EIDX_RERANK=0)" }),
+        detail: format!("{} (reranking {})", if present {"available"} else {"not found"}, if cli.rerank_enabled() { "on" } else { "off (--no-rerank or EIDX_RERANK=0)" }),
         hint: (!present && cli.rerank_enabled()).then(|| "Pass --rerank-helper <PATH>; install uv for the local helper. Search falls back if it is unavailable.".into()),
     }
 }
@@ -230,7 +222,16 @@ fn check_rerank_model(cli: &Cli) -> DoctorCheck {
 
 /// Lists the model names a local Ollama serves, or `None` when it is not reachable.
 fn ollama_models(base: &str) -> Option<Vec<String>> {
+    // Do not follow redirects or contact a remote model endpoint during local diagnostics.
+    match url::Url::parse(base).ok()?.host()? {
+        url::Host::Ipv4(ip) if ip.is_loopback() => (),
+        url::Host::Ipv6(ip) if ip.is_loopback() => (),
+        url::Host::Domain("localhost") => (),
+        _ => return None,
+    }
     let config = ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(2)))
         .build();
     let agent: ureq::Agent = config.into();
@@ -262,37 +263,42 @@ fn has_model(models: &[String], wanted: &str) -> bool {
     })
 }
 
-fn check_ollama_and_clef(base: &str, models: Option<&[String]>, clef_model: &str) -> DoctorCheck {
+fn check_ollama_and_clef(models: Option<&[String]>, clef_model: &str) -> DoctorCheck {
+    let display = if clef_model == everyindex::interpreter::DEFAULT_CLEF_MODEL {
+        clef_model
+    } else {
+        "<configured-model>"
+    };
     match models {
         Some(models) if has_model(models, clef_model) => DoctorCheck {
             name: "ollama_clef".to_string(),
             status: CheckStatus::Ok,
-            detail: format!("{base} reachable; model '{clef_model}' available"),
+            detail: "Ollama reachable, Clef model available".into(),
             hint: None,
         },
         Some(models) => DoctorCheck {
             name: "ollama_clef".to_string(),
             status: CheckStatus::Warn,
             detail: format!(
-                "{base} reachable, but model '{clef_model}' is not pulled ({} local model(s))",
+                "Ollama reachable, but the Clef model is not pulled ({} local model(s))",
                 models.len()
             ),
             hint: Some(format!(
-                "Pull the Clef Decision model with `ollama pull {clef_model}` for `eidx triage`."
+                "Pull the Clef Decision model with `ollama pull {display}` for `eidx triage`."
             )),
         },
         None => DoctorCheck {
             name: "ollama_clef".to_string(),
             status: CheckStatus::Warn,
-            detail: format!("Ollama not reachable at {base}"),
+            detail: "local Ollama not reachable".into(),
             hint: Some(format!(
-                "Start Ollama (`ollama serve`) and pull `{clef_model}` if you want `eidx triage`."
+                "Start Ollama (`ollama serve`) and pull `{display}` if you want `eidx triage`."
             )),
         },
     }
 }
 
-fn check_semantic_model(cli: &Cli, base: &str, models: Option<&[String]>) -> DoctorCheck {
+fn check_semantic_model(cli: &Cli, models: Option<&[String]>) -> DoctorCheck {
     let model = &cli.semantic_model;
     let name = "semantic_search".to_string();
     if !cli.semantic_enabled() {
@@ -303,94 +309,177 @@ fn check_semantic_model(cli: &Cli, base: &str, models: Option<&[String]>) -> Doc
             hint: None,
         };
     }
+    let display = if model == everyindex::interpreter::DEFAULT_SEMANTIC_MODEL {
+        model
+    } else {
+        "<configured-model>"
+    };
     let hint = Some(format!(
-        "Semantic search is on by default. Install Ollama and run `ollama pull {model}`, or pass --no-semantic to turn it off; until then Sync skips it and search stays lexical + visual."
+        "Semantic search is on by default. Install Ollama and run `ollama pull {display}`, or pass --no-semantic to turn it off; until then Sync skips it and search stays lexical + visual."
     ));
     match models {
         Some(models) if has_model(models, model) => DoctorCheck {
             name,
             status: CheckStatus::Ok,
-            detail: format!("on; embedding model '{model}' available at {base}"),
+            detail: "on, embedding model available".into(),
             hint: None,
         },
         Some(_) => DoctorCheck {
             name,
             status: CheckStatus::Warn,
-            detail: format!("on, but embedding model '{model}' is not pulled at {base}"),
+            detail: "on, but the embedding model is not pulled".into(),
             hint,
         },
         None => DoctorCheck {
             name,
             status: CheckStatus::Warn,
-            detail: format!("on, but Ollama is not reachable at {base}"),
+            detail: "on, but local Ollama is not reachable".into(),
             hint,
         },
     }
 }
 
-fn check_apple_photos_access() -> DoctorCheck {
-    if !cfg!(target_os = "macos") {
-        return DoctorCheck {
-            name: "apple_photos_fda".to_string(),
-            status: CheckStatus::Ok,
-            detail: "skipped (non-macOS)".to_string(),
-            hint: None,
-        };
+// Open only fixed, known stores. Never enumerate entries or connect SQLite to a Source.
+fn probe(root: &Path, files: &[&str], require_file: bool) -> io::Result<()> {
+    fs::read_dir(root)?;
+    for file in files {
+        let path = root.join(file);
+        match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                fs::File::open(path)?;
+            }
+            Ok(_) => return Err(io::Error::other("unexpected store type")),
+            Err(e) if !require_file && e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
     }
-    let Some(lib) = ApplePhotosConnector::default_root() else {
-        return DoctorCheck {
-            name: "apple_photos_fda".to_string(),
-            status: CheckStatus::Warn,
-            detail: "HOME is unset; cannot locate default Photos library".to_string(),
-            hint: None,
-        };
+    Ok(())
+}
+
+fn access(name: &str, stores: &[(&str, Option<PathBuf>, &[&str], bool)]) -> DoctorCheck {
+    let mut check = DoctorCheck {
+        name: name.into(),
+        status: CheckStatus::Ok,
+        detail: String::new(),
+        hint: None,
     };
-    let db = lib.join("database").join("Photos.sqlite");
-    match std::fs::metadata(&db) {
-        Ok(meta) if meta.is_file() => match std::fs::File::open(&db) {
-            Ok(_) => DoctorCheck {
-                name: "apple_photos_fda".to_string(),
-                status: CheckStatus::Ok,
-                detail: format!("readable ({})", db.display()),
-                hint: None,
-            },
-            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => DoctorCheck {
-                name: "apple_photos_fda".to_string(),
-                status: CheckStatus::Warn,
-                detail: format!("permission denied reading {}", db.display()),
-                hint: Some(
-                    "Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access."
-                        .to_string(),
-                ),
-            },
-            Err(err) => DoctorCheck {
-                name: "apple_photos_fda".to_string(),
-                status: CheckStatus::Warn,
-                detail: format!("cannot open {}: {err}", db.display()),
-                hint: None,
-            },
+    if !cfg!(target_os = "macos") {
+        check.detail = "skipped (non-macOS)".into();
+        return check;
+    }
+    let mut details = Vec::new();
+    for (app, root, files, required) in stores {
+        let state = match root.as_ref().map(|p| probe(p, files, *required)) {
+            Some(Ok(())) => "readable",
+            Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => "not present",
+            Some(Err(e)) if e.kind() == io::ErrorKind::PermissionDenied => {
+                check.status = CheckStatus::Warn;
+                check.hint = Some("Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.".into());
+                "permission denied"
+            }
+            _ => {
+                check.status = CheckStatus::Warn;
+                check
+                    .hint
+                    .get_or_insert_with(|| "Check HOME and local file permissions.".into());
+                "unavailable"
+            }
+        };
+        details.push(format!("{app} {state}"));
+    }
+    check.detail = details.join(", ");
+    check
+}
+
+fn native_checks() -> [DoctorCheck; 6] {
+    let (ardia, safari) = BrowserConnector::default_profiles().unzip();
+    [
+        access(
+            "apple_photos_fda",
+            &[(
+                "Photos",
+                ApplePhotosConnector::default_root(),
+                &["database/Photos.sqlite"],
+                true,
+            )],
+        ),
+        access(
+            "apple_notes_fda",
+            &[(
+                "Notes",
+                AppleNotesConnector::default_root(),
+                &["NoteStore.sqlite"],
+                true,
+            )],
+        ),
+        access(
+            "apple_voice_memos",
+            &[(
+                "Voice Memos",
+                AppleVoiceMemosConnector::default_root(),
+                &["CloudRecordings.db"],
+                false,
+            )],
+        ),
+        access(
+            "browser_profiles",
+            &[
+                ("Ardia/Chromium", ardia, &["History", "Bookmarks"], false),
+                ("Safari", safari, &["History.db", "Bookmarks.plist"], false),
+            ],
+        ),
+        access(
+            "apple_messages_fda",
+            &[(
+                "Messages",
+                AppleMessagesConnector::default_root(),
+                &["chat.db"],
+                true,
+            )],
+        ),
+        access(
+            "apple_mail_fda",
+            &[("Mail", AppleMailConnector::default_root(), &[], false)],
+        ),
+    ]
+}
+
+fn tailnet_peers(catalog: &Path) -> DoctorCheck {
+    let (cli, connected) = match service::tailscale_ipv4() {
+        Ok(Some(_)) => ("Tailscale connected", true),
+        Ok(None) => ("Tailscale CLI available, not connected", false),
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => ("Tailscale CLI timed out", false),
+        Err(_) => ("Tailscale CLI unavailable", false),
+    };
+    let peers = Registry::beside(catalog).list();
+    let count = match &peers {
+        Ok(list) => {
+            let count = list.iter().filter(|p| p.enabled).count();
+            format!("{count} enabled peer{}", if count == 1 { "" } else { "s" })
+        }
+        Err(_) => "peer registry unreadable".into(),
+    };
+    let installed = if service::installed() {
+        "installed"
+    } else {
+        "not installed"
+    };
+    let hint = if peers.is_err() {
+        Some("Check peers.json syntax and permissions beside the Catalog.".into())
+    } else if !connected {
+        Some("Install or connect Tailscale and check tailscale ip -4. Use eidx peer status for live probes.".into())
+    } else {
+        None
+    };
+    DoctorCheck {
+        name: "tailnet_peers".into(),
+        status: if hint.is_some() {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Ok
         },
-        Ok(_) => DoctorCheck {
-            name: "apple_photos_fda".to_string(),
-            status: CheckStatus::Warn,
-            detail: format!("{} is not a regular file", db.display()),
-            hint: None,
-        },
-        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => DoctorCheck {
-            name: "apple_photos_fda".to_string(),
-            status: CheckStatus::Warn,
-            detail: format!("permission denied inspecting {}", db.display()),
-            hint: Some(
-                "Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access."
-                    .to_string(),
-            ),
-        },
-        Err(_) => DoctorCheck {
-            name: "apple_photos_fda".to_string(),
-            status: CheckStatus::Warn,
-            detail: format!("no default Apple Photos library at {}", lib.display()),
-            hint: None,
-        },
+        detail: format!("{cli}, {count}, default peer service {installed}"),
+        hint,
     }
 }
 
@@ -438,28 +527,33 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             &["--help"],
             "Optional: install whisper.cpp (`brew install whisper-cpp`) and pass --whisper-model for speech transcription.",
         ),
-        check_ollama_and_clef(ollama_base, ollama.as_deref(), &cli.clef_model),
-        check_semantic_model(cli, ollama_base, ollama.as_deref()),
+        check_ollama_and_clef(ollama.as_deref(), &cli.clef_model),
+        check_semantic_model(cli, ollama.as_deref()),
         check_binary(
             "rclone",
             &rclone_bin,
             &["version"],
             "Optional: install rclone (`brew install rclone`) to index Google Drive / cloud remotes.",
         ),
-        check_apple_photos_access(),
+        tailnet_peers(&cli.catalog_path()),
     ];
+    checks.extend(native_checks());
 
     let catalog_path = cli.catalog_path();
     let catalog_exists = catalog_path.is_file();
     let (catalog_stats, catalog_error) = if catalog_exists {
         match Catalog::open_readonly(&catalog_path).and_then(|c| c.stats()) {
-            Ok(stats) => (Some(stats), None),
-            Err(err) => {
-                let msg = err.to_string();
+            Ok(mut stats) => {
+                // Per-Source names and locators belong in status, not diagnostics.
+                stats.per_source.clear();
+                (Some(stats), None)
+            }
+            Err(_) => {
+                let msg = "Cannot read Catalog statistics".to_string();
                 checks.push(DoctorCheck {
                     name: "catalog_db".to_string(),
                     status: CheckStatus::Error,
-                    detail: format!("failed to inspect {}: {msg}", catalog_path.display()),
+                    detail: msg.clone(),
                     hint: Some(
                         "Verify file permissions and SQLite integrity on the Catalog path."
                             .to_string(),
@@ -479,7 +573,6 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
     let report = DoctorReport {
         version: env!("CARGO_PKG_VERSION").to_string(),
         ok,
-        catalog_path: catalog_path.display().to_string(),
         catalog_exists,
         catalog_stats,
         catalog_error,
@@ -500,8 +593,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         println!();
         if let Some(ref stats) = report.catalog_stats {
             println!(
-                "Catalog: {} (schema v{}, {} bytes)",
-                report.catalog_path, stats.schema_version, stats.db_bytes
+                "Catalog: schema v{}, {} bytes",
+                stats.schema_version, stats.db_bytes
             );
             println!(
                 "  Sources: {} | Items: {} active, {} stale | Segments: {} | Interpretations: {} | Embeddings: {} | Decisions: {}",
@@ -514,11 +607,10 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
                 stats.decisions
             );
         } else if let Some(ref err) = report.catalog_error {
-            println!("Catalog: {} (ERROR: {err})", report.catalog_path);
+            println!("Catalog: ERROR: {err}");
         } else {
             println!(
-                "Catalog: {} (not initialized yet — register a Source with `eidx source add <PATH>`)",
-                report.catalog_path
+                "Catalog: not initialized yet — register a Source with `eidx source add <PATH>`"
             );
         }
     }

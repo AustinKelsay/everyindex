@@ -26,20 +26,22 @@ Find a phrase on a slide, a lighthouse you remember, or the note that went with 
 
 ## Quick Start
 
-### Install (macOS Apple Silicon)
+### Install (Apple Silicon macOS or Linux x86_64 and arm64)
 
-Pick one. Each installs `eidx`, the bundled Clipstral and optional reranking helpers, and shell completions.
+The installer selects a checksum-verified tarball for Apple Silicon or glibc Linux and installs `eidx` and shell completions under `~/.local`. Add `~/.local/bin` to your PATH. Apple Vision OCR and the bundled MLX helpers require a Mac.
 
 ```bash
-# Homebrew (also installs ffmpeg, poppler, and uv)
+curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
+eidx doctor
+```
+
+For media and PDF tools, use `brew install ffmpeg poppler uv` on macOS, `sudo apt install ffmpeg poppler-utils` on Debian or Ubuntu, or `sudo dnf install ffmpeg poppler-utils` on Fedora with FFmpeg available.
+
+On macOS, Homebrew can also install Everyindex and its dependencies together.
+
+```bash
 brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex
 brew install eidx
-
-# Or the prebuilt release tarball into ~/.local (checksum-verified, no GitHub login needed)
-curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
-brew install ffmpeg poppler uv
-
-eidx doctor
 ```
 
 ### Build from Source (macOS Apple Silicon)
@@ -224,11 +226,12 @@ A fact Everyindex could not check is unknown and matches no filter (when capture
 
 One text search runs locally and on enabled Mac and Linux peers in parallel over Tailscale. Peers use built-in retrieval without starting model helpers. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results. Each machine keeps its own Catalog. No cloud index or file replication is required.
 
-On the machine you want to search, set `EIDX_PEER_TOKEN` to a strong secret and start the server. On the other machine, set `DESK_TOKEN` to the same secret and replace the example address with your peer's Tailscale address.
+After a local Sync, connect Tailscale and install the peer on the machine you want to search. The command prints the path to a new private token file. Transfer its contents securely to the laptop, set `DESK_TOKEN` there, and replace the example IP with the desk machine’s Tailscale address.
 
 ```bash
 # On the desk machine, after a local Sync
-eidx peer serve --name desk
+eidx peer service install --name desk --generate-token
+eidx peer service status
 
 # On the laptop
 eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
@@ -241,6 +244,10 @@ eidx peek 'peer://desk//demo/workshop.mov#0-15000' --keyframe --transcript
 eidx search "workshop" --local-only
 eidx peer remove desk
 ```
+
+The service starts at login via macOS launchd or Linux systemd (user unit). For a headless Linux box that should serve before login, enable lingering with `loginctl enable-linger "$USER"` if permitted. Use `eidx peer service print` to preview, `install --no-load` to write only, or `eidx peer service uninstall` to stop and remove it. Uninstall leaves the Catalog and token intact.
+
+The default `peer.token` sits beside the Catalog (mode 0600). Reinstall without `--generate-token` to reuse it, use `--token-file <PATH>` for a different file, or rotate with `--generate-token --force` and update callers. Only an explicit loopback bind permits a service with `--no-auth`. For foreground use, run `eidx peer serve --token-file <PATH>`. `eidx doctor` checks local app permissions, Tailscale, enabled peer count and the default service file. `eidx peer status` probes peers.
 
 Use `--peer desk` to search only that machine or `--local-only` to skip peers. Pass the exact `peer://<name>/<locator>` from a Match to Peek, including any `#start-end` suffix. Only that peer returns the bounded excerpt, keyframe, or transcript.
 

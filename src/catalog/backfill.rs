@@ -563,6 +563,9 @@ impl Catalog {
         runs_cache: &mut InterpreterRunCache,
     ) -> Result<bool> {
         let ocr = interpreters.ocr();
+        if !ocr.available() {
+            return Ok(false);
+        }
         match scanned.media_kind {
             ItemMediaKind::Image => {
                 if runs_cache.has_current(item_id, InterpreterStage::Ocr, ocr.name(), ocr.version())

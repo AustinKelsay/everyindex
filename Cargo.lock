@@ -321,6 +321,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "flate2",
+ "getrandom 0.4.3",
  "httparse",
  "libc",
  "mailparse",

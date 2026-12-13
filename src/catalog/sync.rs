@@ -801,6 +801,7 @@ fn compute_item_outputs(
     };
 
     let (computed_embeddings, computed_video_ocr) = if scanned.media_kind == ItemMediaKind::Video
+        && interpreters.ocr().available()
         && let Some(visual) = interpreters.visual()
     {
         match compute_video_visual_and_ocr(
@@ -1155,7 +1156,7 @@ fn record_completed_interpreter_runs(
                 now_ms,
             )?;
         }
-        ItemMediaKind::Image | ItemMediaKind::Video => {
+        ItemMediaKind::Image | ItemMediaKind::Video if interpreters.ocr().available() => {
             let ocr = interpreters.ocr();
             let ocr_version =
                 effective_stage_version(media_kind, InterpreterStage::Ocr, ocr.version());
@@ -1168,7 +1169,7 @@ fn record_completed_interpreter_runs(
                 now_ms,
             )?;
         }
-        ItemMediaKind::Text | ItemMediaKind::Audio => {}
+        _ => {}
     }
     if matches!(media_kind, ItemMediaKind::Image | ItemMediaKind::Video)
         && let Some(visual) = interpreters.visual()

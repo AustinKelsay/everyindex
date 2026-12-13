@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs a prebuilt Everyindex (`eidx`) release for macOS Apple Silicon.
+# Installs a prebuilt Everyindex (`eidx`) release for macOS Apple Silicon and Linux x86_64/arm64.
 #
 #   curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
 #   ./install.sh [--version v0.1.0] [--tarball PATH] [--prefix ~/.local]
@@ -27,7 +27,7 @@ usage() {
   cat <<'USAGE'
 Usage: install.sh [--version vX.Y.Z] [--tarball PATH] [--prefix DIR]
 
-Installs a prebuilt Everyindex (eidx) release for macOS Apple Silicon into DIR
+Installs a prebuilt Everyindex (eidx) release for macOS Apple Silicon and Linux x86_64/arm64 into DIR
 (default: ~/.local, or $EIDX_PREFIX): bin/eidx, the bundled Clipstral helper under
 share/everyindex/helpers/clipstral/, the optional helpers/rerank/ helper, and shell completions. Your Catalog and Sources
 are never touched. Release downloads are verified against their SHA-256 checksum.
@@ -37,7 +37,13 @@ USAGE
 verify_sha256() {
   local want got
   want="$(awk 'NR==1 {print $1}' "$2")"
-  got="$(shasum -a 256 "$1" | awk '{print $1}')"
+  if command -v sha256sum >/dev/null; then
+    got="$(sha256sum < "$1" | awk '{print $1}')"
+  elif command -v shasum >/dev/null; then
+    got="$(shasum -a 256 < "$1" | awk '{print $1}')"
+  else
+    die "install sha256sum or shasum to verify this release"
+  fi
   [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "malformed checksum file: $2"
   [[ "$want" == "$got" ]] || die "checksum mismatch for $(basename "$1") (expected $want, got $got)"
   say "checksum verified"
@@ -56,14 +62,24 @@ done
 # Accept both `0.1.0` and `v0.1.0`.
 [[ "$version" == "latest" || "$version" == v* ]] || version="v$version"
 
-[[ "$(uname -s)" == "Darwin" ]] || die "prebuilt releases are macOS-only; build from source with cargo on other platforms"
-[[ "$(uname -m)" == "arm64" ]] || die "prebuilt releases target Apple Silicon (arm64); build from source with cargo"
+platform="$(uname -s)/$(uname -m)"
+case "$platform" in
+  Darwin/arm64) target=aarch64-apple-darwin ;;
+  Linux/x86_64) target=x86_64-unknown-linux-gnu ;;
+  Linux/aarch64|Linux/arm64) target=aarch64-unknown-linux-gnu ;;
+  *) echo "unsupported platform $platform (expected macOS arm64 or Linux x86_64/arm64 with glibc)" >&2; exit 1 ;;
+esac
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+binary_tmp=""
+cleanup() {
+  if [[ -n "$binary_tmp" ]]; then rm -f "$binary_tmp"; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 
 if [[ -z "$tarball" ]]; then
-  asset_glob="eidx-*-aarch64-apple-darwin.tar.gz"
+  asset_glob="eidx-*-$target.tar.gz"
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     tag_args=()
     [[ "$version" != "latest" ]] && tag_args=("$version")
@@ -76,13 +92,14 @@ if [[ -z "$tarball" ]]; then
         | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
       [[ -n "$version" ]] || die "could not resolve the latest release (check your network connection)"
     fi
-    name="eidx-${version#v}-aarch64-apple-darwin.tar.gz"
+    name="eidx-${version#v}-$target.tar.gz"
     base="https://github.com/$repo/releases/download/$version"
     say "downloading $name"
     curl -fsSL "$base/$name" -o "$work/$name"
     curl -fsSL "$base/$name.sha256" -o "$work/$name.sha256"
   fi
-  tarball="$(ls "$work"/eidx-*-aarch64-apple-darwin.tar.gz | head -n1)"
+  assets=("$work"/eidx-*-"$target".tar.gz)
+  tarball="${assets[0]}"
   [[ -f "$tarball.sha256" ]] || die "release is missing its .sha256 checksum"
   verify_sha256 "$tarball" "$tarball.sha256"
 else
@@ -96,14 +113,19 @@ fi
 
 tar -xzf "$tarball" -C "$work"
 src="$(find "$work" -mindepth 1 -maxdepth 1 -type d -name 'eidx-*' | head -n1)"
-[[ -x "$src/bin/eidx" ]] || die "tarball does not contain bin/eidx"
+[[ -n "$src" && -x "$src/bin/eidx" ]] || die "tarball does not contain bin/eidx"
+"$src/bin/eidx" --version >/dev/null || die "cannot run the packaged binary on $platform"
 
 helper_dst="$prefix/share/everyindex/helpers/clipstral"
 mkdir -p "$prefix/bin" "$helper_dst" \
   "$prefix/share/zsh/site-functions" "$prefix/share/bash-completion/completions" \
   "$prefix/share/fish/vendor_completions.d"
 
-install -m 0755 "$src/bin/eidx" "$prefix/bin/eidx"
+# Rename a complete new inode, even if the old binary is running or cached by macOS.
+binary_tmp="$(mktemp "$prefix/bin/.eidx.XXXXXXXX")"
+install -m 0755 "$src/bin/eidx" "$binary_tmp"
+mv -f "$binary_tmp" "$prefix/bin/eidx"
+binary_tmp=""
 # Replace helper sources but keep an existing uv-managed .venv for fast upgrades.
 for f in "$src/share/everyindex/helpers/clipstral/"*; do
   install -m 0644 "$f" "$helper_dst/$(basename "$f")"
@@ -118,15 +140,21 @@ install -m 0644 "$src/share/zsh/site-functions/_eidx" "$prefix/share/zsh/site-fu
 install -m 0644 "$src/share/bash-completion/completions/eidx" "$prefix/share/bash-completion/completions/eidx"
 install -m 0644 "$src/share/fish/vendor_completions.d/eidx.fish" "$prefix/share/fish/vendor_completions.d/eidx.fish"
 
-say "installed $("$prefix/bin/eidx" --version) to $prefix/bin/eidx"
+installed_version="$("$prefix/bin/eidx" --version)"
+say "installed $installed_version to $prefix/bin/eidx"
 case ":$PATH:" in
   *":$prefix/bin:"*) ;;
-  *) say "add $prefix/bin to your PATH, e.g.: echo 'export PATH=\"$prefix/bin:\$PATH\"' >> ~/.zshrc" ;;
+  *) say "add $prefix/bin to your PATH in your shell profile" ;;
 esac
-cat <<EOF
-
-Next steps:
-  brew install ffmpeg poppler uv     # media, PDF, and Clipstral helper tools
-  eidx doctor                        # check tools, permissions, and models
-  eidx source add ~/Desktop --name desktop && eidx --visual sync
-EOF
+echo
+echo "Next steps:"
+if [[ "$platform" == Darwin/* ]]; then
+  echo "  brew install ffmpeg poppler uv"
+  echo "  eidx doctor"
+  echo "  eidx source add ~/Desktop --name desktop && eidx --visual sync"
+else
+  echo "  sudo apt install ffmpeg poppler-utils  # or sudo dnf install ffmpeg poppler-utils"
+  echo "  eidx doctor"
+  echo "  eidx source add ~/Documents --name documents && eidx sync"
+  echo "  eidx peer service install --generate-token  # optional, after connecting Tailscale"
+fi

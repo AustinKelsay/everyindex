@@ -127,6 +127,11 @@ pub enum InterpreterError {
 }
 
 pub trait OcrInterpreter: Send + Sync {
+    /// An unavailable platform adapter must not block other stages or record a completed run.
+    fn available(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &str;
     fn version(&self) -> &str;
     fn extract_text(&self, path: &Path) -> Result<String, InterpreterError>;
@@ -247,6 +252,7 @@ impl InterpreterSuite {
                     content,
                 }))
             }
+            ItemMediaKind::Image if !self.ocr.available() => Ok(None),
             ItemMediaKind::Image => {
                 let content = self.ocr.extract_text(path)?;
                 Ok(Some(Interpretation {

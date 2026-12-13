@@ -181,6 +181,7 @@ fn build_launchd_config_from_cli(
     let (stdout_log_path, stderr_log_path) =
         default_log_paths_for_catalog(&resolved_catalog, &label);
     Ok(LaunchdConfig {
+        keep_alive: false,
         label,
         program_arguments,
         watch_paths,
