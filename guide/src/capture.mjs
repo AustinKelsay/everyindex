@@ -87,9 +87,9 @@ function ensureClipstralEnv(repo, uvEnv) {
 
 // These examples also work on a media-only Catalog with no model downloads.
 export function captureSearchExamples({ run, json, steps, scrub, outDir }) {
-  // Show both cache checks, including the opt-in hint on a fresh install.
+  // Show the unified reranker cache check, including its fetch hint on a fresh install.
   run('doctor', 'eidx doctor | grep rerank', { shell: true });
-  if (!steps.doctor.out.includes('visual_rerank_model')) throw new Error('[capture] missing visual reranker check');
+  if (!steps.doctor.out.includes('rerank_model')) throw new Error('[capture] missing unified reranker check');
 
   // Keep this example lexical so the Segment itself must contain the slide text.
   run('search_ocr', 'eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2');

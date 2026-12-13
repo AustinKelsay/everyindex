@@ -118,7 +118,7 @@
   <section class="scene center" id="s-title" data-kind="card">
     <div class="hero">
       <div>
-        <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Local search · v0.2.8</div>
+        <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Local search · v0.2.9</div>
         <h1 class="a-h">Everyindex</h1>
         <div class="query a-p">eidx search <span>"ledger 7742"</span></div>
         <div class="sub a-s">product_demo_clip.mp4</div>
@@ -204,7 +204,7 @@
     <div class="beat-head">
       <div class="hd" data-stage="0"><span class="tag">Filters</span><span class="h">Filter by date and place, offline</span></div>
     </div>
-    <div class="win" data-term="filters"><div class="bar"><div class="ttl">zsh: eidx · synthetic catalog · v0.2.8</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="filters"><div class="bar"><div class="ttl">zsh: eidx · synthetic catalog · v0.2.9</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo rank tri" id="filters-panel">
         <figure class="hit">
           <figcaption>01 / Dates <b>EXIF + Photos</b></figcaption>
@@ -227,40 +227,40 @@
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap" data-stage="0">Dates, places and GPS stay local. <b>Full reranked search stays under 300 ms.</b></div>
+      <div class="cap" data-stage="0">Dates, places and GPS stay local. <b>One unified reranker keeps search fast.</b></div>
     </div>
   </section>
 
   <section class="scene" id="s-rerank" data-kind="beat">
     <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">Fast 0.6B, plus 4B on ties</span></div>
-      <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Compare photos and video locally</span></div>
+      <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">One unified 2B-VL model</span></div>
+      <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Read images and words together</span></div>
     </div>
-    <div class="win" data-term="rerank"><div class="bar"><div class="ttl">zsh: eidx · illustrative setup on Apple Silicon</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
+    <div class="win" data-term="rerank"><div class="bar"><div class="ttl">zsh: eidx · unified multimodal reranker · v0.2.9</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
       <div class="demo rank tri" id="rank">
         <figure class="hit">
-          <figcaption>01 / Fast <b>Qwen3-0.6B</b></figcaption>
+          <figcaption>01 / Text <b>Qwen3-VL-2B</b></figcaption>
           <strong>10 distinct Items</strong>
           <div class="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
-          <p>Default text reranker on Apple Silicon.</p>
+          <p>Batched docs, PDFs and transcripts.</p>
         </figure>
         <figure>
-          <figcaption>02 / Deep <b>Qwen3-4B</b></figcaption>
-          <strong>Vague or tied</strong>
-          <div class="slots"><span>Tied</span><span>4B</span><span>Blend</span></div>
-          <p>Optional --deep second opinion.</p>
+          <figcaption>02 / Joint <b>Image + OCR</b></figcaption>
+          <strong>Screenshots &amp; video</strong>
+          <div class="slots"><span>Frame</span><span>+</span><span>Words</span></div>
+          <p>Scores picture and text together.</p>
         </figure>
         <figure>
-          <figcaption>03 / Visual <b>Qwen3-VL-2B</b></figcaption>
-          <strong>First 5 results</strong>
+          <figcaption>03 / Visual <b>384 px</b></figcaption>
+          <strong>Photos in top 5</strong>
           <div class="slots"><span>Photo</span><span class="fixed">PDF</span><span>Video</span><span>Photo</span><span class="fixed">Text</span></div>
-          <p>Skips clear text or visual winners.</p>
+          <p>One 1.8 GB model. 2.5 GB lighter.</p>
         </figure>
       </div>
     </div></div>
     <div class="cap-wrap">
-      <div class="cap" data-stage="0">0.6B scores 10 Items. <b>Optional 4B helps on vague queries.</b></div>
-      <div class="cap" data-stage="1">Opt in with <b>--deep</b> or <b>--visual</b>. Clear winners skip extra stages.</div>
+      <div class="cap" data-stage="0">One 1.8 GB model replaces three. <b>Text, screenshots, photos and video.</b></div>
+      <div class="cap" data-stage="1">Joint image + OCR lifts accuracy. <b>Clear winners skip Stage 2.</b></div>
     </div>
   </section>
 
@@ -309,7 +309,7 @@
 
   <section class="scene center" id="s-closing" data-kind="outro">
     <div class="closing">
-      <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Everyindex · v0.2.8</div>
+      <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Everyindex · v0.2.9</div>
       <h2 class="a-h">Index in place.<br>Find anything.</h2>
       <div class="sub a-s">Fast local search across Mac, iCloud, Photos, and Drive.</div>
       <div class="cta query panel a-p">eidx --help<div class="key">↵</div></div>
@@ -405,17 +405,14 @@ const TERMS = {
   rerank: {
     items: [
       { cmd: 'eidx doctor | grep rerank_model', at: 0.3 },
-      { out: '[OK     ] rerank_model       cached', id: 'text' },
-      { out: '[OK     ] deep_rerank_model  not cached (optional 2173 MB local 4B escalator for vague/ambiguous queries)', id: 'deep_note' },
-      { out: '[OK     ] visual_rerank_model not cached (optional 1796 MB local visual photo reranker)' },
-      { cmd: 'eidx fetch-rerank-model --deep --visual', at: 4.95 },
-      { out: 'Reranker model already cached.' },
-      { out: 'Deep reranker model (4B) downloaded.', gap: 0.35 },
-      { out: 'Visual reranker model downloaded.', gap: 0.35 },
-      { cmd: 'eidx doctor | grep rerank_model', gap: 0.2 },
-      { out: '[OK     ] rerank_model       cached' },
-      { out: '[OK     ] deep_rerank_model  cached', id: 'deep_ok' },
-      { out: '[OK     ] visual_rerank_model cached', id: 'visual_ok' },
+      { out: '[WARN   ] rerank_model       missing (1796 MB unified multimodal model)', id: 'text' },
+      { out: '          hint: Run `eidx fetch-rerank-model` (also happens during `eidx sync`).', id: 'deep_note' },
+      { cmd: 'eidx fetch-rerank-model', at: 4.95 },
+      { out: 'Downloading the unified multimodal reranker model (1796 MB)...' },
+      { out: 'Unified multimodal reranker model downloaded.', gap: 0.45 },
+      { cmd: 'eidx doctor | grep rerank_model', gap: 0.25 },
+      { out: '[OK     ] rerank_model       cached', id: 'deep_ok' },
+      { out: '# One 1.8 GB model: text, joint screenshot/video + OCR, and photos', id: 'visual_ok' },
       { prompt: true },
     ],
     rings: [{ a: 'text', b: 'text', to: 2.45 }, { a: 'deep_note', b: 'deep_note', from: 2.5, to: 4.85 }, { a: 'deep_ok', b: 'visual_ok', to: 9.8 }],
