@@ -1,8 +1,9 @@
-//! Two-stage local reranking:
-//! - Stage 1: top-ten distinct-item text slots, with three content-only transcript OR candidates.
-//! - Stage 2: optional visual reranking (`Qwen3-VL-Reranker-2B-mlx-4bit`) over visual
-//!   (`Image | Video`) slots in the top five, combining `max(text_prob, vl_prob)` so photos
-//!   improve without disturbing OCR-rich screenshots, transcripts, or documents.
+//! Two-stage local reranking powered by one unified multimodal model (`Qwen3-VL-Reranker-2B-mlx-4bit`):
+//! - Stage 1: top-ten distinct-item text slots (batched text-only pass), with three content-only
+//!   transcript OR candidates.
+//! - Stage 2: multimodal visual pass over visual (`Image | Video`) slots in the top five — joint
+//!   `(image + OCR)` for screenshots, joint `(midpoint frame + transcript/OCR)` for unskipped video
+//!   Segments, and image-only (`384 px`) for photos — combining `max(text_prob, vl_prob)`.
 use super::{Candidate, Catalog, Pool, Result};
 use crate::connector::{ItemMediaKind, MaterializedItem, SourceKind, is_still_image_path};
 use crate::interpreter::{RerankInterpreter, extract_keyframe_jpeg, render_bounded_image_jpeg};
@@ -19,19 +20,13 @@ pub(super) const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
 /// Segments of one Item share a single slot budget so long multi-segment videos cannot starve
 /// later documents).
 pub(super) const RERANK_CANDIDATE_ITEMS: usize = 10;
-/// Weight on the text cross-encoder relevance probability vs the fused base-rank prior.
-const RERANK_MODEL_WEIGHT: f64 = 0.80;
+/// Weight on the unified `2B-VL` text relevance probability vs the fused base-rank prior.
+/// Calibrated for `Qwen3-VL-Reranker-2B`'s native probability spread (`0.02..0.55`).
+const RERANK_MODEL_WEIGHT: f64 = 0.90;
 const RERANK_PRIOR_WEIGHT: f64 = 1.0 - RERANK_MODEL_WEIGHT;
 
-// The optional second text pass sees only close or ambiguous leaders.
-const DEEP_MIN_TOP: f64 = 0.05;
-const DEEP_MAX_TOP: f64 = 0.70;
-const DEEP_MAX_MARGIN: f64 = 0.15;
-const DEEP_TOPK: usize = 8;
-const DEEP_BLEND: f64 = 0.50;
-
-/// Leading ranked slots inspected for Stage 2 visual reranking (chosen on the private hill-climb
-/// dev split: bounds latency to at most five images while covering ~90%+ top-5 photo recall).
+/// Leading ranked slots inspected for Stage 2 multimodal reranking (bounds latency to at most five
+/// images while covering ~90%+ top-5 photo recall).
 const VISUAL_RERANK_CANDIDATE_SLOTS: usize = 5;
 /// Maximum edge in pixels passed to the local visual reranker (384px beat 256px by +7.1% hit@1
 /// on dev photos for +14ms/image).
@@ -39,24 +34,22 @@ const VISUAL_RERANK_MAX_DIM: u32 = 384;
 /// Weight on `max(text_prob, vl_prob)` vs the Stage-1 rank prior for visual slots.
 const VISUAL_RERANK_MODEL_WEIGHT: f64 = 0.70;
 const VISUAL_RERANK_PRIOR_WEIGHT: f64 = 1.0 - VISUAL_RERANK_MODEL_WEIGHT;
-/// When Stage 1 already crowned a non-visual document at slot 0 with high confidence and a clear
-/// margin over slot 1, skip Stage 2 visual reranking on trailing slots (documents never move in
-/// Stage 2 anyway). Likewise, when a text-reranked screenshot or transcribed video at slot 0
-/// already clears `VISUAL_SKIP_VISUAL_TOP_PROB` with a `VISUAL_SKIP_VISUAL_MARGIN` lead, skip
-/// Stage 2 on trailing slots.
-const VISUAL_SKIP_DOC_TOP_PROB: f64 = 0.85;
-const VISUAL_SKIP_DOC_MARGIN: f64 = 0.30;
-const VISUAL_SKIP_VISUAL_TOP_PROB: f64 = 0.95;
-const VISUAL_SKIP_VISUAL_MARGIN: f64 = 0.50;
-/// Visual slots whose Stage-1 text score already clears this floor keep their text probability
-/// without invoking Stage-2 `2B-VL`: Stage 2 combines `max(text_prob, vl_prob)`, and across the
-/// dev suite `vl_prob` never exceeded a `text_prob >= 0.75` (0/177 slots), eliminating ~27% of
-/// Stage-2 image decodes and GPU passes with zero rank changes.
-const VISUAL_SKIP_TEXT_PROB_FLOOR: f64 = 0.75;
+/// When Stage 1 already crowned a non-visual document at slot 0 with high `2B-VL` confidence and a
+/// clear margin over slot 1, skip Stage 2 on trailing slots (documents never move in Stage 2).
+/// Likewise, when a text-reranked visual Item at slot 0 already clears `VISUAL_SKIP_VISUAL_TOP_PROB`
+/// with a `VISUAL_SKIP_VISUAL_MARGIN` lead, skip Stage 2 on trailing slots.
+const VISUAL_SKIP_DOC_TOP_PROB: f64 = 0.35;
+const VISUAL_SKIP_DOC_MARGIN: f64 = 0.15;
+const VISUAL_SKIP_VISUAL_TOP_PROB: f64 = 0.45;
+const VISUAL_SKIP_VISUAL_MARGIN: f64 = 0.20;
+/// Video slots whose Stage-1 transcript score already clears this native `2B-VL` floor keep their
+/// text probability without decoding a video frame; OCR-rich screenshots in the top five still run
+/// joint `(image + OCR)` in Stage 2 (`+3.6%` dev / `+3.7%` test hit@1).
+const VISUAL_SKIP_VIDEO_TEXT_PROB_FLOOR: f64 = 0.30;
 
 /// Post-rerank cross-encoder confidence evidence returned alongside reranked Matches so
 /// `Catalog::search_inner` can rescue real matches that pre-rerank floors missed and veto
-/// weak visual-only false positives rejected by both cross-encoders.
+/// weak visual-only false positives rejected by the cross-encoder.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct RerankEvidence {
     pub top_text_prob: Option<f64>,
@@ -67,17 +60,13 @@ pub(super) struct RerankEvidence {
 
 #[derive(Default)]
 pub(super) struct Scores {
-    text_small: Option<f64>,
-    text_deep: Option<f64>,
+    text: Option<f64>,
     pub visual: Option<f64>,
 }
 
 impl Scores {
     pub(super) fn text(&self) -> Option<f64> {
-        self.text_small.map(|small| {
-            self.text_deep
-                .map_or(small, |deep| (1.0 - DEEP_BLEND) * small + DEEP_BLEND * deep)
-        })
+        self.text
     }
 }
 
@@ -153,9 +142,10 @@ impl Catalog {
             return Ok(());
         }
 
-        // Resolve local paths and timestamps on this thread (SQLite), skipping visual slots that
-        // already cleared `VISUAL_SKIP_TEXT_PROB_FLOOR` in Stage 1, then transcode any remaining
-        // HEIC or video slots concurrently so multi-HEIC/video queries do not serialize `sips`/`ffmpeg`.
+        // Resolve local paths, timestamps, and joint OCR/transcript passages on this thread
+        // (SQLite), skipping confident video segments that already cleared
+        // `VISUAL_SKIP_VIDEO_TEXT_PROB_FLOOR`, then transcode any remaining HEIC or video slots
+        // concurrently so multi-HEIC/video queries do not serialize `sips`/`ffmpeg`.
         enum VisualPrep {
             Direct {
                 path: PathBuf,
@@ -176,8 +166,9 @@ impl Catalog {
         let mut needs_temp_dir = false;
         for (rank, (slot, candidate)) in visual_candidates {
             let m = &candidate.hit;
-            if let Some(tp) = candidate.rerank.text()
-                && tp >= VISUAL_SKIP_TEXT_PROB_FLOOR
+            if m.media_kind == ItemMediaKind::Video
+                && let Some(tp) = candidate.rerank.text()
+                && tp >= VISUAL_SKIP_VIDEO_TEXT_PROB_FLOOR
             {
                 participating.push((slot, rank, tp));
                 continue;
@@ -195,6 +186,13 @@ impl Catalog {
             };
             let path = materialized.path().to_path_buf();
             let still = m.media_kind == ItemMediaKind::Image || is_still_image_path(&path);
+            let joint_text = if m.media_kind == ItemMediaKind::Video
+                || self.image_has_rerankable_text(m.item_id)?
+            {
+                self.rerank_passage(m.item_id, text)?
+            } else {
+                String::new()
+            };
             let job = if still && is_pil_native_image_path(&path) {
                 VisualPrep::Direct {
                     path,
@@ -220,7 +218,7 @@ impl Catalog {
                     _guard: materialized,
                 }
             };
-            prepared.push((slot, rank, job));
+            prepared.push((slot, rank, job, joint_text));
         }
         // If no visual slot needs 2B-VL (or fewer than 2 total visual slots participate), keep Stage 1.
         if prepared.is_empty() || (participating.len() + prepared.len()) < 2 {
@@ -237,7 +235,7 @@ impl Catalog {
             let handles: Vec<_> = prepared
                 .iter()
                 .enumerate()
-                .map(|(idx, (_, _, job))| {
+                .map(|(idx, (_, _, job, _))| {
                     scope.spawn(move || match job {
                         VisualPrep::Direct { path, .. } => Some(path.clone()),
                         VisualPrep::RenderStill { path, .. } => {
@@ -270,17 +268,20 @@ impl Catalog {
 
         let mut vl_slots = Vec::with_capacity(prepared.len());
         let mut image_paths = Vec::with_capacity(prepared.len());
+        let mut joint_texts = Vec::with_capacity(prepared.len());
         // Keep all materialization guards alive through inference.
-        for ((slot, rank, _), resolved) in prepared.iter().zip(resolved_paths) {
+        for ((slot, rank, _, jtext), resolved) in prepared.iter().zip(resolved_paths) {
             if let Some(img_path) = resolved {
                 vl_slots.push((*slot, *rank));
                 image_paths.push(img_path);
+                joint_texts.push(jtext.clone());
             }
         }
         if vl_slots.is_empty() || participating.len() + vl_slots.len() < 2 {
             return Ok(());
         }
-        let Ok(Some(probs)) = reranker.rerank_images(text, &image_paths) else {
+        let Ok(Some(probs)) = reranker.rerank_images_with_texts(text, &image_paths, &joint_texts)
+        else {
             return Ok(());
         };
         if !valid(&probs, vl_slots.len()) {
@@ -314,49 +315,19 @@ impl Catalog {
     }
 }
 
-fn deep_scores(
-    reranker: &dyn RerankInterpreter,
-    text: &str,
-    documents: &[String],
-    small: &[f64],
-) -> Vec<Option<f64>> {
-    let mut scores = vec![None; small.len()];
-    let mut ranked: Vec<_> = (0..small.len()).collect();
-    ranked.sort_by(|&a, &b| small[b].total_cmp(&small[a]));
-    let [first, second, ..] = ranked.as_slice() else {
-        return scores;
-    };
-    let top = small[*first];
-    if top < DEEP_MIN_TOP || (top >= DEEP_MAX_TOP && top - small[*second] >= DEEP_MAX_MARGIN) {
-        return scores;
-    }
-    ranked.truncate(DEEP_TOPK);
-    let subset: Vec<_> = ranked.iter().map(|&i| documents[i].clone()).collect();
-    if let Ok(Some(deep)) = reranker.rerank_deep(text, &subset)
-        && valid(&deep, ranked.len())
-    {
-        for (i, p) in ranked.into_iter().zip(deep) {
-            scores[i] = Some(p);
-        }
-    }
-    scores
-}
-
 fn text_stage(pool: &mut Pool, text: &str, reranker: &dyn RerankInterpreter) -> bool {
     let Some(mut batch) = pool.text.take() else {
         return false;
     };
-    let Ok(small) = reranker.rerank(text, &batch.documents) else {
+    let Ok(probs) = reranker.rerank(text, &batch.documents) else {
         return false;
     };
-    if !valid(&small, batch.documents.len()) {
+    if !valid(&probs, batch.documents.len()) {
         return false;
     }
-    let deep = deep_scores(reranker, text, &batch.documents, &small);
     for c in &mut pool.candidates {
         if let Some(&index) = batch.indices.get(&c.hit.item_id) {
-            c.rerank.text_small = Some(small[index]);
-            c.rerank.text_deep = deep[index];
+            c.rerank.text = Some(probs[index]);
         }
     }
     let score = |&(slot, rank): &(usize, usize)| {
@@ -404,47 +375,4 @@ fn is_pil_native_image_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|ext| PIL_EXTS.iter().any(|c| ext.eq_ignore_ascii_case(c)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Scores, deep_scores};
-    use crate::interpreter::{InterpreterError, RerankInterpreter};
-
-    struct Deep;
-    impl RerankInterpreter for Deep {
-        fn rerank(&self, _: &str, _: &[String]) -> Result<Vec<f64>, InterpreterError> {
-            unreachable!()
-        }
-
-        fn rerank_deep(
-            &self,
-            _: &str,
-            documents: &[String],
-        ) -> Result<Option<Vec<f64>>, InterpreterError> {
-            assert_eq!(documents, ["9", "8", "7", "6", "5", "4", "3", "2"]);
-            Ok(Some(vec![0.1; 8]))
-        }
-    }
-
-    #[test]
-    fn deep_pass_only_scores_the_leading_eight_and_blends_in_input_order() {
-        let documents: Vec<_> = (0..10).map(|i| i.to_string()).collect();
-        let small: Vec<_> = (0..10).map(|i| i as f64 / 10.0).collect();
-        let deep = deep_scores(&Deep, "test", &documents, &small);
-        assert_eq!(&deep[..2], &[None, None]);
-        assert_eq!(&deep[2..], &[Some(0.1); 8]);
-        let scores = Scores {
-            text_small: Some(small[9]),
-            text_deep: deep[9],
-            visual: None,
-        };
-        assert_eq!(scores.text(), Some(0.5));
-        for easy in [&[0.7, 0.4][..], &[0.049, 0.048], &[0.5]] {
-            assert_eq!(
-                deep_scores(&Deep, "test", &documents[..easy.len()], easy),
-                vec![None; easy.len()]
-            );
-        }
-    }
 }

@@ -7,13 +7,11 @@ pub mod pdf;
 pub mod rerank;
 pub mod semantic;
 pub use rerank::{
-    DEEP_RERANK_MODEL_DOWNLOAD_MB, DEEP_RERANK_MODEL_REVISION, DEFAULT_DEEP_RERANK_MODEL,
     DEFAULT_RERANK_MODEL, DEFAULT_VISUAL_RERANK_MODEL, RERANK_FETCH_TIMEOUT,
     RERANK_MODEL_DOWNLOAD_MB, RERANK_MODEL_REVISION, RerankInterpreter,
     RerankSubprocessInterpreter, VISUAL_RERANK_MODEL_DOWNLOAD_MB, VISUAL_RERANK_MODEL_REVISION,
-    deep_rerank_model_cached, fetch_deep_rerank_model, fetch_rerank_model,
-    fetch_rerank_model_with_timeout, fetch_visual_rerank_model, helper_platform_supported,
-    rerank_model_cached, visual_rerank_model_cached,
+    fetch_rerank_model, fetch_rerank_model_with_timeout, fetch_visual_rerank_model,
+    helper_platform_supported, rerank_model_cached, visual_rerank_model_cached,
 };
 pub mod speech;
 pub mod text;

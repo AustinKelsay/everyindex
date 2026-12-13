@@ -308,7 +308,7 @@ impl Catalog {
 
     /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.
     /// Only images with at least [`IMAGE_RERANK_MIN_OCR_CHARS`] characters of OCR take part.
-    fn image_has_rerankable_text(&self, item_id: i64) -> Result<bool> {
+    pub(super) fn image_has_rerankable_text(&self, item_id: i64) -> Result<bool> {
         let chars: i64 = self.conn.query_row(
             "SELECT COALESCE(SUM(LENGTH(content)), 0) FROM interpretations WHERE item_id=?1 AND kind='ocr'",
             [item_id],
@@ -376,7 +376,7 @@ impl Catalog {
         Ok(out)
     }
 
-    fn rerank_passage(&self, item_id: i64, query: &str) -> Result<String> {
+    pub(super) fn rerank_passage(&self, item_id: i64, query: &str) -> Result<String> {
         let mut stmt = self.conn.prepare("SELECT content FROM interpretations WHERE item_id=?1 AND kind IN ('text','pdf_text','ocr','transcript') ORDER BY id")?;
         let rows = stmt.query_map([item_id], |r| r.get::<_, String>(0))?;
         let query_words = words(query);

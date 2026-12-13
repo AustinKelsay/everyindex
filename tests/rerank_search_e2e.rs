@@ -436,7 +436,7 @@ fn transcript_in_fused_tail_uses_the_phase_one_fused_prior() {
         fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
             Ok(docs
                 .iter()
-                .map(|d| if d.contains("zeta") { 0.56 } else { 0.5 })
+                .map(|d| if d.contains("zeta") { 0.53 } else { 0.5 })
                 .collect())
         }
     }
@@ -446,8 +446,8 @@ fn transcript_in_fused_tail_uses_the_phase_one_fused_prior() {
         .with_reranker(Box::new(TailProbability))
         .search(&query)
         .unwrap();
-    // With 0.80/0.20 blend, f.txt at fused rank 6 (0.80*0.56 + 0.20/1.6 = 0.573)
-    // lands at index 1 behind rank-1 a.txt (0.5818) and ahead of rank-2 b.txt (0.5667).
+    // With 0.90/0.10 blend, f.txt at fused rank 6 (0.90*0.53 + 0.10/1.6 = 0.5395)
+    // lands at index 1 behind rank-1 a.txt (0.5409) and ahead of rank-2 b.txt (0.5333).
     assert_eq!(ranked[1].relative_path, "f.txt");
 }
 
@@ -984,13 +984,13 @@ fn stage2_visual_rerank_skips_slam_dunk_slot0_ocr_screenshot_only() {
 
     let q = SearchQuery::new("orchard");
 
-    // Case 1: Slot-0 OCR screenshot clears >= 0.95 with >= 0.50 margin -> skips Stage 2 visual.
+    // Case 1: Slot-0 OCR screenshot clears >= 0.45 with >= 0.20 margin -> skips Stage 2 visual.
     let calls1 = Arc::new(AtomicUsize::new(0));
     let (_tmp1, cat1) = make_ocr_catalog();
     let res1 = cat1
         .with_reranker(Box::new(CountingVisualScreenshotReranker {
-            alpha_prob: 0.98,
-            beta_prob: 0.15,
+            alpha_prob: 0.48,
+            beta_prob: 0.20,
             visual_calls: Arc::clone(&calls1),
         }))
         .search_closest(&q)
@@ -999,16 +999,16 @@ fn stage2_visual_rerank_skips_slam_dunk_slot0_ocr_screenshot_only() {
     assert_eq!(
         calls1.load(Ordering::SeqCst),
         0,
-        "slam-dunk slot-0 OCR screenshot (>=0.95 with >=0.50 margin) should skip Stage 2 visual"
+        "slam-dunk slot-0 OCR screenshot (>=0.45 with >=0.20 margin) should skip Stage 2 visual"
     );
 
-    // Case 2: Narrower margin (0.98 vs 0.60, margin 0.38 < 0.50) still runs Stage 2 on beta.png.
+    // Case 2: Narrower margin (0.48 vs 0.35, margin 0.13 < 0.20) still runs Stage 2 visual.
     let calls2 = Arc::new(AtomicUsize::new(0));
     let (_tmp2, cat2) = make_ocr_catalog();
     let _res2 = cat2
         .with_reranker(Box::new(CountingVisualScreenshotReranker {
-            alpha_prob: 0.98,
-            beta_prob: 0.60,
+            alpha_prob: 0.48,
+            beta_prob: 0.35,
             visual_calls: Arc::clone(&calls2),
         }))
         .search_closest(&q)
@@ -1016,7 +1016,7 @@ fn stage2_visual_rerank_skips_slam_dunk_slot0_ocr_screenshot_only() {
     assert_eq!(
         calls2.load(Ordering::SeqCst),
         1,
-        "visual slot-0 without >=0.50 margin must still run Stage 2 visual"
+        "visual slot-0 without >=0.20 margin must still run Stage 2 visual"
     );
 }
 
@@ -1025,8 +1025,8 @@ mod invariants {
     use everyindex::catalog::MediaFilter;
     use everyindex::connector::ItemMediaKind;
     use everyindex::interpreter::{
-        CLIPSTRAL_EMBEDDING_DIM, RerankSubprocessInterpreter, TEXT_EMBEDDING_DIM,
-        TextEmbeddingInterpreter, VisualEmbeddingInterpreter, extract_keyframe_jpeg,
+        CLIPSTRAL_EMBEDDING_DIM, TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter,
+        VisualEmbeddingInterpreter, extract_keyframe_jpeg,
     };
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
@@ -1242,34 +1242,48 @@ mod invariants {
     }
 
     #[test]
-    fn t6_failed_deep_request_keeps_small_model_order() {
-        let (tmp, catalog) = fixture();
-        let marker = tmp.path().join("deep-called");
-        let script = r#"
-import json, sys
-for line in sys.stdin:
-    req = json.loads(line)
-    if req["op"] == "rerank_deep":
-        open(sys.argv[1], "w").close()
-        print('{"ok":false,"error":"unavailable"}',flush=True)
-    else:
-        print(json.dumps({"ok":True,"scores":[0.6 if "preferred" in d else 0.1 for d in req["documents"]]}),flush=True)
-"#;
-        let client = RerankSubprocessInterpreter::from_command(
-            "python3",
-            vec![
-                "-c".into(),
-                script.into(),
-                marker.to_string_lossy().into_owned(),
-            ],
-            "fake",
-        );
-        let ranked = catalog
-            .with_reranker(Box::new(client))
-            .search(&SearchQuery::new("orchard budget"))
+    fn t6_stage2_sends_joint_ocr_for_screenshots_and_empty_text_for_photos() {
+        let (_tmp, catalog) = visual_fixture(false, true);
+        let captured = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        struct CaptureJoint(Arc<Mutex<Vec<(String, String)>>>);
+        impl RerankInterpreter for CaptureJoint {
+            fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+                Ok(vec![0.30; docs.len()])
+            }
+            fn supports_visual_rerank(&self) -> bool {
+                true
+            }
+            fn rerank_images_with_texts(
+                &self,
+                _: &str,
+                paths: &[std::path::PathBuf],
+                texts: &[String],
+            ) -> Result<Option<Vec<f64>>, InterpreterError> {
+                let mut log = self.0.lock().unwrap();
+                for (p, t) in paths.iter().zip(texts) {
+                    let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                    log.push((name, t.clone()));
+                }
+                Ok(Some(vec![0.40; paths.len()]))
+            }
+        }
+        let _ = catalog
+            .with_reranker(Box::new(CaptureJoint(Arc::clone(&captured))))
+            .search(&SearchQuery::new("orchard"))
             .unwrap();
-        assert!(marker.is_file());
-        assert_eq!(ranked[1].relative_path, "transcript.txt");
+        let entries = captured.lock().unwrap();
+        let alpha = entries.iter().find(|(n, _)| n == "alpha.png").unwrap();
+        let beta = entries.iter().find(|(n, _)| n == "beta.png").unwrap();
+        assert!(
+            alpha.1.contains("orchard"),
+            "OCR-rich screenshot should carry its OCR passage jointly into Stage 2: {:?}",
+            alpha
+        );
+        assert!(
+            beta.1.is_empty(),
+            "photo without >=100-char OCR should score image-only in Stage 2: {:?}",
+            beta
+        );
     }
 
     #[test]
@@ -1288,7 +1302,9 @@ for line in sys.stdin:
                 .search(&SearchQuery::new("orchard"))
                 .unwrap();
             assert_eq!(ranked[0].relative_path, "alpha.png");
-            assert_eq!(frames.0.lock().unwrap().len(), usize::from(!measured));
+            // When unmeasured, Stage 2 runs for both the screenshot (joint image+OCR) and photo;
+            // when measured with a clear Stage-1 margin, Stage 2 is skipped completely.
+            assert_eq!(frames.0.lock().unwrap().len(), if measured { 0 } else { 2 });
         }
     }
 }

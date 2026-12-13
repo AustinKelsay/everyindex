@@ -1,7 +1,9 @@
 # 05 — Benchmark Unified Multimodal Reranker (`Qwen3-VL-Reranker-2B`) vs. 3-Model Stack
 
-**Status:** ready
+**Status:** done
 **Blocked by:** 04
+
+> **Completed:** Shipped unified single-model `Qwen3-VL-Reranker-2B-mlx-4bit` (`1.80 GB`, replacing `0.6B + 4B + 2B-VL`, `-2.51 GB`) with batched language-backbone text scoring and joint `(image + OCR/transcript)` Stage-2 scoring. Held-out `test` hit@1 jumped to `0.790` (`+2.2%`) on `main` and `0.893` (`+10.7%`) on `extra` (`CHECK PASS` on all gates). Ledger: `evals/hillclimb/ledgers/2026-12-13-unified-multimodal-reranker.md`.
 
 ## Why
 
