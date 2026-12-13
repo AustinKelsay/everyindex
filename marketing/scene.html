@@ -1,833 +1,447 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
-<title>Everyindex: explainer film</title>
+<meta charset="utf-8">
+<title>Everyindex | Index in place. Find anything.</title>
 <link rel="stylesheet" href="assets/phosphor.css">
 <style>
-  html, body, #stage { width: 1920px; height: 1080px; overflow: hidden; }
-  #stage { position: relative; background: var(--base); }
-  .scene { position: absolute; inset: 0; opacity: 0; visibility: hidden; }
-  .center { display: flex; align-items: center; justify-content: center; }
-  .nw { white-space: nowrap; }
-  .hero, .closing { width: 100%; position: relative; padding-left: 126px; }
-  .hero .a-emb, .closing .a-emb { position: absolute; width: 1100px; top: 50%; left: 884px; margin-top: -347px; }
-  .scene { background: var(--aura); }
-  .hero .kicker, .chapter .kicker, .tag, .closing .kicker { display: flex; align-items: center; gap: 22px; font: 600 24px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
-  .kicker img { width: 55px; }
-  h1, h2, h3, .h { font-weight: 700; letter-spacing: -.045em; line-height: 1.05; }
-  h1 { font-size: 163px; letter-spacing: -.067em; margin: 62px 0 70px -9px; }
-  .query { font: 39px var(--mono); color: var(--body); display: flex; align-items: center; gap: 1ch; }
-  .query::before { content: '$'; color: var(--accent); }
-  .query span { color: var(--accent); }
-  .query span::after { content: ''; display: inline-block; background: var(--accent); width: .5em; height: 1em; vertical-align: -.13em; margin-left: .15em; }
-  .hero .sub { display: flex; align-items: center; gap: 20px; width: 740px; font: 32px var(--mono); margin-top: 36px; padding-top: 34px; border-top: 2px solid var(--edge); }
-  .hero .sub::before { content: '▶'; font-size: 19px; color: var(--on-accent); background: var(--accent); border-radius: 50%; padding: 11px 12px 11px 15px; }
-  .hero .sub::after { content: '00:12'; margin-left: auto; color: var(--accent); }
-  .bar { height: 56px; font-size: 20px; }
-  .overview { width: 1620px; }
-  .ov-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 58px; }
-  .ov-item { position: relative; }
-  .ov-item + .ov-item:before { content: ''; width: 1px; height: 100%; position: absolute; left: -29px; background: var(--edge); }
-  .drawing { display: block; width: 100%; color: var(--accent); margin-bottom: 36px; }
-  h3 { font-size: 51px; }
-  .ov-item p { font-size: 32px; line-height: 1.32; color: var(--body); margin-top: 19px; max-width: 410px; }
-  .chapter { display: grid; width: 1680px; grid-template-columns: 1fr 710px; align-items: center; gap: 30px; }
-  .chapter .a-emb { grid-column: 2; grid-row: 1; }
-  .chapter .drawing { margin: 0; }
-  .chapter h2 { margin: 48px 0 38px -6px; font-size: 115px; letter-spacing: -.06em; }
-  .chapter .sub { font-size: 42px; color: var(--body); }
-  .chapter .kicker::before, .tag::before { content: ''; display: block; width: 40px; height: 24px; transform: skew(-24deg); background: repeating-linear-gradient(90deg, currentColor 0 22%, transparent 22% 37%); }
-  .beat-head { position: absolute; inset: 45px 160px auto; }
-  .hd { position: absolute; inset: 0 0 auto; display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; opacity: 0; }
-  .h { font-size: 61px; }
-  .win { position: absolute; left: 160px; top: 148px; width: 1600px; border-radius: 16px; overflow: hidden; }
-  .win .body { position: relative; padding: 24px 36px; background: var(--surface); }
-  .clip { position: relative; height: 667px; overflow: hidden; }
-  .lines { position: absolute; left: 0; top: 0; width: 100%; }
-  .ln, .measure { position: absolute; font: 20px/29px var(--mono); font-variant-ligatures: none; }
-  .ln { left: 0; width: min(126ch,100%); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); opacity: 0; }
-  .measure { visibility: hidden; white-space: pre; }
-  .ln.cmd, .ln .iv { color: var(--ink); font-weight: 550; }
-  .ps, .ln .sg { color: var(--accent); }
-  .ln .sd, .ln.dim { color: var(--secondary); }
-  .ln .ok { color: var(--ok); font-weight: 600; }
-  .caret { display: inline-block; width: .56em; height: 22px; vertical-align: -4px; background: var(--accent); margin-left: 1px; }
-  .ring { position: absolute; opacity: 0; pointer-events: none; }
-  .cap-wrap { position: absolute; inset: 956px 0 auto; }
-  .cap { position: absolute; left: 50%; white-space: nowrap; opacity: 0; font-size: 31px; letter-spacing: -.012em; }
-  .cap b { color: var(--accent); font-weight: 620; }
-  .demo { position: absolute; bottom: 40px; left: 48px; right: 48px; opacity: 0; display: grid; gap: 24px; grid-template-columns: repeat(3, 1fr); }
-  #frames { left: 125px; right: 125px; bottom: 26px; }
-  .demo figure { padding: 12px; border: 2px solid var(--edge); border-radius: 4px; background: var(--toolbar); }
-  .demo img { display: block; width: 100%; border-radius: 4px; aspect-ratio: 1.6; }
-  .demo figcaption { display: flex; justify-content: space-between; padding: 14px 4px 3px; color: var(--body); font-size: 23px; }
-  .demo b { color: var(--accent); font-weight: 600; }
-  .demo .hit { border-color: var(--accent); background: var(--tint); }
-  .rank { grid-template-columns: repeat(2, 1fr); bottom: 52px; }
-  .rank figure { padding: 30px; }
-  .rank figcaption { padding: 0; }
-  .rank strong { display: block; margin: 24px 0 16px; font-size: 44px; letter-spacing: -.025em; }
-  .rank p { font-size: 24px; color: var(--body); }
-  .rank .slots { display: flex; gap: 8px; margin: 22px 0; }
-  .rank .slots span { flex: 1; padding: 13px 0; text-align: center; color: var(--accent); background: var(--tint); border-radius: 4px; font: 21px var(--mono); }
-  .rank .slots .fixed { background: var(--line); color: var(--body); }
-  .rank.tri { grid-template-columns: repeat(3, 1fr); gap: 20px; bottom: 32px; }
-  .rank.tri figure { padding: 22px 24px; }
-  .rank.tri figcaption { font-size: 19px; }
-  .rank.tri strong { margin: 16px 0 12px; font-size: 34px; }
-  .rank.tri p { font-size: 20px; line-height: 1.3; }
-  .rank.tri .slots { gap: 6px; margin: 16px 0; }
-  .rank.tri .slots span { padding: 10px 4px; font-size: 16px; }
-  .decision { bottom: 70px; display: block; padding: 32px 38px 54px; border-radius: 4px; background: var(--toolbar); border: 1px solid var(--edge); }
-  .decision h3 { display: flex; justify-content: space-between; font-size: 33px; margin-bottom: 26px; letter-spacing: -.015em; }
-  .decision .scale { height: 16px; border-radius: 4px; background: var(--edge); position: relative; }
-  .scale::before { content: ''; display: block; width: 90%; height: 100%; background: var(--accent); border-radius: inherit; }
-  .scale span { position: absolute; left: 80%; top: 27px; transform: translateX(-50%); font-size: 21px; color: var(--body); }
-  .scale span::before { content: ''; position: absolute; bottom: 100%; left: 50%; width: 3px; height: 36px; background: var(--ink); }
-  .closing h2 { font-size: 114px; margin: 55px 0 35px -5px; letter-spacing: -.058em; }
-  .closing .sub { max-width: 720px; margin-bottom: 56px; line-height: 1.35; color: var(--body); font-size: 37px; }
-  .cta { width: 550px; padding: 24px 32px; border-radius: 12px; }
-  .key { margin-left: auto; color: var(--accent); }
-  .progress { position: absolute; bottom: 42px; left: 160px; width: 1600px; height: 3px; background: var(--line); }
-  .progress i { display: block; background: var(--accent); height: 100%; transform-origin: left; }
-  .progress b { position: absolute; height: 11px; width: 3px; bottom: -4px; background: var(--secondary); }
-  .ring { border: 0; border-left: 4px solid var(--accent); border-radius: 0; background: linear-gradient(90deg,#bcff4a1c, #bcff4a08); }
-  .demo figure, .decision { border-radius: 12px; }
-  #frames .hit { box-shadow: 0 0 26px #c0ff471f; }
-  #frames figure { position: relative; }
-  .sweep { position: absolute; left: 12px; right: 12px; height: 3px; background: var(--accent); box-shadow: 0 0 14px 3px #c0ff47aa; }
-  .found { position: absolute; left: 4%; top: 6%; width: 56%; height: 10%; border: 2px solid var(--accent); background: #c0ff4733; }
-  .watch-flow { position: absolute; bottom: 178px; left: 100px; right: 100px; display: flex; align-items: center; justify-content: space-between; opacity: 0; }
-  .watch-flow div { font-size: 42px; font-weight: 600; letter-spacing: -.02em; }
-  .watch-flow b { color: var(--accent); display: block; margin-bottom: 18px; font: 26px var(--mono); }
-  .watch-flow i { width: 126px; position: relative; border-bottom: 2px dashed var(--edge); }
-  .watch-flow i::before { position: absolute; top: -7px; left: var(--position); content: ''; width: 16px; height: 16px; border-radius: 100%; background: var(--accent); box-shadow: 0 0 19px var(--accent); }
-  .metrics { display: flex; gap: 0; bottom: 35px; border-top: 1px solid var(--edge); padding-top: 22px; }
-  .metrics div { flex: 1; padding-left: 40px; border-left: 1px solid var(--edge); font: 25px var(--mono); color: var(--body); }
-  .metrics div:first-child { border: 0; padding-left: 0; }
-  .metrics b { display: block; font: bold 82px/1.17 var(--sans); letter-spacing: -.055em; margin-bottom: 8px; }
-  .scale::before { transform-origin: left; transform: scaleX(var(--amount)); }
-  .scale { background-image: repeating-linear-gradient(to right, transparent 0 12px, var(--surface) 12px 15px); }
-  .scale::before { background: repeating-linear-gradient(to right, var(--accent) 0 12px, transparent 12px 15px); }
+html, body, #stage, section { width:1920px; height:1080px; overflow:hidden }
+#stage, section { position:absolute; inset:0; background:var(--base) }
+section {
+  display:none; isolation:isolate; text-align:center; white-space:nowrap;
+  background:radial-gradient(ellipse at 50% 100%,#26321a 0,transparent 66%),#090b0b;
+  font-size:40px; letter-spacing:-.035em; line-height:1.1;
+}
+section::before {
+  content:""; position:absolute; inset:0; z-index:-1; background:var(--dots);
+  opacity:.68; mask-image:radial-gradient(ellipse,transparent 28%,black 92%);
+}
+h1,h2,h3 { font-size:106px; line-height:1.06; font-weight:700; letter-spacing:-.052em }
+em { color:var(--accent); font-style:normal }
+.row, .badge, .query, .chip, .lockup { display:flex; justify-content:center; align-items:center }
+.row { gap:26px }
+.icon { display:block; width:1em; height:1em; flex:none }
+.glass {
+  background:linear-gradient(145deg,#2b302e,#171b1a 60%,#121615);
+  border:2px solid #ffffff30; box-shadow:inset 0 2px #ffffff12,0 32px 64px #0006; border-radius:36px;
+}
+.badge { width:max-content; padding:5px 3px; font-size:35px; font-weight:500; color:var(--accent); gap:15px }
+.badge .icon { width:42px; height:42px }
+.lockup { gap:.23em; font-size:56px; font-weight:700; letter-spacing:-.05em }
+.lockup img { width:1.03em }
+.center { position:absolute; left:0; right:0; margin:auto }
+#lost { background:radial-gradient(ellipse,#222b21,#090b0b 76%) }
+#lost h2 { top:302px; font-size:136px; line-height:1.23 }
+#lost h2 em { font-size:1.16em }
+#lost p { top:708px; font-size:65px; font-weight:500; letter-spacing:-.05em }
+.tile { position:absolute; width:354px; padding:12px; border-radius:30px }
+.tile:nth-of-type(1) { top:110px; left:112px }
+.tile:nth-of-type(2) { top:98px; right:112px }
+.tile:nth-of-type(3) { bottom:109px; left:123px }
+.tile:nth-of-type(4) { bottom:100px; right:143px }
+.tile .art { height:198px; width:100%; border-radius:19px; overflow:hidden; position:relative }
+.tile .row { gap:13px; font-size:32px; margin:26px auto 7px; font-weight:500 }
+.tile img { height:100%; width:100%; object-fit:cover }
+.tile .row .icon { color:#c8d1cf }
+.paper { background:#f7efd9; display:flex; align-items:center; justify-content:center; gap:28px }
+.paper .icon { color:#ff6044; width:103px; height:103px }
+.paper b { font-size:52px; color:#272527 }
+.movie { background:linear-gradient(125deg,#1d555c,#53c4ac) }
+.movie::before { content:""; position:absolute; inset:0; background:repeating-linear-gradient(120deg,transparent 0 26px,#121f3140 26px 54px) }
+.movie .icon { width:94px; height:94px; position:absolute; inset:0; margin:auto; filter:drop-shadow(0 6px 10px #05161488) }
+.chart { background:linear-gradient(155deg,#8567fc,#403886) }
+.chart svg { width:100% }
+.ribbon { position:absolute; width:1920px; bottom:0; left:0; z-index:-1 }
+#reveal .lockup { top:220px; font-size:200px; gap:46px }
+#reveal .lockup img { width:174px; filter:drop-shadow(0 0 66px #baff4733) }
+#reveal h2 { top:495px; font-size:74px; font-weight:500; letter-spacing:-.044em }
+#reveal .badge { top:632px; font-size:44px }
+/* Keep moving edges on separate layers for consistent subpixel rendering across seeks. */
+.query, .feed, .film, .track { will-change:transform }
+.query {
+  justify-content:flex-start; width:1300px; height:152px; padding:0 52px; gap:35px;
+  font-size:68px; letter-spacing:-.047em; font-weight:500; border-radius:45px;
+  border:2px solid #caff7277; box-shadow:inset 0 2px #fff1,0 20px 70px #0008,0 0 56px #bbff4614;
+}
+.query .icon { color:var(--accent); width:67px; height:67px }
+.query b { font-weight:inherit }
+.query b::after { content:""; display:inline-block; vertical-align:-.12em; height:1em; width:4px; margin-left:6px; background:var(--accent); opacity:var(--caret) }
+.query .enter { margin-left:auto; border-radius:18px; background:var(--accent); width:80px; height:80px; display:grid; place-items:center }
+.enter .icon { color:#11170e; width:48px; height:48px }
+.demo h2 { top:90px; font-size:96px }
+.demo .query { top:247px }
+.film { top:416px; width:1512px; padding:30px 40px 38px }
+.frames { display:flex; gap:25px }
+figure { width:460px; position:relative; border-radius:18px; border:3px solid #ffffff20; overflow:hidden; background:#121618 }
+figure.active { border-color:var(--accent); box-shadow:0 0 32px #bfff4726 }
+figure .slide { height:280px; display:grid; place-items:center; background:linear-gradient(155deg,#4538a6,#1b1e3b 80%) }
+.slide svg { width:282px; height:174px }
+figure:last-child .slide { background:linear-gradient(#107786 0 19%,#161c24 19%); padding-top:45px }
+.code { width:183px; height:183px; overflow:hidden; position:relative }
+.code img { position:absolute; width:544px; left:-320px; top:-83px }
+figcaption { font-size:36px; padding:15px 0; color:#ddd }
+.active figcaption { background:var(--accent); color:#101710; font-weight:700 }
+.track { position:relative; height:42px; margin:34px 16px 0; background:repeating-linear-gradient(90deg,#747c77 0 3px,transparent 3px 20px) center left / 100% 17px no-repeat }
+.track::before { content:""; position:absolute; left:0; top:17px; width:var(--seek); height:8px; background:var(--accent); border-radius:5px }
+.track::after { content:""; position:absolute; left:var(--seek); top:4px; width:34px; height:34px; border-radius:50%; background:var(--accent); box-shadow:0 0 26px #c0ff4777; transform:translateX(-50%) }
+.hit { top:429px; width:1490px; padding:44px 46px 35px }
+.crop { height:230px; position:relative; overflow:hidden; border-radius:22px; background:#107988 }
+.crop img { width:2300px; position:absolute; left:-42px; top:-7px }
+.transcript { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  background:#107786; letter-spacing:-.025em; font:bold 78px Arial,sans-serif; gap:24px }
+.transcript b { background:var(--accent); padding:9px 16px; border-radius:13px; color:#101709 }
+.time { margin:35px 13px 0; justify-content:space-between; font-weight:500; font-size:49px }
+.time em { font-variant-numeric:tabular-nums; font-size:72px; font-weight:700 }
+#photo .result { width:1570px; height:567px; top:414px; display:flex; align-items:center; text-align:left; padding:20px; gap:54px }
+.shot { width:921px; height:523px; border-radius:24px; overflow:hidden }
+.shot img { width:100%; height:100%; object-fit:cover; transform-origin:45% 10% }
+.place h3 { font-size:72px; line-height:1.03; margin:25px 0 37px }
+.place .badge { justify-content:flex-start; font-size:36px }
+.place p { font-size:39px; margin-top:18px; display:flex; gap:17px; align-items:center }
+.place p .icon { color:var(--accent) }
+#model { background:radial-gradient(ellipse at 50% 43%,#304225,#090b0b 63%) }
+#model h2 { top:648px; font-size:100px }
+#model p { top:817px; font-size:52px; font-weight:500 }
+.circuit { position:absolute; inset:84px 0 auto; width:1920px; height:500px; z-index:-1 }
+.chip { top:185px; width:300px; height:300px; border-radius:64px;
+  background:linear-gradient(130deg,#849076,#32382c 40%,#151912 63%,#808a74); border:3px solid #c3d2af;
+  box-shadow:0 0 120px #b7ff4833,0 22px 40px #000a,inset 0 0 0 10px #161a14,inset 0 0 0 12px #879380;
+}
+.chip img { width:181px; box-shadow:0 0 45px #c0ff473d; border-radius:40px }
+.feed { position:absolute; font-size:82px; width:142px; height:142px; display:grid; place-items:center; color:var(--accent) }
+.feed.a,.feed.b { left:342px }
+.feed.c,.feed.d { right:342px }
+.feed.a,.feed.c { top:128px }
+.feed.b,.feed.d { top:398px }
+#size { color:#0c100a; background:var(--accent) }
+#size::before { opacity:.2 }
+#size p { top:142px; font-size:65px; letter-spacing:-.05em; font-weight:500 }
+#size h2 { top:300px; font-size:370px; line-height:1.05; letter-spacing:-.035em }
+#size h2 span { font-size:.58em; letter-spacing:-.04em }
+#size .badge { top:754px; width:max-content; background:#0c100a; border-radius:100px; font-size:58px; padding:24px 50px; letter-spacing:-.045em }
+#tools h2 { top:123px; font-size:95px }
+.deck { top:327px; gap:36px }
+.tool { width:500px; height:457px; text-align:left; padding:52px; background:linear-gradient(150deg,#292f2a,#131714 72%) }
+.tool h3 { font-size:74px; margin:62px 0 18px }
+.tool p { font-size:38px; color:#d6ded6 }
+.tool .icon { width:124px; height:124px; color:var(--accent) }
+#tools .badge { top:879px; font-size:44px }
+#privacy .icon { width:300px; height:300px; color:var(--accent); margin:0 auto; filter:drop-shadow(0 0 64px #bcff4740) }
+#privacy .shield { width:300px; top:123px }
+#privacy h2 { top:475px; font-size:122px }
+#privacy p { top:681px; font-size:65px; font-weight:500; letter-spacing:-.046em }
+#closing .lockup { top:120px }
+#closing small { font:32px var(--mono); letter-spacing:-.04em; margin-left:18px; color:var(--accent) }
+#closing h2 { top:257px; font-size:116px }
+#closing p { top:438px; font-size:47px }
+#closing .command { top:579px; background:var(--accent); color:#0d100b; font:600 77px var(--mono); letter-spacing:-.055em;
+  width:max-content; padding:38px 72px; border-radius:100px; box-shadow:0 0 90px #bcff4726 }
+#closing .command .icon { width:70px; height:70px }
+#closing .url { top:807px; font-size:50px; font-weight:500; letter-spacing:-.03em }
 </style>
-</head>
 <body>
-<div id="stage">
-  <section class="scene center" id="s-title" data-kind="card">
-    <div class="hero">
-      <div>
-        <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Local search · v0.2.9</div>
-        <h1 class="a-h">Everyindex</h1>
-        <div class="query a-p">eidx search <span>"ledger 7742"</span></div>
-        <div class="sub a-s">product_demo_clip.mp4</div>
-      </div>
-      <div class="a-emb" id="wave"></div>
+<main id="stage">
+<section id="lost">
+  <h2 class="center">You know you<br><em>saved it.</em></h2>
+  <p class="center" data-in="2.1">But where?</p>
+  <div class="glass tile">
+    <div class="art chart"><svg viewBox="0 0 330 198"><path d="M0 50H330M0 99H330M0 148H330M82 0V198M165 0V198M248 0V198" stroke="#fff3"/>
+      <path d="M0 177L53 124L80 137L136 75L193 115L243 58L274 76L330 24" stroke="#fff" stroke-width="7" fill="none"/><circle cx="243" cy="58" r="11" fill="#c0ff47"/></svg></div>
+    <div class="row"><i data-icon="laptop"></i>Mac</div>
+  </div>
+  <div class="glass tile">
+    <div class="art"><img src="assets/oregon-coast.png" alt=""></div>
+    <div class="row"><i data-icon="photo"></i>Apple Photos</div>
+  </div>
+  <div class="glass tile">
+    <div class="art movie"><i data-icon="play"></i></div>
+    <div class="row"><i data-icon="cloud"></i>iCloud</div>
+  </div>
+  <div class="glass tile">
+    <div class="art paper"><i data-icon="doc"></i><b>PDF</b></div>
+    <div class="row"><i data-icon="drive"></i>Google Drive</div>
+  </div>
+</section>
+<section id="reveal">
+  <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex</div>
+  <h2 class="center" data-in=".7">One private search. Right on your Mac.</h2>
+  <div class="center badge" data-in="2.35"><i data-icon="lock"></i>Files stay in place. No copies. No uploads.</div>
+  <svg class="ribbon" viewBox="0 0 1920 360" fill="none"></svg>
+</section>
+<section id="video" class="demo">
+  <h2 class="center">Find words <em>inside a video.</em></h2>
+  <div class="query glass center"></div>
+  <div class="glass film center">
+    <div class="frames">
+      <figure><div class="slide"><svg viewBox="0 0 282 174" fill="none" stroke="#fff" stroke-width="8">
+        <rect x="9" y="9" width="264" height="156" rx="14"/><path d="M10 46H272M34 28h11m11 0h11M41 126l55-36 51 25 92-47" stroke-linejoin="round"/>
+      </svg></div><figcaption>Early</figcaption></figure>
+      <figure><div class="slide"><svg viewBox="0 0 282 174" fill="none" stroke="#fff" stroke-width="8">
+        <rect x="9" y="9" width="264" height="156" rx="14"/><path d="M10 46H272M34 28h11m11 0h11M41 132v-31m38 31V83m38 49V65" stroke-width="16"/>
+        <circle cx="204" cy="105" r="35" stroke="#aca0ff" stroke-width="18"/><path d="M204 70a35 35 0 0 1 35 35" stroke-width="18"/>
+      </svg></div><figcaption>Midpoint</figcaption></figure>
+      <figure><div class="slide"><div class="code"><img src="assets/demo-late.png" alt=""></div></div><figcaption>00:12 · Found</figcaption></figure>
     </div>
-  </section>
-
-  <section class="scene center" id="s-overview" data-kind="card">
-    <div class="overview">
-      <div class="ov-row">
-        <div class="ov-item a-c1">
-          <div data-drawing="1"></div>
-          <div><h3>Index in place</h3><p>Mac, iCloud, Photos and Drive.</p></div>
-        </div>
-        <div class="ov-item a-c2">
-          <div data-drawing="2"></div>
-          <div><h3>Search locally</h3><p>Text, photos, speech, dates and places.</p></div>
-        </div>
-        <div class="ov-item a-c3">
-          <div data-drawing="3"></div>
-          <div><h3>Strictly read-only</h3><p>Files stay put. Under 300&nbsp;ms.</p></div>
-        </div>
-      </div>
+    <div class="track"></div>
+  </div>
+  <div class="glass hit center">
+    <div class="crop"><img src="assets/demo-late.png" alt="">
+      <div class="transcript">AURORA BILLING <b>LEDGER 7742</b></div>
     </div>
-  </section>
-
-  <!-- 3. Part 1 -->
-  <section class="scene center" id="s-part1" data-kind="card">
-    <div class="chapter">
-      <div class="a-emb" data-drawing="1"></div>
-      <div>
-        <div class="kicker a-k">Part 01</div>
-        <h2 class="a-h">Index without<br>copying</h2>
-        <div class="sub a-s">Files never move.</div>
-      </div>
+    <div class="row time"><span>Screen recording</span><em>00:12</em></div>
+    <div class="track"></div>
+  </div>
+</section>
+<section id="photo" class="demo">
+  <h2 class="center">Find a photo <em>from memory.</em></h2>
+  <div class="query glass center"></div>
+  <div class="glass result center">
+    <div class="shot"><img src="assets/oregon-coast.png" alt=""></div>
+    <div class="place">
+      <div class="badge"><i data-icon="photo"></i>Apple Photos</div>
+      <h3>Oregon Coast</h3>
+      <p><i data-icon="calendar"></i>Mar 2025</p>
+      <p><i data-icon="pin"></i>Local GPS</p>
+      <p><i data-icon="check"></i>Offline. No tags.</p>
     </div>
-  </section>
-
-  <!-- 4. Sync beat -->
-  <section class="scene" id="s-sync" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Index</span><span class="h">Register Sources, then sync in place</span></div>
-    </div>
-    <div class="win" data-term="sync"><div class="bar"><div class="ttl">eidx · synthetic session · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div><div class="demo metrics" id="sync-summary"><div><b>4</b>Sources</div><div><b>25</b>Items indexed</div><div><b>25</b>Skipped on resync</div><div><b>0</b>Files copied</div></div></div></div>
-    <div class="cap-wrap">
-      <div class="cap" data-stage="0">Four folders, indexed in place. <b>An idle pass takes milliseconds</b> and copies nothing.</div>
-    </div>
-  </section>
-
-  <!-- 5. Part 2 -->
-  <section class="scene center" id="s-part2" data-kind="card">
-    <div class="chapter">
-      <div class="a-emb" data-drawing="2"></div>
-      <div>
-        <div class="kicker a-k">Part 02</div>
-        <h2 class="a-h">Search,<br>then Peek</h2>
-        <div class="sub a-s">Small answers first.</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Search and Peek share the same real 15-second Segment. -->
-  <section class="scene" id="s-search" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Search</span><span class="h">Find a slide by its text</span></div>
-      <div class="hd" data-stage="1"><span class="tag">Peek</span><span class="h">The ledger appears at 12 seconds</span></div>
-    </div>
-    <div class="win" data-term="search"><div class="bar"><div class="ttl">zsh: eidx · synthetic recording · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
-      <div class="demo" id="frames">
-        <figure><img src="assets/demo-early.png" alt="Dashboard"><figcaption>Early <b>Dashboard</b></figcaption></figure>
-        <figure><img src="assets/demo-middle.png" alt="Dashboard"><figcaption>Midpoint <b>Dashboard</b></figcaption></figure>
-        <figure><img src="assets/demo-late.png" alt="Aurora billing ledger"><i class="found"></i><figcaption>Late <b>Ledger 7742</b></figcaption></figure>
-      </div>
-    </div></div>
-    <div class="cap-wrap">
-      <div class="cap" data-stage="0">OCR reads <b>three frames</b> per 15-second Segment.</div>
-      <div class="cap" data-stage="1">The midpoint shows the dashboard. <b>OCR also caught the ledger.</b></div>
-    </div>
-  </section>
-
-  <section class="scene" id="s-filters" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Filters</span><span class="h">Filter by date and place, offline</span></div>
-    </div>
-    <div class="win" data-term="filters"><div class="bar"><div class="ttl">zsh: eidx · synthetic catalog · v0.2.9</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
-      <div class="demo rank tri" id="filters-panel">
-        <figure class="hit">
-          <figcaption>01 / Dates <b>EXIF + Photos</b></figcaption>
-          <strong>--after / --before</strong>
-          <div class="slots"><span>2025-03</span><span>spring 2025</span><span>last month</span></div>
-          <p>Exact bounds or natural date phrases.</p>
-        </figure>
-        <figure>
-          <figcaption>02 / Places <b>Offline Geocodes</b></figcaption>
-          <strong>--place</strong>
-          <div class="slots"><span>Photos DB</span><span>EXIF</span><span>Video GPS</span></div>
-          <p>Apple Photos places and GPS stay local.</p>
-        </figure>
-        <figure>
-          <figcaption>03 / Speed <b>Apple Silicon</b></figcaption>
-          <strong>~235 ms median</strong>
-          <div class="slots"><span>45 ms dense</span><span>235 ms full</span></div>
-          <p>Photos JPEG previews read in place.</p>
-        </figure>
-      </div>
-    </div></div>
-    <div class="cap-wrap">
-      <div class="cap" data-stage="0">Dates, places and GPS stay local. <b>One unified reranker keeps search fast.</b></div>
-    </div>
-  </section>
-
-  <section class="scene" id="s-rerank" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Stage 1</span><span class="h">One unified 2B-VL model</span></div>
-      <div class="hd" data-stage="1"><span class="tag">Stage 2</span><span class="h">Read images and words together</span></div>
-    </div>
-    <div class="win" data-term="rerank"><div class="bar"><div class="ttl">zsh: eidx · unified multimodal reranker · v0.2.9</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
-      <div class="demo rank tri" id="rank">
-        <figure class="hit">
-          <figcaption>01 / Text <b>Qwen3-VL-2B</b></figcaption>
-          <strong>10 distinct Items</strong>
-          <div class="slots"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
-          <p>Batched docs, PDFs and transcripts.</p>
-        </figure>
-        <figure>
-          <figcaption>02 / Joint <b>Image + OCR</b></figcaption>
-          <strong>Screenshots &amp; video</strong>
-          <div class="slots"><span>Frame</span><span>+</span><span>Words</span></div>
-          <p>Scores picture and text together.</p>
-        </figure>
-        <figure>
-          <figcaption>03 / Visual <b>384 px</b></figcaption>
-          <strong>Photos in top 5</strong>
-          <div class="slots"><span>Photo</span><span class="fixed">PDF</span><span>Video</span><span>Photo</span><span class="fixed">Text</span></div>
-          <p>One 1.8 GB model. 2.5 GB lighter.</p>
-        </figure>
-      </div>
-    </div></div>
-    <div class="cap-wrap">
-      <div class="cap" data-stage="0">One 1.8 GB model replaces three. <b>Text, screenshots, photos and video.</b></div>
-      <div class="cap" data-stage="1">Joint image + OCR lifts accuracy. <b>Clear winners skip Stage 2.</b></div>
-    </div>
-  </section>
-
-  <!-- 7. Clef triage beat -->
-  <section class="scene" id="s-clef" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Triage</span><span class="h">Clef spots a throwaway screenshot</span></div>
-    </div>
-    <div class="win" data-term="clef"><div class="bar"><div class="ttl">zsh: eidx · illustrative synthetic output</div></div><div class="body"><div class="clip"><div class="lines"></div></div>
-      <div class="demo decision" id="confidence">
-        <h3>empty_terminal_tab.png <b>Yes · 0.90 confidence</b></h3>
-        <div class="scale"><span>0.80 minimum</span></div>
-      </div>
-    </div></div>
-    <div class="cap-wrap">
-      <div class="cap" data-stage="0">Filter by confidence. <b>The screenshot stays on disk.</b></div>
-    </div>
-  </section>
-
-  <!-- 8. Part 3 -->
-  <section class="scene center" id="s-part3" data-kind="card">
-    <div class="chapter">
-      <div class="a-emb" data-drawing="3"></div>
-      <div>
-        <div class="kicker a-k">Part 03</div>
-        <h2 class="a-h">Always on,<br>strictly read-only</h2>
-        <div class="sub a-s">Automatic sync.</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- 9. Always on + read-only MCP beat -->
-  <section class="scene" id="s-always" data-kind="beat">
-    <div class="beat-head">
-      <div class="hd" data-stage="0"><span class="tag">Background</span><span class="h">The Catalog stays fresh on its own</span></div>
-      <div class="hd" data-stage="1"><span class="tag">MCP</span><span class="h">Agents get three read-only tools</span></div>
-    </div>
-    <div class="win" data-term="always"><div class="bar"><div class="ttl">eidx · synthetic session · excerpts</div></div><div class="body"><div class="clip"><div class="lines"></div></div><div class="watch-flow">
-        <div><b>01</b>File changes</div><i></i><div><b>02</b>Sync runs</div><i></i><div><b>03</b>Catalog updates</div>
-      </div><div class="demo metrics" id="always-summary"><div><b>search</b>Find Matches</div><div><b>peek</b>Inspect one Match</div><div><b>triage</b>Record Decisions</div></div></div></div>
-    <div class="cap-wrap">
-      <div class="cap" data-stage="0">A LaunchAgent syncs on file changes and every five minutes. <b>Nothing is moved or rewritten.</b></div>
-      <div class="cap" data-stage="1">Search, peek, triage. <b>No write or delete tools.</b> Indexing stays local on Apple Silicon.</div>
-    </div>
-  </section>
-
-  <section class="scene center" id="s-closing" data-kind="outro">
-    <div class="closing">
-      <div class="kicker a-k"><img src="assets/everyindex.svg" alt=""> Everyindex · v0.2.9</div>
-      <h2 class="a-h">Index in place.<br>Find anything.</h2>
-      <div class="sub a-s">Fast local search across Mac, iCloud, Photos, and Drive.</div>
-      <div class="cta query panel a-p">eidx --help<div class="key">↵</div></div>
-      <div class="a-emb" id="end-wave"></div>
-    </div>
-  </section>
-</div>
-<span class="measure" id="measure"></span>
-
-<script>
-(async function () {
-'use strict';
-const { signal, scan } = await import('./assets/signal.mjs');
-const wave = document.getElementById('wave');
-wave.innerHTML = signal();
-const endWave = document.getElementById('end-wave');
-endWave.innerHTML = signal('closing');
-const { drawing, animateDrawing } = await import('./assets/diagrams.mjs');
-for (const el of document.querySelectorAll('[data-drawing]')) el.innerHTML = drawing(+el.dataset.drawing);
-for (const frame of document.querySelectorAll('#frames figure')) frame.insertAdjacentHTML('beforeend', '<i class="sweep"></i>');
-const TIMING = await (await fetch('./timing.json')).json();
-const W = 1920, H = 1080;
-
-// ---------- math ----------
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-const sub = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
-const sine = (x) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(x, 0, 1));
-const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
-const easeOutQ = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 4);
-function show(el, e, dy = 14, scale0 = null) {
-  if (!el) return;
-  el.style.opacity = e.toFixed(4);
-  const s = scale0 == null ? '' : ` scale(${(scale0 + (1 - scale0) * e).toFixed(4)})`;
-  el.style.transform = `translateY(${((1 - e) * dy).toFixed(2)}px)${s}`;
-}
-
-// ---------- terminal engine ----------
-const LH = 29, CAP = 23;
-const PRIV_MCP = 'Privacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac; source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.';
-const LA = 'com.everyindex.sync';
-
-const TERMS = {
-  sync: {
-    panel: { el: 'sync-summary', from: 2.15 },
-    items: [
-      { cmd: 'eidx source add ~/Desktop/Screens --name screens', at: 0.45 },
-      { cmd: 'eidx source add ~/Documents/Notes --name notes', gap: 0.08 },
-      { cmd: 'eidx source add ~/Movies/Recordings --name recordings', gap: 0.08 },
-      { cmd: 'eidx source add ~/Pictures/Art --name art', gap: 0.08 },
-      { cmd: 'eidx --visual --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
-      { out: "Synced 'screens': indexed=12, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'notes': indexed=6, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'recordings': indexed=3, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { out: "Synced 'art': indexed=4, updated=0, skipped=0, stale=0, errors=0", stagger: 0.12 },
-      { cmd: 'eidx --visual --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync', gap: 0.08 },
-      { out: "Synced 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0", id: 'idleA' },
-      { out: "Synced 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0" },
-      { out: "Synced 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0" },
-      { out: "Synced 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0", id: 'idleB' },
-      { prompt: true },
-    ],
-    rings: [{ a: 'idleA', b: 'idleB', to: 6.4 }],
-  },
-  search: {
-    items: [
-      { cmd: 'eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2', at: 0.35 },
-      { out: '[1.3485] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms]', id: 'm1' },
-      { out: '[1.3485] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms]', id: 'm2' },
-      { cmd: 'eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe', at: 4.4 },
-      { out: 'keyframe: 512x320 image/jpeg @ 7500ms (11555 bytes; pass --json for base64 payload)' },
-      { out: '--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v3) [offset=0, total_chars=213, truncated=false] ---' },
-      { out: 'WELCOME TO EVERYINDEX', id: 'p1' },
-      { out: 'LOCAL PRIVATE AGENT CATALOG DASHBOARD' },
-      { out: 'Scene 1(0s - 12s) | Apple Silicon Native Indexing' },
-      { out: 'AURORA BILLING LEDGER 7742', id: 'p2' },
-      { prompt: true },
-    ],
-    rings: [{ a: 'm1', b: 'm2', to: 4.2 }, { a: 'p1', b: 'p2', to: 9.0 }],
-    panel: { el: 'frames', from: 1.05 },
-  },
-  filters: {
-    items: [
-      { cmd: 'eidx --visual search "coastal lighthouse" --after 2025-03-01 --place "Oregon Coast"', at: 0.3 },
-      { out: '[0.9412] (art:visual) ~/Pictures/Art/lighthouse_dusk.jpg - 2025-03-14 | Oregon Coast', id: 'f1' },
-      { cmd: 'eidx --visual search "photos from spring 2025" --kind image --limit 2', at: 3.1 },
-      { out: '[0.9180] (art:visual) ~/Pictures/Art/lighthouse_dusk.jpg - 2025-03-14 | Oregon Coast', id: 'f2' },
-      { out: '[0.8640] (art:visual) ~/Pictures/Art/cedar_trail.heic - 2025-04-02 | Oregon Coast', id: 'f3' },
-      { prompt: true },
-    ],
-    rings: [{ a: 'f1', b: 'f1', to: 3.0 }, { a: 'f2', b: 'f3', to: 6.2 }],
-    panel: { el: 'filters-panel', from: 1.15 },
-  },
-  rerank: {
-    items: [
-      { cmd: 'eidx doctor | grep rerank_model', at: 0.3 },
-      { out: '[WARN   ] rerank_model       missing (1796 MB unified multimodal model)', id: 'text' },
-      { out: '          hint: Run `eidx fetch-rerank-model` (also happens during `eidx sync`).', id: 'deep_note' },
-      { cmd: 'eidx fetch-rerank-model', at: 4.95 },
-      { out: 'Downloading the unified multimodal reranker model (1796 MB)...' },
-      { out: 'Unified multimodal reranker model downloaded.', gap: 0.45 },
-      { cmd: 'eidx doctor | grep rerank_model', gap: 0.25 },
-      { out: '[OK     ] rerank_model       cached', id: 'deep_ok' },
-      { out: '# One 1.8 GB model: text, joint screenshot/video + OCR, and photos', id: 'visual_ok' },
-      { prompt: true },
-    ],
-    rings: [{ a: 'text', b: 'text', to: 2.45 }, { a: 'deep_note', b: 'deep_note', from: 2.5, to: 4.85 }, { a: 'deep_ok', b: 'visual_ok', to: 9.8 }],
-    panel: { el: 'rank', from: 0.9 },
-  },
-  clef: {
-    items: [
-      { cmd: "eidx --clef-model clef triage --source screens --all \\", at: 0.3 },
-      { cont: "  --question is_throwaway_clutter --kind noul \\" },
-      { cont: "  --expect yes --min-confidence 0.80 \\" },
-      { cont: "  --instructions \"Is this temporary throwaway clutter safe to ignore?\"" },
-      { out: "Triaged 12 catalog candidates -> 1 selected:" },
-      { out: "[0.9033] (is_throwaway_clutter=yes (0.90)) ~/Desktop/Screens/empty_terminal_tab.png", id: 'triage_select' },
-      { cmd: "eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80", at: 3.35 },
-      { out: "[0.9033] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.90) - empty_terminal_tab.png", id: 'search_decision' },
-      { prompt: true },
-    ],
-    panel: { el: 'confidence', from: 2.15 },
-    rings: [{ a: 'triage_select', b: 'triage_select', to: 3.25 }, { a: 'search_decision', b: 'search_decision', to: 5.6 }],
-  },
-  always: {
-    panel: { el: 'always-summary', from: 10.75 },
-    items: [
-      { cmd: 'eidx --visual launchd install', at: 0.45 },
-      { out: `Installed LaunchAgent '${LA}' -> ~/Library/LaunchAgents/${LA}.plist (loaded=true)`, id: 'l1' },
-      { out: `Logs: ~/.local/share/everyindex/logs/${LA}.out.log | ~/.local/share/everyindex/logs/${LA}.err.log`, id: 'l2', cls: 'dim' },
-      { cmd: 'eidx --visual watch --max-runs 2', at: 2.65 },
-      { out: "watch: listening for changes under 4 Source root(s) (debounce 2000 ms, full pass every 300 s)", id: 'w1', cls: 'dim', gap: 0.3 },
-      { out: "[watch #2 events] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0", id: 'w4', stagger: 0.1 },
-      { cmd: "eidx --visual mcp serve < list-tools.jsonl | jq -r '.result.tools[]?.name'", at: 7.25 },
-      { out: 'Everyindex read-only MCP server ready on stdio.', gap: 0.25 },
-      { out: PRIV_MCP, id: 'pv', stagger: 0.12 },
-      { out: 'search', id: 't1', gap: 0.5 },
-      { out: 'peek', stagger: 0.1 },
-      { out: 'triage', id: 't3', stagger: 0.1 },
-      { prompt: true },
-    ],
-    rings: [{ a: 'l1', b: 'l2', to: 2.55 }, { a: 'w1', b: 'w4', to: 6.6 }, { a: 'pv', b: 'pv', to: 10.6 }, { a: 't1', b: 't3', from: 10.7, to: 13.4 }],
-  },
+  </div>
+</section>
+<section id="model">
+  <svg class="circuit" viewBox="0 0 1920 500" fill="none"></svg>
+  <div class="glass feed a" data-in=".1"><i data-icon="doc"></i></div>
+  <div class="glass feed b" data-in=".3"><i data-icon="laptop"></i></div>
+  <div class="glass feed c" data-in=".2"><i data-icon="photo"></i></div>
+  <div class="glass feed d" data-in=".4"><i data-icon="video"></i></div>
+  <div class="center chip"><img src="assets/everyindex.svg" alt=""></div>
+  <h2 class="center">One local model ranks your matches.</h2>
+  <p class="center" data-in="1.3"><em>Words and images, together.</em> On Apple Silicon.</p>
+</section>
+<section id="size">
+  <p class="center">One model replaces three.</p>
+  <h2 class="center">1.8<span> GB</span></h2>
+  <div class="badge center" data-in="1.2">2.5 GB lighter</div>
+</section>
+<section id="tools">
+  <h2 class="center">Your AI agent gets <em>three tools.</em></h2>
+  <div class="deck center row">
+    <div class="glass tool"><i data-icon="search"></i><h3>Search</h3><p>Top matches</p></div>
+    <div class="glass tool"><i data-icon="peek"></i><h3>Peek</h3><p>Short excerpts</p></div>
+    <div class="glass tool"><i data-icon="triage"></i><h3>Triage</h3><p>Review decisions</p></div>
+  </div>
+  <div class="badge center" data-in="3.2"><i data-icon="lock"></i>Small previews. No full files.</div>
+</section>
+<section id="privacy">
+  <div class="center shield"><i data-icon="shield"></i></div>
+  <h2 class="center"><em>Read-only.</em> Always.</h2>
+  <p class="center" data-in=".55">Everyindex can’t move, edit or delete files.</p>
+</section>
+<section id="closing">
+  <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex<small>v0.2.9</small></div>
+  <h2 class="center">Index in place. <em>Find anything.</em></h2>
+  <p class="center" data-in=".4">Free · Open source · Local on Apple Silicon</p>
+  <div class="row command center" data-in=".85"><i data-icon="terminal"></i>brew install eidx</div>
+  <div class="url center" data-in="1.15">github.com/AustinKelsay/everyindex</div>
+</section>
+</main>
+<script type="module">
+const timing = await (await fetch('timing.json')).json();
+const scenes = timing.scenes.map(s => ({ ...s, el:document.getElementById(s.id) }));
+const icons = {
+  search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
+  laptop:'<rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20"/>',
+  photo:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 5"/>',
+  doc:'<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/>',
+  cloud:'<path d="M6 19a5 5 0 0 1-1-10A7 7 0 0 1 18.5 10a4.5 4.5 0 0 1 0 9Z"/>',
+  drive:'<path d="M3 15 6 5h12l3 10"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M16 17h1"/>',
+  play:'<circle cx="12" cy="12" r="10"/><path d="M10 8v8l6-4z" fill="currentColor"/>',
+  lock:'<rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>',
+  enter:'<path d="M20 5v10H4m6-6-6 6 6 6"/>',
+  video:'<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 11h18M8 16h3"/>',
+  pin:'<path d="M20 10q0 5-8 12-8-7-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
+  check:'<circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/>',
+  peek:'<path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3.5"/>',
+  triage:'<path d="m2 6 2 2 4-5m3 3h10M2 13l2 2 4-5m3 3h10M3 20h18"/>',
+  shield:'<path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z" fill="#bcff4712"/><path d="m8 12 3 3 5-6"/>',
+  terminal:'<path d="m4 5 7 7-7 7m9 0h7"/>',
 };
-
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const HL = [
-  [/^(\[OK +\])/g, 'ok'],
-  [/(?<=^Synced [^\n]*)(updated=0)/g, 'iv'],
-  [/(non-private|speech-to-text|privacy-preserving)/g, 'nw'],
-  [/(\d\.\d{3} total)/g, 'sg'],
-  [/(=yes \(0\.\d\d\))/g, 'sg'],
-  [/(=no \(0\.\d\d\))/g, 'sd'],
-  [/^(Privacy boundary:)/g, 'sg'],
-  [/(stay 100% local on this Mac)/g, 'iv'],
-  [/(never modified)/g, 'iv'],
-  [/^(\[0\.\d{4}\])/g, 'iv'],
-  [/(#\d+-\d+)/g, 'sg'],
-  [/(512x320 image\/jpeg)/g, 'sg'],
-  [/(:decision\))/g, 'sg'],
-  [/(\(loaded=true\))/g, 'sg'],
-  [/^(\[watch #\d+(?:\s+[a-z]+)?\])/g, 'sg'],
-  [/^(media:)/g, 'sg'],
-  [/(read-only MCP server)/g, 'sg'],
-  [/^(search|peek|triage)$/g, 'sg'],
-  [/(= yes \[confidence=0\.\d+\])/g, 'sg'],
-];
-function highlight(text) {
-  let h = esc(text);
-  for (const [re, cls] of HL) h = h.replace(re, `<span class="${cls}">$1</span>`);
-  return h;
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" fill="none" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+document.querySelectorAll('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
+for (const s of scenes) {
+  if (s.query) s.el.querySelector('.query').innerHTML = icon('search') + '<b></b><div class="enter">' + icon('enter') + '</div>';
+  s.cards?.forEach((at,i) => s.el.querySelectorAll('.tool')[i].dataset.in = at);
 }
-
-const measure = document.getElementById('measure');
-function buildTerm(name, spec) {
-  const win = document.querySelector(`[data-term="${name}"]`);
-  const host = win.querySelector('.lines');
-  const body = win.querySelector('.body');
-  const lines = [];
-  let cursorT = 0;
-  let row = 0;
-  const ids = {};
-  for (const it of spec.items) {
-    const el = document.createElement('div');
-    el.className = 'ln';
-    let L;
-    if (it.cmd != null || it.cont != null) {
-      const isCont = it.cont != null;
-      const text = isCont ? it.cont : it.cmd;
-      const want = it.at != null ? it.at : cursorT + (it.gap != null ? it.gap : 0.25);
-      const start = isCont ? cursorT + 0.04 : Math.max(want, lines.length ? cursorT + 0.12 : 0);
-      const dur = clamp(text.length / 100, 0.18, 0.42);
-      el.classList.add('cmd');
-      L = { el, kind: 'cmd', prefix: isCont ? '' : '$ ', text, start, end: start + dur, reveal: start };
-      cursorT = start + dur;
-    } else if (it.out != null) {
-      const at = cursorT + (it.gap != null ? it.gap : (lines.length && lines[lines.length - 1].kind === 'cmd' ? 0.14 : (it.stagger != null ? it.stagger : 0.06)));
-      if (it.cls) el.classList.add(it.cls);
-      L = { el, kind: 'out', text: it.out, start: at, end: at, reveal: at };
-      cursorT = at;
-    } else if (it.prompt) {
-      const at = cursorT + 0.2;
-      el.classList.add('cmd');
-      L = { el, kind: 'prompt', text: '', start: at, end: at, reveal: at };
-      cursorT = at;
-    }
-    host.appendChild(el);
-    // full-text measure for rows + ring width
-    el.innerHTML = L.kind === 'out' ? (highlight(L.text) || '&nbsp;') : `<span class="ps">${esc(L.prefix || '$ ')}</span>${esc(L.text)}<span class="caret"></span>`;
-    L.rows = Math.max(1, Math.round(el.offsetHeight / LH));
-    measure.textContent = (L.kind === 'out' ? L.text : (L.prefix || '$ ') + L.text) || ' ';
-    L.width = Math.min(measure.getBoundingClientRect().width, host.getBoundingClientRect().width);
-    L.row = row;
-    el.style.top = `${row * LH}px`;
-    row += L.rows;
-    if (it.id) ids[it.id] = lines.length;
-    lines.push(L);
-  }
-  // scroll schedule: each line that pushes content past CAP rows scrolls the view
-  const scrolls = [];
-  let shown = 0;
-  for (const L of lines) {
-    const after = Math.max(shown, L.row + L.rows);
-    const prevOver = Math.max(0, shown - CAP), newOver = Math.max(0, after - CAP);
-    if (newOver > prevOver) scrolls.push({ t: L.reveal, rows: newOver - prevOver });
-    shown = after;
-  }
-  const rings = (spec.rings || []).map((r) => {
-    const el = document.createElement('div');
-    el.className = 'ring';
-    body.appendChild(el);
-    const ia = ids[r.a], ib = ids[r.b];
-    if (ia == null || ib == null) throw new Error(`ring ids ${r.a}/${r.b} missing in ${name}`);
-    const from = Math.max(r.from != null ? r.from : -1, lines[ib].reveal + 0.15);
-    if (r.to - from < 0.7) throw new Error(`ring ${r.a}-${r.b} in ${name} too short (${from.toFixed(2)}..${r.to})`);
-    return { ...r, from, ia, ib, el };
-  });
-  const panel = spec.panel ? { el: document.getElementById(spec.panel.el), from: spec.panel.from } : null;
-  return { name, win, body, lines, scrolls, rings, panel, totalRows: row };
-}
-
-function renderTerm(T, u) {
-  let scroll = 0;
-  for (const s of T.scrolls) scroll += s.rows * LH * easeOut((u - s.t) / 0.2);
-  // spotlight strength per ring (fade in/out 0.3s)
-  let focus = null, focusK = 0;
-  for (const r of T.rings) {
-    const k = sine(sub(u, r.from, r.from + 0.3)) * (1 - sine(sub(u, r.to - 0.3, r.to)));
-    r.k = k;
-    if (k > focusK) { focusK = k; focus = r; }
-  }
-  const caretOn = Math.floor(u * 2.2) % 2 === 0;
-  T.lines.forEach((L, i) => {
-    if (u < L.reveal) { L.el.style.opacity = '0'; return; }
-    let html;
-    if (L.kind === 'out') {
-      html = highlight(L.text) || '&nbsp;';
-    } else if (L.kind === 'cmd') {
-      const p = clamp((u - L.start) / (L.end - L.start), 0, 1);
-      const n = Math.round(L.text.length * p);
-      const typing = p < 1;
-      const isLastCmd = !T.lines.slice(i + 1).some((M) => u >= M.reveal);
-      html = (L.prefix ? `<span class="ps">${esc(L.prefix)}</span>` : '') + esc(L.text.slice(0, n)) + (typing || (isLastCmd && caretOn) ? '<span class="caret"></span>' : '');
-    } else {
-      html = `<span class="ps">$ </span>${caretOn ? '<span class="caret"></span>' : ''}`;
-    }
-    if (L.html !== html) { L.el.innerHTML = html; L.html = html; }
-    L.el.style.transform = `translateY(${(-scroll).toFixed(2)}px)`;
-    let op = 1;
-    for (const r of T.rings) {
-      if (r.k > 0 && (i < r.ia || i > r.ib)) op = Math.min(op, 1 - (L.kind === 'cmd' ? 0.08 : 0.22) * r.k);
-    }
-    L.el.style.opacity = op.toFixed(4);
-  });
-  for (const r of T.rings) {
-    const A = T.lines[r.ia], B = T.lines[r.ib];
-    let w = 0; for (let i = r.ia; i <= r.ib; i++) w = Math.max(w, T.lines[i].width);
-    const padX = 14, padY = 5;
-    const top = 24 + A.row * LH - scroll - padY;
-    const h = (B.row + B.rows - A.row) * LH + padY * 2;
-    r.el.style.left = `${36 - padX}px`;
-    r.el.style.top = `${top.toFixed(2)}px`;
-    r.el.style.width = `${(w + padX * 2).toFixed(1)}px`;
-    r.el.style.height = `${h}px`;
-    r.el.style.opacity = r.k.toFixed(4);
-  }
-  if (T.panel) {
-    const e = easeOutQ(sub(u, T.panel.from, T.panel.from + 0.45));
-    show(T.panel.el, e, 18, 0.97);
-  }
-}
-
-// ---------- scene wiring ----------
-const SCN = TIMING.scenes.map((s) => ({ ...s, el: document.getElementById(`s-${s.id}`) }));
-for (const s of SCN.filter(scene => scene.kind === 'beat')) {
-  const stops = TIMING.chapters.map(c => {
-    const scene = SCN.find(item => item.id === c.startId);
-    const time = c.stage == null ? scene.start : scene.stages[c.stage];
-    return '<b style="left:' + time / TIMING.duration * 100 + '%"></b>';
-  });
-  s.el.insertAdjacentHTML('beforeend', '<div class="progress"><i></i>' + stops.join('') + '</div>');
-}
-const TERM = {};
-await document.fonts.ready;
-await Promise.all(Array.from(document.images, (img) => img.decode()));
-for (const [name, spec] of Object.entries(TERMS)) TERM[name] = buildTerm(name, spec);
-
-const IN = TIMING.transition.in, OUT = TIMING.transition.out;
-const q = (root, sel) => root.querySelector(sel);
-
-function cardIn(root, u, t0 = 0) {
-  const k = (a, b) => easeOut(sub(u, t0 + a, t0 + b));
-  const card = root.querySelector('.hero, .chapter, .closing');
-  if (card) {
-    const c = easeOutQ(sub(u, t0, t0 + 0.5));
-    card.style.opacity = c.toFixed(4);
-    card.style.transform = `scale(${(0.965 + 0.035 * c).toFixed(4)})`;
-  }
-  show(q(root, '.a-emb'), k(0.08, 0.5), 12);
-  show(q(root, '.a-k'), k(0.12, 0.5), 10);
-  const query = q(root, '.query span');
-  if (query) {
-    const phrase = '"ledger 7742"';
-    query.textContent = phrase.slice(0, 1 + Math.round((phrase.length - 1) * sub(u, .8, 1.75)));
-    scan(wave, sine(sub(u, 1.1, 2.8)), (u - 3.55) * .49);
-  }
-  if (root.id === 's-closing') scan(endWave, 1, Math.sin(u * .85) * .52);
-  if (root.id.startsWith('s-part')) animateDrawing(q(root, '[data-drawing]'), u);
-  show(q(root, '.a-h'), k(0.2, 0.68), 20);
-  show(q(root, '.a-s'), query ? k(2.8, 3.15) : k(0.32, 0.8), 14);
-  show(q(root, '.a-p'), k(0.44, 0.92), 10);
-}
-
-function overviewIn(root, u) {
-  show(q(root, '.overview'), easeOutQ(sub(u, 0, IN)), 26, .97);
-  root.querySelectorAll('.ov-item').forEach((item, i) => {
-    const local = u - .18 - i * 1.9;
-    show(item, easeOutQ(sub(local, 0, .52)), 26);
-    animateDrawing(q(item, '[data-drawing]'), local);
+// The ribbon is made of individually animated traces. Use SVG so identical
+// seeks serialize identically for the renderer's DOM frame cache.
+const ribbon = document.querySelector('.ribbon');
+ribbon.innerHTML = Array.from({length:72}, (_,i) =>
+  `<path stroke="var(--accent)" opacity="${.3 + .6 * Math.cos(i / 12) ** 2}" stroke-width="1.6"/>`).join('');
+function weave(u) {
+  [...ribbon.children].forEach((path,i) => {
+    const r = i/71, a = 4.6*r + u*.47;
+    const y = 143 + 118*Math.sin(a);
+    const z = 205 + 125*Math.cos(a);
+    path.setAttribute('d', `M-10 ${y} C460 ${530-z} 520 ${50+95*r} 960 ${180+53*Math.sin(a+1)} S1470 ${z-120} 1930 ${z}`);
   });
 }
-
-function beatIn(s, u) {
-  const root = s.el;
-  const stages = s.stages.map((x) => x - s.start);
-  const heads = root.querySelectorAll('.beat-head .hd');
-  const caps = root.querySelectorAll('.cap-wrap .cap');
-  stages.forEach((ts, k) => {
-    const next = stages[k + 1];
-    let eH, eC;
-    if (k === 0) { eH = easeOut(sub(u, 0, 0.38)); eC = easeOut(sub(u, 0.24, 0.6)); }
-    else { eH = sine(sub(u, ts + 0.22, ts + 0.5)); eC = sine(sub(u, ts + 0.26, ts + 0.54)); }
-    if (next != null) { const o = 1 - sine(sub(u, next, next + 0.2)); eH *= o; eC *= o; }
-    if (heads[k]) show(heads[k], eH, k === 0 ? 12 : 6);
-    if (caps[k]) { caps[k].style.opacity = eC.toFixed(4); caps[k].style.transform = `translateX(-50%) translateY(${((1 - eC) * (k === 0 ? 8 : 4)).toFixed(2)}px)`; }
-  });
-  const win = q(root, '.win');
-  const we = easeOutQ(sub(u, 0.05, 0.5));
-  win.style.opacity = we.toFixed(4);
-  win.style.transform = `translateY(${((1 - we) * 16).toFixed(2)}px) scale(${(0.985 + 0.015 * we).toFixed(4)})`;
-  renderTerm(TERM[s.id], u);
-  q(root, '.progress i').style.transform = 'scaleX(' + (s.start + u) / TIMING.duration + ')';
-  if (s.id === 'sync') {
-    root.querySelectorAll('.metrics div').forEach((item, i) => {
-      const start = [2.15, 3.35, 4.38, 4.55][i];
-      show(item, easeOut(sub(u, start, start + .38)), 14);
+const circuit = document.querySelector('.circuit');
+for (let i=0; i<4; i++) {
+  const transform = `translate(${i&1 ? 1920 : 0} ${i&2 ? 500 : 0}) scale(${i&1 ? -1 : 1} ${i&2 ? -1 : 1})`;
+  for (let j=-3; j<=3; j++) {
+    const d = `M484 ${115+j*15}h${97-j*9}l84 84H810`;
+    circuit.innerHTML += `<g transform="${transform}"><path d="${d}" stroke="#45513d" stroke-width="2"/>
+      <path class="flow" d="${d}" pathLength="100" stroke="var(--accent)" stroke-width="3" stroke-dasharray="16 120"/></g>`;
+  }
+}
+const clamp = v => Math.min(1,Math.max(0,v));
+const ease = v => 1-(1-clamp(v))**4;
+const smooth = v => .5-.5*Math.cos(Math.PI*clamp(v));
+function arrive(el,v,dy=42) {
+  const e = ease(v/.54);
+  el.style.opacity = e;
+  el.style.transform = `translateY(${(1-e)*dy}px) scale(${.965+.035*e})`;
+}
+function demo(s,u) {
+  const q = sel => s.el.querySelector(sel);
+  const count = Math.max(0, Math.floor((u-s.typeAt+1e-5)/s.interval)+1);
+  const lift = smooth((u-(s.samples?.[0] ?? s.snap)+.5)/.6);
+  q('.query b').textContent = s.query.slice(0,count);
+  q('.query').style.setProperty('--caret', count>s.query.length+1 ? 0 : 1);
+  q('.query').style.transform = `translateY(${242*(1-lift)}px) scale(${1.16-.32*lift})`;
+  q('h2').style.transform = `translateY(${172*(1-lift)}px)`;
+  q('.enter').style.transform = `scale(${1-.17*Math.sin(Math.PI*clamp((u-s.typeAt-s.interval*s.query.length)/.24))})`;
+  if (s.samples) {
+    const [early,mid,late] = s.samples;
+    const punch = u >= late+.7;
+    arrive(q('.film'),u-early);
+    q('.film').hidden = punch;
+    q('figure:last-child figcaption').textContent = u<late ? '00:12' : '00:12 · Found';
+    q('.hit').hidden = !punch;
+    const pos = 5+45*smooth((u-early)/1)+32*smooth((u-mid)/1.5);
+    s.el.querySelectorAll('.track').forEach(el => el.style.setProperty('--seek',pos+'%'));
+    s.el.querySelectorAll('figure').forEach((el,i) => {
+      const active = i === (u<mid ? 0 : u<late ? 1 : 2);
+      el.classList.toggle('active',active);
+      el.style.opacity = active ? 1 : .64;
     });
+    q('.hit').style.transform = `scale(${.93+.07*ease((u-late-.7)/.5)})`;
+    q('.transcript').style.opacity = smooth((u-late-1)/.28);
+  } else {
+    arrive(q('.result'),u-s.snap);
+    q('.shot img').style.transform = `scale(${1.055-.055*smooth((u-s.snap)/6)})`;
+    s.el.querySelectorAll('.place p').forEach((el,i) => arrive(el,u-s.snap-.4-i*.55,20));
   }
-  if (s.id === 'always') {
-    const flow = q(root, '.watch-flow');
-    show(flow, easeOut(sub(u, 1, 1.45)) * (1 - sine(sub(u, 6.4, 6.75))), 15);
-    flow.querySelectorAll('i').forEach((bar, i) => {
-      const p = Math.min(1, Math.max(0, ((u-1) % 2.8) / 1.4 - i));
-      bar.style.setProperty('--position', (100 * p) + '%');
-    });
-  }
-  if (s.id === 'search') {
-    root.querySelectorAll('figure').forEach((frame, i) => {
-      const k = sub(u, 1.55 + i * .75, 2.26 + i * .75);
-      const sweep = q(frame, '.sweep');
-      sweep.style.top = (5 + k * 73) + '%';
-      sweep.style.opacity = Math.sin(k * Math.PI);
-      frame.style.opacity = .54 + .46 * (k === 1 && i < 2 ? .4 : k);
-      frame.classList.toggle('hit', i === 2 && k > .1);
-    });
-    q(root, '.found').style.opacity = sine(sub(u, 3.18, 3.49));
-  }
-  if (s.id === 'clef') q(root, '.scale').style.setProperty('--amount', easeOutQ(sub(u, 2.25, 3.3)));
-  if (s.id === 'filters') {
-    const activeIdx = u < 2.6 ? 0 : (u < 4.5 ? 1 : 2);
-    const starts = [1.15, 2.6, 4.5];
-    root.querySelectorAll('figure').forEach((card, i) => {
-      const active = i === activeIdx;
-      card.classList.toggle('hit', active);
-      card.style.opacity = active ? '1' : '0.67';
-      card.querySelectorAll('.slots span').forEach((slot, j) => {
-        const k = sine(sub(u - starts[i] - j * .12, .25, .52));
-        slot.style.background = !active || k < .5 ? '' : 'var(--accent)';
-        slot.style.color = !active || k < .5 ? '' : 'var(--on-accent)';
+}
+window.renderAt = t => {
+  const s = scenes.find(x => x.start<=t && t<x.end) || scenes.at(-1);
+  const u = t-s.start;
+  for (const scene of scenes) scene.el.style.display = scene===s ? 'block' : 'none';
+  const q = sel => s.el.querySelector(sel);
+  for (const el of s.el.querySelectorAll('[data-in]')) arrive(el,u-Number(el.dataset.in));
+  if (s.query) demo(s,u);
+  switch(s.id) {
+    case 'lost':
+      q('h2').style.transform = `scale(${.92+.08*ease(u/.62)+.02*smooth(u/4)})`;
+      s.el.querySelectorAll('.tile').forEach((el,i) => {
+        const p = ease((u+.22-i*.11)/.75), a = i*2+u*1.3;
+        el.style.opacity = p;
+        el.style.transform = `translateY(${14*Math.cos(a)}px) rotate(${[-3,3,3,-3][i]+.9*Math.sin(a)}deg) scale(${.77+.23*p-.13*smooth((u-4.55)/.45)})`;
       });
-    });
+      break;
+    case 'reveal':
+      weave(u);
+      q('.lockup').style.transform = `scale(${.84+.16*ease(u/.7)+.025*smooth(u/6)})`;
+      break;
+    case 'model':
+      q('.chip').style.transform = `scale(${.8+.2*ease(u/.58)+.035*Math.sin(u*2*Math.PI)})`;
+      circuit.querySelectorAll('.flow').forEach((path,i) => path.setAttribute('stroke-dashoffset',40*(i%7)-u*102));
+      break;
+    case 'size':
+      q('h2').style.transform = `scale(${1.10-.10*ease(u/.55)+.025*smooth(u/5)})`;
+      break;
+    case 'privacy':
+      q('.shield').style.transform = `scale(${.67+.33*ease(u/.54)})`;
+      q('.shield path:last-child').style.strokeDasharray = `${16*ease((u-.2)/.5)} 30`;
+      break;
+    case 'closing':
+      q('h2').style.transform = `scale(${.966+.034*ease(u/.7)})`;
+      break;
   }
-  if (s.id === 'rerank') {
-    const activeIdx = u < 2.5 ? 0 : (u < stages[1] ? 1 : 2);
-    const starts = [0, 2.5, stages[1]];
-    root.querySelectorAll('figure').forEach((card, i) => {
-      const active = i === activeIdx;
-      card.classList.toggle('hit', active);
-      card.style.opacity = active ? '1' : '0.67';
-      card.querySelectorAll('.slots span').forEach((slot, j) => {
-        const k = sine(sub(u - starts[i] - j * .07, .55, .82));
-        slot.style.background = slot.classList.contains('fixed') || !active || k < .5 ? '' : 'var(--accent)';
-        slot.style.color = slot.classList.contains('fixed') || !active || k < .5 ? '' : 'var(--on-accent)';
-      });
-    });
-  }
+  return s.el;
+};
+
+// Count text nodes separately so adjoining elements and line breaks never
+// conceal words. Seek to the settled state for dynamically typed queries.
+function textNodes(root) {
+  const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  const list = [];
+  while (walker.nextNode()) if (walker.currentNode.data.trim()) list.push(walker.currentNode);
+  return list;
 }
-
-window.renderAt = function (t) {
-  for (let i = 0; i < SCN.length; i++) {
-    const s = SCN[i];
-    const isLast = i === SCN.length - 1;
-    const on = t >= s.start && (isLast ? t <= s.end + 1e-6 : t < s.end);
-    if (!on) { s.el.style.visibility = 'hidden'; s.el.style.opacity = '0'; continue; }
-    const u = t - s.start, dur = s.end - s.start;
-    const outE = isLast ? 1 : 1 - sine(sub(u, dur - OUT, dur));
-    s.el.style.visibility = 'visible';
-    s.el.style.opacity = outE.toFixed(4);
-    if (s.id === 'title') cardIn(s.el, u + 0.15);
-    else if (s.id === 'overview') overviewIn(s.el, u);
-    else if (s.kind === 'outro') cardIn(s.el, u);
-    else if (s.kind === 'card') cardIn(s.el, u);
-    else if (s.kind === 'beat') beatIn(s, u);
+function copy(s) {
+  window.renderAt(s.end-1/timing.fps);
+  const strings = textNodes(s.el).map(n => n.data);
+  for (const img of s.el.querySelectorAll('img[alt]')) strings.push(img.alt);
+  return strings.join(' ');
+}
+const words = str => str.split(/\s+/).filter(w => /[a-z0-9]/i.test(w)).length;
+window.__allText = () => [document.title,...scenes.map(copy)].join('\n');
+window.__copyManifest = () => scenes.map(s => {
+  const total = words(copy(s));
+  if (s.kind==='card') return {id:s.id,kind:s.kind,words:total,visible:s.end-s.start};
+  const headWords = words(s.el.querySelector('h2').innerText);
+  return {id:s.id,kind:s.kind,stages:[{start:s.start,end:s.end,headWords,capWords:total-headWords}]};
+});
+window.__termRows = () => ({});
+const visible = el => {
+  for (let p=el; p; p=p.parentElement) {
+    const css = getComputedStyle(p);
+    if (css.display==='none' || css.visibility==='hidden' || Number(css.opacity)===0) return false;
   }
+  return true;
 };
-
-// ---------- QA hooks (used by render.ts) ----------
-const words = (str) => String(str || '').replace(/\s+/g, ' ').trim().split(' ').filter((w) => /[A-Za-z0-9]/.test(w)).length;
-window.__copyManifest = function () {
-  window.renderAt(TIMING.poster);
-  return SCN.map((s) => {
-    if (s.kind === 'beat') {
-      const heads = s.el.querySelectorAll('.beat-head .hd');
-      const caps = s.el.querySelectorAll('.cap-wrap .cap');
-      return {
-        id: s.id, kind: 'beat', start: s.start, end: s.end,
-        stages: s.stages.map((st, k) => ({
-          start: st, end: s.stages[k + 1] ?? s.end,
-          head: heads[k].textContent.trim(), cap: caps[k].textContent.trim(),
-          headWords: words(Array.from(heads[k].children, (el) => el.textContent).join(' ')), capWords: words(caps[k].textContent),
-        })),
-      };
+const outside = (a,b) => a.left < b.left-1 || a.top < b.top-1 || a.right > b.right+1 || a.bottom > b.bottom+1;
+const overlaps = (a,b) => a.left<b.right-.5 && b.left<a.right-.5 && a.top<b.bottom-.5 && b.top<a.bottom-.5;
+window.__layoutQa = t => {
+  const root = window.renderAt(t), boxes = [], issues = [];
+  const safe = {left:40, top:24, right:timing.width-40, bottom:timing.height-24};
+  function add(node,rect,name) {
+    if (outside(rect,safe)) issues.push(root.id+' unsafe '+name);
+    for (const other of boxes) {
+      if (other.node.contains(node) || node.contains(other.node)) continue;
+      if (overlaps(rect,other.rect)) issues.push(root.id+' '+name+' overlaps '+other.name);
     }
-    const visible = s.end - s.start;
-    const text = Array.from(s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query')).map((e) => e.innerHTML.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/gi, ' ')).join(' ');
-    return { id: s.id, kind: 'card', start: s.start, end: s.end, visible, text: text.replace(/\s+/g, ' ').trim(), words: words(text) };
-  });
-};
-window.__allText = function () {
-  const parts = [document.title];
-  document.querySelectorAll('.scene').forEach((e) => parts.push(e.textContent));
-  for (const T of Object.values(TERM)) for (const L of T.lines) parts.push((L.prefix || '') + L.text);
-  return parts.join('\n');
-};
-const rectOf = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, r: r.right, b: r.bottom }; };
-const overlaps = (a, b) => a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5;
-window.__layoutQa = function (t) {
-  window.renderAt(t);
-  const issues = [];
-  const vis = (el) => { let e = el; while (e && e !== document.body) { const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.5) return false; e = e.parentElement; } return true; };
-  const live = SCN.filter((s) => s.el.style.visibility === 'visible');
-  for (const s of live) {
-    const texts = s.el.querySelectorAll('h1,h2,h3,p,.kicker,.sub,.query,.metrics div,.watch-flow div,.hd .h,.cap,.ttl,.demo figcaption,.rank strong,.rank .slots span,.scale span');
-    texts.forEach((el) => {
-      if (!vis(el)) return;
-      if (el.scrollWidth > el.clientWidth + 1) issues.push(`${s.id}: horizontal clip in "${el.textContent.trim().slice(0, 40)}"`);
-      const rg = document.createRange(); rg.selectNodeContents(el);
-      const rb = rg.getBoundingClientRect();
-      const r = { x: rb.left, y: rb.top, w: rb.width, h: rb.height, r: rb.right, b: rb.bottom };
-      if (r.x < 40 || r.r > W - 40 || r.y < 24 || r.b > H - 24) issues.push(`${s.id}: text out of safe area "${el.textContent.trim().slice(0, 40)}" ${JSON.stringify(r)}`);
-    });
-    if (s.kind === 'beat') {
-      const blocks = [...s.el.querySelectorAll('.beat-head .hd, .cap')].filter(vis).map((e) => ({ e, r: rectOf(e) }));
-      const win = rectOf(q(s.el, '.win'));
-      for (const b of blocks) if (overlaps(b.r, win)) issues.push(`${s.id}: "${b.e.textContent.trim().slice(0, 30)}" overlaps terminal window`);
-      const T = TERM[s.id];
-      const clip = rectOf(q(s.el, '.clip'));
-      const u = t - s.start;
-      const shownRows = T.lines.filter((L) => u >= L.reveal).reduce((m, L) => Math.max(m, L.row + L.rows), 0);
-      if (shownRows > CAP && T.scrolls.length === 0) issues.push(`${s.id}: terminal overflow without scroll`);
-      const scrolling = T.scrolls.some((sc) => u >= sc.t && u < sc.t + 0.2);
-      for (const L of T.lines) {
-        if (scrolling) break;
-        if (u < L.reveal) continue;
-        const lr = rectOf(L.el);
-        const fullyIn = lr.y >= clip.y - 0.5 && lr.b <= clip.b + 0.5;
-        const fullyOut = lr.b <= clip.y + 0.5 || lr.y >= clip.b - 0.5;
-        if (!fullyIn && !fullyOut && u - L.reveal > 0.25) issues.push(`${s.id}: partially clipped terminal row "${L.text.slice(0, 40)}"`);
-        const flow = q(s.el, '.watch-flow');
-        if (flow && vis(flow) && fullyIn && overlaps(lr, rectOf(flow))) issues.push('watch diagram overlaps output');
-        if (T.panel && parseFloat(T.panel.el.style.opacity || '0') > 0.01 && fullyIn) {
-          const tr = { x: lr.x, y: lr.y, w: L.width, h: lr.h, r: lr.x + L.width, b: lr.b };
-          if (overlaps(tr, rectOf(T.panel.el))) issues.push(`${s.id}: demo panel overlaps "${L.text.slice(0, 40)}"`);
-        }
-      }
-      for (const r of T.rings) {
-        if (r.k < 0.5) continue;
-        const rr = rectOf(r.el);
-        if (rr.y < clip.y - 8 || rr.b > clip.b + 8) issues.push(`${s.id}: ring outside terminal viewport`);
-      }
+    for (let p=node.parentElement; p && p!==root; p=p.parentElement) {
+      if ((p.matches('.glass,figure,.badge,.command') || getComputedStyle(p).overflow!=='visible')
+          && outside(rect,p.getBoundingClientRect())) issues.push(root.id+' clipped '+name+' in '+p.className);
     }
+    boxes.push({node,rect,name});
+  }
+  for (const node of textNodes(root)) {
+    if (!visible(node.parentElement)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) add(node,rect,node.data.trim());
+  }
+  for (const el of root.querySelectorAll('.glass,figure,.badge,.transcript b,.code,.enter,.chip,.command,.shot,.crop,.track,.shield,.lockup img,.icon,.art')) {
+    if (!visible(el)) continue;
+    add(el,el.getBoundingClientRect(),el.getAttribute('class') || el.localName);
+    if (el instanceof HTMLElement && (el.scrollWidth>el.clientWidth+1 || el.scrollHeight>el.clientHeight+1)
+        && getComputedStyle(el).overflow!=='hidden') issues.push(root.id+' overflow '+el.className);
   }
   return issues;
 };
-window.__termRows = () => Object.fromEntries(Object.values(TERM).map((T) => [T.name, { totalRows: T.totalRows, scrolls: T.scrolls, lines: T.lines.map((L) => ({ t: +L.reveal.toFixed(2), rows: L.rows, text: L.text.slice(0, 50) })) }]));
-
-window.__sceneReady = true;
+// Ardia defers decode() promises in background worker tabs. Request
+// synchronous painting and validate each loaded resource before capture.
+await Promise.all([...document.images].map(async img => {
+  img.decoding = 'sync';
+  if (!img.complete) await new Promise((resolve,reject) => {
+    img.onload = resolve;
+    img.onerror = reject;
+  });
+  if (!img.naturalWidth) throw new Error('Missing film asset: '+img.getAttribute('src'));
+}));
 window.renderAt(0);
-})();
+window.__sceneReady = true;
 </script>
 </body>
 </html>

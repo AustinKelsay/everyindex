@@ -10,21 +10,18 @@ Open the interactive version at [`index.html`](index.html) or the widescreen PDF
 
 [![Walkthrough video poster](../marketing/out/poster.png)](../marketing/out/poster.png)
 
-The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 22 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
+The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 23 MB) is kept out of git and generated locally: run `bun marketing/render.ts` from the repo root, then open [`index.html`](index.html) to play it with chapter buttons. Without rendering, browse the tracked [video contact sheet](../marketing/out/video-contact-sheet.png) or the [poster](../marketing/out/poster.png).
 
 | Time | Chapter |
 | --- | --- |
-| 0:00 | Everyindex |
-| 0:05 | How Everyindex works |
-| 0:13 | Index without copying |
-| 0:21 | Search, then Peek |
-| 0:24 | Three frames per Segment |
-| 0:33 | Offline dates, places and speed |
-| 0:39 | One unified multimodal reranker |
-| 0:49 | Calibrated Clef triage |
-| 0:55 | Always on, strictly read-only |
-| 1:04 | Three read-only MCP tools |
-| 1:11 | Index in place. Find anything. |
+| 0:00 | You know you saved it |
+| 0:05 | One private search |
+| 0:11 | Find a slide in a recording |
+| 0:21 | Find a photo from memory |
+| 0:30 | One model ranks words and images |
+| 0:40 | Three tools for AI agents |
+| 0:46 | Read-only by design |
+| 0:50 | Install Everyindex |
 
 ---
 
