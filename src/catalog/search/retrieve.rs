@@ -180,13 +180,25 @@ impl Catalog {
                 locators.insert(id, row.get::<_, String>(2)?);
             }
         }
-        let duplicates = duplicate_items(hits.iter().map(|m| m.item_id), &hashes);
         let in_window = match plan.soft_time_boost {
             Some(range) => {
                 self.item_ids_captured_in_range(&ids, range.after_ns, range.before_ns)?
             }
             None => HashSet::new(),
         };
+        // Choose the same representative that a stable date promotion would
+        // put first. A provisional transcript must never displace a base hit,
+        // since a failed scorer discards the extra candidates.
+        let base = &hits[..base_len];
+        let preferred = base.iter().filter(|m| in_window.contains(&m.item_id));
+        let remaining = base.iter().filter(|m| !in_window.contains(&m.item_id));
+        let duplicates = duplicate_items(
+            preferred
+                .chain(remaining)
+                .chain(&hits[base_len..])
+                .map(|m| m.item_id),
+            &hashes,
+        );
         let candidates = hits
             .into_iter()
             .map(|hit| {

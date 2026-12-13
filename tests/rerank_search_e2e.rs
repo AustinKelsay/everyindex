@@ -1183,6 +1183,14 @@ mod invariants {
         for k in [1, 5, 10, 20, 50] {
             assert_eq!(catalog.search(&q.clone().with_limit(k)).unwrap(), full[..k]);
         }
+
+        // Even when the promoted Item is a copy, prefer the in-window
+        // representative and demote the out-of-window one.
+        db.execute("UPDATE items SET content_hash=(SELECT content_hash FROM items WHERE id=?1) WHERE id=?2",
+            [target.item_id, full[1].item_id]).unwrap();
+        let boosted = catalog.search(&q.with_limit(55)).unwrap();
+        assert_eq!(boosted[0].item_id, target.item_id);
+        assert_eq!(boosted.last().unwrap().item_id, full[1].item_id);
     }
 
     #[test]

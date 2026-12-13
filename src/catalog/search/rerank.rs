@@ -408,8 +408,8 @@ fn is_pil_native_image_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::interpreter::InterpreterError;
+    use super::{Scores, deep_scores};
+    use crate::interpreter::{InterpreterError, RerankInterpreter};
 
     struct Deep;
     impl RerankInterpreter for Deep {
