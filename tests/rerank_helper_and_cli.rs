@@ -596,3 +596,34 @@ assert [json.loads(line)["scores"][0] for line in output.getvalue().splitlines()
             .success()
     );
 }
+
+#[test]
+fn first_deep_rerank_uses_startup_timeout_then_warm_timeout() {
+    let code = r#"
+import json, sys, time
+deep_calls = 0
+for line in sys.stdin:
+    req = json.loads(line)
+    op = req.get("op")
+    if op == "rerank":
+        print(json.dumps({"ok": True, "scores": [0.4 for _ in req["documents"]]}), flush=True)
+    elif op == "rerank_deep":
+        deep_calls += 1
+        time.sleep(0.35)
+        print(json.dumps({"ok": True, "scores": [0.9 for _ in req["documents"]]}), flush=True)
+"#;
+    let client = RerankSubprocessInterpreter::from_command(
+        "python3",
+        vec!["-c".into(), code.into()],
+        "fake",
+    )
+    .with_timeout(std::time::Duration::from_millis(120))
+    .with_startup_timeout(std::time::Duration::from_secs(2));
+
+    let docs = vec!["doc one".into()];
+    assert_eq!(client.rerank("q", &docs).unwrap(), vec![0.4]);
+    // First deep call lazily loads 4B and gets startup_timeout (2s > 0.35s).
+    assert_eq!(client.rerank_deep("q", &docs).unwrap(), Some(vec![0.9]));
+    // Subsequent warm deep call uses deep_request_timeout (120ms < 0.35s).
+    assert!(client.rerank_deep("q", &docs).is_err());
+}

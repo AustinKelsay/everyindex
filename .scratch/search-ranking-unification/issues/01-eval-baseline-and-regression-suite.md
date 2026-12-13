@@ -1,6 +1,6 @@
 # 01 — Freeze `v0.2.8` Baseline & Add Ranking Invariant Eval Suite
 
-**Status:** ready
+**Status:** done
 
 ## Why
 

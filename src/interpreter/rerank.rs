@@ -309,6 +309,7 @@ struct WorkerProcess {
     stdout: ChildStdout,
     pending_stdout: Vec<u8>,
     model_loaded: bool,
+    deep_model_loaded: bool,
     visual_model_loaded: bool,
 }
 
@@ -348,6 +349,7 @@ impl WorkerProcess {
             stdout,
             pending_stdout: Vec::new(),
             model_loaded: false,
+            deep_model_loaded: false,
             visual_model_loaded: false,
         })
     }
@@ -570,11 +572,15 @@ impl RerankSubprocessInterpreter {
         }
 
         let worker = guard.as_mut().expect("worker initialized above");
-        let loading = matches!(req, HelperRequest::Rerank { .. }) && !worker.model_loaded;
-        let timeout = if matches!(req, HelperRequest::RerankDeep { .. }) {
-            self.deep_request_timeout
-        } else if loading {
+        let loading = match req {
+            HelperRequest::Rerank { .. } => !worker.model_loaded,
+            HelperRequest::RerankDeep { .. } => !worker.deep_model_loaded,
+            _ => false,
+        };
+        let timeout = if loading {
             self.startup_timeout
+        } else if matches!(req, HelperRequest::RerankDeep { .. }) {
+            self.deep_request_timeout
         } else {
             self.request_timeout
         };
@@ -594,6 +600,16 @@ impl RerankSubprocessInterpreter {
                 }
                 worker.model_loaded = true;
                 self.started.store(true, Ordering::SeqCst);
+            } else if let HelperRequest::RerankDeep { documents, .. } = req
+                && resp.ok
+                && resp.scores.as_ref().is_some_and(|scores| {
+                    scores.len() == documents.len()
+                        && scores
+                            .iter()
+                            .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+                })
+            {
+                worker.deep_model_loaded = true;
             }
             Ok(resp)
         });

@@ -1,6 +1,6 @@
 # 04 — Centralize Reranker Policy in Rust, Lazy-Load 4B & Tighten Helper Boundaries
 
-**Status:** ready
+**Status:** done
 **Blocked by:** 03
 
 ## Why
