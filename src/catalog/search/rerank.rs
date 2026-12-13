@@ -311,7 +311,11 @@ impl Catalog {
             if source.kind == SourceKind::Rclone {
                 continue;
             }
-            let Ok(materialized) = self.materialize_preview_for_source(&source, &m.locator) else {
+            // A Segment's display locator includes #start-end. Connectors need the Item.
+            let Some(locator) = self.lookup_item_locator(m.item_id)? else {
+                continue;
+            };
+            let Ok(materialized) = self.materialize_preview_for_source(&source, &locator) else {
                 continue;
             };
             let path = materialized.path().to_path_buf();
@@ -425,7 +429,7 @@ impl Catalog {
             return Ok((stage1_matches, ev));
         }
 
-        let mut vl_prob_by_item: HashMap<i64, f64> = HashMap::with_capacity(vl_matches.len());
+        let mut frame_scores = HashMap::with_capacity(vl_matches.len());
         let mut participating_slots: Vec<usize> =
             Vec::with_capacity(kept_text_slots.len() + vl_slots.len());
         let mut ordered: Vec<(usize, Match, f64)> =
@@ -437,10 +441,7 @@ impl Catalog {
             ordered.push((slot, m, score));
         }
         for ((slot, m), vl_prob) in vl_slots.into_iter().zip(vl_matches).zip(vl_probs) {
-            vl_prob_by_item
-                .entry(m.item_id)
-                .and_modify(|prev| *prev = prev.max(vl_prob))
-                .or_insert(vl_prob);
+            frame_scores.insert((m.item_id, m.segment_id), vl_prob);
             participating_slots.push(slot);
             // Keep strong Stage-1 text evidence for screenshots and transcribed videos while
             // letting pure photos (and visual-only clips) win via their visual score.
@@ -462,9 +463,11 @@ impl Catalog {
         let top_id = result.first().map(|m| m.item_id);
         let evidence = RerankEvidence {
             top_text_prob: top_id.and_then(|id| text_probs.get(&id).copied()),
-            top_visual_prob: top_id.and_then(|id| vl_prob_by_item.get(&id).copied()),
+            top_visual_prob: result
+                .first()
+                .and_then(|m| frame_scores.get(&(m.item_id, m.segment_id)).copied()),
             max_text_prob: text_probs.values().copied().reduce(f64::max),
-            max_visual_prob: vl_prob_by_item.values().copied().reduce(f64::max),
+            max_visual_prob: frame_scores.values().copied().reduce(f64::max),
         };
         Ok((Some(result), evidence))
     }
