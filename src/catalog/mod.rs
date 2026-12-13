@@ -462,6 +462,12 @@ impl Catalog {
             SourceKind::LocalFolder => self.register_local_source(Path::new(root), name),
             SourceKind::IcloudDrive => self.register_icloud_source(Path::new(root), name),
             SourceKind::ApplePhotos => self.register_apple_photos_source(Path::new(root), name),
+            SourceKind::AppleMessages => {
+                self.register_directory_source(kind, Path::new(root), name, "messages")
+            }
+            SourceKind::AppleMail => {
+                self.register_directory_source(kind, Path::new(root), name, "mail")
+            }
             SourceKind::AppleNotes => {
                 self.register_directory_source(kind, Path::new(root), name, "notes")
             }
@@ -489,14 +495,24 @@ impl Catalog {
             });
         }
         let mut canonical = std::fs::canonicalize(raw_path)?;
-        if kind == SourceKind::AppleNotes {
-            if canonical.is_file() && canonical.ends_with("NoteStore.sqlite") {
+        let database = match kind {
+            SourceKind::AppleNotes => Some((
+                "NoteStore.sqlite",
+                "expected a Notes container or NoteStore.sqlite",
+            )),
+            SourceKind::AppleMessages => {
+                Some(("chat.db", "expected a Messages directory or chat.db"))
+            }
+            _ => None,
+        };
+        if let Some((filename, reason)) = database {
+            if canonical.is_file() && canonical.ends_with(filename) {
                 canonical.pop();
             }
-            if !canonical.join("NoteStore.sqlite").is_file() {
+            if !canonical.join(filename).is_file() {
                 return Err(CatalogError::InvalidSourcePath {
                     path: raw_path.display().to_string(),
-                    reason: "expected a Notes container or NoteStore.sqlite".into(),
+                    reason: reason.into(),
                 });
             }
         }

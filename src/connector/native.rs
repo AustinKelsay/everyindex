@@ -24,6 +24,13 @@ pub(super) fn private_dir() -> std::io::Result<tempfile::TempDir> {
     builder.tempdir()
 }
 
+pub(super) fn temporary(name: &str, bytes: &[u8]) -> Result<MaterializedItem, ConnectorError> {
+    let dir = private_dir()?;
+    let path = dir.path().join(name);
+    fs::write(&path, bytes)?;
+    Ok(MaterializedItem::temporary(path, dir))
+}
+
 pub(super) fn library() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
@@ -51,6 +58,42 @@ pub(super) fn date(ns: Option<i64>) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
+// Database filenames and persisted locators are untrusted. Check each ancestor
+// before looking at the next one, including when reusing a cached preview.
+pub(super) fn local_path(root: &Path, relative: &Path) -> std::io::Result<Option<PathBuf>> {
+    Ok(local_entry(root, relative)?.filter(|path| path.is_file()))
+}
+
+pub(super) fn local_entry(root: &Path, relative: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut path = root.to_owned();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Ok(None);
+        };
+        path.push(name);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        if meta.is_symlink() || IcloudDriveConnector::is_dataless_metadata(&meta) {
+            return Ok(None);
+        }
+    }
+    Ok((path != root).then_some(path))
+}
+
+pub(super) fn media_kind(path: &Path) -> Option<ItemMediaKind> {
+    LocalFolderConnector::classify_extension(path).filter(|kind| *kind != ItemMediaKind::Text)
+}
+
 enum Content {
     Text(String),
     Local(PathBuf),
@@ -58,12 +101,20 @@ enum Content {
 
 #[derive(Default)]
 pub(super) struct Inventory {
+    root: Option<PathBuf>,
     items: Vec<ScannedItem>,
     content: HashMap<String, Content>,
     hints: HashMap<String, MediaHints>,
 }
 
 impl Inventory {
+    pub(super) fn under(root: &Path) -> Self {
+        Self {
+            root: Some(root.to_owned()),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn text(
         &mut self,
         locator: String,
@@ -131,16 +182,19 @@ impl Inventory {
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         match self.content.get(locator) {
-            Some(Content::Text(text)) => {
-                let dir = private_dir()?;
-                let path = dir.path().join("item.txt");
-                fs::write(&path, text)?;
-                Ok(MaterializedItem::temporary(path, dir))
-            }
-            Some(Content::Local(path))
-                if fs::symlink_metadata(path)?.is_file()
-                    && !IcloudDriveConnector::is_cloud_only_path(path) =>
-            {
+            Some(Content::Text(text)) => temporary("item.txt", text.as_bytes()),
+            Some(Content::Local(path)) => {
+                let local = if let Some(root) = &self.root {
+                    let relative = path
+                        .strip_prefix(root)
+                        .map_err(|_| ConnectorError::InvalidLocator(locator.into()))?;
+                    local_path(root, relative)?.is_some()
+                } else {
+                    fs::symlink_metadata(path)?.is_file()
+                };
+                if !local || IcloudDriveConnector::is_cloud_only_path(path) {
+                    return Err(ConnectorError::SourceMissing(locator.into()));
+                }
                 Ok(MaterializedItem::borrowed(path))
             }
             _ => Err(ConnectorError::SourceMissing(locator.into())),

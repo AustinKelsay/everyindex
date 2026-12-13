@@ -9,9 +9,9 @@ use super::snippet::normalize_unicode_spaces;
 use super::{Catalog, CatalogError, Result, row_to_source};
 
 use crate::connector::{
-    AppleNotesConnector, ApplePhotosConnector, AppleVoiceMemosConnector, BrowserConnector,
-    Connector, IcloudDriveConnector, LocalFolderConnector, MaterializedItem, RcloneConnector,
-    Source, SourceKind,
+    AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
+    AppleVoiceMemosConnector, BrowserConnector, Connector, IcloudDriveConnector,
+    LocalFolderConnector, MaterializedItem, RcloneConnector, Source, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::PathBuf;
@@ -69,6 +69,10 @@ impl Catalog {
             SourceKind::LocalFolder => Box::new(LocalFolderConnector::new(&source.root_locator)),
             SourceKind::IcloudDrive => Box::new(IcloudDriveConnector::new(&source.root_locator)),
             SourceKind::ApplePhotos => Box::new(ApplePhotosConnector::new(&source.root_locator)),
+            SourceKind::AppleMessages => {
+                Box::new(AppleMessagesConnector::new(&source.root_locator))
+            }
+            SourceKind::AppleMail => Box::new(AppleMailConnector::new(&source.root_locator)),
             SourceKind::AppleNotes => Box::new(AppleNotesConnector::new(&source.root_locator)),
             SourceKind::AppleVoiceMemos => {
                 Box::new(AppleVoiceMemosConnector::new(&source.root_locator))

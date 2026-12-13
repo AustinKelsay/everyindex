@@ -6,8 +6,8 @@
 //!   Segments, and image-only (`384 px`) for photos — combining `max(text_prob, vl_prob)`.
 use super::{Candidate, Catalog, Pool, Result};
 use crate::connector::{
-    AppleNotesConnector, Connector, ItemMediaKind, MaterializedItem, SourceKind,
-    is_still_image_path,
+    AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, Connector, ItemMediaKind,
+    MaterializedItem, SourceKind, is_still_image_path,
 };
 use crate::interpreter::{RerankInterpreter, extract_keyframe_jpeg, render_bounded_image_jpeg};
 use std::collections::HashSet;
@@ -70,6 +70,15 @@ pub(super) struct Scores {
 impl Scores {
     pub(super) fn text(&self) -> Option<f64> {
         self.text
+    }
+}
+
+fn preview_connector(kind: SourceKind, root: &str) -> Option<Box<dyn Connector>> {
+    match kind {
+        SourceKind::AppleNotes => Some(Box::new(AppleNotesConnector::previews(root).ok()?)),
+        SourceKind::AppleMessages => Some(Box::new(AppleMessagesConnector::previews(root).ok()?)),
+        SourceKind::AppleMail => Some(Box::new(AppleMailConnector::new(root))),
+        _ => None,
     }
 }
 
@@ -164,7 +173,7 @@ impl Catalog {
                 _guard: MaterializedItem,
             },
         }
-        let mut notes = std::collections::HashMap::new();
+        let mut previews = std::collections::HashMap::<i64, Option<Box<dyn Connector>>>::new();
         let mut participating = Vec::new();
         let mut prepared = Vec::with_capacity(visual_candidates.len());
         let mut needs_temp_dir = false;
@@ -183,16 +192,19 @@ impl Catalog {
             if source.kind == SourceKind::Rclone {
                 continue;
             }
-            let preview = if source.kind == SourceKind::AppleNotes {
-                let Some(connector) = notes
-                    .entry(source.id)
-                    .or_insert_with(|| AppleNotesConnector::previews(&source.root_locator).ok())
-                else {
-                    continue;
-                };
-                connector.materialize_preview(&candidate.item_locator)
-            } else {
-                self.materialize_preview_for_source(&source, &candidate.item_locator)
+            // SQLite Sources share one private snapshot. Mail resolves the
+            // exact file and MIME part directly, without scanning the mailbox.
+            let preview = match source.kind {
+                SourceKind::AppleNotes | SourceKind::AppleMessages | SourceKind::AppleMail => {
+                    let Some(connector) = previews
+                        .entry(source.id)
+                        .or_insert_with(|| preview_connector(source.kind, &source.root_locator))
+                    else {
+                        continue;
+                    };
+                    connector.materialize_preview(&candidate.item_locator)
+                }
+                _ => self.materialize_preview_for_source(&source, &candidate.item_locator),
             };
             let Ok(materialized) = preview else {
                 continue;

@@ -186,6 +186,15 @@ pub enum CliSourceKind {
     IcloudDrive,
     #[value(name = "apple-photos", alias = "apple_photos", alias = "photos")]
     ApplePhotos,
+    #[value(
+        name = "apple-messages",
+        alias = "apple_messages",
+        alias = "messages",
+        alias = "imessage"
+    )]
+    AppleMessages,
+    #[value(name = "apple-mail", alias = "apple_mail", alias = "mail")]
+    AppleMail,
     #[value(name = "apple-notes", alias = "apple_notes", alias = "notes")]
     AppleNotes,
     #[value(
@@ -207,6 +216,8 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::Local => SourceKind::LocalFolder,
             CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
             CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
+            CliSourceKind::AppleMessages => SourceKind::AppleMessages,
+            CliSourceKind::AppleMail => SourceKind::AppleMail,
             CliSourceKind::AppleNotes => SourceKind::AppleNotes,
             CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
             CliSourceKind::Browser => SourceKind::Browser,

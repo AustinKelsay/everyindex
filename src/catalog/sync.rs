@@ -234,13 +234,16 @@ impl Catalog {
 
             let existing = existing_items.get(&scanned.locator);
             let mut metadata_changed = false;
+            let native_media = matches!(
+                source.kind,
+                SourceKind::AppleMessages
+                    | SourceKind::AppleMail
+                    | SourceKind::AppleVoiceMemos
+                    | SourceKind::AppleNotes
+            ) && scanned.media_kind != ItemMediaKind::Text;
             if let Some(existing) = existing
                 && existing.status == ItemStatus::Active
-                && matches!(
-                    source.kind,
-                    SourceKind::AppleVoiceMemos | SourceKind::AppleNotes
-                )
-                && scanned.media_kind != ItemMediaKind::Text
+                && native_media
             {
                 metadata_changed = self.refresh_native_metadata(existing.id, &scanned, now)?;
             }
@@ -335,6 +338,7 @@ impl Catalog {
             let Some(outputs) = compute_item_outputs(
                 local_path,
                 &interp_scanned,
+                native_media,
                 interpreters,
                 &mut report.errors,
             ) else {
@@ -454,9 +458,13 @@ impl Catalog {
             // stage marker, so a reactivated Item re-embeds) go with them.
             for item_id in stale_ids {
                 invalidate_item_text_embedding(&tx, item_id)?;
-                // A disappearing note may have just been password protected.
+                // Notes can be locked and messages can be retracted.
                 // Keep the stale locator, but never return the old body from Peek.
-                if source.kind == SourceKind::AppleNotes {
+                if matches!(
+                    source.kind,
+                    SourceKind::AppleNotes | SourceKind::AppleMessages | SourceKind::AppleMail
+                ) {
+                    replace_item_segments(&tx, item_id, &[])?;
                     clear_item_level_interpretations(&tx, item_id)?;
                     clear_item_embeddings(&tx, item_id)?;
                     clear_item_interpreter_runs(&tx, item_id)?;
@@ -731,7 +739,7 @@ impl Catalog {
 }
 
 struct ComputedItemOutputs {
-    interpretation: Option<Interpretation>,
+    interpretations: Vec<Interpretation>,
     media_segments: Vec<VideoSegmentSpec>,
     computed_embeddings: Vec<ComputedEmbedding>,
     computed_transcripts: Vec<AlignedSegmentTranscript>,
@@ -741,10 +749,11 @@ struct ComputedItemOutputs {
 fn compute_item_outputs(
     local_path: &Path,
     scanned: &ScannedItem,
+    native_media: bool,
     interpreters: &InterpreterSuite,
     errors: &mut Vec<SyncItemError>,
 ) -> Option<ComputedItemOutputs> {
-    let mut interpretation = match interpreters.interpret(local_path, scanned.media_kind) {
+    let interpretation = match interpreters.interpret(local_path, scanned.media_kind) {
         Ok(interp) => interp,
         Err(err) => {
             errors.push(SyncItemError {
@@ -754,17 +763,19 @@ fn compute_item_outputs(
             return None;
         }
     };
-    if interpretation
-        .as_ref()
-        .is_none_or(|i| i.content.trim().is_empty())
-        && let Some(ref note) = scanned.metadata_note
-    {
-        interpretation = Some(Interpretation {
-            interpreter_name: "connector_locator_summary".to_string(),
-            interpreter_version: "1".to_string(),
-            kind: InterpretationKind::LocatorSummary,
-            content: note.clone(),
-        });
+    // Native media metadata can change independently of OCR or PDF text.
+    // Store both on the first Sync so the next idle Sync is a true no-op.
+    let mut interpretations: Vec<_> = interpretation.into_iter().collect();
+    if let Some(note) = &scanned.metadata_note {
+        interpretations.retain(|i| !i.content.trim().is_empty());
+        if native_media || interpretations.is_empty() {
+            interpretations.push(Interpretation {
+                interpreter_name: "connector_locator_summary".into(),
+                interpreter_version: "1".into(),
+                kind: InterpretationKind::LocatorSummary,
+                content: note.clone(),
+            });
+        }
     }
 
     // Probe Video/Audio container ONCE and share duration + stream flags across all stages.
@@ -884,7 +895,7 @@ fn compute_item_outputs(
     };
 
     Some(ComputedItemOutputs {
-        interpretation,
+        interpretations,
         media_segments,
         computed_embeddings,
         computed_transcripts,
@@ -906,13 +917,15 @@ fn persist_item_outputs(
         tx.execute("DELETE FROM media_facts WHERE item_id=?1", [item_id])?;
         clear_item_level_interpretations(tx, item_id)?;
     }
-    replace_item_interpretation(
-        tx,
-        item_id,
-        &scanned.relative_path,
-        outputs.interpretation.as_ref(),
-        now,
-    )?;
+    for interpretation in &outputs.interpretations {
+        replace_item_interpretation(
+            tx,
+            item_id,
+            &scanned.relative_path,
+            Some(interpretation),
+            now,
+        )?;
+    }
     let inserted_segments = if matches!(
         scanned.media_kind,
         ItemMediaKind::Video | ItemMediaKind::Audio

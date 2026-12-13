@@ -6,8 +6,8 @@ use super::{
 };
 use everyindex::catalog::Catalog;
 use everyindex::connector::{
-    AppleNotesConnector, ApplePhotosConnector, AppleVoiceMemosConnector, BrowserConnector,
-    IcloudDriveConnector, Source, SourceKind,
+    AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
+    AppleVoiceMemosConnector, BrowserConnector, IcloudDriveConnector, Source, SourceKind,
 };
 use everyindex::interpreter::InterpreterSuite;
 use everyindex::interpreter::{
@@ -279,6 +279,12 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                         .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
                         .to_string_lossy()
                         .into_owned(),
+                    SourceKind::AppleMessages => AppleMessagesConnector::default_root()
+                        .ok_or("could not resolve default macOS Messages directory, pass <ROOT> explicitly")?
+                        .to_string_lossy().into_owned(),
+                    SourceKind::AppleMail => AppleMailConnector::default_root()
+                        .ok_or("could not resolve default macOS Mail directory, pass <ROOT> explicitly")?
+                        .to_string_lossy().into_owned(),
                     SourceKind::AppleNotes => AppleNotesConnector::default_root()
                         .ok_or("could not resolve default macOS Notes container, pass <ROOT> explicitly")?
                         .to_string_lossy().into_owned(),
