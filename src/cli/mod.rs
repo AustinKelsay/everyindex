@@ -7,6 +7,7 @@
 mod doctor;
 mod maintenance;
 mod mcp;
+mod peer;
 mod query;
 mod query_log;
 mod source;
@@ -235,6 +236,11 @@ pub enum CliDecisionKind {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Manage read-only Tailnet search and Peek
+    Peer {
+        #[command(subcommand)]
+        command: peer::PeerCommands,
+    },
     /// Manage registered Sources
     Source {
         #[command(subcommand)]
@@ -319,6 +325,12 @@ pub enum Commands {
 
 #[derive(Debug, Args)]
 pub struct SearchArgs {
+    /// Search only this Catalog (also EIDX_LOCAL_ONLY=1)
+    #[arg(long, conflicts_with = "peer")]
+    pub local_only: bool,
+    /// Search only this registered peer
+    #[arg(long)]
+    pub peer: Option<String>,
     /// Natural-language search query text
     #[arg(required_unless_present_any = ["image", "decision", "kind", "has_audio", "format", "min_width", "min_height", "after", "before", "place"])]
     pub query: Option<String>,
@@ -890,6 +902,7 @@ pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
 pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
+        Commands::Peer { command } => return peer::run(&cli, command),
         Commands::Doctor => return doctor::run_doctor(&cli),
         Commands::QueryLog {
             command: QueryLogCommands::Clear,
@@ -984,6 +997,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
         Commands::Doctor
+        | Commands::Peer { .. }
         | Commands::QueryLog { .. }
         | Commands::Mark(_)
         | Commands::FetchRerankModel { .. }

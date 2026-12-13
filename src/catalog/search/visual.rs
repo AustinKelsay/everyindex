@@ -231,6 +231,7 @@ fn map_visual_match_row(
     Ok((
         cosine_sim,
         Match {
+            peer: None,
             item_id,
             segment_id,
             segment_index,

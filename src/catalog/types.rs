@@ -492,6 +492,9 @@ impl SearchQuery {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Match {
+    /// Only remote Matches have a peer. IDs are scoped to that peer's Catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
     pub item_id: i64,
     pub segment_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

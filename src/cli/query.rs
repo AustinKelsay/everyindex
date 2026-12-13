@@ -180,19 +180,31 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         q = q.with_source(src);
     }
 
-    let outcome = catalog.search_closest(&q)?;
+    let result = everyindex::peer::search(catalog, &q, args.local_only, args.peer.as_deref())?;
+    let outcome = &result.outcome;
+    if !cli.json {
+        for warning in &result.peer_warnings {
+            eprintln!("warning: peer {}: {}", warning.peer, warning.message);
+        }
+    }
     // With the query log on, plain output is numbered and hints at `eidx mark`; off, it is
     // exactly the unnumbered lines.
-    let mark_hint = cli.query_log_enabled() && !cli.json;
-    if let Some(log) = cli.query_log() {
-        log.log_search(QuerySurface::Cli, &q, &outcome);
+    let mark_hint = !result.federated && cli.query_log_enabled() && !cli.json;
+    if !result.federated
+        && let Some(log) = cli.query_log()
+    {
+        log.log_search(QuerySurface::Cli, &q, outcome);
     }
-    let matches = outcome.matches;
+    let matches = &outcome.matches;
     if !outcome.confident && !matches.is_empty() {
         eprintln!("note: no confident match; showing the closest results");
     }
     if cli.json {
-        println!("{}", serde_json::to_string_pretty(&matches)?);
+        if result.federated {
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(matches)?);
+        }
     } else if matches.is_empty() {
         println!("No matches.");
     } else {
@@ -236,8 +248,10 @@ pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResu
         req = req.with_decisions();
     }
 
-    let result = catalog.peek(&req)?;
-    if let Some(log) = cli.query_log() {
+    let result = everyindex::peer::peek(catalog, &req)?;
+    if !req.locator.starts_with("peer://")
+        && let Some(log) = cli.query_log()
+    {
         log.log_peek(QuerySurface::Cli, &result);
     }
     if cli.json {

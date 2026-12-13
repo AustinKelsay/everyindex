@@ -79,6 +79,7 @@ impl Catalog {
                 format!("{media_kind} · {facts}")
             };
             Ok(Match {
+                peer: None,
                 item_id: row.get(0)?,
                 segment_id: None,
                 segment_index: None,

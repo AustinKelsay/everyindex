@@ -102,7 +102,7 @@ eidx completions zsh > ~/.zfunc/_eidx
 
 #### Semantic (dense text) search, on by default
 
-Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged while broad requests like "find all beach photos" still return results. On the private eval, confident answers to queries with no real match fall from 1.00 (lexical only) to 0.00. Request phrasing such as "find me all" is ignored, and screenshots and photos stay about even with lexical search. Nothing leaves your Mac (ADR 0012).
+Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged while broad requests like "find all beach photos" still return results. On the private eval, confident answers to queries with no real match fall from 1.00 (lexical only) to 0.00. Request phrasing such as "find me all" is ignored, and screenshots and photos stay about even with lexical search. Embedding runs locally (ADR 0012).
 
 ```bash
 ollama pull qwen3-embedding:0.6b
@@ -164,9 +164,9 @@ eidx doctor                      # shows whether it is on and its size
 eidx query-log clear             # deletes it
 ```
 
-Each `search` and `peek` (CLI and MCP), and each `mark`, appends one JSON line to `query_log.jsonl` beside the Catalog (mode 0600): your query text, filters, flags, and result **ids**. It never holds snippets, OCR, transcripts, file contents, or paths, and nothing leaves your Mac (ADR 0015). `evals/hillclimb/from_query_log.py` turns it into real known-item queries, preferring your marks over peeks; see `evals/hillclimb/README.md`.
+Each local-only `search` and local `peek` (CLI and MCP), and each `mark`, appends one JSON line to `query_log.jsonl` beside the Catalog (mode 0600): your query text, filters, flags, and result **ids**. It never holds snippets, OCR, transcripts, file contents, or paths, and nothing leaves your Mac (ADR 0015). `evals/hillclimb/from_query_log.py` turns it into real known-item queries, preferring your marks over peeks; see `evals/hillclimb/README.md`.
 
-With the log on, `eidx search` numbers its results and hints at `eidx mark`: run `eidx mark 3` if the third Match was the right one, or `eidx mark none` if nothing was. The mark records the number and the Match's ids, never your query text or paths. An MCP server started with the log on also lists a `mark` tool, so an Agent can record the same thing when you tell it a result was right or wrong; without the log the tool is not listed.
+With the log on, local-only `eidx search` numbers its results and hints at `eidx mark`: run `eidx mark 3` if the third Match was the right one, or `eidx mark none` if nothing was. The mark records the number and the Match's ids, never your query text or paths. An MCP server started with the log on also lists a `mark` tool, so an Agent can record the same thing when you tell it a result was right or wrong; without the log the tool is not listed.
 
 ### 3. Calibrated Clef Triage
 
@@ -200,6 +200,29 @@ A fact Everyindex could not check is unknown and matches no filter (when capture
 `eidx triage` stores its **Decisions** in the **Catalog** (pass `--no-persist` to skip). It reports what to look at; it never touches the files themselves.
 
 ---
+
+## Search across your Tailnet
+
+Each Mac or Linux machine keeps its own Catalog. On the machine you want to search, set `EIDX_PEER_TOKEN` to a strong secret and start the server. On the other machine, set `DESK_TOKEN` to the same secret and replace the example address with your peer's Tailscale address.
+
+```bash
+# On the desk machine, after a local Sync
+eidx peer serve --name desk
+
+# On the laptop
+eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
+eidx peer list
+eidx peer status --json
+eidx search "workshop" --json
+eidx search "workshop" --peer desk
+eidx peek 'peer://desk//home/example/workshop.txt' --max-chars 240
+eidx search "workshop" --local-only
+eidx peer remove desk
+```
+
+Use the exact `peer://` locator from a Match, including any `#start-end` suffix. Federated CLI JSON contains `matches`, `confident` and, when needed, `peer_warnings`. Local-only searches keep their original JSON array. MCP accepts `local_only` and `peer` on `search` and the same locators on `peek`. Reference images and triage stay local. Set `EIDX_LOCAL_ONLY=1` to keep retrieval local or `EIDX_PEER_TIMEOUT_MS` to change the 2,500 ms request timeout.
+
+**Privacy boundary.** Registering a peer sends it text queries and filters by default. Authorized callers can search the entire served Catalog and page through excerpts. Restrict Tailnet access. HTTP relies on the Tailnet for encryption. The server detects its address with `tailscale ip -4` or accepts `--bind <ip>:7742`. Prefer `--token-file` or environment variables to command-line secrets. Client `--token` stores a secret in `peers.json` (mode 0600) beside the Catalog. See [ADR 0016](docs/adr/0016-federated-tailnet-peer-search.md) for limits and trust assumptions.
 
 ## Always-On Background Sync (`watch` & macOS `launchd`)
 
@@ -283,7 +306,7 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0015)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0016)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow
@@ -294,4 +317,4 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 The **Catalog** and all local **Interpreters** run strictly on your Mac. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
 
-The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is the one other file Everyindex writes. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.
+The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is separate from the optional peer registry. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.

@@ -196,6 +196,7 @@ fn map_dense_row(
         cosine,
         chunk_index: row.get(6)?,
         item: Match {
+            peer: None,
             item_id: row.get(1)?,
             segment_id: None,
             segment_index: None,

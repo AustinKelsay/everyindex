@@ -17,6 +17,7 @@
 //! - [`catalog`] — the SQLite + FTS5 + sqlite-vec **Catalog**: Source sync, hybrid
 //!   search returning compact **Matches**, bounded **Peeks**, and **Decision**
 //!   triage behind the single [`catalog::Catalog`] Interface.
+//! - [`peer`] — opt-in, one-hop Tailnet search and bounded Peek (ADR 0016).
 //! - [`mcp`] — the Model Context Protocol stdio server exposing exactly three read-only
 //!   index tools (`search`, `peek`, `triage`) to **Agents**, plus the explicit
 //!   **Privacy boundary** notice.
@@ -37,6 +38,7 @@ pub mod eval;
 pub mod interpreter;
 pub mod launchd;
 pub mod mcp;
+pub mod peer;
 pub mod query_log;
 pub(crate) mod subprocess;
 pub mod watch;

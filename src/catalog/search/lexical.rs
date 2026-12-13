@@ -148,6 +148,7 @@ impl Catalog {
             let snippet = format_compact_snippet(&raw_snippet, &relative_path, max_snippet_chars);
 
             Ok(Match {
+                peer: None,
                 item_id: row.get(0)?,
                 segment_id,
                 segment_index,
