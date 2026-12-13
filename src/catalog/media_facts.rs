@@ -38,7 +38,11 @@ struct PendingItem {
 impl Catalog {
     /// Records media facts for every active Item of `source` that has none, or whose size,
     /// mtime or facts version changed. Callers hold the mutation lock.
-    pub(super) fn run_media_facts_stage(&mut self, source: &Source) -> Result<Vec<SyncItemError>> {
+    pub(super) fn run_media_facts_stage(
+        &mut self,
+        source: &Source,
+        connector: &dyn Connector,
+    ) -> Result<Vec<SyncItemError>> {
         let pending: Vec<PendingItem> = {
             let mut stmt = self.conn.prepare(
                 "SELECT i.id, i.locator, i.relative_path, i.media_kind, i.size_bytes, i.modified_ns
@@ -71,7 +75,6 @@ impl Catalog {
         }
 
         let mut errors = Vec::new();
-        let connector = self.connector_for_source(source)?;
         let hints = connector.media_hints().unwrap_or_else(|err| {
             errors.push(SyncItemError {
                 locator: source.root_locator.clone(),
@@ -83,12 +86,7 @@ impl Catalog {
 
         let mut rows = Vec::with_capacity(pending.len());
         for item in pending {
-            let facts = facts_for_item(
-                connector.as_ref(),
-                &item,
-                hints.get(&item.locator),
-                may_probe,
-            );
+            let facts = facts_for_item(connector, &item, hints.get(&item.locator), may_probe);
             rows.push((item, facts));
         }
 

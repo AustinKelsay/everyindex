@@ -1,0 +1,184 @@
+//! One inventory per scan. Sync materializes exactly the rendered bytes it
+//! fingerprinted, without reopening a live database for every Item.
+use super::{
+    Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
+    MaterializedItem, MediaHints, ScannedItem, SourceKind,
+};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+/// The process umask alone can leave temporary directories world-readable.
+pub(super) fn private_dir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
+}
+
+pub(super) fn library() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|h| PathBuf::from(h).join("Library"))
+}
+
+pub(super) fn root_id(root: &Path) -> Result<String, ConnectorError> {
+    Ok(LocalFolderConnector::hash_str(&root.canonicalize()?.to_string_lossy())[..24].to_owned())
+}
+
+pub(super) fn component(name: &str) -> String {
+    let clean = name.trim().replace(['/', '\\', '\n', '\r', '\0'], " ");
+    match clean.as_str() {
+        "" | "." | ".." => "Untitled".to_owned(),
+        _ => clean,
+    }
+}
+
+pub(super) fn date(ns: Option<i64>) -> String {
+    ns.and_then(|v| OffsetDateTime::from_unix_timestamp_nanos(v.into()).ok())
+        .and_then(|dt| dt.format(&Rfc3339).ok())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+enum Content {
+    Text(String),
+    Local(PathBuf),
+}
+
+#[derive(Default)]
+pub(super) struct Inventory {
+    items: Vec<ScannedItem>,
+    content: HashMap<String, Content>,
+    hints: HashMap<String, MediaHints>,
+}
+
+impl Inventory {
+    pub(super) fn text(
+        &mut self,
+        locator: String,
+        relative_path: String,
+        text: String,
+        captured_at_ns: Option<i64>,
+        modified: Option<i64>,
+    ) {
+        self.items.push(ScannedItem {
+            locator: locator.clone(),
+            relative_path,
+            media_kind: ItemMediaKind::Text,
+            size_bytes: text.len() as u64,
+            modified_ns: modified.or(captured_at_ns).unwrap_or_default(),
+            content_hash_hint: Some(LocalFolderConnector::hash_str(&text)),
+            metadata_note: None,
+            cloud_only: false,
+            still_preview: false,
+        });
+        self.hints.insert(
+            locator.clone(),
+            MediaHints {
+                captured_at_ns,
+                ..Default::default()
+            },
+        );
+        self.content.insert(locator, Content::Text(text));
+    }
+
+    pub(super) fn local(
+        &mut self,
+        locator: String,
+        relative_path: String,
+        path: PathBuf,
+        media_kind: ItemMediaKind,
+        hints: MediaHints,
+        metadata_note: Option<String>,
+    ) -> Result<(), ConnectorError> {
+        let meta = match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        };
+        if !meta.is_file() || IcloudDriveConnector::is_dataless_metadata(&meta) {
+            return Ok(());
+        }
+        self.items.push(ScannedItem {
+            locator: locator.clone(),
+            relative_path,
+            media_kind,
+            size_bytes: meta.len(),
+            modified_ns: meta
+                .modified()?
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos() as i64,
+            content_hash_hint: None,
+            metadata_note,
+            cloud_only: false,
+            still_preview: false,
+        });
+        self.hints.insert(locator.clone(), hints);
+        self.content.insert(locator, Content::Local(path));
+        Ok(())
+    }
+
+    fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
+        match self.content.get(locator) {
+            Some(Content::Text(text)) => {
+                let dir = private_dir()?;
+                let path = dir.path().join("item.txt");
+                fs::write(&path, text)?;
+                Ok(MaterializedItem::temporary(path, dir))
+            }
+            Some(Content::Local(path))
+                if fs::symlink_metadata(path)?.is_file()
+                    && !IcloudDriveConnector::is_cloud_only_path(path) =>
+            {
+                Ok(MaterializedItem::borrowed(path))
+            }
+            _ => Err(ConnectorError::SourceMissing(locator.into())),
+        }
+    }
+}
+
+pub(super) trait NativeSource {
+    const KIND: SourceKind;
+    fn cache(&self) -> &RefCell<Option<Inventory>>;
+    fn load(&self) -> Result<Inventory, ConnectorError>;
+}
+
+impl<T: NativeSource> Connector for T {
+    fn kind(&self) -> SourceKind {
+        T::KIND
+    }
+
+    fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
+        self.cache().take();
+        let mut inventory = self.load()?;
+        let mut items = std::mem::take(&mut inventory.items);
+        items.sort_unstable_by(|a, b| a.locator.cmp(&b.locator));
+        self.cache().replace(Some(inventory));
+        Ok(items)
+    }
+
+    fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
+        match self.cache().borrow().as_ref() {
+            Some(inventory) => inventory.materialize(locator),
+            None => self.load()?.materialize(locator),
+        }
+    }
+
+    fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
+        match self.cache().borrow().as_ref() {
+            Some(inventory) => Ok(inventory.hints.clone()),
+            None => Ok(self.load()?.hints),
+        }
+    }
+}

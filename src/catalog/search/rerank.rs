@@ -5,7 +5,10 @@
 //!   `(image + OCR)` for screenshots, joint `(midpoint frame + transcript/OCR)` for unskipped video
 //!   Segments, and image-only (`384 px`) for photos — combining `max(text_prob, vl_prob)`.
 use super::{Candidate, Catalog, Pool, Result};
-use crate::connector::{ItemMediaKind, MaterializedItem, SourceKind, is_still_image_path};
+use crate::connector::{
+    AppleNotesConnector, Connector, ItemMediaKind, MaterializedItem, SourceKind,
+    is_still_image_path,
+};
 use crate::interpreter::{RerankInterpreter, extract_keyframe_jpeg, render_bounded_image_jpeg};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -161,6 +164,7 @@ impl Catalog {
                 _guard: MaterializedItem,
             },
         }
+        let mut notes = std::collections::HashMap::new();
         let mut participating = Vec::new();
         let mut prepared = Vec::with_capacity(visual_candidates.len());
         let mut needs_temp_dir = false;
@@ -179,9 +183,18 @@ impl Catalog {
             if source.kind == SourceKind::Rclone {
                 continue;
             }
-            let Ok(materialized) =
+            let preview = if source.kind == SourceKind::AppleNotes {
+                let Some(connector) = notes
+                    .entry(source.id)
+                    .or_insert_with(|| AppleNotesConnector::previews(&source.root_locator).ok())
+                else {
+                    continue;
+                };
+                connector.materialize_preview(&candidate.item_locator)
+            } else {
                 self.materialize_preview_for_source(&source, &candidate.item_locator)
-            else {
+            };
+            let Ok(materialized) = preview else {
                 continue;
             };
             let path = materialized.path().to_path_buf();

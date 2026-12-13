@@ -186,6 +186,17 @@ pub enum CliSourceKind {
     IcloudDrive,
     #[value(name = "apple-photos", alias = "apple_photos", alias = "photos")]
     ApplePhotos,
+    #[value(name = "apple-notes", alias = "apple_notes", alias = "notes")]
+    AppleNotes,
+    #[value(
+        name = "apple-voice-memos",
+        alias = "apple_voice_memos",
+        alias = "voice-memos",
+        alias = "voicememos"
+    )]
+    AppleVoiceMemos,
+    #[value(name = "browser", alias = "safari", alias = "ardia")]
+    Browser,
     #[value(name = "rclone")]
     Rclone,
 }
@@ -196,6 +207,9 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::Local => SourceKind::LocalFolder,
             CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
             CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
+            CliSourceKind::AppleNotes => SourceKind::AppleNotes,
+            CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
+            CliSourceKind::Browser => SourceKind::Browser,
             CliSourceKind::Rclone => SourceKind::Rclone,
         }
     }
@@ -549,9 +563,9 @@ pub enum McpCommands {
 
 #[derive(Debug, Subcommand)]
 pub enum SourceCommands {
-    /// Register a local folder, Apple iCloud Drive, Apple Photos library, or rclone remote as a Source (indexed in place, never copied)
+    /// Register a folder, macOS app, iCloud Drive, or rclone remote as a read-only Source
     Add {
-        /// Root path or rclone remote spec (optional for `--kind icloud-drive` / `--kind apple-photos` to use macOS defaults)
+        /// Root path or rclone remote spec. Omit for macOS app and iCloud Drive defaults.
         root: Option<String>,
         /// Optional friendly name for this Source
         #[arg(long)]

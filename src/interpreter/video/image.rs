@@ -2,7 +2,9 @@
 //! models, plus the JPEG dimension parser and base64 encoder they share.
 
 use crate::interpreter::InterpreterError;
-use crate::subprocess::{MEDIA_EXTRACT_TIMEOUT, MEDIA_PROBE_TIMEOUT, run_command_with_timeout};
+#[cfg(target_os = "macos")]
+use crate::subprocess::MEDIA_PROBE_TIMEOUT;
+use crate::subprocess::{MEDIA_EXTRACT_TIMEOUT, run_command_with_timeout};
 use std::path::Path;
 use std::process::Command;
 

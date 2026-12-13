@@ -5,7 +5,10 @@ use super::{
     build_sync_interpreters, resolve_default_helper_script,
 };
 use everyindex::catalog::Catalog;
-use everyindex::connector::{ApplePhotosConnector, IcloudDriveConnector, Source, SourceKind};
+use everyindex::connector::{
+    AppleNotesConnector, ApplePhotosConnector, AppleVoiceMemosConnector, BrowserConnector,
+    IcloudDriveConnector, Source, SourceKind,
+};
 use everyindex::interpreter::InterpreterSuite;
 use everyindex::interpreter::{
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_SEMANTIC_MODEL, DEFAULT_WHISPER_BIN,
@@ -276,6 +279,15 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                         .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
                         .to_string_lossy()
                         .into_owned(),
+                    SourceKind::AppleNotes => AppleNotesConnector::default_root()
+                        .ok_or("could not resolve default macOS Notes container, pass <ROOT> explicitly")?
+                        .to_string_lossy().into_owned(),
+                    SourceKind::AppleVoiceMemos => AppleVoiceMemosConnector::default_root()
+                        .ok_or("could not resolve default macOS Voice Memos directory, pass <ROOT> explicitly")?
+                        .to_string_lossy().into_owned(),
+                    SourceKind::Browser => BrowserConnector::default_root()
+                        .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
+                        .to_string_lossy().into_owned(),
                     SourceKind::LocalFolder => {
                         return Err("local source requires a folder <ROOT> path".into());
                     }

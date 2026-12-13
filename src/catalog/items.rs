@@ -9,8 +9,9 @@ use super::snippet::normalize_unicode_spaces;
 use super::{Catalog, CatalogError, Result, row_to_source};
 
 use crate::connector::{
-    ApplePhotosConnector, Connector, IcloudDriveConnector, LocalFolderConnector, MaterializedItem,
-    RcloneConnector, Source, SourceKind,
+    AppleNotesConnector, ApplePhotosConnector, AppleVoiceMemosConnector, BrowserConnector,
+    Connector, IcloudDriveConnector, LocalFolderConnector, MaterializedItem, RcloneConnector,
+    Source, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::PathBuf;
@@ -56,36 +57,26 @@ impl Catalog {
                 .or_insert_with(|| ApplePhotosConnector::new(root));
             return connector.materialize_preview(locator);
         }
-        match source.kind {
-            SourceKind::LocalFolder => {
-                LocalFolderConnector::new(&source.root_locator).materialize_preview(locator)
-            }
-            SourceKind::IcloudDrive => {
-                IcloudDriveConnector::new(&source.root_locator).materialize_preview(locator)
-            }
-            SourceKind::ApplePhotos => {
-                ApplePhotosConnector::new(&source.root_locator).materialize_preview(locator)
-            }
-            SourceKind::Rclone => RcloneConnector::new(&source.root_locator)
-                .with_binary(self.rclone_bin())
-                .materialize_preview(locator),
-        }
+        self.build_connector(source).materialize_preview(locator)
     }
 
     pub(super) fn connector_for_source(&self, source: &Source) -> Result<Box<dyn Connector>> {
+        Ok(self.build_connector(source))
+    }
+
+    fn build_connector(&self, source: &Source) -> Box<dyn Connector> {
         match source.kind {
-            SourceKind::LocalFolder => {
-                Ok(Box::new(LocalFolderConnector::new(&source.root_locator)))
+            SourceKind::LocalFolder => Box::new(LocalFolderConnector::new(&source.root_locator)),
+            SourceKind::IcloudDrive => Box::new(IcloudDriveConnector::new(&source.root_locator)),
+            SourceKind::ApplePhotos => Box::new(ApplePhotosConnector::new(&source.root_locator)),
+            SourceKind::AppleNotes => Box::new(AppleNotesConnector::new(&source.root_locator)),
+            SourceKind::AppleVoiceMemos => {
+                Box::new(AppleVoiceMemosConnector::new(&source.root_locator))
             }
-            SourceKind::IcloudDrive => {
-                Ok(Box::new(IcloudDriveConnector::new(&source.root_locator)))
+            SourceKind::Browser => Box::new(BrowserConnector::new(&source.root_locator)),
+            SourceKind::Rclone => {
+                Box::new(RcloneConnector::new(&source.root_locator).with_binary(self.rclone_bin()))
             }
-            SourceKind::ApplePhotos => {
-                Ok(Box::new(ApplePhotosConnector::new(&source.root_locator)))
-            }
-            SourceKind::Rclone => Ok(Box::new(
-                RcloneConnector::new(&source.root_locator).with_binary(self.rclone_bin()),
-            )),
         }
     }
 
