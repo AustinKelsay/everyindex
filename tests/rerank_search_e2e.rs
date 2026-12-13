@@ -1010,3 +1010,254 @@ fn stage2_visual_rerank_skips_slam_dunk_slot0_ocr_screenshot_only() {
         "visual slot-0 without >=0.50 margin must still run Stage 2 visual"
     );
 }
+
+mod invariants {
+    use super::*;
+    use everyindex::catalog::MediaFilter;
+    use everyindex::connector::ItemMediaKind;
+    use everyindex::interpreter::{
+        CLIPSTRAL_EMBEDDING_DIM, RerankSubprocessInterpreter, TEXT_EMBEDDING_DIM,
+        TextEmbeddingInterpreter, VisualEmbeddingInterpreter, extract_keyframe_jpeg,
+    };
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    // Retrieval finds the video at cosine 0.19, below the confidence floor. Only
+    // the document can provide exact or dense evidence, and only for "orchard".
+    struct WeakVideo;
+    impl VisualEmbeddingInterpreter for WeakVideo {
+        fn name(&self) -> &str {
+            "weak"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn embed_image(&self, _: &Path) -> Result<Vec<f32>, InterpreterError> {
+            let mut v = vec![0.; CLIPSTRAL_EMBEDDING_DIM];
+            v[0] = 1.;
+            Ok(v)
+        }
+        fn embed_video_frames(&self, paths: &[PathBuf]) -> Result<Vec<f32>, InterpreterError> {
+            self.embed_image(&paths[0])
+        }
+        fn embed_text(&self, _: &str) -> Result<Vec<f32>, InterpreterError> {
+            let mut v = vec![0.; CLIPSTRAL_EMBEDDING_DIM];
+            v[0] = 0.19;
+            v[1] = (1.0f32 - v[0] * v[0]).sqrt();
+            Ok(v)
+        }
+    }
+    struct Document;
+    impl TextEmbeddingInterpreter for Document {
+        fn name(&self) -> &str {
+            "doc"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn embed_documents(&self, docs: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+            docs.iter().map(|_| self.embed_query("orchard")).collect()
+        }
+        fn embed_query(&self, text: &str) -> Result<Vec<f32>, InterpreterError> {
+            let mut v = vec![0.; TEXT_EMBEDDING_DIM];
+            v[usize::from(text != "orchard" && text != "trees")] = 1.;
+            Ok(v)
+        }
+    }
+
+    fn video() -> (TempDir, Catalog) {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("media");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("notes.txt"), "orchard notes about pruning fruit").unwrap();
+        assert!(
+            std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=96x64:rate=4:duration=30"
+                ])
+                .arg(root.join("clip.mov"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite")).unwrap();
+        catalog.register_local_source(&root, Some("media")).unwrap();
+        let suite = common::fast_stub_interpreters()
+            .with_visual(Box::new(WeakVideo))
+            .with_text_embedding(Box::new(Document))
+            .with_video_segment_window_ms(15_000);
+        let sync = catalog.sync_source("media", &suite).unwrap();
+        assert!(sync.errors.is_empty(), "{:?}", sync.errors);
+        catalog.set_visual_interpreter(Some(Box::new(WeakVideo)));
+        catalog.set_text_interpreter(Some(Box::new(Document)));
+        (tmp, catalog)
+    }
+
+    #[derive(Default, Clone)]
+    struct Frames(Arc<Mutex<Vec<Vec<u8>>>>);
+    impl RerankInterpreter for Frames {
+        fn rerank(&self, _: &str, docs: &[String]) -> Result<Vec<f64>, InterpreterError> {
+            Ok(docs
+                .iter()
+                .map(|d| if d.contains("preferred") { 0.98 } else { 0.0 })
+                .collect())
+        }
+        fn supports_visual_rerank(&self) -> bool {
+            true
+        }
+        fn rerank_images(
+            &self,
+            _: &str,
+            paths: &[PathBuf],
+        ) -> Result<Option<Vec<f64>>, InterpreterError> {
+            self.0
+                .lock()
+                .unwrap()
+                .extend(paths.iter().map(|p| std::fs::read(p).unwrap()));
+            // Only B clears 0.22. The prior still keeps A at slot zero.
+            Ok(Some(vec![0.21, 0.23][..paths.len()].to_vec()))
+        }
+    }
+
+    #[test]
+    fn t1_timestamped_video_materializes_midpoint_frames() {
+        let (tmp, catalog) = video();
+        let frames = Frames::default();
+        let outcome = catalog
+            .with_reranker(Box::new(frames.clone()))
+            .search_closest(&SearchQuery::new("waterfall"))
+            .unwrap();
+        assert!(outcome.matches[1].locator.ends_with("clip.mov#15000-30000"));
+        let seen = frames.0.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        for (bytes, ms) in seen.iter().zip([7500, 22500]) {
+            let expected =
+                extract_keyframe_jpeg(&tmp.path().join("media/clip.mov"), ms, 384).unwrap();
+            assert!(bytes == &expected.bytes, "wrong frame at {ms}");
+        }
+    }
+
+    #[test]
+    fn t2_topical_date_promotes_before_limit() {
+        let (tmp, catalog) = fixture();
+        let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+        let target = catalog
+            .search(&SearchQuery::new("orchard budget"))
+            .unwrap()
+            .pop()
+            .unwrap();
+        db.execute("INSERT OR REPLACE INTO media_facts(item_id,captured_at_ns,size_bytes,modified_ns,facts_version,updated_at_ms) VALUES (?1,1717200000000000000,0,0,1,0)",[target.item_id]).unwrap();
+        let q = SearchQuery::new("orchard budget from 2024");
+        let full = catalog.search(&q.clone().with_limit(50)).unwrap();
+        assert_eq!(full[0].item_id, target.item_id);
+        for k in [1, 5, 10, 20, 50] {
+            assert_eq!(
+                catalog.search(&q.clone().with_limit(k)).unwrap(),
+                full[..k.min(full.len())]
+            );
+        }
+    }
+
+    #[test]
+    fn t3_filtered_exact_and_dense_hits_cannot_certify_video() {
+        let (_tmp, catalog) = video();
+        for query in ["orchard", "trees"] {
+            let q = SearchQuery::new(query);
+            assert!(catalog.search_closest(&q).unwrap().confident);
+            let q = q.with_media_filter(MediaFilter {
+                kinds: vec![ItemMediaKind::Video],
+                ..Default::default()
+            });
+            let result = catalog.search_closest(&q).unwrap();
+            assert_eq!(result.matches.len(), 2);
+            assert!(!result.confident);
+            assert!(catalog.search(&q).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn t4_runner_up_segment_cannot_rescue_winner() {
+        let (_tmp, catalog) = video();
+        let frames = Frames::default();
+        let result = catalog
+            .with_reranker(Box::new(frames.clone()))
+            .search_closest(&SearchQuery::new("waterfall"))
+            .unwrap();
+        assert_eq!(frames.0.lock().unwrap().len(), 2);
+        assert_eq!(result.matches[0].segment_index, Some(0));
+        assert!(!result.confident);
+    }
+
+    #[test]
+    fn t5_transcript_duplicate_does_not_consume_a_slot_or_displace_original() {
+        let (tmp, catalog) = fixture();
+        let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+        db.execute("UPDATE items SET content_hash=(SELECT content_hash FROM items WHERE relative_path='f.txt') WHERE relative_path='transcript.txt'", []).unwrap();
+        let q = SearchQuery::new("orchard budget");
+        let base = catalog.search(&q).unwrap();
+        let ranked = catalog
+            .with_reranker(Box::new(FakeReranker))
+            .search(&q)
+            .unwrap();
+        assert_eq!(ranked.last().unwrap().relative_path, "transcript.txt");
+        assert_eq!(ranked[..base.len()], base);
+    }
+
+    #[test]
+    fn t6_failed_deep_request_keeps_small_model_order() {
+        let (tmp, catalog) = fixture();
+        let marker = tmp.path().join("deep-called");
+        let script = r#"
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["op"] == "rerank_deep":
+        open(sys.argv[1], "w").close()
+        print('{"ok":false,"error":"unavailable"}',flush=True)
+    else:
+        print(json.dumps({"ok":True,"scores":[0.6 if "preferred" in d else 0.1 for d in req["documents"]]}),flush=True)
+"#;
+        let client = RerankSubprocessInterpreter::from_command(
+            "python3",
+            vec![
+                "-c".into(),
+                script.into(),
+                marker.to_string_lossy().into_owned(),
+            ],
+            "fake",
+        );
+        let ranked = catalog
+            .with_reranker(Box::new(client))
+            .search(&SearchQuery::new("orchard budget"))
+            .unwrap();
+        assert!(marker.is_file());
+        assert_eq!(ranked[1].relative_path, "transcript.txt");
+    }
+
+    #[test]
+    fn t7_skip_requires_a_measured_margin_against_the_photo() {
+        for measured in [false, true] {
+            let (tmp, catalog) = visual_fixture(false, true);
+            let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+            db.execute("UPDATE items SET content_hash=relative_path", [])
+                .unwrap();
+            // Control lexical order independently of the stored passage length.
+            db.execute("UPDATE interpretations_fts SET content='orchard orchard orchard' WHERE relative_path='alpha.png'",[]).unwrap();
+            if measured {
+                db.execute("UPDATE interpretations SET content=?1 WHERE item_id=(SELECT id FROM items WHERE relative_path='beta.png')",["other words ".repeat(12)]).unwrap();
+            }
+            let frames = Frames::default();
+            let ranked = catalog
+                .with_reranker(Box::new(frames.clone()))
+                .search(&SearchQuery::new("orchard"))
+                .unwrap();
+            assert_eq!(ranked[0].relative_path, "alpha.png");
+            assert_eq!(frames.0.lock().unwrap().len(), usize::from(!measured));
+        }
+    }
+}
