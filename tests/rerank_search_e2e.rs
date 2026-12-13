@@ -607,7 +607,14 @@ fn visual_fixture(include_doc: bool, screen_long_ocr: bool) -> (TempDir, Catalog
     let root = tmp.path().join("media");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("alpha.png"), TINY_PNG).unwrap();
-    std::fs::write(root.join("beta.png"), TINY_PNG).unwrap();
+    // These tests model distinct photos. A second copy of the same PNG
+    // would correctly be excluded from both reranker budgets.
+    const BLUE_PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+        0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 96, 96, 248, 15, 0,
+        1, 3, 1, 0, 8, 137, 194, 236, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    std::fs::write(root.join("beta.png"), BLUE_PNG).unwrap();
     if include_doc {
         std::fs::write(
             root.join("note.txt"),
@@ -632,7 +639,9 @@ fn visual_fixture(include_doc: bool, screen_long_ocr: bool) -> (TempDir, Catalog
     } else {
         "orchard orchard orchard photo".to_string()
     };
-    let beta_ocr = "orchard photo".to_string();
+    // Keep beta below the document by BM25, independently of duplicate handling.
+    let beta_ocr =
+        "orchard photo with a few incidental words on a sign beside the road".to_string();
     for (name, ocr) in [("alpha.png", alpha_ocr), ("beta.png", beta_ocr)] {
         db.execute(
             "INSERT INTO interpretations(item_id,segment_id,interpreter_name,interpreter_version,kind,content,created_at_ms)
@@ -1244,8 +1253,6 @@ for line in sys.stdin:
         for measured in [false, true] {
             let (tmp, catalog) = visual_fixture(false, true);
             let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
-            db.execute("UPDATE items SET content_hash=relative_path", [])
-                .unwrap();
             // Control lexical order independently of the stored passage length.
             db.execute("UPDATE interpretations_fts SET content='orchard orchard orchard' WHERE relative_path='alpha.png'",[]).unwrap();
             if measured {
