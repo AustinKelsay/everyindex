@@ -4,7 +4,7 @@
 
 Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).
 
-> For Mac users and the AI Agents they trust to read their files. The plates show real `eidx` output from throwaway Catalogs built on 2026-12-10 and 2026-12-11 with the synthetic `evals/corpus/`.
+> For Mac users and the AI Agents they trust to read their files. The plates show real `eidx` output from throwaway Catalogs built on 2026-12-13 with the synthetic `evals/corpus/`.
 
 ## Walkthrough video
 
@@ -20,7 +20,7 @@ The walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 22 MB) is k
 | 0:21 | Search, then Peek |
 | 0:24 | Three frames per Segment |
 | 0:33 | Offline dates, places and speed |
-| 0:39 | Fast, deep and visual reranking |
+| 0:39 | One unified multimodal reranker |
 | 0:49 | Calibrated Clef triage |
 | 0:55 | Always on, strictly read-only |
 | 1:04 | Three read-only MCP tools |
@@ -34,15 +34,15 @@ Point `eidx` at folders you already use. It reads them in place and keeps a smal
 
 ### 1. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 25 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 50 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
 `eidx sync` runs local **Interpreters** on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.
 
-- **First pass:** 25 Items across 4 Sources in 7.4 s
-- **Idle pass:** 25 skipped, updated=0, in 25 ms
-- **Your files:** 0 copied, 0 modified. One Catalog file of 8.6 MB.
+- **First pass:** 25 Items across 4 Sources in 17.3 s
+- **Idle pass:** 25 skipped, updated=0, in 50 ms
+- **Your files:** 0 copied, 0 modified. One Catalog file of 8.7 MB.
 
 > **More Sources:** Use `--kind icloud-drive`, `--kind apple-photos` or `--kind rclone`. `eidx mcp setup` preserves an absolute `--rclone-bin` path even when it points to a symlink.
 
@@ -53,23 +53,23 @@ eidx --visual \
   sync
 ```
 
-### 2. Check which rerankers are ready
+### 2. Check that your unified reranker is ready
 
-![eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.](annotated/07-doctor-and-status.png)
+![eidx doctor shows the unified rerank_model check with its download hint. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.](annotated/07-doctor-and-status.png)
 
-On Apple Silicon, `eidx doctor` reports three local model caches. Search never downloads weights.
+On Apple Silicon, `eidx doctor` checks one unified multimodal reranker (`Qwen3-VL-Reranker-2B`, 1.8 GB). Search never downloads weights.
 
-Sync normally fetches the 335 MB text model. Run `eidx fetch-rerank-model --deep --visual` to add the optional 2.2 GB 4B deep text escalator and 1.8 GB visual photo reranker.
+Sync fetches it automatically the first time, or run `eidx fetch-rerank-model` up front. One model replaces the earlier three-model stack and saves 2.5 GB.
 
-- **Fast text:** Look for `rerank_model` followed by `cached`.
-- **Optional:** `deep_rerank_model` (4B) and `visual_rerank_model` (2B-VL) can say `not cached` and still be OK.
+- **Unified model:** Look for `rerank_model` followed by `cached`. It scores text, screenshots, photos, and video frames.
+- **Offline-safe:** If missing, search still runs cleanly and skips reranking until cached.
 - **Status:** The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.
 
-> **Two uses of --visual:** On sync and search, `--visual` enables Clipstral retrieval. On `fetch-rerank-model`, `--deep` adds 4B text tie-breaking and `--visual` adds 2B photo reranking. Use `--no-rerank` to skip all reranking stages.
+> **Opting out:** On sync and search, `--visual` enables Clipstral visual retrieval. Use `--no-rerank` or `EIDX_RERANK=0` to skip local reranking altogether.
 
 ```bash
 eidx doctor
-eidx fetch-rerank-model --deep --visual
+eidx fetch-rerank-model
 eidx doctor | grep rerank
 eidx status
 ```
@@ -84,11 +84,10 @@ eidx status
 | **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
 | **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
 | **Media facts** (`ffprobe` / EXIF / Photos) | Images, video, audio | Size, duration, sound, dates (`--after`/`--before`), and offline places (`--place`) |
-| **Text reranker** (`Qwen3-0.6B` / `4B`) | Top 10 distinct Items (`--deep` 4B on ties) | 80% text relevance and 20% prior rank |
-| **Visual reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`) | Local images and video thumbnails in the first 5 results | 70% of the stronger text or visual score and 30% prior rank |
+| **Unified multimodal reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`) | Top 10 distinct text Items (Stage 1) + top 5 images/video frames (Stage 2) | Batched text-only pass (90/10) + joint `(image + OCR/transcript)` screenshots/video & 384 px photos (70/30) |
 | **Clef** via Ollama | Items you choose to triage | Calibrated Decisions (Part 2) |
 
-All three rerankers run locally on Apple Silicon (Apache-2.0). The optional visual model skips rclone Items to avoid downloads.
+One local Apache-2.0 reranker (`1.8 GB`) runs on Apple Silicon and skips remote rclone Items to avoid downloads.
 
 ---
 
@@ -100,17 +99,17 @@ Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** op
 
 ![eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.](annotated/02-hybrid-search.png)
 
-`eidx search` combines words, meaning and optional Clipstral Matches.
+`eidx search` runs one `Plan -> Retrieve -> Rank` pipeline over words, meaning and Clipstral Matches.
 
-**Stage 1** checks text in the top 10 distinct Items (`0.6B`). The two canary Segments count once, leaving room for the PDF. Optional `--deep` `4B` steps in on vague or tied queries.
+**Stage 1** scores text in the top 10 distinct Items with `Qwen3-VL-Reranker-2B` (repeated video Segments count once).
 
-**Stage 2** scores local images and videos in the top five when cached. Documents and audio stay put. Post-rerank calibration filters weak false positives.
+**Stage 2** uses the same model on visual top-5 results: joint `(image + OCR)` screenshots, `(frame + transcript)` videos, and `384 px` photos.
 
 - **Visual:** Clipstral finds the lighthouse by scene
 - **Speech:** Whisper locates the spoken phrase
 - **Look-alike:** `--image` ranks ocean_lighthouse_art.png closest at 0.7210
 
-> **Sub-300 ms search:** Stage 2 skips slam-dunk winners. Apple Photos JPEG previews load in place, keeping full reranked search near 235 ms median.
+> **One model, 2.5 GB lighter:** Shared confidence skips Stage 2 on clear winners, and Apple Photos JPEG previews load in place.
 
 ```bash
 eidx --visual search "canary 503" --limit 4
@@ -213,7 +212,7 @@ eidx --visual launchd install --no-load
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
 - **Reclaimed:** 24.0 KB (8.3 MB to 8.3 MB)
-- **Version:** `eidx --version` prints `0.2.7`
+- **Version:** `eidx --version` prints `0.2.9`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 

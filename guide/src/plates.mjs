@@ -405,7 +405,7 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '07-doctor-and-status',
-      alt: `eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
+      alt: `eidx doctor shows the unified rerank_model check with its download hint. In the full demo, eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
       html: page(term(T, [
         block(S.doctor, { models: { match: /rerank_model|^\s+hint:/ } }),
         block(S.status, { tbl: { match: /^(SOURCE|screens|notes|recordings|art) / }, roots: { match: /^Roots|^  [a-z]+ +~\// } }),

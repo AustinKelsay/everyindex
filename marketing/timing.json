@@ -26,7 +26,7 @@
     { "startId": "part2", "title": "Search, then Peek", "label": "Part 2" },
     { "startId": "search", "title": "Three frames per Segment", "label": "Part 2" },
     { "startId": "filters", "title": "Offline dates, places and speed", "label": "Part 2" },
-    { "startId": "rerank", "title": "Fast, deep and visual reranking", "label": "Part 2" },
+    { "startId": "rerank", "title": "One unified multimodal reranker", "label": "Part 2" },
     { "startId": "clef", "title": "Calibrated Clef triage", "label": "Part 2" },
     { "startId": "part3", "title": "Always on, strictly read-only", "label": "Part 3" },
     { "startId": "always", "stage": 1, "title": "Three read-only MCP tools", "label": "Part 3" },

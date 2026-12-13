@@ -7,8 +7,8 @@
 class Eidx < Formula
   desc "Local, private, read-only, agent-first multimodal index"
   homepage "https://github.com/AustinKelsay/everyindex"
-  url "https://github.com/AustinKelsay/everyindex/releases/download/v0.2.8/eidx-0.2.8-aarch64-apple-darwin.tar.gz"
-  sha256 "147c10ae0d287f0e97a0eaff776706cf5fde950ce581e344274054730c4c41e9"
+  url "https://github.com/AustinKelsay/everyindex/releases/download/v0.2.9/eidx-0.2.9-aarch64-apple-darwin.tar.gz"
+  sha256 "09e8dc3fd9274bf6a812b3b0d91afc1cfd102b2c8d7730b145618879c367139a"
   license "MIT"
 
   depends_on arch: :arm64

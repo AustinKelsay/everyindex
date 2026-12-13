@@ -243,7 +243,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
     <summary>Contents</summary>
     <div class="steps">
       <a href="#video">Walkthrough</a>
-      <a href="#step-1"><small>01</small>Register Sources, then sync</a><a href="#step-2"><small>02</small>Check which rerankers are ready</a><a href="#step-3"><small>03</small>How local reranking works</a><a href="#step-4"><small>04</small>Find a slide that appears after the midpoint</a><a href="#step-5"><small>05</small>Triage with calibrated Clef Decisions</a><a href="#step-6"><small>06</small>Keep the Catalog fresh on its own</a><a href="#step-7"><small>07</small>Remove a Source, compact the Catalog, add completions</a><a href="#step-8"><small>08</small>Hand the Catalog to your Agent, read-only</a>
+      <a href="#step-1"><small>01</small>Register Sources, then sync</a><a href="#step-2"><small>02</small>Check that your unified reranker is ready</a><a href="#step-3"><small>03</small>How local reranking works</a><a href="#step-4"><small>04</small>Find a slide that appears after the midpoint</a><a href="#step-5"><small>05</small>Triage with calibrated Clef Decisions</a><a href="#step-6"><small>06</small>Keep the Catalog fresh on its own</a><a href="#step-7"><small>07</small>Remove a Source, compact the Catalog, add completions</a><a href="#step-8"><small>08</small>Hand the Catalog to your Agent, read-only</a>
       <a href="#prompts">Agent prompts</a>
     </div>
   </details>
@@ -477,13 +477,13 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
           </div>
           <div class="chapters" aria-label="Video chapters">
             <span class="ch-label">Chapters</span>
-            <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Everyindex</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>How Everyindex works</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="23.8"><strong>0:24</strong>Three frames per Segment</button><button class="ch" type="button" data-seek="32.8"><strong>0:33</strong>Offline dates, places and speed</button><button class="ch" type="button" data-seek="39.2"><strong>0:39</strong>Fast, deep and visual reranking</button><button class="ch" type="button" data-seek="49.2"><strong>0:49</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="54.8"><strong>0:55</strong>Always on, strictly read-only</button><button class="ch" type="button" data-seek="64"><strong>1:04</strong>Three read-only MCP tools</button><button class="ch" type="button" data-seek="70.8"><strong>1:11</strong>Index in place. Find anything.</button>
+            <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Everyindex</button><button class="ch" type="button" data-seek="4.6"><strong>0:05</strong>How Everyindex works</button><button class="ch" type="button" data-seek="12.6"><strong>0:13</strong>Index without copying</button><button class="ch" type="button" data-seek="21.4"><strong>0:21</strong>Search, then Peek</button><button class="ch" type="button" data-seek="23.8"><strong>0:24</strong>Three frames per Segment</button><button class="ch" type="button" data-seek="32.8"><strong>0:33</strong>Offline dates, places and speed</button><button class="ch" type="button" data-seek="39.2"><strong>0:39</strong>One unified multimodal reranker</button><button class="ch" type="button" data-seek="49.2"><strong>0:49</strong>Calibrated Clef triage</button><button class="ch" type="button" data-seek="54.8"><strong>0:55</strong>Always on, strictly read-only</button><button class="ch" type="button" data-seek="64"><strong>1:04</strong>Three read-only MCP tools</button><button class="ch" type="button" data-seek="70.8"><strong>1:11</strong>Index in place. Find anything.</button>
           </div>
         </div>
         <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
     </section>
-  <p class="captured">The plates show real <code>eidx</code> output from throwaway Catalogs built on 2026-12-10 and 2026-12-11 with the synthetic <code>evals/corpus/</code>.</p>
+  <p class="captured">The plates show real <code>eidx</code> output from throwaway Catalogs built on 2026-12-13 with the synthetic <code>evals/corpus/</code>.</p>
 
     <section class="part" id="part-1">
       <div class="part-kicker">Part 01 &nbsp; / &nbsp; 03</div>
@@ -493,7 +493,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
       <article class="card" id="step-1">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="1. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
-            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 25 ms with 0 files copied and 0 files modified.">
+            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 50 ms with 0 files copied and 0 files modified.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
@@ -501,7 +501,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
           <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 2</div>
           <h3>Register Sources, then sync</h3>
           <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 7.4 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 25 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.6 MB.</span></li></ul>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 17.3 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 50 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.7 MB.</span></li></ul>
           <div class="note"><strong>More Sources:</strong> Use <code>--kind icloud-drive</code>, <code>--kind apple-photos</code> or <code>--kind rclone</code>. <code>eidx mcp setup</code> preserves an absolute <code>--rclone-bin</code> path even when it points to a symlink.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
@@ -517,24 +517,24 @@ eidx --visual \
       </article>
       <article class="card" id="step-2">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check which rerankers are ready" aria-label="Enlarge Check which rerankers are ready">
-            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor shows rerank_model and visual_rerank_model with download hints. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
+          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="2. Check that your unified reranker is ready" aria-label="Enlarge Check that your unified reranker is ready">
+            <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor shows the unified rerank_model check with its download hint. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
           <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 2</div>
-          <h3>Check which rerankers are ready</h3>
-          <p>On Apple Silicon, <code>eidx doctor</code> reports three local model caches. Search never downloads weights.</p><p>Sync normally fetches the 335 MB text model. Run <code>eidx fetch-rerank-model --deep --visual</code> to add the optional 2.2 GB 4B deep text escalator and 1.8 GB visual photo reranker.</p>
-          <ul class="facts"><li><strong>Fast text</strong><span>Look for <code>rerank_model</code> followed by <code>cached</code>.</span></li><li><strong>Optional</strong><span><code>deep_rerank_model</code> (4B) and <code>visual_rerank_model</code> (2B-VL) can say <code>not cached</code> and still be OK.</span></li><li><strong>Status</strong><span>The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.</span></li></ul>
-          <div class="note"><strong>Two uses of --visual:</strong> On sync and search, <code>--visual</code> enables Clipstral retrieval. On <code>fetch-rerank-model</code>, <code>--deep</code> adds 4B text tie-breaking and <code>--visual</code> adds 2B photo reranking. Use <code>--no-rerank</code> to skip all reranking stages.</div>
+          <h3>Check that your unified reranker is ready</h3>
+          <p>On Apple Silicon, <code>eidx doctor</code> checks one unified multimodal reranker (<code>Qwen3-VL-Reranker-2B</code>, 1.8 GB). Search never downloads weights.</p><p>Sync fetches it automatically the first time, or run <code>eidx fetch-rerank-model</code> up front. One model replaces the earlier three-model stack and saves 2.5 GB.</p>
+          <ul class="facts"><li><strong>Unified model</strong><span>Look for <code>rerank_model</code> followed by <code>cached</code>. It scores text, screenshots, photos, and video frames.</span></li><li><strong>Offline-safe</strong><span>If missing, search still runs cleanly and skips reranking until cached.</span></li><li><strong>Status</strong><span>The full demo Catalog has 4 Sources, 25 active Items and 0 stale Items.</span></li></ul>
+          <div class="note"><strong>Opting out:</strong> On sync and search, <code>--visual</code> enables Clipstral visual retrieval. Use <code>--no-rerank</code> or <code>EIDX_RERANK=0</code> to skip local reranking altogether.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx doctor
-eidx fetch-rerank-model --deep --visual
+eidx fetch-rerank-model
 eidx doctor | grep rerank
 eidx status">Copy</button></div>
             <pre><code>eidx doctor
-eidx fetch-rerank-model --deep --visual
+eidx fetch-rerank-model
 eidx doctor | grep rerank
 eidx status</code></pre>
           </div>
@@ -545,9 +545,9 @@ eidx status</code></pre>
         <h3>Interpreters and rerankers at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Local tool</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
-          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Images and up to 3 frames per video Segment</td><td>Searchable text with repeated lines removed across frames</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / EXIF / Photos)</td><td>Images, video, audio</td><td>Size, duration, sound, dates (<code>--after</code>/<code>--before</code>), and offline places (<code>--place</code>)</td></tr><tr><td><strong>Text reranker</strong> (<code>Qwen3-0.6B</code> / <code>4B</code>)</td><td>Top 10 distinct Items (<code>--deep</code> 4B on ties)</td><td>80% text relevance and 20% prior rank</td></tr><tr><td><strong>Visual reranker</strong> (<code>arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit</code>)</td><td>Local images and video thumbnails in the first 5 results</td><td>70% of the stronger text or visual score and 30% prior rank</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
+          <tbody><tr><td><strong>Apple Vision OCR</strong></td><td>Images and up to 3 frames per video Segment</td><td>Searchable text with repeated lines removed across frames</td></tr><tr><td><strong>pdftotext</strong></td><td>PDFs</td><td>Page text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / EXIF / Photos)</td><td>Images, video, audio</td><td>Size, duration, sound, dates (<code>--after</code>/<code>--before</code>), and offline places (<code>--place</code>)</td></tr><tr><td><strong>Unified multimodal reranker</strong> (<code>arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit</code>)</td><td>Top 10 distinct text Items (Stage 1) + top 5 images/video frames (Stage 2)</td><td>Batched text-only pass (90/10) + joint <code>(image + OCR/transcript)</code> screenshots/video &amp; 384 px photos (70/30)</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
         </table></div>
-        <p class="ref-foot">All three rerankers run locally on Apple Silicon (Apache-2.0). The optional visual model skips rclone Items to avoid downloads.</p>
+        <p class="ref-foot">One local Apache-2.0 reranker (<code>1.8 GB</code>) runs on Apple Silicon and skips remote rclone Items to avoid downloads.</p>
       </div>
     </section>
     <section class="part" id="part-2">
@@ -565,9 +565,9 @@ eidx status</code></pre>
         <div class="card-copy">
           <div class="kicker"><span class="num">03</span> Part 2 · Step 1 of 3</div>
           <h3>How local reranking works</h3>
-          <p><code>eidx search</code> combines words, meaning and optional Clipstral Matches.</p><p><strong>Stage 1</strong> checks text in the top 10 distinct Items (<code>0.6B</code>). The two canary Segments count once, leaving room for the PDF. Optional <code>--deep</code> <code>4B</code> steps in on vague or tied queries.</p><p><strong>Stage 2</strong> scores local images and videos in the top five when cached. Documents and audio stay put. Post-rerank calibration filters weak false positives.</p>
+          <p><code>eidx search</code> runs one <code>Plan -&gt; Retrieve -&gt; Rank</code> pipeline over words, meaning and Clipstral Matches.</p><p><strong>Stage 1</strong> scores text in the top 10 distinct Items with <code>Qwen3-VL-Reranker-2B</code> (repeated video Segments count once).</p><p><strong>Stage 2</strong> uses the same model on visual top-5 results: joint <code>(image + OCR)</code> screenshots, <code>(frame + transcript)</code> videos, and <code>384 px</code> photos.</p>
           <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse by scene</span></li><li><strong>Speech</strong><span>Whisper locates the spoken phrase</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
-          <div class="note"><strong>Sub-300 ms search:</strong> Stage 2 skips slam-dunk winners. Apple Photos JPEG previews load in place, keeping full reranked search near 235 ms median.</div>
+          <div class="note"><strong>One model, 2.5 GB lighter:</strong> Shared confidence skips Stage 2 on clear winners, and Apple Photos JPEG previews load in place.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --visual search &quot;canary 503&quot; --limit 4
 eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2">Copy</button></div>
@@ -677,7 +677,7 @@ eidx --visual launchd install --no-load</code></pre>
           <div class="kicker"><span class="num">07</span> Part 3 · Step 2 of 3</div>
           <h3>Remove a Source, compact the Catalog, add completions</h3>
           <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
-          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>24.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.2.7</code></span></li></ul>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>24.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.2.9</code></span></li></ul>
           <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch
