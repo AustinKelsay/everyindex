@@ -43,6 +43,7 @@ flowchart TB
     subgraph L4["4 · Agent surface (read-only)"]
         CLI["eidx CLI (src/main.rs)"]
         MCP["Mcp: eidx mcp serve"]
+        PEER["Peer HTTP (src/peer/)"]
         BG["eidx watch / Launchd"]
         EVAL["eidx-eval (src/bin/eidx_eval.rs)"]
     end
@@ -50,11 +51,13 @@ flowchart TB
     L2 -- "Interpretations · embeddings · Decisions" --> CAT
     CLI -- "source · sync · search · peek · triage" --> CAT
     MCP -- "search · peek · triage" --> CAT
+    CLI & MCP -- "optional search · peek" --> PEER
+    PEER -- "one hop · read-only" --> CAT
     BG -- "incremental Sync" --> CAT
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the seven always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `query_log`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `peer.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the eight always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `peer`, `query_log`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
 
 ## Module map
 
@@ -132,6 +135,12 @@ flowchart TB
   Plain text is read by `PlainTextInterpreter`. Tests supply fake Adapters for every Seam, which makes each one real.
 - **Video helpers** (`video/`, all re-exported as `interpreter::video::*`): Segment planning in `mod.rs` (`slice_video_segments`, default 15 s, max 60 s); `ffprobe` metadata in `probe.rs`; frame sampling in `frames.rs`; bounded JPEG keyframes and Decision images in `image.rs`.
 - **Tests:** `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`, `semantic_search_e2e.rs` (fake text-embedding Adapter), `semantic_default_cli_e2e.rs` (default-on CLI behaviour against a mock Ollama), plus unit tests in `semantic.rs`.
+
+### Peer (`src/peer/`)
+
+[ADR 0016](adr/0016-federated-tailnet-peer-search.md) extends the **Privacy boundary** to explicitly registered machines. `Registry` persists configuration beside the Catalog. CLI and MCP share `peer::search` and `peer::peek`. With no enabled peers the ordinary Catalog result passes through unchanged. Scoped threads query enabled peers via synchronous `ureq` while the caller searches locally. Remote Matches carry a peer name and a routable locator. Warnings are per peer.
+
+`PeerServer` owns a bounded HTTP listener and joins outstanding requests on shutdown. Wire types in `protocol.rs` exclude reference-image paths, mutation and forwarding. The serving side opens its own Catalog read-only for status, search and Peek. No MCP, triage, Sync or Query log route is exposed. `tests/tailnet_peer_e2e.rs` exercises the CLI, MCP stdio, registry and HTTP boundary with temporary Catalogs and loopback sockets.
 
 ### Mcp (`src/mcp/`)
 

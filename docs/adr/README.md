@@ -20,6 +20,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 
 | [0014](0014-conservative-local-search-reranker.md) | Accepted | Local Qwen3 reranking of top-five text slots and OCR-rich images, on by default once the model is cached (never downloaded by search), preserving photo positions and confidence with silent fallback. | `helpers/rerank/`, `src/interpreter/rerank.rs`, `src/catalog/search/rerank.rs` |
 | [0015](0015-opt-in-local-query-log.md) ✎ | Accepted | An opt-in (`--query-log`, `EIDX_QUERY_LOG=1`), local-only, mode-0600 `query_log.jsonl` beside the **Catalog** records real searches and peeks as query text plus result ids (no snippets, contents, or paths), so hill-climb queries can come from real use. `eidx query-log clear` deletes it. `eidx mark <n>` / `eidx mark none` records which Match was right. | `src/query_log.rs`, `evals/hillclimb/from_query_log.py` |
+| [0016](0016-federated-tailnet-peer-search.md) | Accepted | Opt-in, one-hop Tailnet search and bounded Peek across independent read-only Catalogs. | `src/peer/`, `src/cli/peer.rs`, `src/mcp/mod.rs` |
 
 ✎ = has an Amendments / Current State section.
 

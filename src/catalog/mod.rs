@@ -91,6 +91,7 @@ struct ImmutableReadonlyState {
 }
 
 pub struct Catalog {
+    pub(crate) path: PathBuf,
     conn: Connection,
     lock_path: Option<PathBuf>,
     readonly_resolved_path: Option<PathBuf>,
@@ -117,6 +118,7 @@ impl Catalog {
         initialize_schema_if_needed(&conn)?;
         let lock_path = mutation_lock_path_for(path);
         Ok(Self {
+            path: path.to_path_buf(),
             conn,
             lock_path,
             readonly_resolved_path: None,
@@ -170,6 +172,7 @@ impl Catalog {
         };
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self {
+            path: path.to_path_buf(),
             conn,
             lock_path: None,
             readonly_resolved_path: Some(resolved),

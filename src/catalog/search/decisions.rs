@@ -300,6 +300,7 @@ impl Catalog {
             };
 
             matches.push(Match {
+                peer: None,
                 item_id: row.item_id,
                 segment_id: row.segment_id,
                 segment_index: row.segment_index,

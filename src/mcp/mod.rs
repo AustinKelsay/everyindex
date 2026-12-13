@@ -191,12 +191,35 @@ impl McpServer {
     /// never sees a tool it cannot use.
     fn listed_tools(&self) -> Vec<Value> {
         let mut tools = tool_definitions();
+        let peers_enabled = crate::peer::enabled(&self.catalog);
+        if peers_enabled {
+            for tool in &mut tools {
+                let description = match tool["name"].as_str() {
+                    Some("search") => {
+                        let props = &mut tool["inputSchema"]["properties"];
+                        props["local_only"] = json!({"type":"boolean","description":"Keep this search on the local machine."});
+                        props["peer"] = json!({"type":"string","description":"Search only this registered peer. Incompatible with local_only and image queries."});
+                        " Text and filter searches also query enabled peers by default. Check peer_warnings for partial results. Use the full peer:// locator for remote Peek, since IDs are machine-local."
+                    }
+                    Some("peek") => " Pass the complete peer:// locator to read a remote Match.",
+                    _ => continue,
+                };
+                tool["annotations"]["openWorldHint"] = json!(true);
+                if let Value::String(text) = &mut tool["description"] {
+                    text.push_str(description);
+                }
+            }
+        }
         if self.query_log.is_some() {
             if let Some(search) = tools.iter_mut().find(|t| t["name"] == "search")
                 && let Some(Value::String(description)) = search.get_mut("description")
             {
                 description.push(' ');
-                description.push_str(SEARCH_MARK_HINT);
+                description.push_str(if peers_enabled {
+                    "Use mark only after local_only searches. Federated results are never logged."
+                } else {
+                    SEARCH_MARK_HINT
+                });
             }
             tools.push(mark_tool_definition());
         }
@@ -204,6 +227,10 @@ impl McpServer {
     }
 
     fn handle_initialize(&self, id: Value, _params: &Value) -> Value {
+        let mut instructions = privacy_boundary_notice().to_owned();
+        if crate::peer::enabled(&self.catalog) {
+            instructions.push_str(" Peer search is enabled. Text queries and filters go to registered machines unless local_only is true. Remote Peek sends the locator to its named machine.");
+        }
         jsonrpc_ok(
             id,
             json!({
@@ -217,7 +244,7 @@ impl McpServer {
                     "name": "everyindex",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": privacy_boundary_notice()
+                "instructions": instructions
             }),
         )
     }
@@ -353,22 +380,28 @@ impl McpServer {
             sq = sq.with_source(trimmed);
         }
 
-        let outcome = self
-            .catalog
-            .search_closest(&sq)
-            .map_err(|e| e.to_string())?;
-        if let Some(log) = &self.query_log {
+        let result =
+            crate::peer::search(&self.catalog, &sq, input.local_only, input.peer.as_deref())
+                .map_err(|e| e.to_string())?;
+        let outcome = result.outcome;
+        if !result.federated
+            && let Some(log) = &self.query_log
+        {
             log.log_search(QuerySurface::Mcp, &sq, &outcome);
         }
         let count = outcome.matches.len();
-        Ok(json!({
+        let mut payload = json!({
             "matches": outcome.matches,
             "count": count,
             "confident": outcome.confident,
             "applied_limit": applied_limit,
             "applied_max_snippet_chars": applied_max_snippet_chars,
             "clamped": clamped,
-        }))
+        });
+        if !result.peer_warnings.is_empty() {
+            payload["peer_warnings"] = json!(result.peer_warnings);
+        }
+        Ok(payload)
     }
 
     /// Records which result of the latest logged search was right (or that none was). Errors
@@ -448,8 +481,10 @@ impl McpServer {
             req.views = parsed_views;
         }
 
-        let result = self.catalog.peek(&req).map_err(|e| e.to_string())?;
-        if let Some(log) = &self.query_log {
+        let result = crate::peer::peek(&self.catalog, &req).map_err(|e| e.to_string())?;
+        if !req.locator.starts_with("peer://")
+            && let Some(log) = &self.query_log
+        {
             log.log_peek(QuerySurface::Mcp, &result);
         }
         let mut images = Vec::new();
@@ -719,6 +754,9 @@ impl ToolCallOutcome {
 
 #[derive(Debug, Deserialize)]
 struct SearchToolArgs {
+    #[serde(default)]
+    local_only: bool,
+    peer: Option<String>,
     #[serde(default)]
     rerank: Option<bool>,
     #[serde(default)]

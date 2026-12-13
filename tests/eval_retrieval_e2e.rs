@@ -86,6 +86,7 @@ fn committed_eval_corpus_and_answer_key_are_valid_and_compact() {
 
 fn fake_match(rel_path: &str, start_ms: Option<i64>, end_ms: Option<i64>, score: f64) -> Match {
     Match {
+        peer: None,
         item_id: 1,
         segment_id: start_ms.map(|_| 10),
         segment_index: start_ms.map(|s| (s / 6000) as usize),

@@ -343,6 +343,7 @@ impl Catalog {
                 _ => truncate_chars(&relative_path, max_snippet_chars),
             };
             Ok(Match {
+                peer: None,
                 item_id: row.get(0)?,
                 segment_id: None,
                 segment_index: None,
@@ -383,6 +384,7 @@ impl Catalog {
             None => (None, None, None, None, peeked.locator.clone()),
         };
         Ok(Match {
+            peer: None,
             item_id: peeked.item_id,
             segment_id,
             segment_index,
@@ -603,6 +605,7 @@ mod exact_duplicate_pushdown_tests {
 
     fn seg_match(item_id: i64, segment_id: Option<i64>) -> Match {
         Match {
+            peer: None,
             item_id,
             segment_id,
             segment_index: segment_id.map(|s| s as usize),

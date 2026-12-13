@@ -604,6 +604,7 @@ mod fuse_dense_tests {
 
     fn item(id: i64, media_kind: ItemMediaKind) -> Match {
         Match {
+            peer: None,
             item_id: id,
             segment_id: None,
             segment_index: None,
