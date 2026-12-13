@@ -7,7 +7,7 @@
 // Outputs: guide/annotated/*.png, guide/index.html, guide/GUIDE.md,
 //          guide/everyindex-guide.pdf
 // Requires: Node 22+ (global WebSocket), Ardia, jq. Capture also needs
-//           target/release/eidx, uv, whisper-cli, Ollama with the Clef model, and a
+//           target/release/eidx, sqlite3, uv, whisper-cli, Ollama with the Clef model, and a
 //           Whisper GGML model under ~/.cache/eidx-guide/whisper/ (see src/capture.mjs).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -85,7 +85,7 @@ async function main() {
   let session;
   if (args.has('--capture') || !fs.existsSync(sessionPath)) {
     log('[1/5] Capturing real eidx output against a temp HOME + Catalog over evals/corpus/ ...');
-    session = runCapture({ repo: REPO, outDir: CAPTURES });
+    session = await runCapture({ repo: REPO, outDir: CAPTURES });
   } else {
     log('[1/5] Reusing guide/captures/session.json (pass --capture to re-run eidx)');
     session = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));

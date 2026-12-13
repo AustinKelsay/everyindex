@@ -105,7 +105,99 @@ export function captureSearchExamples({ run, json, steps, scrub, outDir }) {
   return { ...kf.keyframe, data_base64: undefined, locator: scrub(kf.segment.timestamp_locator) };
 }
 
-export function runCapture({ repo, outDir }) {
+// The second Catalog is made entirely from fixtures. Explicit roots keep the
+// demo independent of app discovery, permissions and any live browser profile.
+async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
+  const root = path.join(H, 'Demo/Apps');
+  const kinds = {
+    notes: 'apple-notes', memos: 'apple-voice-memos', web: 'browser',
+    messages: 'apple-messages', mail: 'apple-mail',
+  };
+  for (const name of Object.keys(kinds)) fs.mkdirSync(path.join(root, name), { recursive: true });
+  function fixture(file, sql) {
+    const r = spawnSync('sqlite3', ['-init', '/dev/null', path.join(root, file), sql], { env, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`[capture] sqlite fixture ${file}: ${r.stderr}`);
+  }
+  fixture('notes/NoteStore.sqlite', `
+    CREATE TABLE ZICCLOUDSYNCINGOBJECT(Z_PK INTEGER PRIMARY KEY, ZIDENTIFIER, ZTITLE1, ZSNIPPET);
+    INSERT INTO ZICCLOUDSYNCINGOBJECT VALUES(1, 'trip', 'Oregon trip', 'Ledger 7742 covers the lighthouse tickets.');`);
+  fixture('messages/chat.db', `
+    CREATE TABLE chat(display_name,chat_identifier);
+    CREATE TABLE chat_message_join(chat_id,message_id);
+    CREATE TABLE message(date INTEGER, text, is_from_me);
+    INSERT INTO chat VALUES('Coast crew','trip');
+    INSERT INTO chat_message_join VALUES(1,1);
+    INSERT INTO message VALUES(725760000,'Meet at the lighthouse at noon.',1);`);
+  fs.writeFileSync(path.join(root, 'web/Bookmarks'), JSON.stringify({
+    roots: { bar: { name: 'Trips', children: [{ type: 'url', name: 'Lighthouse trail', url: 'https://example.org/trail' }] } },
+  }));
+  fs.writeFileSync(path.join(root, 'mail/tickets.eml'),
+    'From: trips@example.org\r\nSubject: Oregon trip\r\n\r\nYour lighthouse tickets are attached to the reservation.\r\n');
+  // The corpus export is audio-only AAC in an MP4 container.
+  fs.copyFileSync(path.join(repo, 'evals/corpus/media/telegram_voice_export.mp4'), path.join(root, 'memos/Travel.m4a'));
+  const snapshot = () => walk(root).map(f => [f, sha1(f), fs.statSync(f).mtimeMs]);
+  const before = snapshot();
+  const catalog = path.join(H, 'Demo/desk.sqlite');
+  const token = crypto.randomBytes(32).toString('hex');
+  const desk = { ...env, EIDX_CATALOG: catalog, EIDX_PEER_TOKEN: token };
+  for (const [name, kind] of Object.entries(kinds)) {
+    run('app_' + name, `eidx source add --kind ${kind} ~/Demo/Apps/${name} --name ${name}`, { env: desk });
+  }
+  run('app_list', 'eidx source list', { env: desk });
+  run('app_sync', `eidx --no-semantic --no-rerank${whisperFlag} sync`, { env: desk });
+  if (steps.app_sync.out.match(/indexed=1,.*errors=0/g)?.length !== Object.keys(kinds).length) {
+    throw new Error(`[capture] expected one Item per Mac app: ${steps.app_sync.out}`);
+  }
+
+  run('app_search', 'eidx --no-semantic --no-rerank search "lighthouse" --source messages', { env: desk });
+  if (!steps.app_search.out.includes('Meet at the lighthouse')) throw new Error('[capture] missing iMessage');
+
+  // Exercise the real protocol with a temporary token on an OS-assigned
+  // loopback port. Never ask Tailscale for an address or contact a real peer.
+  const server = spawn(path.join(H, '.local/bin/eidx'), ['peer', 'serve', '--name', 'desk', '--bind', '127.0.0.1:0'],
+    { env: desk, stdio: ['ignore', 'ignore', 'pipe'] });
+  const stopped = new Promise(resolve => server.once('close', resolve));
+  try {
+    const address = await new Promise((resolve, reject) => {
+      let log = '';
+      server.on('error', reject);
+      server.once('exit', () => reject(new Error('[capture] loopback server exited before startup')));
+      server.stderr.on('data', chunk => {
+        log += chunk;
+        const match = log.match(/Serving read-only on (127\.0\.0\.1:\d+) /);
+        if (match) resolve(match[1]);
+      });
+    });
+    const laptop = { ...env, EIDX_GUIDE_DESK_TOKEN: token };
+    const query = 'eidx --no-semantic --no-rerank search "ledger 7742" --max-snippet-chars 72';
+    run('peer_add', `eidx peer add desk http://${address} --token-env EIDX_GUIDE_DESK_TOKEN`, { env: laptop });
+    run('peer_list', 'eidx peer list', { env: laptop });
+    run('peer_status', 'eidx peer status', { env: laptop });
+    run('peer_search', query + ' --limit 3', { env: laptop });
+    const locator = steps.peer_search.out.match(/peer:\/\/desk\/notes:\/\/\S+/)?.[0];
+    if (!locator || !steps.peer_search.out.includes('(recordings:ocr)')) throw new Error('[capture] missing local or remote Match');
+    run('peer_peek', `eidx peek '${locator}' --max-chars 120`, { env: laptop });
+    if (!steps.peer_peek.out.includes('lighthouse tickets')) throw new Error('[capture] missing remote excerpt');
+    const remote = run('peer_only', query + ' --peer desk', { env: laptop, hidden: true });
+    const local = run('local_only', query + ' --local-only', { env: laptop, hidden: true });
+    if (!remote.includes(locator) || remote.includes('(recordings:ocr)') || local.includes('peer://') || !local.includes('(recordings:ocr)')) {
+      throw new Error('[capture] incorrect peer selection');
+    }
+    server.kill('SIGINT');
+    await stopped;
+    run('peer_offline', query + ' --limit 1', { env: laptop });
+    if (!steps.peer_offline.out.includes('warning: peer desk') || !steps.peer_offline.out.includes('(recordings:ocr)')) {
+      throw new Error('[capture] missing offline warning or local Match');
+    }
+    run('peer_remove', 'eidx peer remove desk');
+    if (JSON.stringify(snapshot()) !== JSON.stringify(before)) throw new Error('[capture] changed Mac fixtures');
+  } finally {
+    if (server.exitCode === null && server.signalCode === null) server.kill();
+    await stopped;
+  }
+}
+
+export async function runCapture({ repo, outDir }) {
   const EIDX = path.join(repo, 'target/release/eidx');
   if (!fs.existsSync(EIDX)) throw new Error('Missing target/release/eidx; run: cargo build --release --bin eidx');
   const RH = os.homedir();
@@ -137,7 +229,8 @@ export function runCapture({ repo, outDir }) {
       [RH, '~'],
     ]) t = t.split(from).join(to);
     // Give the throwaway Catalog a distinct display path in status, compact and the plist.
-    t = t.replaceAll(path.join('~', '.local/share/everyindex', 'catalog.sqlite'), '~/Demo/catalog.sqlite');
+    t = t.replaceAll('~/.local/share/everyindex/catalog.sqlite', '~/Demo/catalog.sqlite')
+      .replaceAll('~/.local/share/everyindex/peers.json', '~/Demo/peers.json');
     // The CLI uses an em-dash as a list separator and in the Privacy boundary notice;
     // plates use an ASCII hyphen.
     t = t.replace(/—/g, '-');
@@ -172,17 +265,17 @@ export function runCapture({ repo, outDir }) {
     const steps = {};
     // shell: true runs the displayed text verbatim through /bin/sh (heredoc + pipe);
     // otherwise the displayed words are parsed and exec'd directly.
-    const run = (key, display, { hidden = false, allowFail = false, shell = false } = {}) => {
+    const run = (key, display, { hidden = false, allowFail = false, shell = false, env: commandEnv = env } = {}) => {
       let r;
       const t0 = performance.now();
       if (shell) {
-        r = spawnSync('/bin/sh', ['-c', `{\n${display}\n} 2>&1`], { cwd: repo, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        r = spawnSync('/bin/sh', ['-c', `{\n${display}\n} 2>&1`], { cwd: repo, env: commandEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       } else {
         const argv = parseCommand(display, H);
         const bin = argv[0] === 'eidx' ? path.join(H, '.local/bin/eidx') : argv[0] === 'cp' ? '/bin/cp' : null;
         if (!bin) throw new Error(`unsupported command: ${argv[0]}`);
         r = spawnSync('/bin/sh', ['-c', 'exec "$0" "$@" 2>&1', bin, ...argv.slice(1)], {
-          cwd: repo, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input: '',
+          cwd: repo, env: commandEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, input: '',
         });
       }
       const ms = performance.now() - t0;
@@ -311,6 +404,7 @@ EOF`, { shell: true });
     run('status_final', 'eidx status', { hidden: true });
     const final = fingerprint(H);
     const sumField = (txt, f) => [...txt.matchAll(new RegExp(`${f}=(\\d+)`, 'g'))].reduce((a, m) => a + Number(m[1]), 0);
+    await captureMacAndPeer({ H, repo, env, run, steps, whisperFlag });
     const session = {
       schema: 2,
       capturedOn: new Date().toISOString().slice(0, 10),

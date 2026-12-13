@@ -1,6 +1,5 @@
 // Session facts come from synthetic captures. The reranking defaults follow
-// src/catalog/search/rerank.rs and the decode measurement comes from
-// evals/hillclimb/ledgers/2026-12-11-rerank-latency.md.
+// src/catalog/search/rerank.rs.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -89,17 +88,17 @@ export function guideSpec(session, video) {
 
   return {
     title: 'Everyindex, Visually',
-    shortTitle: 'Visual Guide',
-    subtitle: 'Find a slide in a recording, a photo by its scene, or a phrase in a voice note. Everyindex searches in place and leaves your files untouched.',
-    audience: 'For Mac users and the AI Agents they trust to read their files',
+    shortTitle: `Visual Guide · v${f.version}`,
+    subtitle: 'Find a slide in a recording or a note on another Mac. Search nine sources in place and connect trusted machines over Tailscale.',
+    audience: 'For Mac owners and their AI Agents',
     capturedOn: dates,
-    capturedNote: `The plates show real \`eidx\` output from throwaway Catalogs built on ${dates} with the synthetic \`evals/corpus/\`.`,
+    capturedNote: `Captured with \`eidx ${f.version}\` on ${dates}. Two temporary Catalogs use the synthetic \`evals/corpus/\` and sample app data. The peer demo runs on loopback.`,
     video,
     parts: [
       {
         nav: 'Connect',
         title: 'Connect & Index in Place',
-        short: 'Sources, Interpreters, incremental sync',
+        short: 'Nine Connectors, incremental Sync and local models',
         lead: 'Point `eidx` at folders you already use. It reads them in place and keeps a small local **Catalog** of what is inside. Your files are never copied, moved, or modified.',
         steps: [
           {
@@ -114,8 +113,32 @@ export function guideSpec(session, video) {
               { label: 'Idle pass', desc: `${f.idleSkipped} skipped, updated=${f.idleUpdated}, in ${f.sync2Ms} ms` },
               { label: 'Your files', desc: filesLine },
             ],
-            note: { kicker: 'More Sources', text: 'Use `--kind icloud-drive`, `--kind apple-photos` or `--kind rclone`. `eidx mcp setup` preserves an absolute `--rclone-bin` path even when it points to a symlink.' },
+            note: { kicker: 'More Sources', text: 'Alongside local folders, use `--kind icloud-drive` for iCloud Drive, `--kind apple-photos` for Apple Photos or `--kind rclone` for Google Drive.' },
             cli: [S.add_screens.display, S.sync1.display].join('\n'),
+          },
+          {
+            plate: '09-mac-apps',
+            title: 'Search five more Mac apps',
+            paragraphs: [
+              'The `desk` Catalog has one synthetic Item per app. Sync and Peek left all five unchanged.',
+              'Private SQLite snapshots keep live app databases free of locks from Everyindex. Recordings, bookmarks and Mail files are read in place.',
+            ],
+            bullets: [
+              { label: 'Apple Notes', desc: 'Search unlocked notes with `apple-notes` or `notes`.' },
+              { label: 'Voice Memos', desc: 'Use `apple-voice-memos` or `voicememos`. Whisper transcribes speech.' },
+              { label: 'Browser', desc: 'Bookmarks and history. `browser`, `ardia` and `safari` prefer Ardia, then Safari.' },
+              { label: 'Messages', desc: 'iMessage and SMS by day. Use `apple-messages`, `messages` or `imessage`.' },
+              { label: 'Apple Mail', desc: 'Use `apple-mail` or `mail` for local `.eml` and `.emlx` files.' },
+            ],
+            note: { kicker: 'Mac permissions', text: 'If macOS blocks access, check System Settings > Privacy & Security > Full Disk Access for the app running `eidx`.' },
+            cli: [
+              '# Pick the apps to include, then run eidx sync',
+              'eidx source add --kind apple-notes --name apple-notes',
+              'eidx source add --kind apple-voice-memos --name memos',
+              'eidx source add --kind browser --name web',
+              'eidx source add --kind apple-messages --name messages',
+              'eidx source add --kind apple-mail --name mail',
+            ].join('\n'),
           },
           {
             plate: '07-doctor-and-status',
@@ -127,14 +150,14 @@ export function guideSpec(session, video) {
             bullets: [
               { label: 'Unified model', desc: 'Look for `rerank_model` followed by `cached`. It scores text, screenshots, photos, and video frames.' },
               { label: 'Offline-safe', desc: 'If missing, search still runs cleanly and skips reranking until cached.' },
-              { label: 'Status', desc: `The full demo Catalog has ${f.sources} Sources, ${f.itemsIndexed} active Items and 0 stale Items.` },
+              { label: 'Status', desc: `The folder Catalog has ${f.sources} Sources, ${f.itemsIndexed} active Items and 0 stale Items.` },
             ],
             note: { kicker: 'Opting out', text: 'On sync and search, `--visual` enables Clipstral visual retrieval. Use `--no-rerank` or `EIDX_RERANK=0` to skip local reranking altogether.' },
             cli: ['eidx doctor', 'eidx fetch-rerank-model', S.doctor.display, S.status.display].join('\n'),
           },
         ],
         table: {
-          title: 'Interpreters and rerankers at a glance',
+          title: 'Interpreters and the local reranker',
           headers: ['Local tool', 'Reads', 'Gives your Agent'],
           rows: [
             ['**Apple Vision OCR**', 'Images and up to 3 frames per video Segment', 'Searchable text with repeated lines removed across frames'],
@@ -152,7 +175,7 @@ export function guideSpec(session, video) {
       {
         nav: 'Search',
         title: 'Hybrid Search, Bounded Peek & Clef Triage',
-        short: 'Local reranking, video OCR and calibrated Decisions',
+        short: 'Video OCR, Tailnet peers and calibrated Decisions',
         lead: 'Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** opens one Match with a bounded view. **Triage** adds calibrated Decisions you can filter by.',
         steps: [
           {
@@ -187,6 +210,34 @@ export function guideSpec(session, video) {
             cli: [S.search_ocr.display, S.peek_keyframe.display].join('\n'),
           },
           {
+            plate: '10-tailnet',
+            title: 'One search across your Tailnet',
+            paragraphs: [
+              'One query finds a local slide and a note on `desk`. Each Mac or Linux peer keeps its own Catalog. No cloud index is needed.',
+              'Set a strong `EIDX_PEER_TOKEN` on the host and run `eidx peer serve --name desk`. On the laptop, set `DESK_TOKEN` to match. Use `eidx peer add` with the host’s Tailscale address.',
+            ],
+            bullets: [
+              { label: 'Search', desc: 'Parallel by default. Use `--peer desk` for one peer or `--local-only` to skip peers.' },
+              { label: 'Peek', desc: 'Keep the full `peer://<name>/<locator>` and Segment suffix. That peer returns a bounded excerpt, keyframe or transcript.' },
+              { label: 'Offline', desc: 'A sleeping peer triggers a warning. Other Matches still appear.' },
+            ],
+            note: { kicker: 'Privacy boundary', text: 'Tailscale encrypts traffic. Peers see queries and filters. Restrict access. Callers can search the whole Catalog and page through excerpts.' },
+            cli: [
+              '# On the host with EIDX_PEER_TOKEN set',
+              '# eidx peer serve --name desk',
+              '# On the laptop, set DESK_TOKEN and replace the sample IP',
+              'eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN',
+              'eidx peer list',
+              'eidx peer status',
+              'eidx search "ledger 7742"',
+              'eidx search "ledger 7742" --peer desk',
+              'eidx search "ledger 7742" --local-only',
+              '# Paste the exact locator from a Match',
+              "# eidx peek 'peer://desk/<locator>' --max-chars 120",
+              '# To disconnect later: eidx peer remove desk',
+            ].join('\n'),
+          },
+          {
             plate: '04-clef-triage',
             title: 'Triage with calibrated Clef Decisions',
             paragraphs: [
@@ -218,7 +269,7 @@ export function guideSpec(session, video) {
             ['`eidx peek <locator> --transcript`', 'One bounded transcript window'],
             ['`eidx triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85`', 'Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`)'],
           ],
-          foot: 'The text model batches passages by length. The visual model computes logits only for the last token (`logits_to_keep=1`). In a synthetic test, parallel LANCZOS decoding of five 12 MP JPEGs took 76.9 ms instead of 566.4 ms (7.37x faster for decoding alone).',
+          foot: 'Use `eidx peer list` to see registered machines, `eidx peer status` to check availability and `eidx peer remove desk` to forget a peer. Remote Matches carry the peer name. Reference images and Triage stay local.',
         },
       },
       {
@@ -231,7 +282,7 @@ export function guideSpec(session, video) {
             plate: '05-watch-and-launchd',
             title: 'Keep the Catalog fresh on its own',
             paragraphs: [
-              '`eidx watch` listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A 300 s full pass covers Apple Photos and rclone.',
+              '`eidx watch` listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.',
               'Here it runs in the background while a screenshot is copied in. `--max-runs` bounds the loop, `--debounce-ms` tunes the quiet period, and `--poll --interval-secs N` keeps the old timed loop.',
               '`eidx launchd install` writes a LaunchAgent that syncs on `WatchPaths` changes with a 300 s `StartInterval` fallback. `--no-load` only writes the plist. `launchd status` and `uninstall` manage it.',
             ],
@@ -284,7 +335,7 @@ export function guideSpec(session, video) {
             ['`eidx mcp setup`', 'The Privacy boundary warning plus a copy-paste client config'],
             ['`eidx mcp serve`', 'Three MCP tools over stdio: search, peek, and triage'],
             ['**Source Items**', 'Indexed in place. Never copied, moved, renamed, or modified.'],
-            ['**Privacy boundary**', 'Indexing stays local. An Agent provider sees only what tools return.'],
+            ['**Privacy boundary**', 'Indexing stays local. Enabled peers receive text queries and filters. Agent providers see tool results.'],
           ],
           foot: `MCP tools: ${tools.join(', ')}. No tool changes a file.`,
         },
@@ -296,7 +347,7 @@ export function guideSpec(session, video) {
       { tag: 'Hear it', sub: 'transcript', text: 'Search for the voice note about the reimbursement ledger and quote the transcript with its time range.' },
       { tag: 'Look-alikes', sub: 'image search', text: 'Find pictures that look like sunset_mountain_landscape.png and tell me the closest match.' },
       { tag: 'Triage', sub: 'noul', text: 'Triage my screens Source with the yes or no question is_throwaway_clutter. List only yes answers at 0.80 confidence or higher.' },
-      { tag: 'Filter', sub: 'Decision search', text: 'Search for Items where is_throwaway_clutter is yes at 0.80 or higher and tell me what they have in common.' },
+      { tag: 'Across machines', sub: 'Tailnet', text: 'Search for ledger 7742 here and on my registered peers. Peek at the note on desk and tell me what the ledger paid for.' },
       { tag: 'Sort it', sub: 'choice', text: 'Ask Clef which bucket Receipt Scan 2026-10-14.png belongs in: receipt, reference, debug, or personal. Do not store the Decision.' },
     ],
     closing: {

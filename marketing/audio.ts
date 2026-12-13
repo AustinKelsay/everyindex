@@ -34,12 +34,14 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   const at = (id: string) => scenes.find((s) => s.id === id)!.start;
   const changes: [number, number[]][] = [
     [0, C.Am9], [3, C.G69],
-    [at("reveal"), C.Cmaj9], [8, C.Fmaj9],
-    [at("video"), C.Am9], [14, C.G69], [16, C.Cmaj9], [19, C.Em7],
-    [at("photo"), C.Fmaj9], [24, C.Cmaj9], [27, C.G69],
-    [at("model"), C.Am9], [33, C.Em7],
-    [at("size"), C.Fmaj9], [38, C.G69],
-    [at("tools"), C.Am9], [43, C.Fmaj9],
+    [at("reveal"), C.Cmaj9], [at("reveal")+3, C.Fmaj9],
+    [at("sources"), C.G69], [at("sources")+3, C.Em7],
+    [at("video"), C.Am9], [at("video")+3, C.G69], [at("video")+5, C.Cmaj9],
+    [at("photo"), C.Fmaj9], [at("photo")+3, C.Cmaj9], [at("photo")+6, C.G69],
+    [at("peers"), C.Am9], [at("peers")+2, C.Fmaj9], [at("peers")+5, C.Cmaj9],
+    [at("model"), C.Em7], [at("model")+2, C.Am9],
+    [at("size"), C.Fmaj9],
+    [at("tools"), C.Am9], [at("tools")+3, C.Fmaj9],
     [at("privacy"), C.G69],
     [at("closing"), C.CmajBright],
   ];
@@ -174,6 +176,8 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   chime(.07, 523.25, -.3, .056, .75);
   chime(.32, 659.25, .3, .041, .75);
   chime(2.1, 493.88, 0, .046, .58);
+  // The three remote hits answer the search from left to right.
+  [523.25, 659.25, 783.99].forEach((f,i) => chime(at("peers")+3.5+i*.25, f, (i-1)*.56, .056, .64));
   chime(at("size"), 523.25, 0, .058, .95);
   chime(at("privacy")+.25, 587.33, 0, .056, 1);
   chime(at("closing")+.85, 783.99, 0, .055, 1.9);
