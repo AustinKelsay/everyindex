@@ -452,21 +452,27 @@ fn tailnet_peers(catalog: &Path) -> DoctorCheck {
         Err(_) => ("Tailscale CLI unavailable", false),
     };
     let peers = Registry::beside(catalog).list();
+    let enabled_count = peers
+        .as_ref()
+        .map(|list| list.iter().filter(|p| p.enabled).count())
+        .unwrap_or(0);
     let count = match &peers {
-        Ok(list) => {
-            let count = list.iter().filter(|p| p.enabled).count();
-            format!("{count} enabled peer{}", if count == 1 { "" } else { "s" })
-        }
+        Ok(_) => format!(
+            "{enabled_count} enabled peer{}",
+            if enabled_count == 1 { "" } else { "s" }
+        ),
         Err(_) => "peer registry unreadable".into(),
     };
-    let installed = if service::installed() {
+    let service_installed = service::installed();
+    let installed = if service_installed {
         "installed"
     } else {
         "not installed"
     };
+    let tailnet_in_use = enabled_count > 0 || service_installed;
     let hint = if peers.is_err() {
         Some("Check peers.json syntax and permissions beside the Catalog.".into())
-    } else if !connected {
+    } else if !connected && tailnet_in_use {
         Some("Install or connect Tailscale and check tailscale ip -4. Use eidx peer status for live probes.".into())
     } else {
         None
