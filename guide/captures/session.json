@@ -7,117 +7,117 @@
     "add_screens": {
       "display": "eidx source add ~/Desktop/Screens --name screens",
       "out": "Registered source 'screens' (local_folder) -> ~/Desktop/Screens\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 352
+      "ms": 231
     },
     "add_notes": {
       "display": "eidx source add ~/Documents/Notes --name notes",
       "out": "Registered source 'notes' (local_folder) -> ~/Documents/Notes\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 24
+      "ms": 14
     },
     "add_recordings": {
       "display": "eidx source add ~/Movies/Recordings --name recordings",
       "out": "Registered source 'recordings' (local_folder) -> ~/Movies/Recordings\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 22
+      "ms": 14
     },
     "add_art": {
       "display": "eidx source add ~/Pictures/Art --name art",
       "out": "Registered source 'art' (local_folder) -> ~/Pictures/Art\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
-      "ms": 25
+      "ms": 13
     },
     "sync1": {
       "display": "eidx --visual \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
       "out": "Synced 'screens': indexed=12, updated=0, skipped=0, stale=0, errors=0\nSynced 'notes': indexed=6, updated=0, skipped=0, stale=0, errors=0\nSynced 'recordings': indexed=3, updated=0, skipped=0, stale=0, errors=0\nSynced 'art': indexed=4, updated=0, skipped=0, stale=0, errors=0",
-      "ms": 17306
+      "ms": 13698
     },
     "sync2": {
       "display": "eidx --visual \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \\\n  sync",
       "out": "Synced 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0\nSynced 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\nSynced 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\nSynced 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0",
-      "ms": 50
+      "ms": 35
     },
     "doctor": {
       "display": "eidx doctor | grep rerank",
       "out": "[OK     ] rerank_helper      helpers/rerank/rerank.py (reranking on)\n[OK     ] rerank_model       cached",
-      "ms": 478
+      "ms": 501
     },
     "search_ocr": {
       "display": "eidx --no-semantic --no-rerank search \"ledger 7742\" --kind video --limit 2",
       "out": "[5.6694] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms] - ...1(0s - 12s) | Apple Silicon Native Indexing AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot\n[5.6694] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot EXPORT COMPLETE - ARCHIVE VERIFIED ALL RECORDS SYNCED WITH ZERO ERRORS Sc...",
-      "ms": 24
+      "ms": 21
     },
     "peek_keyframe": {
       "display": "eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe",
       "out": "~/Movies/Recordings/product_demo_clip.mp4 [source=recordings, kind=video, status=active, bytes=156103]\nmedia: 960×600 · 36.0 s · no sound · mp4 · 2026-11-18\nsegment: id=4 index=0 range=0ms..15000ms locator=~/Movies/Recordings/product_demo_clip.mp4#0-15000\nkeyframe: 512x320 image/jpeg @ 7500ms (11555 bytes; pass --json for base64 payload)\n--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v3) [offset=0, total_chars=213, truncated=false] ---\nWELCOME TO EVERYINDEX\nLOCAL PRIVATE AGENT CATALOG DASHBOARD\nScene 1(0s - 12s) | Apple Silicon Native Indexing\nAURORA BILLING LEDGER 7742\nQUARTERLY LEDGER SYNC - REI\nScene 2(12s - 24s) | Verified Financial Snapshot",
-      "ms": 91
+      "ms": 77
     },
     "status": {
       "display": "eidx status",
       "out": "Catalog: ~/Demo/catalog.sqlite (schema v5, 8.2 MB)\nTotals:  4 Sources, 25 active Items (0 stale), 7 Segments, 29 Interpretations, 22 Embeddings, 0 Decisions\n\nSOURCE      KIND            ITEMS   STALE    INDEXED  SEGMENTS  INTERPRETATIONS  EMBEDDINGS  DECISIONS  LAST SYNC\nscreens     local_folder       12       0   445.2 KB         0               12          12          0  0s ago\nnotes       local_folder        6       0     5.5 KB         0                6           0          0  0s ago\nrecordings  local_folder        3       0   356.5 KB         7                7           6          0  0s ago\nart         local_folder        4       0    48.2 KB         0                4           4          0  0s ago\n\nRoots (indexed in place, never copied):\n  screens     ~/Desktop/Screens\n  notes       ~/Documents/Notes\n  recordings  ~/Movies/Recordings\n  art         ~/Pictures/Art",
-      "ms": 17
+      "ms": 14
     },
     "search_text": {
       "display": "eidx --visual search \"canary 503\" --limit 4",
       "out": "[0.0487] (recordings:hybrid) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#15000-30000 [15000ms..30000ms] - FAILED CANARY 503 ERROR CHECKOUT GATEWAY INCIDENT 5039 | 18.4% TIMEOUTS Scene 2 (15s - 30s) | HTTP STATUS 503 Scene 2 (15s - 30s) I HTTP STATUS 503\n[0.0159] (recordings:visual) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#30000-45000 [30000ms..45000ms] - segment 2 (00:30-00:45) in Screen Recording 2026-11-18 at 4.22.56 PM.mov\n[0.0156] (recordings:visual) ~/Movies/Recordings/Screen Recording 2026-11-18 at 4.22.56 PM.mov#0-15000 [0ms..15000ms] - segment 0 (00:00-00:15) in Screen Recording 2026-11-18 at 4.22.56 PM.mov\n[0.0317] (notes:pdf_text) ~/Documents/Notes/q4_canary_postmortem.pdf - Q4 2026 CANARY ROLLOUT POSTMORTEM (INC-5039) Incident ID: INC-5039 Service: checkout-gateway-v4 Date: November 18, 2026 Severity: SEV-2 (Mitigated in 6 minutes) Summary: During ...",
-      "ms": 4574
+      "ms": 4142
     },
     "search_visual": {
       "display": "eidx --visual search \"red and white striped lighthouse over dark ocean waves\" --limit 2",
       "out": "[0.0246] (art:hybrid) ~/Pictures/Art/ocean_lighthouse_art.png - ocean_lighthouse_art.png\n[0.0081] (art:ocr) ~/Pictures/Art/red_sports_car_poster.png - red_sports_car_poster.png",
-      "ms": 4378
+      "ms": 3033
     },
     "search_speech": {
       "display": "eidx --visual search \"reimbursement ledger approved\" --limit 2",
       "out": "[0.2273] (recordings:transcript) ~/Movies/Recordings/telegram_voice_export.mp4#0-4482 [0ms..4482ms] - Quarterly reimbursement ledger approved for November travel. Reference 42.\n[0.0833] (recordings:hybrid) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot EXPORT COMPLETE - ARCHIVE VERIFIED ALL RECORDS SYNCED WITH ZERO ERRORS Sc...",
-      "ms": 3429
+      "ms": 2950
     },
     "search_image": {
       "display": "eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2",
       "out": "[0.7210] (art:visual) ~/Pictures/Art/ocean_lighthouse_art.png - [visual] ocean_lighthouse_art.png\n[0.6721] (art:visual) ~/Pictures/Art/red_sports_car_poster.png - [visual] red_sports_car_poster.png",
-      "ms": 713
+      "ms": 749
     },
     "peek_transcript": {
       "display": "eidx peek ~/\"Movies/Recordings/telegram_voice_export.mp4#0-4482\" --transcript",
       "out": "~/Movies/Recordings/telegram_voice_export.mp4 [source=recordings, kind=video, status=active, bytes=19407]\nmedia: 4.5 s · sound · mp4 · 2026-11-18\nsegment: id=7 index=0 range=0ms..4482ms locator=~/Movies/Recordings/telegram_voice_export.mp4#0-4482\n--- transcript (whisper_cli@ggml-large-v3-turbo-q5_0.bin@mc0-sns) [offset=0, total_chars=74, truncated=false range=0ms..4482ms] ---\nQuarterly reimbursement ledger approved for November travel. Reference 42.",
-      "ms": 11
+      "ms": 15
     },
     "triage_select": {
       "display": "eidx --clef-model clef triage --source screens --all \\\n  --question is_throwaway_clutter --kind noul \\\n  --expect yes --min-confidence 0.80 \\\n  --instructions \"Is this temporary throwaway clutter safe to ignore?\"",
       "out": "Triaged 12 catalog candidates -> 1 selected:\n[0.9033] (is_throwaway_clutter=yes (0.90)) ~/Desktop/Screens/empty_terminal_tab.png - • • zsh - 80x24 Last login: Thu Nov 26 14:22:09 on ttys004 alex@macbook-pro ~ %",
-      "ms": 1333
+      "ms": 935
     },
     "triage_choice": {
       "display": "eidx --clef-model clef triage --no-persist --locator ~/\"Desktop/Screens/Receipt Scan 2026-10-14.png\" \\\n  --question bucket --kind choice \\\n  --option receipt --option reference --option debug --option personal \\\n  --instructions \"Which bucket does this Item belong in?\"",
       "out": "Triaged 1 catalog candidates -> 1 selected:\n[0.8572] (bucket=receipt (0.86)) ~/Desktop/Screens/Receipt Scan 2026-10-14.png - GRAND PACIFIC HOTEL - AUSTIN OFFICIAL FOLIO RECEIPT I CONFIRMATION #GPH-61904 Guest: Alex Rivera Check-in / Check-out: Oct 11, 2026 - Oct 14, 2026 (3 Nights) Room 1108 King Deluxe:",
-      "ms": 2329
+      "ms": 103
     },
     "search_decision": {
       "display": "eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80",
       "out": "[0.9033] (screens:decision) ~/Desktop/Screens/empty_terminal_tab.png - is_throwaway_clutter=yes (0.90) - empty_terminal_tab.png",
-      "ms": 18
+      "ms": 15
     },
     "watch": {
       "display": "eidx --visual watch --max-runs 2 &\nsleep 3\ncp ~/Pictures/Art/qr_code_terminal_demo.png ~/\"Desktop/Screens/Screenshot 2026-12-06 at 9.15.02 AM.png\"\nwait",
       "out": "watch: listening for changes under 4 Source root(s) (debounce 2000 ms, full pass every 300 s)\n[watch #1 initial] 'screens': indexed=0, updated=0, skipped=12, stale=0, errors=0\n[watch #1 initial] 'notes': indexed=0, updated=0, skipped=6, stale=0, errors=0\n[watch #1 initial] 'recordings': indexed=0, updated=0, skipped=3, stale=0, errors=0\n[watch #1 initial] 'art': indexed=0, updated=0, skipped=4, stale=0, errors=0\n[watch #2 events] 'screens': indexed=1, updated=0, skipped=12, stale=0, errors=0",
-      "ms": 6913
+      "ms": 6185
     },
     "launchd": {
       "display": "eidx --visual launchd install --no-load",
       "out": "Installed LaunchAgent 'com.everyindex.sync' -> ~/Library/LaunchAgents/com.everyindex.sync.plist (loaded=false)\nLogs: ~/.local/share/everyindex/logs/com.everyindex.sync.out.log | ~/.local/share/everyindex/logs/com.everyindex.sync.err.log",
-      "ms": 16
+      "ms": 13
     },
     "mcp_setup": {
       "display": "eidx mcp setup",
       "out": "=== PRIVACY BOUNDARY WARNING (ADR 0006) ===\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n\nAdd this snippet to your MCP client configuration:\n{\n  \"mcpServers\": {\n    \"everyindex\": {\n      \"args\": [\n        \"mcp\",\n        \"serve\"\n      ],\n      \"command\": \"~/.local/bin/eidx\"\n    }\n  }\n}",
-      "ms": 13
+      "ms": 11
     },
     "mcp_serve": {
       "display": "eidx mcp serve <<'EOF' | \\\n  jq -c '.result.tools[]? | {name, readOnlyHint: .annotations.readOnlyHint,\n    destructiveHint: .annotations.destructiveHint}'\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\nEOF",
       "out": "Everyindex read-only MCP server ready on stdio.\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n{\"name\":\"search\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"peek\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"triage\",\"readOnlyHint\":false,\"destructiveHint\":false}",
-      "ms": 15
+      "ms": 13
     },
     "source_remove": {
       "display": "eidx source remove scratch",
       "out": "Removed source 'scratch' (~/Documents/Scratch) from Catalog: 14 item(s), 0 segment(s), 14 interpretation(s), 13 embedding(s), 0 decision(s) cleared.\nSource files on disk were not modified.",
-      "ms": 15
+      "ms": 17
     },
     "compact": {
       "display": "eidx compact",
@@ -127,7 +127,82 @@
     "completions": {
       "display": "eidx completions zsh | head -n 6",
       "out": "#compdef eidx\n\nautoload -U is-at-least\n\n_eidx() {\n    typeset -A opt_args",
+      "ms": 14
+    },
+    "app_notes": {
+      "display": "eidx source add --kind apple-notes ~/Demo/Apps/notes --name notes",
+      "out": "Registered source 'notes' (apple_notes) -> ~/Demo/Apps/notes\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
+      "ms": 28
+    },
+    "app_memos": {
+      "display": "eidx source add --kind apple-voice-memos ~/Demo/Apps/memos --name memos",
+      "out": "Registered source 'memos' (apple_voice_memos) -> ~/Demo/Apps/memos\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
+      "ms": 16
+    },
+    "app_web": {
+      "display": "eidx source add --kind browser ~/Demo/Apps/web --name web",
+      "out": "Registered source 'web' (browser) -> ~/Demo/Apps/web\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
+      "ms": 15
+    },
+    "app_messages": {
+      "display": "eidx source add --kind apple-messages ~/Demo/Apps/messages --name messages",
+      "out": "Registered source 'messages' (apple_messages) -> ~/Demo/Apps/messages\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
+      "ms": 12
+    },
+    "app_mail": {
+      "display": "eidx source add --kind apple-mail ~/Demo/Apps/mail --name mail",
+      "out": "Registered source 'mail' (apple_mail) -> ~/Demo/Apps/mail\nPrivacy boundary: Catalog and Interpreters run locally on this Mac; indexed data stays on-host unless you connect a non-private cloud Agent.",
+      "ms": 12
+    },
+    "app_list": {
+      "display": "eidx source list",
+      "out": "notes [apple_notes] ~/Demo/Apps/notes\nmemos [apple_voice_memos] ~/Demo/Apps/memos\nweb [browser] ~/Demo/Apps/web\nmessages [apple_messages] ~/Demo/Apps/messages\nmail [apple_mail] ~/Demo/Apps/mail",
+      "ms": 12
+    },
+    "app_sync": {
+      "display": "eidx --no-semantic --no-rerank \\\n  --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin sync",
+      "out": "Synced 'notes': indexed=1, updated=0, skipped=0, stale=0, errors=0\nSynced 'memos': indexed=1, updated=0, skipped=0, stale=0, errors=0\nSynced 'web': indexed=1, updated=0, skipped=0, stale=0, errors=0\nSynced 'messages': indexed=1, updated=0, skipped=0, stale=0, errors=0\nSynced 'mail': indexed=1, updated=0, skipped=0, stale=0, errors=0",
+      "ms": 657
+    },
+    "app_search": {
+      "display": "eidx --no-semantic --no-rerank search \"lighthouse\" --source messages",
+      "out": "[0.0000] (messages:text) messages://9265c713930fa5630ebcfbf6/chat/1/2024-01-01 - ...Me Date: 2024-01-01 UTC [00:00] Me: Meet at the lighthouse at noon.",
       "ms": 13
+    },
+    "peer_add": {
+      "display": "eidx peer add desk http://127.0.0.1:54408 --token-env EIDX_GUIDE_DESK_TOKEN",
+      "out": "",
+      "ms": 16
+    },
+    "peer_list": {
+      "display": "eidx peer list",
+      "out": "NAME\tENABLED\tURL\tTOKEN\ndesk\ttrue\thttp://127.0.0.1:54408\tEIDX_GUIDE_DESK_TOKEN",
+      "ms": 11
+    },
+    "peer_status": {
+      "display": "eidx peer status",
+      "out": "NAME\tSTATUS\tSOURCES\tACTIVE ITEMS\ndesk\tok\t5\t5",
+      "ms": 33
+    },
+    "peer_search": {
+      "display": "eidx --no-semantic --no-rerank search \"ledger 7742\" --max-snippet-chars 72 --limit 3",
+      "out": "[5.7597] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms] - ...AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(...\n[5.7597] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - ...\n[1.8081] (notes:text) peer://desk/notes://d3375c11df95f1e3be4cf249/note/trip - ...Modified: unknown Ledger 7742 covers the lighthouse tickets.",
+      "ms": 24
+    },
+    "peer_peek": {
+      "display": "eidx peek 'peer://desk/notes://d3375c11df95f1e3be4cf249/note/trip' --max-chars 120",
+      "out": "peer://desk/notes://d3375c11df95f1e3be4cf249/note/trip [source=notes, kind=text, status=active, bytes=112]\nmedia: txt\n--- text (plain_text@1.0) [offset=0, total_chars=112, truncated=false] ---\nTitle: Oregon trip\nFolder: Notes\nCreated: unknown\nModified: unknown\n\nLedger 7742 covers the lighthouse tickets.",
+      "ms": 22
+    },
+    "peer_offline": {
+      "display": "eidx --no-semantic --no-rerank search \"ledger 7742\" --max-snippet-chars 72 --limit 1",
+      "out": "warning: peer desk: unreachable\n[5.7597] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms] - ...AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(...",
+      "ms": 13
+    },
+    "peer_remove": {
+      "display": "eidx peer remove desk",
+      "out": "",
+      "ms": 15
     }
   },
   "keyframe": {
@@ -306,13 +381,15 @@
     "idleSkipped": 25,
     "idleIndexed": 0,
     "idleUpdated": 0,
-    "sync1Ms": 17306,
-    "sync2Ms": 50,
+    "sync1Ms": 13698,
+    "sync2Ms": 35,
     "filesCopied": 0,
     "filesModified": 0,
     "catalogFolder": [
       "~/Demo/catalog.sqlite",
-      "~/Demo/catalog.sqlite.mutation.lock"
+      "~/Demo/catalog.sqlite.mutation.lock",
+      "~/Demo/peers.json",
+      "~/Demo/peers.json.lock"
     ],
     "sourcesUnchanged": true,
     "catalogBytes": 8650752,
@@ -321,7 +398,7 @@
     "screensEvaluated": 12,
     "watchIndexed": 1,
     "scratchFileKept": true,
-    "version": "0.2.9",
+    "version": "0.3.0",
     "removedItems": 14,
     "catalogBefore": "8.3 MB",
     "catalogAfter": "8.3 MB",

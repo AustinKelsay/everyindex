@@ -10,33 +10,43 @@
     "label": "Everyindex"
   },
   {
+    "title": "Nine read-only sources",
+    "startSec": 10,
+    "label": "Mac apps"
+  },
+  {
     "title": "Find a slide in a recording",
-    "startSec": 11,
+    "startSec": 16,
     "label": "Video"
   },
   {
     "title": "Find a photo from memory",
-    "startSec": 21,
+    "startSec": 25,
     "label": "Photos"
   },
   {
-    "title": "One model ranks words and images",
-    "startSec": 30,
-    "label": "New in v0.2.9"
+    "title": "Search three machines over Tailscale",
+    "startSec": 33,
+    "label": "Tailnet"
+  },
+  {
+    "title": "One local model for words and images",
+    "startSec": 41,
+    "label": "Ranking"
   },
   {
     "title": "Three tools for AI agents",
-    "startSec": 40,
+    "startSec": 48,
     "label": "Agents"
   },
   {
     "title": "Read-only by design",
-    "startSec": 46,
+    "startSec": 54,
     "label": "Privacy"
   },
   {
     "title": "Install Everyindex",
-    "startSec": 50,
+    "startSec": 58,
     "label": "Get started"
   }
 ]

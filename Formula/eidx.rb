@@ -7,8 +7,8 @@
 class Eidx < Formula
   desc "Local, private, read-only, agent-first multimodal index"
   homepage "https://github.com/AustinKelsay/everyindex"
-  url "https://github.com/AustinKelsay/everyindex/releases/download/v0.2.9/eidx-0.2.9-aarch64-apple-darwin.tar.gz"
-  sha256 "09e8dc3fd9274bf6a812b3b0d91afc1cfd102b2c8d7730b145618879c367139a"
+  url "https://github.com/AustinKelsay/everyindex/releases/download/v0.3.0/eidx-0.3.0-aarch64-apple-darwin.tar.gz"
+  sha256 "fa09e55ab31a634253825071639c9dfd1883c294a4110482b8614a168eb78e33"
   license "MIT"
 
   depends_on arch: :arm64
@@ -31,9 +31,9 @@ class Eidx < Formula
         eidx doctor
         eidx source add ~/Desktop --name desktop
         eidx --visual sync
-      Apple Photos Sources need Full Disk Access for the eidx binary (System Settings >
-      Privacy & Security > Full Disk Access). Optional: `ollama pull clef-flash` for triage
-      and `brew install whisper-cpp` for speech transcripts.
+      Apple Photos, Notes, Messages, Mail, and Safari Sources need Full Disk Access for
+      the eidx binary (System Settings > Privacy & Security > Full Disk Access). Optional:
+      `ollama pull clef-flash` for triage and `brew install whisper-cpp` for transcripts.
     EOS
   end
 

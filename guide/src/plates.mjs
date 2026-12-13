@@ -405,7 +405,7 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '07-doctor-and-status',
-      alt: `eidx doctor shows the unified rerank_model check with its download hint. In the full demo, eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
+      alt: `eidx doctor reports the unified rerank_model cache status. In the full demo, eidx status shows ${f.sources} Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.`,
       html: page(term(T, [
         block(S.doctor, { models: { match: /rerank_model|^\s+hint:/ } }),
         block(S.status, { tbl: { match: /^(SOURCE|screens|notes|recordings|art) / }, roots: { match: /^Roots|^  [a-z]+ +~\// } }),
@@ -421,6 +421,51 @@ export function plateSpecs(session, captureDir) {
           block(S.completions),
         ], { style: 'flex: 1;', font: 14 })}</div>
         <div class="col" style="flex: 1;">${maintCard(session)}</div>`, KF_CSS + SYNC_CSS),
+    },
+    {
+      id: '09-mac-apps',
+      alt: 'Five read-only Mac Connectors and their --kind aliases. The desk Catalog lists one synthetic Source per app. Sync indexes one Item in each with zero errors.',
+      html: page(`
+        <div class="col" style="flex: 1;">${win('Mac apps · eidx source add --kind', `
+          <div class="apps fit">
+            ${[
+              ['Apple Notes', 'apple-notes', 'notes'],
+              ['Apple Voice Memos', 'apple-voice-memos', 'voicememos'],
+              ['Browser', 'browser', 'ardia, safari'],
+              ['Apple Messages', 'apple-messages', 'messages, imessage'],
+              ['Apple Mail', 'apple-mail', 'mail'],
+            ].map(([name, kind, aliases]) => `
+              <div class="app"><strong>${name}</strong><code>--kind ${kind}</code><span>Also accepts <b>${aliases}</b></span></div>
+            `).join('')}
+          </div>`, { style: 'flex: 1;' })}</div>
+        <div class="col" style="flex: 1.68;">${term('desk · synthetic app data', [
+          block(S.app_list, { roots: { match: 'all' } }),
+          block(S.app_sync, { sync: { match: /^Synced / } }),
+          block(S.app_search, { message: { match: /Meet at the lighthouse/ } }),
+        ], { style: 'flex: 1;', max: 19 })}</div>`, `
+          .apps { display: grid; padding: 0 32px; flex: 1; grid-template-rows: repeat(5, 1fr); font-size: 20px; }
+          .app { display: grid; align-content: center; gap: 10px; }
+          .app + .app { border-top: 1px solid var(--edge); }
+          .app strong { font-size: 1.32em; letter-spacing: -.03em; }
+          .app code { font: 1em var(--mono); color: var(--accent); }
+          .app span { color: var(--secondary); font-size: .85em; }
+          .app b { font: .95em var(--mono); color: var(--body); }
+        `),
+    },
+    {
+      id: '10-tailnet',
+      alt: 'Search returns two local recording Segments and a remote Apple Note. Peek shows the note about lighthouse tickets. With desk offline the local Match survives alongside a warning.',
+      html: page(`
+        <div class="col" style="flex: 1;">${term('Laptop · local recording + desk note · loopback demo', [
+          block(S.peer_add, {}, { took: false }),
+          block(S.peer_status, { status: { match: /^desk/ } }),
+          block(S.peer_search, { remote: { match: /peer:\/\/desk\// } }),
+        ], { style: 'flex: 1;', max: 19 })}</div>
+        <div class="col" style="flex: 1;">${term('Peek · desk only', [
+          block(S.peer_peek, { excerpt: { match: /^Ledger 7742/ } }, { took: false }),
+        ], { style: 'flex: 1.32;' })}${term('Same search · desk offline', [
+          block(S.peer_offline, { warning: { match: /^warning:/ } }),
+        ], { style: 'flex: 1;' })}</div>`, '.term-body { tab-size: 9; } .flag { white-space: nowrap; }'),
     },
   ];
 }

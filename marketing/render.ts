@@ -220,9 +220,9 @@ async function runQa(cdp: CDP) {
   }
   console.log(`Pacing QA passed | peak card ${peakCard.toFixed(0)} (<=215) | peak callout ${peakCallout.toFixed(0)} (<=205) | peak beat vis ${peakVis.toFixed(0)} (<=240)`);
 
-  // Layout QA: sweep every 5 frames for clipped text, safe-area breaches, overlaps, clipped terminal rows.
+  // Layout QA: check every frame, including the short transitions between beats.
   const issues = new Set<string>();
-  for (let f = 0; f < TOTAL_FRAMES; f += 5) {
+  for (let f = 0; f < TOTAL_FRAMES; f++) {
     const res: string[] = await cdp.eval(`window.__layoutQa(${(f / FPS).toFixed(6)})`);
     res.forEach((r) => issues.add(`t=${(f / FPS).toFixed(2)} ${r}`));
   }
@@ -232,7 +232,7 @@ async function runQa(cdp: CDP) {
     if (PREVIEW && process.env.EIDX_QA_WARN) console.warn(msg);
     else throw new Error(msg);
   }
-  console.log(`Layout QA passed | ${Math.ceil(TOTAL_FRAMES / 5)} sampled frames: 0 clipped text, 0 overlaps, 0 safe-area breaches`);
+  console.log(`Layout QA passed | ${TOTAL_FRAMES} frames: 0 clipped text, 0 overlaps, 0 safe-area breaches`);
 }
 
 // ---------------- audio mastering ----------------
@@ -293,6 +293,7 @@ function verify(chs: Chapter[]) {
   const a = info.streams.find((s: any) => s.codec_type === "audio");
   const fail = (m: string) => { throw new Error(`verify: ${m}`); };
   if (!v || !a) fail("missing video or audio stream");
+  if (v.codec_name !== "h264" || a.codec_name !== "aac" || a.channels !== 2) fail("expected H.264 and stereo AAC");
   if (v.width !== 1920 || v.height !== 1080) fail(`size ${v.width}x${v.height}`);
   if (v.pix_fmt !== "yuv420p") fail(`pix_fmt ${v.pix_fmt}`);
   if (v.r_frame_rate !== `${FPS}/1`) fail(`r_frame_rate ${v.r_frame_rate}`);
@@ -313,6 +314,7 @@ function verify(chs: Chapter[]) {
   const moov = head.indexOf("moov"), mdat = head.indexOf("mdat");
   if (moov < 0 || (mdat >= 0 && moov > mdat)) fail("moov atom is not at the front (+faststart)");
   const loud = lufsStats(FINAL);
+  if (!Number.isFinite(loud.I) || Math.abs(loud.I - LUFS) > 0.5) fail(`encoded audio ${loud.I} LUFS`);
   return {
     file: "marketing/out/everyindex-explainer.mp4",
     sizeMB: Number((Number(info.format.size) / 1048576).toFixed(2)),
@@ -349,7 +351,7 @@ try {
     const a = await pass(), b = await pass();
     const diff = frames.filter((f) => a.get(f) !== b.get(f));
     console.log(`Determinism: ${frames.length - diff.length}/${frames.length} sampled frames identical across two parallel passes`);
-    if (diff.length) console.log(`  differing frames: ${diff.slice(0, 30).map((f) => `${f} (${(f / FPS).toFixed(2)}s)`).join(", ")}`);
+    if (diff.length) throw new Error(`  differing frames: ${diff.slice(0, 30).map((f) => `${f} (${(f / FPS).toFixed(2)}s)`).join(", ")}`);
     qa.close();
   } else if (PREVIEW) {
     const dir = join(OUT_DIR, "preview");

@@ -1,12 +1,14 @@
 # Everyindex (`eidx`)
 
-**Local, private, read-only multimodal index across your Mac, iCloud, Apple Photos, and Google Drive—giving you and your AI agents two-stage Search, Peek, and Clef triage without copying or modifying a single file.**
+**One read-only search across nine sources and your trusted Tailscale peers.**
+
+Everyindex v0.3.0 adds Notes, Voice Memos, browser bookmarks and history, Messages, and Mail to Mac folders, Photos, iCloud Drive, and Google Drive. Search your Mac alone or include other Macs and Linux machines on your Tailnet.
 
 [![Walkthrough Video Poster](marketing/out/poster.png)](./guide/GUIDE.md)
 
 > **Explore visually:** [Interactive Visual Guide (`guide/index.html`)](./guide/index.html) · [Widescreen PDF Guide (release asset)](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown Guide (`guide/GUIDE.md`)](./guide/GUIDE.md) · [Video Contact Sheet](./marketing/out/video-contact-sheet.png) · [Chapters (`chapters.json`)](./marketing/out/chapters.json)
 
-Instead of copying files into another vault, Everyindex keeps a lightweight single-file SQLite **Catalog** (`FTS5` + `sqlite-vec`) of *where* your **Items** live and *what's inside* them. **Agents** get bounded, two-stage **Search** & **Peek** plus calibrated Clef **Decision** triage. Everyindex is strictly read-only: it never moves, renames, copies, tags, exports, or deletes a file. When an Agent needs to change a file, it uses its own shell or `rclone` tools.
+Find a phrase on a slide, a lighthouse you remember, or the note that went with it. Each machine keeps its own SQLite **Catalog** (`FTS5` + `sqlite-vec`) of where **Items** live and what they contain. You and your AI **Agents** can **Search** for compact **Matches**, **Peek** at a short excerpt or frame, and **Triage** with Clef. Everyindex never moves, edits, or deletes a Source file.
 
 ---
 
@@ -14,7 +16,8 @@ Instead of copying files into another vault, Everyindex keeps a lightweight sing
 
 | Layer | Responsibility | Shipped Implementations |
 | --- | --- | --- |
-| **Connectors** | Read **Items** in place across local and cloud **Sources**, never changing or hoarding them | Local Mac folders, macOS iCloud Drive (`SF_DATALESS`-aware; evicted placeholders are never downloaded), Apple Photos (read-only `Photos.sqlite` + media-filtered derivatives; iCloud-only videos are analysed from their local still), `rclone` remotes (Google Drive) |
+| **Connectors** | Read nine kinds of **Sources** in place | Local folders, iCloud Drive (skips evicted files), Apple Photos (uses local previews), Google Drive via `rclone`, Apple Notes, Apple Voice Memos, browser bookmarks and history (Ardia or Safari), Apple Messages (iMessage and SMS), Apple Mail |
+| **Tailnet peers** | [Search across machines](#search-across-your-tailnet) without replicating Catalogs | Opt-in parallel search on Mac and Linux, machine-tagged Matches, bounded Peek via `peer://` |
 | **Interpreters** | Extract searchable meaning locally on Apple Silicon; cached per stage in `interpreter_runs` | **Apple Vision OCR**, **`pdftotext`**, **Clipstral MLX** (`8bit` default, `15s` video **Segments**, macOS `sips`/`ffmpeg` fallback for `.HEIC` & oversized PNGs), **Whisper** (`whisper-cli -mc 0 -sns`), **Clef** (`clef-flash` 9B default; `clef` 27B via `--clef-model clef`, `<= 1024px` JPEG render) |
 | **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**) + dense semantic text + unified local MLX multimodal reranking (`Qwen3-VL-Reranker-2B` for text, joint image+OCR screenshots, photos & video frames), offline date/place & media filters, reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
 | **Triage** | Typed, calibrated **Decisions** over **Matches** or message lists | Clef `noul` / `choice` / `score` questions with confidence and score thresholds; **Decisions** are stored in the **Catalog** only, never written to a **Source** |
@@ -66,12 +69,21 @@ The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Ove
 
 ### 1. Register Sources & Sync Incrementally
 
+Choose the Sources you want to search. For protected app data, macOS may require **Full Disk Access** for the terminal or app running `eidx` under System Settings → Privacy & Security. Notes, Voice Memos, Messages, and browser history use private temporary SQLite snapshots to avoid locking live app databases. Mail reads local `.eml` and `.emlx` files directly. Browser search uses saved titles and URLs without loading pages or reading cookies.
+
 ```bash
 # Index local folders in place (never copied, never modified)
 eidx source add ~/Desktop/Screens --name screens
 eidx source add ~/Downloads --name downloads
 
-# Optional macOS & cloud Sources (ADR 0009)
+# Optional Mac apps. Comments show --kind aliases.
+eidx source add --kind apple-notes --name notes           # notes
+eidx source add --kind apple-voice-memos --name memos     # voicememos
+eidx source add --kind browser --name web                 # ardia, safari
+eidx source add --kind apple-messages --name messages     # messages, imessage
+eidx source add --kind apple-mail --name mail             # mail
+
+# Optional libraries and cloud Sources
 eidx source add --kind icloud-drive --name icloud-docs
 eidx source add --kind apple-photos --name photos
 # eidx source add --kind rclone --name gdrive gdrive:
@@ -84,6 +96,10 @@ eidx --visual \
   --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   sync
 ```
+
+The browser aliases select the same Connector. It looks for the default Ardia profile first, then Safari. Pass the profile directory as the positional root to pick one explicitly.
+
+**Another computer?** Sync its own Sources there, then [register it as a Tailnet peer](#search-across-your-tailnet) with `eidx peer add`. The peer keeps its own Catalog, so you can skip adding its folders on this machine.
 
 Check what is indexed and keep the Catalog lean:
 
@@ -141,7 +157,10 @@ eidx peek "/abs/path/to/recording.mov#15000-30000" --keyframe --transcript
 
 On the private held-out eval, unified `2B-VL` lifts held-out `hit@1` to **0.790** (`R@5 = 0.923`, `R@10 = 0.967`, `MRR@20 = 0.853`; documents `0.815`, screenshots `0.778`, photos `0.759`, audio/video `0.893` on `extra`, `neg_fp = 0.000` on `main`) while replacing the earlier three-model stack (`-2.51 GB` disk/RAM). Any helper failure silently returns the original Matches.
 
-It needs Apple Silicon and `uv`. All weights are Apache-2.0 downloads into the Hugging Face cache, and **search never downloads weights**: `eidx sync` (and the LaunchAgent) fetches the default 335 MB text model in the background when missing; opt into the optional 4B deep and 2B visual models once with `eidx fetch-rerank-model --deep --visual`. `eidx doctor` reports `rerank_model`, `deep_rerank_model`, and `visual_rerank_model`. Turn reranking off with `--no-rerank` (or `EIDX_RERANK=0`, or `EIDX_RERANK_DEEP=0` to disable only 4B escalation). `EIDX_RERANK_MODEL_PATH`, `EIDX_RERANK_DEEP_MODEL_PATH`, and `EIDX_VISUAL_RERANK_MODEL_PATH` reuse existing local model directories, and `--rerank-helper <PATH>` / `EIDX_RERANK_HELPER` overrides the helper. See [helper setup and caching](helpers/rerank/README.md).
+Both stages share the same **1.8 GB `Qwen3-VL-Reranker-2B`** on Apple Silicon with `uv`. Run `eidx fetch-rerank-model` to cache it up front, or let Sync fetch it in the background. Check `rerank_model` in `eidx doctor`. **Search never downloads weights.** It skips reranking if the model is missing.
+
+Use `--no-rerank` or `EIDX_RERANK=0` to turn it off. Point `EIDX_RERANK_MODEL_PATH` at an existing local model directory, or override the helper with `--rerank-helper <PATH>` or `EIDX_RERANK_HELPER`. See [helper setup and caching](helpers/rerank/README.md).
+
 MCP search accepts `"rerank": true` or `false` per request, overriding the server's setting;
 `eidx mcp setup` carries `--no-rerank` only when you turned it off. If the helper fails before
 its first successful model request, reranking stays off for the rest of that process, so restart
@@ -203,7 +222,9 @@ A fact Everyindex could not check is unknown and matches no filter (when capture
 
 ## Search across your Tailnet
 
-Each Mac or Linux machine keeps its own Catalog. On the machine you want to search, set `EIDX_PEER_TOKEN` to a strong secret and start the server. On the other machine, set `DESK_TOKEN` to the same secret and replace the example address with your peer's Tailscale address.
+One text search runs locally and on enabled Mac and Linux peers in parallel over Tailscale. Peers use built-in retrieval without starting model helpers. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results. Each machine keeps its own Catalog. No cloud index or file replication is required.
+
+On the machine you want to search, set `EIDX_PEER_TOKEN` to a strong secret and start the server. On the other machine, set `DESK_TOKEN` to the same secret and replace the example address with your peer's Tailscale address.
 
 ```bash
 # On the desk machine, after a local Sync
@@ -215,12 +236,15 @@ eidx peer list
 eidx peer status --json
 eidx search "workshop" --json
 eidx search "workshop" --peer desk
-eidx peek 'peer://desk//home/example/workshop.txt' --max-chars 240
+# Paste a locator returned by search, keeping both slashes before an absolute path
+eidx peek 'peer://desk//demo/workshop.mov#0-15000' --keyframe --transcript
 eidx search "workshop" --local-only
 eidx peer remove desk
 ```
 
-Use the exact `peer://` locator from a Match, including any `#start-end` suffix. Federated CLI JSON contains `matches`, `confident` and, when needed, `peer_warnings`. Local-only searches keep their original JSON array. MCP accepts `local_only` and `peer` on `search` and the same locators on `peek`. Reference images and triage stay local. Set `EIDX_LOCAL_ONLY=1` to keep retrieval local or `EIDX_PEER_TIMEOUT_MS` to change the 2,500 ms request timeout.
+Use `--peer desk` to search only that machine or `--local-only` to skip peers. Pass the exact `peer://<name>/<locator>` from a Match to Peek, including any `#start-end` suffix. Only that peer returns the bounded excerpt, keyframe, or transcript.
+
+Federated CLI JSON contains `matches`, `confident` and, when needed, `peer_warnings`. Local-only searches keep their original JSON array. MCP accepts `local_only` and `peer` on `search` and the same locators on `peek`. Reference images and triage stay local. Set `EIDX_LOCAL_ONLY=1` to keep retrieval local or `EIDX_PEER_TIMEOUT_MS` to change the 2,500 ms request timeout.
 
 **Privacy boundary.** Registering a peer sends it text queries and filters by default. Authorized callers can search the entire served Catalog and page through excerpts. Restrict Tailnet access. HTTP relies on the Tailnet for encryption. The server detects its address with `tailscale ip -4` or accepts `--bind <ip>:7742`. Prefer `--token-file` or environment variables to command-line secrets. Client `--token` stores a secret in `peers.json` (mode 0600) beside the Catalog. See [ADR 0016](docs/adr/0016-federated-tailnet-peer-search.md) for limits and trust assumptions.
 
@@ -230,7 +254,7 @@ Keep the local **Catalog** automatically fresh as new screenshots, PDFs, or reco
 
 ```bash
 # Foreground, event-driven: FSEvents syncs only the changed Source ~2 s after a change,
-# with a full fallback pass every 5 min (covers Apple Photos and rclone). Clipstral stays warm.
+# with a full fallback pass every 5 min (covers Mac apps, Apple Photos and rclone). Clipstral stays warm.
 eidx --visual watch
 
 # Or the old fixed-interval loop
@@ -315,6 +339,6 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Privacy Boundary
 
-The **Catalog** and all local **Interpreters** run strictly on your Mac. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
+Each machine keeps its **Catalog** and **Interpreters** local. If you enable [Tailnet peers](#search-across-your-tailnet), they receive your text queries and filters and can return Matches and bounded previews. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
 
 The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is separate from the optional peer registry. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.
