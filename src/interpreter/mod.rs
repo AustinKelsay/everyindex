@@ -2,6 +2,7 @@
 
 pub mod clipstral;
 pub mod decision;
+pub(crate) mod markdown;
 pub mod ocr;
 pub mod pdf;
 pub mod rerank;
@@ -64,6 +65,7 @@ use thiserror::Error;
 #[serde(rename_all = "snake_case")]
 pub enum InterpretationKind {
     Text,
+    Markdown,
     PdfText,
     Ocr,
     Transcript,
@@ -74,6 +76,7 @@ impl InterpretationKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             InterpretationKind::Text => "text",
+            InterpretationKind::Markdown => "markdown",
             InterpretationKind::PdfText => "pdf_text",
             InterpretationKind::Ocr => "ocr",
             InterpretationKind::Transcript => "transcript",

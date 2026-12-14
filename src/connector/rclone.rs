@@ -279,7 +279,8 @@ impl Connector for RcloneConnector {
                 .replace('\\', "/")
                 .trim_start_matches('/')
                 .to_string();
-            if rel_path.is_empty() {
+            // Unlike the local walkers, lsjson also lists hidden vault internals.
+            if rel_path.is_empty() || rel_path.split('/').any(|part| part == ".obsidian") {
                 continue;
             }
             let media_kind = LocalFolderConnector::classify_extension(Path::new(&rel_path))

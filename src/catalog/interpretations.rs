@@ -80,17 +80,12 @@ pub(super) fn clear_item_level_interpretations(
     Ok(())
 }
 
-pub(super) fn replace_item_interpretation(
+pub(super) fn clear_item_interpretation_kind(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
-    relative_path: &str,
-    interpretation: Option<&Interpretation>,
-    now_ms: i64,
+    kind: InterpretationKind,
 ) -> rusqlite::Result<()> {
-    let Some(interp) = interpretation else {
-        return Ok(());
-    };
-    let kind_str = interp.kind.as_str();
+    let kind_str = kind.as_str();
     tx.execute(
         "DELETE FROM interpretations_fts
          WHERE rowid IN (
@@ -105,6 +100,21 @@ pub(super) fn replace_item_interpretation(
         params![item_id, kind_str],
     )?;
 
+    Ok(())
+}
+
+pub(super) fn replace_item_interpretation(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    relative_path: &str,
+    interpretation: Option<&Interpretation>,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    let Some(interp) = interpretation else {
+        return Ok(());
+    };
+    let kind_str = interp.kind.as_str();
+    clear_item_interpretation_kind(tx, item_id, interp.kind)?;
     tx.execute(
         "INSERT INTO interpretations (
              item_id, segment_id, interpreter_name, interpreter_version,

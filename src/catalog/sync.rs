@@ -2,7 +2,7 @@
 //!
 //! `Catalog::sync_source` scans every Item in a Source through its Connector and
 //! diffs it against the Catalog by size, mtime, and content hash. New or changed
-//! Items run the applicable Interpreters (plain text, PDF text, OCR,
+//! Items run the applicable Interpreters (plain text, Markdown metadata, PDF text, OCR,
 //! speech-to-text, Clipstral visual embeddings, video Segment slicing); evicted
 //! cloud-only Items are cataloged by metadata only and never downloaded; Items no
 //! longer present are marked `stale`. Unchanged Items go to the passes in
@@ -24,7 +24,7 @@ use crate::connector::{
 };
 use crate::interpreter::{
     AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite,
-    VideoSegmentSpec, plan_segments, probe_media,
+    VideoSegmentSpec, markdown, plan_segments, probe_media,
 };
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
@@ -774,9 +774,15 @@ fn compute_item_outputs(
             return None;
         }
     };
+    let mut interpretations: Vec<_> = interpretation.into_iter().collect();
+    if markdown::eligible(scanned)
+        && let Some(text) = interpretations.first()
+        && let Some(metadata) = markdown::extract(&text.content)
+    {
+        interpretations.push(metadata);
+    }
     // Native media metadata can change independently of OCR or PDF text.
     // Store both on the first Sync so the next idle Sync is a true no-op.
-    let mut interpretations: Vec<_> = interpretation.into_iter().collect();
     if let Some(note) = &scanned.metadata_note {
         interpretations.retain(|i| !i.content.trim().is_empty());
         if native_media || interpretations.is_empty() {
@@ -999,7 +1005,7 @@ fn persist_item_outputs(
         clear_item_text_chunks(tx, item_id)?;
         clear_item_interpreter_runs(tx, item_id)?;
     }
-    record_completed_interpreter_runs(tx, item_id, scanned.media_kind, interpreters, now)?;
+    record_completed_interpreter_runs(tx, item_id, scanned, interpreters, now)?;
     Ok(())
 }
 
@@ -1013,6 +1019,7 @@ struct ExistingItem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum InterpreterStage {
+    Markdown,
     Pdf,
     Ocr,
     Visual,
@@ -1023,6 +1030,7 @@ pub(super) enum InterpreterStage {
 impl InterpreterStage {
     fn as_str(self) -> &'static str {
         match self {
+            InterpreterStage::Markdown => "markdown",
             InterpreterStage::Pdf => "pdf",
             InterpreterStage::Ocr => "ocr",
             InterpreterStage::Visual => "visual",
@@ -1033,6 +1041,7 @@ impl InterpreterStage {
 
     fn parse(raw: &str) -> Option<Self> {
         match raw {
+            "markdown" => Some(InterpreterStage::Markdown),
             "pdf" => Some(InterpreterStage::Pdf),
             "ocr" => Some(InterpreterStage::Ocr),
             "visual" => Some(InterpreterStage::Visual),
@@ -1151,11 +1160,22 @@ pub(super) fn effective_stage_version(
 fn record_completed_interpreter_runs(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
-    media_kind: ItemMediaKind,
+    scanned: &ScannedItem,
     interpreters: &InterpreterSuite,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
+    let media_kind = scanned.media_kind;
     match media_kind {
+        ItemMediaKind::Text if markdown::eligible(scanned) => {
+            record_interpreter_run(
+                tx,
+                item_id,
+                InterpreterStage::Markdown,
+                markdown::NAME,
+                markdown::version(),
+                now_ms,
+            )?;
+        }
         ItemMediaKind::Pdf => {
             let pdf = interpreters.pdf();
             record_interpreter_run(

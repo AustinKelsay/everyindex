@@ -64,6 +64,7 @@ httparse = "1"
 mailparse = "0.19"
 notify = "8"
 plist = "1"
+pulldown-cmark = { version = "0.13.4", default-features = false }
 quoted_printable = "0.5"
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }

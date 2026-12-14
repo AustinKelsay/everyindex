@@ -1202,3 +1202,42 @@ fn rclone_lsjson_passes_hash_flag_and_inspect_avoids_full_download() {
         "scan() must not download full files when lsjson --hash returns sha256"
     );
 }
+
+#[test]
+fn markdown_backfill_uses_catalog_text_without_fetching_a_remote_again() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("remotes");
+    let vault = root.join("drive/vault");
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    std::fs::write(vault.join(".obsidian/plugin.json"), "PrivatePlugin").unwrap();
+    std::fs::write(
+        vault.join("remote.MarkDown"),
+        "# Spinnaker\nBody [[Dinghy]]",
+    )
+    .unwrap();
+    let script = tmp.path().join("rclone");
+    let trace = tmp.path().join("trace.jsonl");
+    write_fake_rclone_script(&script, &root, &trace);
+    let path = tmp.path().join("catalog.sqlite");
+    let mut cat = Catalog::open(&path).unwrap().with_rclone_bin(&script);
+    cat.register_rclone_source("drive:vault", Some("vault"))
+        .unwrap();
+    let suite = InterpreterSuite::native();
+    assert_eq!(cat.sync_source("vault", &suite).unwrap().indexed, 1);
+    Connection::open(&path).unwrap().execute_batch(
+        "DELETE FROM interpretations_fts WHERE rowid IN (SELECT id FROM interpretations WHERE kind='markdown');
+         DELETE FROM interpretations WHERE kind='markdown';
+         DELETE FROM interpreter_runs WHERE stage='markdown';",
+    ).unwrap();
+    assert_eq!(cat.sync_source("vault", &suite).unwrap().updated, 1);
+    let hits = cat.search(&SearchQuery::new("Spinnaker")).unwrap();
+    assert_eq!(hits[0].interpretation_kind, "markdown");
+    assert_eq!(cat.sync_source("vault", &suite).unwrap().skipped, 1);
+    assert_eq!(
+        read_trace_entries(&trace)
+            .iter()
+            .filter(|e| e["cmd"] == "copyto")
+            .count(),
+        1
+    );
+}

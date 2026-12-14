@@ -1,17 +1,17 @@
 //! Backfill passes that upgrade Interpretations on unchanged Items.
 //!
 //! When a sync finds an Item whose content has not changed, this module determines
-//! which stages (`pdf`, `ocr`, `visual`, `speech`) actually need work using the
+//! which stages (`markdown`, `pdf`, `ocr`, `visual`, `speech`) actually need work using the
 //! preloaded [`InterpreterRunCache`], backfills missing `interpreter_runs` markers
 //! on legacy Catalogs, materializes the Item at most ONCE, probes/slices video
 //! Segments at most ONCE, shares sampled video frames when both visual and video
 //! OCR run, and commits all stage updates in a single transaction.
 
 use super::interpretations::{
-    ComputedEmbedding, SegmentOcrText, compute_transcripts_for_item, compute_video_segment_ocr,
-    compute_video_visual_and_ocr, compute_visual_embeddings_for_item, replace_item_embeddings,
-    replace_item_interpretation, replace_item_segment_ocr, replace_item_segments,
-    replace_item_transcripts,
+    ComputedEmbedding, SegmentOcrText, clear_item_interpretation_kind,
+    compute_transcripts_for_item, compute_video_segment_ocr, compute_video_visual_and_ocr,
+    compute_visual_embeddings_for_item, replace_item_embeddings, replace_item_interpretation,
+    replace_item_segment_ocr, replace_item_segments, replace_item_transcripts,
 };
 use super::sync::{
     InterpreterRunCache, InterpreterStage, effective_stage_version, record_interpreter_run,
@@ -22,7 +22,7 @@ use super::{Catalog, Result, SyncItemError};
 use crate::connector::{Connector, ItemMediaKind, MaterializedItem, ScannedItem};
 use crate::interpreter::{
     AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite, MediaProbe,
-    VideoSegmentSpec, plan_segments, probe_media,
+    VideoSegmentSpec, markdown, plan_segments, probe_media,
 };
 use rusqlite::params;
 
@@ -52,6 +52,23 @@ impl Catalog {
             drop(already_materialized);
             return Ok(BackfillOutcome {
                 updated: false,
+                had_error: false,
+            });
+        }
+
+        // Markdown uses the bounded plain text already in the Catalog. In particular,
+        // upgrading an unchanged remote note never needs another materialization.
+        if markdown::eligible(scanned) {
+            drop(already_materialized);
+            let current = runs_cache.has_current(
+                item_id,
+                InterpreterStage::Markdown,
+                markdown::NAME,
+                markdown::version(),
+            );
+            return Ok(BackfillOutcome {
+                updated: !current
+                    && self.backfill_markdown(item_id, &scanned.relative_path, now_ms)?,
                 had_error: false,
             });
         }
@@ -519,6 +536,44 @@ impl Catalog {
             updated: any_updated,
             had_error,
         })
+    }
+
+    fn backfill_markdown(&mut self, item_id: i64, relative_path: &str, now: i64) -> Result<bool> {
+        let (text, previous): (Option<String>, Option<String>) = self.conn.prepare_cached(
+            "SELECT (SELECT content FROM interpretations WHERE item_id=?1 AND segment_id IS NULL AND kind='text'),
+                    (SELECT content FROM interpretations WHERE item_id=?1 AND segment_id IS NULL AND kind='markdown')"
+        )?.query_row([item_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let metadata = text.as_deref().and_then(markdown::extract);
+        let changed = previous.as_deref() != metadata.as_ref().map(|m| m.content.as_str());
+        let tx = self.conn.transaction()?;
+        if changed {
+            if let Some(ref metadata) = metadata {
+                replace_item_interpretation(&tx, item_id, relative_path, Some(metadata), now)?;
+            } else {
+                clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Markdown)?;
+            }
+            invalidate_item_text_embedding(&tx, item_id)?;
+            tx.execute(
+                "UPDATE items SET last_seen_at_ms=?1, indexed_at_ms=?1 WHERE id=?2",
+                params![now, item_id],
+            )?;
+        } else if metadata.is_some() {
+            tx.execute(
+                "UPDATE interpretations SET interpreter_name=?1, interpreter_version=?2
+                        WHERE item_id=?3 AND segment_id IS NULL AND kind='markdown'",
+                params![markdown::NAME, markdown::version(), item_id],
+            )?;
+        }
+        record_interpreter_run(
+            &tx,
+            item_id,
+            InterpreterStage::Markdown,
+            markdown::NAME,
+            markdown::version(),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(changed)
     }
 
     fn stage_needs_pdf_backfill(

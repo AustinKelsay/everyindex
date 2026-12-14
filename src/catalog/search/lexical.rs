@@ -79,6 +79,9 @@ impl Catalog {
         // and tokenize every OR-matched document before sorting).
         let mut bound = vec![fts_expr.to_owned().into()];
         let scope = scope.predicate(&mut bound);
+        // At most two rows per note (text and Markdown). Keep the better lexical
+        // signal before the candidate cutoff and RRF, without loading extra bodies.
+        bound.push((limit as i64).saturating_mul(2).into());
         bound.push((limit as i64).into());
         let sql = format!(
             r#"
@@ -105,6 +108,15 @@ impl Catalog {
                   AND {scope}
                 ORDER BY rank ASC, items.id ASC, COALESCE(interpretations.segment_id, -1) ASC
                 LIMIT ?
+            ), ranked AS (
+                SELECT *, row_number() OVER (
+                    PARTITION BY item_id, CASE
+                        WHEN segment_id IS NULL AND interp_kind IN ('text', 'markdown') THEN 0
+                        ELSE interp_id
+                    END
+                    ORDER BY rank, interp_id
+                ) AS position
+                FROM matched
             )
             SELECT
                 m.item_id,
@@ -119,9 +131,11 @@ impl Catalog {
                 m.interp_kind,
                 m.rank,
                 interpretations.content
-            FROM matched m
+            FROM ranked m
             JOIN interpretations ON interpretations.id = m.interp_id
+            WHERE m.position = 1
             ORDER BY m.rank ASC, m.item_id ASC, COALESCE(m.segment_id, -1) ASC
+            LIMIT ?
         "#
         );
 
