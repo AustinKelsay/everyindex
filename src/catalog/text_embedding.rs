@@ -1,7 +1,7 @@
 //! The opt-in `text_embedding` stage: dense vectors over an Item's STORED Interpretations.
 //!
 //! Unlike the other stages this one never touches a Connector or materializes an Item: it
-//! reads the `pdf_text` / `text` / `ocr` / `transcript` Interpretations already in the
+//! reads the `pdf_text` / `text` / `markdown` / `ocr` / `transcript` Interpretations already in the
 //! Catalog, chunks them ([`chunk_text_for_embedding`]), embeds the chunks plus an Item head
 //! entry with a [`TextEmbeddingInterpreter`], and stores the vectors in `text_chunks` +
 //! `vec_text_chunks` (a space separate from Clipstral's `vec_embeddings`, ADR 0012).
@@ -204,15 +204,16 @@ impl Catalog {
         Ok(report)
     }
 
-    /// Concatenates an Item's stored text Interpretations in Segment order.
+    /// Put the compact note metadata in the head entry, even for bodies longer
+    /// than the embedding window. Preserve Segment order for the other text.
     pub(super) fn load_item_text_for_embedding(&self, item_id: i64) -> Result<String> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT x.content
              FROM interpretations x
              LEFT JOIN segments s ON s.id = x.segment_id
              WHERE x.item_id = ?1
-               AND x.kind IN ('pdf_text', 'text', 'ocr', 'transcript')
-             ORDER BY COALESCE(s.start_ms, 0) ASC, x.id ASC",
+               AND x.kind IN ('pdf_text', 'text', 'markdown', 'ocr', 'transcript')
+             ORDER BY (x.kind='markdown') DESC, COALESCE(s.start_ms, 0) ASC, x.id ASC",
         )?;
         let parts = stmt
             .query_map(params![item_id], |row| row.get::<_, String>(0))?
