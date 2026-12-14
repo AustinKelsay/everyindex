@@ -4,6 +4,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 sys.path.insert(0, os.path.join(REPO, "evals", "hillclimb"))
 sys.dont_write_bytecode = True
 import generate_queries as gq
+from replay import eval_env
 
 H = os.path.expanduser("~/.local/share/everyindex/hillclimb")
 WORK = os.environ.get("EIDX_EXTRA_WORK", "/tmp/eidx-evalgrow")  # disposable catalog copies
@@ -26,7 +27,8 @@ class Search:
     def __init__(self, catalog, semantic):
         cmd = [EIDX, "--catalog", catalog, "--visual", "--clipstral-helper", HELPER,
                "--semantic" if semantic else "--no-semantic", "--no-rerank", "mcp", "serve"]
-        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=eval_env())
         self.n = 0; self.lock = threading.Lock()
         self.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}})
         self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); self.p.stdin.flush()

@@ -336,8 +336,12 @@ fn cli_merges_targets_and_peeks_without_copying() {
 }
 
 fn mcp(dir: &TempDir, tool: &str, args: Value) -> Value {
+    mcp_with_command(&mut cli(dir), tool, args)
+}
+
+fn mcp_with_command(cmd: &mut Command, tool: &str, args: Value) -> Value {
     use std::process::Stdio;
-    let mut child = cli(dir)
+    let mut child = cmd
         .args(["mcp", "serve"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -743,6 +747,18 @@ fn targeting_and_local_only_do_not_contact_excluded_peers() {
     run(&a, &["search", "quasar", "--peer", "node-b"]);
     mcp(&a, "search", json!({"query":"quasar","peer":"node-b"}));
     mcp(&a, "search", json!({"query":"quasar","local_only":true}));
+    // The eval relies on the process environment even for unqualified warmup requests.
+    let local = mcp_with_command(
+        cli(&a)
+            .env("EIDX_LOCAL_ONLY", "1")
+            .env("EIDX_QUERY_LOG", "0"),
+        "search",
+        json!({"query":"quasar"}),
+    );
+    let payload: Value = serde_json::from_str(local.as_str().unwrap()).unwrap();
+    assert_eq!(payload["count"], 1);
+    assert!(payload.get("peer_warnings").is_none());
+    assert!(!a.path().join("query_log.jsonl").exists());
     assert_eq!(
         other.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock

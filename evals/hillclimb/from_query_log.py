@@ -13,9 +13,8 @@ up (read-only) in the Catalog:
   from_query_log.py                                   # log beside the live Catalog -> $H/queries_real.json
   from_query_log.py LOG --catalog CATALOG --out OUT   # explicit paths
 
-Same query text asked more than once (ignoring case and spacing) becomes one query whose
-expected locators are every item peeked after it. The dev/test split is a hash of the
-normalised query text, so it never changes as the log grows.
+Repeated text (ignoring case and spacing) with the same filters becomes one query.
+Only the normalised text determines the dev/test split, keeping filter variants together.
 
 Privacy: the log and the output hold the Owner's real queries and stay under $H, outside the
 repo (the script refuses an --out inside it). The script prints counts only; never add output
@@ -28,14 +27,15 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from replay import REPO, inside, private_main, private_output, readonly_catalog, replay_filters, write_private
 
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("EIDX_HILLCLIMB_DATA") or os.path.join(HOME, ".local/share/everyindex/hillclimb")
 DEFAULT_CATALOG = os.environ.get("EIDX_CATALOG") or os.path.join(HOME, ".local/share/everyindex/catalog.sqlite")
 LOG_NAME = "query_log.jsonl"
-REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
 def normalize(query):
@@ -45,6 +45,15 @@ def normalize(query):
 def split_for(norm_query):
     """Deterministic 50/50 dev/test split on the normalised query text."""
     return "dev" if hashlib.sha256(norm_query.encode()).digest()[0] % 2 == 0 else "test"
+
+
+def filter_key(value):
+    """Kinds, formats and Decision predicates are unordered sets. Keep original order for replay."""
+    if isinstance(value, dict):
+        return tuple((k, filter_key(v)) for k, v in sorted(value.items()))
+    if isinstance(value, list):
+        return frozenset(map(filter_key, value))
+    return value
 
 
 def read_events(path):
@@ -71,19 +80,6 @@ def read_events(path):
     return events, bad
 
 
-def inside(path, root):
-    """True when `path` is `root` or under it. Each existing ancestor is compared by identity
-    (`samefile`), so differently cased spellings on a case-insensitive filesystem still match."""
-    p = os.path.abspath(path)
-    while True:
-        if os.path.exists(p) and os.path.samefile(p, root):
-            return True
-        parent = os.path.dirname(p)
-        if parent == p:
-            return False
-        p = parent
-
-
 def usable_search(ev):
     return isinstance(ev.get("query"), str) and bool(normalize(ev["query"])) and not ev.get("image_query")
 
@@ -107,12 +103,10 @@ def pair_events(events, window_ms):
     is paired with the peeks of its results: the latest earlier such search whose results held
     the peeked item, within the window."""
     marks = final_marks(events)
-    seen, candidates, pairs, misses = [], [], [], 0
+    seen, pairs, misses = [], [], 0
     for ev in events:
         if ev["event"] == "search":
             seen.append(ev)
-            if usable_search(ev):
-                candidates.append(ev)
         elif ev["event"] == "mark" and marks[ev["search_ts_ms"]] is ev:
             search = next((s for s in reversed(seen) if s["ts_ms"] == ev["search_ts_ms"]), None)
             if search is None:
@@ -122,11 +116,12 @@ def pair_events(events, window_ms):
             elif usable_search(search):
                 pairs.append((search, ev))
         elif ev["event"] == "peek":
-            for s in reversed(candidates):
+            for s in reversed(seen):
                 if ev["ts_ms"] - s["ts_ms"] > window_ms:
                     break
                 if any(isinstance(r, list) and r and r[0] == ev.get("item_id") for r in s.get("results") or []):
-                    if s["ts_ms"] not in marks:  # an explicit mark beats a peek
+                    # A listing or image search can explain the Peek but cannot be replayed.
+                    if usable_search(s) and s["ts_ms"] not in marks:
                         pairs.append((s, ev))
                     break
     return pairs, misses
@@ -144,34 +139,46 @@ def build(log_path, catalog_path, window_minutes=10):
     """Returns (queries document, counts). Counts are the only thing safe to print."""
     events, bad = read_events(log_path)
     pairs, misses = pair_events(events, int(window_minutes * 60_000))
-    db = sqlite3.connect("file:%s?mode=ro" % catalog_path, uri=True)
-    try:
-        by_query = collections.OrderedDict()  # normalised query -> accumulated target info
+    with readonly_catalog(catalog_path) as db:
+        by_query = {}  # (normalised text, filters) -> accumulated target info
         unresolved = 0
-        for search, peek in pairs:
+        for search, target in pairs:
             row = db.execute(
                 "select i.locator, i.media_kind, i.source_id, s.kind from items i "
                 "join sources s on s.id = i.source_id where i.id = ? and i.status = 'active'",
-                (peek["item_id"],),
+                (target["item_id"],),
             ).fetchone()
             if row is None:
                 unresolved += 1
                 continue
             locator, kind, source_id, source_kind = row
-            q = by_query.setdefault(normalize(search["query"]), {
-                "query": search["query"].strip(), "locators": [], "segments": [],
-                "kind": kind, "source_id": source_id, "source_kind": source_kind})
+            filters = replay_filters(search.get("filters"))
+            key = (normalize(search["query"]), filter_key(filters))
+            signal = target["event"]
+            q = by_query.get(key)
+            # Across repeats, merge equally strong targets. A resolved mark supersedes
+            # the entire implicit answer, including its Segment and Source metadata.
+            if q is None or (signal == "mark" and q["signal"] == "peek"):
+                q = by_query[key] = {
+                    "filters": filters, "signal": signal, "query": search["query"].strip(),
+                    "locators": [], "segments": [], "kind": kind, "source_id": source_id,
+                    "source_kind": source_kind, "modality": modality(kind, source_kind)}
+            elif q["signal"] != signal:
+                continue
+            if q["source_kind"] != source_kind:
+                q["source_kind"] = "mixed"
             if locator not in q["locators"]:
                 q["locators"].append(locator)
-            if peek.get("segment_id") is not None and peek["segment_id"] not in q["segments"]:
-                q["segments"].append(peek["segment_id"])
-    finally:
-        db.close()
+            if target.get("segment_id") is not None and target["segment_id"] not in q["segments"]:
+                q["segments"].append(target["segment_id"])
     queries = []
-    for n, (norm, q) in enumerate(by_query.items()):
-        item = {"id": "r%04d" % n, "modality": modality(q["kind"], q["source_kind"]), "style": "real",
+    for n, ((norm, _), q) in enumerate(by_query.items()):
+        item = {"id": "r%04d" % n, "modality": q["modality"], "style": "real",
                 "query": q["query"], "expected_locators": q["locators"], "source_id": q["source_id"],
+                "source_kind": q["source_kind"], "signal": q["signal"],
                 "media_kind": q["kind"], "specific": None, "split": split_for(norm)}
+        if q["filters"]:
+            item["filters"] = q["filters"]
         if q["segments"]:
             item["expected_segment_ids"] = q["segments"]
         queries.append(item)
@@ -197,21 +204,15 @@ def main(argv=None):
     a = ap.parse_args(argv)
     catalog = os.path.realpath(os.path.expanduser(a.catalog))
     log = os.path.realpath(os.path.expanduser(a.log)) if a.log else os.path.join(os.path.dirname(catalog), LOG_NAME)
-    out = os.path.realpath(os.path.expanduser(a.out))
-    if inside(out, REPO):
-        sys.exit("--out must be outside the git repo (it holds real query text)")
+    out = private_output(a.out)
     if not os.path.isfile(catalog):
         sys.exit("no Catalog at the given path")
     if not os.path.isfile(log):
         sys.exit("no query log at the given path; turn it on with EIDX_QUERY_LOG=1 and search for a while first")
     doc, counts = build(log, catalog, a.window_minutes)
-    os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
-    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    os.fchmod(fd, 0o600)  # an existing, looser file is tightened too
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1)
+    write_private(out, doc, indent=1)
     print(" ".join("%s=%s" % kv for kv in counts.items()))
 
 
 if __name__ == "__main__":
-    main()
+    private_main(main)

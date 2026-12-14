@@ -26,6 +26,7 @@ These rules hold for people, scripts, and any agent working on a hill climb.
 
 - Private content (query text, file contents, OCR, transcripts, filenames, paths, images) is read only by local models: oMLX or Ollama on `127.0.0.1`. Never send it to a cloud model, paste it into an issue, or put it in a log someone else reads.
 - The scripts print counts and metrics only. Don't add output that echoes a query, a locator, or a snippet.
+- Hill-climb MCP processes set `EIDX_QUERY_LOG=0` and `EIDX_LOCAL_ONLY=1`. Searches and Peeks stay on the evaluation machine even when the snapshot has registered peers.
 - Nothing under `$H` enters git. `generate_queries.py` refuses an `--out-dir` inside the repo, and both scripts refuse the live Catalog.
 - The repo gets aggregates only: metrics, counts, config descriptions, and the query file's SHA-256.
 
@@ -145,9 +146,10 @@ python3 evals/hillclimb/from_query_log.py LOG --catalog "$H/catalog.sqlite" --ou
 
 - **What counts:** a search with query text that is either marked or followed within `--window-minutes` (default 10) by a `peek` of an Item that was in its results. The peek is the implicit "this was the one". Image-reference and filter-only searches are skipped, and so are peeks of Items that are no longer active in the Catalog.
 - **Marks:** `eidx mark <n>` makes Match _n_ the search's target. It beats peeks for that search and ignores the window, and the last mark on a search wins. `eidx mark none` is a miss: it is counted in `misses`, makes no query, and also stops peeks from crediting that search. A mark whose search is no longer in the log is ignored.
-- **Deduplication:** the same query text, ignoring case and spacing, is one query. Its expected locators are every Item marked or peeked for it, so a rank counts the first result matching any of them.
-- **Output:** the same schema as `queries.json`, with `style: "real"` and `split` set by a hash of the normalised query text (50/50 dev/test, stable as the log grows). The target's locator is read from the Catalog, which is opened read-only. Item ids come from the Catalog that was searched, so pass that Catalog or a snapshot of it (step 1) with `--catalog`.
-- **Printing:** counts only (events, marks, misses, pairs, queries, dev/test, modality). The script refuses an `--out` inside the repo.
+- **Deduplication** groups normalised text and matching Source, media and Decision filters. Order and duplicates in kinds, formats and Decision lists do not matter. When repeats have active marked targets, only those targets count. Otherwise the first result matching any active peeked target counts. A `none` mark settles only its own search.
+- **Output** follows `queries.json` with `style: "real"`. Only the normalised text determines the 50/50 dev/test split, so all filter variants stay together. The optional `filters` object keeps the Query log's nested shape. The evaluator translates resolved time bounds to UTC dates or timestamps and controls the limit, semantic search and reranking itself.
+- **Provenance** comes from `signal` (`mark` or `peek`) and the target's `source_kind` (`mixed` when targets span kinds). The converter reads locators and Source kinds from the Catalog read-only. Pass the Catalog that issued the Item ids or a snapshot of it (step 1) with `--catalog`.
+- **Privacy** applies to both the query file and per-run Scorecards. Both scripts require `--out` outside the repo and write mode `0600`. The converter prints counts including `misses`. The evaluator reports aggregate metrics by Source kind, filtered or unfiltered search, and signal. Older queries and Scorecards can omit these fields.
 - **Using it:** `run_eval.py --queries "$H/queries_real.json" --no-equivalents ...` runs it like any query set. `--no-equivalents` is needed because `equivalents.json` was labelled for `queries.json`. The file's SHA-256 differs from the baseline's, so `--check` refuses it by design; use it to compare experiments, not to gate.
 
 Tests: `python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'` (synthetic log and Catalog only).
