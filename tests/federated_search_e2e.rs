@@ -752,3 +752,255 @@ fn old_peer_rejecting_source_kinds_never_contributes_unfiltered_results() {
     }
     server.join().unwrap();
 }
+
+fn mail_node(day: u8) -> Node {
+    let suite = fast_stub_interpreters();
+    let mut node = Node::new(&[("other.txt", "cabin")], &suite);
+    let root = node.dir.path().join("inbox");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("mail.eml"),
+        format!("Subject: cabin\r\nDate: {day} Mar 2025 12:00:00 +0000\r\n\r\nDinner at the cabin"),
+    )
+    .unwrap();
+    node.catalog
+        .register_source(
+            everyindex::connector::SourceKind::AppleMail,
+            root.to_str().unwrap(),
+            Some("inbox"),
+        )
+        .unwrap();
+    assert_eq!(
+        node.catalog.sync_source("inbox", &suite).unwrap().indexed,
+        1
+    );
+    node
+}
+
+#[test]
+fn chronological_listings_merge_before_limit_without_exposing_timestamps() {
+    let local = mail_node(1);
+    let remote = mail_node(2);
+    let server = local.connect(&remote);
+    for args in [
+        vec!["recent emails"],
+        vec!["--source-kind", "mail"],
+        vec!["from March 2025"],
+        vec!["--after", "2025-03-01", "--before", "2025-04-01"],
+        vec!["recent messages", "--source", "inbox"],
+    ] {
+        let out = common::eidx_bin()
+            .arg("--catalog")
+            .arg(local.dir.path().join("db"))
+            .args(["--json", "search", "--limit", "1"])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(result.get("peer_warnings").is_none(), "{args:?}: {result}");
+        assert_eq!(
+            result["matches"].as_array().unwrap().len(),
+            1,
+            "{args:?}: {result}"
+        );
+        assert_eq!(result["matches"][0]["peer"], "desk", "{args:?}: {result}");
+        assert!(result["matches"][0].get("sort_timestamp_ns").is_none());
+    }
+    let (_, plain) = post(&server, r#"{"source_kinds":["mail"]}"#);
+    assert!(plain["matches"][0].get("sort_timestamp_ns").is_none());
+    let (status, timed) = post(&server, r#"{"source_kinds":["mail"],"chronological":true}"#);
+    assert_eq!(status, 200);
+    assert_eq!(
+        timed["matches"][0]["sort_timestamp_ns"],
+        1_740_916_800_000_000_000_i64
+    );
+}
+
+#[test]
+fn chronological_search_excludes_peers_rejecting_or_omitting_sort_timestamps() {
+    let local = mail_node(1);
+    let unordered = local
+        .catalog
+        .search_closest(&SearchQuery::new("cabin"))
+        .unwrap();
+    let server = spawn_mock_http_server(move |req| {
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(body["source_kinds"], json!(["apple_mail"]));
+        if body["query"] == "cabin" {
+            assert!(body.get("chronological").is_none());
+            return MockHttpResponse::ok_json(&json!({"matches":[], "confident":true}));
+        }
+        assert_eq!(body["chronological"], true);
+        assert!(body["query"].is_null());
+        if body["limit"] == 1 {
+            return MockHttpResponse::status(400, "{}");
+        }
+        MockHttpResponse::ok_json(&json!(unordered))
+    })
+    .expect_requests(3);
+    local.register(server.url());
+    for limit in [1, 10] {
+        let query = SearchQuery::new("recent emails").with_limit(limit);
+        let result = peer::search(&local.catalog, &query, false, None).unwrap();
+        assert_eq!(result.outcome.matches.len(), 1);
+        assert!(result.outcome.matches[0].peer.is_none());
+        assert_eq!(result.peer_warnings.len(), 1);
+        assert_eq!(result.peer_warnings[0].peer, "desk");
+        assert!(result.peer_warnings[0].message.contains("chronological"));
+    }
+    let topic = SearchQuery::new("recent emails about the cabin");
+    let result = peer::search(&local.catalog, &topic, false, None).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    assert_eq!(result.outcome.matches.len(), 1);
+    server.join().unwrap();
+}
+
+#[test]
+fn each_catalog_grounds_places_even_when_only_one_recognizes_a_listing() {
+    let suite = fast_stub_interpreters();
+    let local = Node::new(&[("here.txt", "cabin")], &suite);
+    let remote = Node::new(
+        &[("there.txt", "cabin in Austin"), ("other.txt", "cabin")],
+        &suite,
+    );
+    rusqlite::Connection::open(local.dir.path().join("db"))
+        .unwrap()
+        .execute("UPDATE media_facts SET place_name='Austin, Texas'", [])
+        .unwrap();
+    let _server = local.connect(&remote);
+    for text in ["cabin in Austin", "in Austin"] {
+        let result = peer::search(&local.catalog, &SearchQuery::new(text), false, None).unwrap();
+        assert!(result.peer_warnings.is_empty(), "{text}");
+        let hits = result.outcome.matches;
+        assert_eq!(hits.len(), 2, "{text}: {hits:?}");
+        assert!(
+            hits.iter()
+                .any(|m| m.peer.is_none() && m.relative_path == "here.txt")
+        );
+        assert!(
+            hits.iter()
+                .any(|m| m.peer.is_some() && m.relative_path == "there.txt")
+        );
+    }
+    let _reverse = remote.connect(&local);
+    let query = SearchQuery::new("in Austin");
+    let targeted = peer::search(&remote.catalog, &query, false, Some("desk")).unwrap();
+    assert!(targeted.peer_warnings.is_empty());
+    assert_eq!(targeted.outcome.matches.len(), 1);
+    assert_eq!(targeted.outcome.matches[0].relative_path, "here.txt");
+}
+
+#[test]
+fn chronological_ties_order_local_then_peer_then_locator_even_at_the_limit() {
+    use everyindex::connector::SourceKind;
+    let node = || {
+        let node = Node::new(&[("z.txt", "z"), ("a.txt", "a")], &fast_stub_interpreters());
+        rusqlite::Connection::open(node.dir.path().join("db"))
+            .unwrap()
+            .execute("UPDATE items SET modified_ns=123", [])
+            .unwrap();
+        node
+    };
+    let local = node();
+    let remote = node();
+    let server = local.connect(&remote);
+    Registry::beside(&local.dir.path().join("db"))
+        .add(
+            "alpha",
+            &format!("http://{}", server.local_addr()),
+            Some("secret".into()),
+            None,
+            false,
+        )
+        .unwrap();
+    let query = SearchQuery::from_source_kinds([SourceKind::LocalFolder]);
+    let result = peer::search(&local.catalog, &query.with_limit(5), false, None).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    let order: Vec<_> = result
+        .outcome
+        .matches
+        .iter()
+        .map(|m| (m.peer.as_deref(), m.relative_path.as_str()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (None, "a.txt"),
+            (None, "z.txt"),
+            (Some("alpha"), "a.txt"),
+            (Some("alpha"), "z.txt"),
+            (Some("desk"), "a.txt")
+        ]
+    );
+}
+
+#[test]
+fn app_date_listings_send_the_callers_resolved_utc_bounds() {
+    let local = Node::new(&[], &fast_stub_interpreters());
+    let server = spawn_mock_http_server(|req| {
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(body["chronological"], true);
+        assert_eq!(body["source_kinds"], json!(["apple_voice_memos"]));
+        assert!(body["query"].is_null());
+        let filter = &body["media_filter"];
+        let start = filter["created_after_ns"].as_i64().unwrap();
+        let end = filter["created_before_ns"].as_i64().unwrap();
+        assert_eq!(end - start, 86_400_000_000_000);
+        assert_eq!(end % 86_400_000_000_000, 0);
+        MockHttpResponse::ok_json(&json!({"matches":[], "confident":true}))
+    })
+    .expect_requests(1);
+    local.register(server.url());
+    let q = SearchQuery::new("voice memo from yesterday");
+    let result = peer::search(&local.catalog, &q, false, Some("desk")).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    server.join().unwrap();
+}
+
+#[test]
+fn a_peer_does_not_reinterpret_the_topic_as_a_second_app_request() {
+    let local = mail_node(1);
+    let remote = mail_node(2);
+    let _server = local.connect(&remote);
+    for text in [
+        "in my emails about latest notes",
+        "in my emails about show me cabin",
+    ] {
+        let result = peer::search(&local.catalog, &SearchQuery::new(text), false, None).unwrap();
+        assert!(result.peer_warnings.is_empty());
+        assert!(
+            result.outcome.matches.is_empty(),
+            "{text}: {:?}",
+            result.outcome.matches
+        );
+    }
+    let q = SearchQuery::new("show me cabin").with_source("inbox");
+    let result = peer::search(&local.catalog, &q, false, None).unwrap();
+    assert_eq!(result.outcome.matches.len(), 2);
+}
+
+#[test]
+fn photos_of_mountains_still_reaches_visual_search_across_sources() {
+    let visual = Visual::default();
+    let suite = fast_stub_interpreters().with_visual(Box::new(visual.clone()));
+    let mut local = Node::new(&[("peak.png", "synthetic")], &suite);
+    let remote = Node::new(&[("range.png", "synthetic")], &suite);
+    let _server = local.connect(&remote);
+    local.catalog.set_visual_interpreter(Some(Box::new(visual)));
+    let q = SearchQuery::new("photos of mountains");
+    let result = peer::search(&local.catalog, &q, false, None).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    assert_eq!(result.outcome.matches.len(), 2);
+    assert!(
+        result
+            .outcome
+            .matches
+            .iter()
+            .all(|m| m.interpretation_kind == "visual")
+    );
+}

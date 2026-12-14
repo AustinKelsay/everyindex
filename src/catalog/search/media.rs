@@ -3,9 +3,18 @@
 
 use crate::catalog::media_facts::{escape_like, media_filter_conditions};
 use crate::catalog::snippet::truncate_chars;
-use crate::catalog::{Catalog, CatalogError, Match, MediaFacts, MediaFilter, Result, SearchQuery};
+use crate::catalog::{Catalog, CatalogError, Match, MediaFacts, Result, SearchQuery};
 use crate::connector::ItemMediaKind;
 use rusqlite::types::Value;
+
+/// Internal to a chronological merge. Ordinary Matches (including CLI and
+/// MCP output) never expose the key.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct TimedMatch {
+    #[serde(flatten)]
+    pub hit: Match,
+    pub sort_timestamp_ns: i64,
+}
 
 impl Catalog {
     /// True if any active Item in scope has a stored `place_name` matching `place`
@@ -59,27 +68,24 @@ impl Catalog {
         self.apply_decision_filters_to_matches(matches, &query.decision_filters, limit)
     }
 
-    /// Every active Item that passes `filter`, newest first.
-    pub(super) fn search_by_media(
-        &self,
-        filter: &MediaFilter,
-        scope: super::SearchScope<'_>,
-        limit: usize,
-        max_snippet_chars: usize,
-    ) -> Result<Vec<Match>> {
+    /// Active Items that pass the query filters, newest first.
+    pub(crate) fn search_by_media(&self, query: &SearchQuery) -> Result<Vec<TimedMatch>> {
+        let limit = query.limit.max(1);
+        let max_snippet_chars = query.max_snippet_chars.max(16);
         let mut bound = Vec::new();
-        let scope = scope.predicate(&mut bound);
-        let conditions = media_filter_conditions(filter, &mut bound);
+        let scope = query.scope().predicate(&mut bound);
+        let conditions = media_filter_conditions(&query.media_filter, &mut bound);
         bound.push(Value::Integer(limit as i64));
         let sql = format!(
             "SELECT items.id, items.locator, items.relative_path, sources.name, items.media_kind,
                     f.width, f.height, f.duration_ms, f.has_audio, f.format,
-                    f.captured_at_ns, f.latitude, f.longitude, f.place_name
+                    f.captured_at_ns, f.latitude, f.longitude, f.place_name,
+                    COALESCE(f.captured_at_ns, items.modified_ns) AS sort_timestamp_ns
              FROM items
              JOIN sources ON sources.id = items.source_id
              LEFT JOIN media_facts f ON f.item_id = items.id
              WHERE {scope}{conditions}
-             ORDER BY COALESCE(f.captured_at_ns, items.modified_ns) DESC, items.id ASC
+             ORDER BY sort_timestamp_ns DESC, items.locator, items.id
              LIMIT ?"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -110,7 +116,7 @@ impl Catalog {
             } else {
                 format!("{media_kind} · {facts}")
             };
-            Ok(Match {
+            let hit = Match {
                 peer: None,
                 item_id: row.get(0)?,
                 segment_id: None,
@@ -127,6 +133,10 @@ impl Catalog {
                     max_snippet_chars,
                 ),
                 relative_path,
+            };
+            Ok(TimedMatch {
+                hit,
+                sort_timestamp_ns: row.get(14)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -666,3 +666,188 @@ fn cli_source_kind_lists_both_mail_sources_and_intersects_name_date_and_media() 
         ["chat"]
     );
 }
+
+#[test]
+fn app_phrasing_scopes_topics_and_lists_only_the_requested_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("db");
+    let mut catalog = Catalog::open(&path).unwrap();
+    let root = |name| {
+        let dir = tmp.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        dir
+    };
+    let mail = root("inbox");
+    emlx(
+        &mail.join("1.emlx"),
+        &format!("{HEADERS}\ncabin dinner rust"),
+    );
+    emlx(
+        &mail.join("2.emlx"),
+        "Subject: unrelated\nDate: Sat, 1 Mar 2025 12:00:00 +0000\n\nother",
+    );
+    let chat = root("chat");
+    messages(&chat)
+        .execute_batch("UPDATE message SET text='dinner' WHERE rowid=1")
+        .unwrap();
+    let notes = root("journal");
+    Connection::open(notes.join("NoteStore.sqlite")).unwrap().execute_batch(
+        "CREATE TABLE ZICCLOUDSYNCINGOBJECT(Z_PK INTEGER PRIMARY KEY,ZTITLE1 TEXT,ZCREATIONDATE REAL);
+         INSERT INTO ZICCLOUDSYNCINGOBJECT VALUES(1,'cabin',725760000),(2,'spring',762566400);"
+    ).unwrap();
+    let web = root("web");
+    fs::write(web.join("Bookmarks"), r#"{"roots":{"bookmark_bar":{"children":[{"name":"Rust","url":"https://example.org/rust"}]}}}"#).unwrap();
+    let memos = root("recordings");
+    let audio = memos.join("meeting.m4a");
+    assert!(
+        std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=1",
+                "-c:a",
+                "aac"
+            ])
+            .arg(&audio)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Adjacent days keep the fixture valid if Sync crosses UTC midnight
+    // or a Monday boundary. Exact calendar windows use a fixed clock in plan.rs.
+    let now = std::time::SystemTime::now();
+    for (name, days) in [("previous", 1), ("six", 6), ("seven", 7)] {
+        let path = memos.join(format!("{name}.m4a"));
+        fs::copy(&audio, &path).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(now - std::time::Duration::from_secs(days * 86400))
+            .unwrap();
+    }
+    let docs = root("docs");
+    let topics = [
+        "PDF about email security",
+        "how to send an iMessage",
+        "photos of mountains",
+        "email",
+        "mail",
+        "notes",
+        "messages",
+        "photos",
+        "memo",
+    ];
+    fs::write(
+        docs.join("topics.txt"),
+        format!("{} cabin rust dinner", topics.join(" ")),
+    )
+    .unwrap();
+    for (kind, dir) in [
+        (SourceKind::AppleMail, mail),
+        (SourceKind::AppleMessages, chat),
+        (SourceKind::AppleNotes, notes),
+        (SourceKind::Browser, web),
+        (SourceKind::AppleVoiceMemos, memos),
+        (SourceKind::LocalFolder, docs),
+    ] {
+        catalog
+            .register_source(
+                kind,
+                dir.to_str().unwrap(),
+                Some(dir.file_name().unwrap().to_str().unwrap()),
+            )
+            .unwrap();
+    }
+    catalog
+        .sync_all_sources(&common::fast_stub_interpreters())
+        .unwrap();
+    for (text, name, count) in [
+        ("in my emails about the cabin", "inbox", 1),
+        ("recent emails about cabin", "inbox", 1),
+        ("iMessage about dinner", "chat", 1),
+        ("in my messages about dinner", "chat", 1),
+        ("text messages about dinner", "chat", 1),
+        ("in my notes about cabin", "journal", 1),
+        ("my notes from March 2025", "journal", 1),
+        ("in my bookmarks about rust", "web", 1),
+        ("in my browser history about rust", "web", 1),
+        ("latest bookmarks", "web", 1),
+        ("recent browser history", "web", 1),
+        ("recent messages", "chat", 1),
+        ("latest voice memos", "recordings", 4),
+        ("newest notes", "journal", 2),
+        ("recent emails", "inbox", 2),
+    ] {
+        let hits = catalog.search(&SearchQuery::new(text)).unwrap();
+        assert_eq!(hits.len(), count, "{text}: {hits:?}");
+        assert!(
+            hits.iter().all(|m| m.source_name == name),
+            "{text}: {hits:?}"
+        );
+        if text == "recent emails" {
+            assert!(hits[0].locator.ends_with("2.emlx"));
+        }
+    }
+    for (text, expected) in [
+        ("voice memo from yesterday", ["previous.m4a", "meeting.m4a"]),
+        ("voice memos from last week", ["six.m4a", "seven.m4a"]),
+    ] {
+        let hits = catalog.search(&SearchQuery::new(text)).unwrap();
+        assert!(
+            hits.iter()
+                .any(|m| expected.contains(&m.relative_path.as_str())),
+            "{text}: {hits:?}"
+        );
+        assert!(hits.iter().all(|m| m.source_name == "recordings"));
+        assert!(hits.len() < 4);
+    }
+    for text in topics {
+        let hits = catalog.search(&SearchQuery::new(text)).unwrap();
+        assert!(
+            hits.iter().any(|m| m.source_name == "docs"),
+            "{text}: {hits:?}"
+        );
+    }
+    for (args, name) in [
+        (
+            vec!["in my emails about the cabin", "--source", "docs"],
+            "docs",
+        ),
+        (
+            vec!["in my emails about the cabin", "--source-kind", "notes"],
+            "journal",
+        ),
+        (vec!["recent emails", "--source", "docs"], "docs"),
+        (
+            vec![
+                "my notes from March 2025",
+                "--after",
+                "2024",
+                "--before",
+                "2025",
+            ],
+            "journal",
+        ),
+    ] {
+        let out = common::eidx_bin()
+            .arg("--catalog")
+            .arg(&path)
+            .args(["--json", "search", "--local-only"])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let hits: Vec<everyindex::catalog::Match> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(hits.len(), 1, "{args:?}: {hits:?}");
+        assert_eq!(hits[0].source_name, name);
+        if args.contains(&"--after") {
+            assert!(hits[0].locator.ends_with("/note/1"));
+        }
+    }
+}

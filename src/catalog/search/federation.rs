@@ -15,6 +15,32 @@ impl Catalog {
         self.retrieve_text(plan, Embeddings::Provided(vectors), true)
     }
 
+    /// The caller may recognize a place that this Catalog only knows as
+    /// literal text. Preserve those bounded text hits and timestamp them
+    /// from the same read snapshot for the caller's chronological merge.
+    pub(crate) fn timed_text_matches(
+        &self,
+        plan: &QueryPlan,
+        vectors: &QueryVectors,
+    ) -> Result<(Vec<TimedMatch>, bool)> {
+        let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;
+        let outcome = self.search_plan(plan, Embeddings::Provided(vectors))?;
+        let mut timestamp = self.conn.prepare(
+            "SELECT COALESCE(f.captured_at_ns, items.modified_ns)
+             FROM items LEFT JOIN media_facts f ON f.item_id = items.id
+             WHERE items.id = ?",
+        )?;
+        let mut rows = Vec::with_capacity(outcome.matches.len());
+        for hit in outcome.matches {
+            let sort_timestamp_ns = timestamp.query_row([hit.item_id], |row| row.get(0))?;
+            rows.push(TimedMatch {
+                hit,
+                sort_timestamp_ns,
+            });
+        }
+        Ok((rows, outcome.confident))
+    }
+
     pub(crate) fn peer_candidates(&self, plan: &QueryPlan, vectors: &QueryVectors) -> Result<Pool> {
         // Evidence and passages must describe the same snapshot even during Sync.
         let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;

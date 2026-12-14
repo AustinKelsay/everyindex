@@ -1,5 +1,5 @@
 //! Only values that can cross the wire. No image path, executable, or forwarding options.
-use crate::catalog::search::QueryVectors;
+use crate::catalog::search::{QueryVectors, TimedMatch};
 use crate::catalog::{
     DecisionFilter, MediaFilter, PeekRequest, PeekView, SearchQuery, parse_date_bound,
 };
@@ -59,6 +59,16 @@ pub(super) struct Search {
     pub visual_only: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub include_rerank_context: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chronological: bool,
+}
+
+/// Every Match must have a sort key when the caller requests chronological
+/// order. A legacy response with any missing keys fails as a whole.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Listing {
+    pub matches: Vec<TimedMatch>,
+    pub confident: bool,
 }
 
 impl Search {
@@ -123,6 +133,7 @@ impl Search {
         let mut q = match self.query.filter(|s| !s.trim().is_empty()) {
             Some(text) => SearchQuery::new(text),
             None if self.visual_only
+                || (self.chronological && self.source.is_some())
                 || !self.source_kinds.is_empty()
                 || !filter.is_empty()
                 || !self.decision_filters.is_empty() =>
