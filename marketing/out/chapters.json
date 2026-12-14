@@ -1,52 +1,57 @@
 [
   {
-    "title": "You know you saved it",
+    "title": "Where did Sarah send it?",
     "startSec": 0,
     "label": "Intro"
   },
   {
-    "title": "One private search",
+    "title": "Find a message by name in Raycast",
     "startSec": 5,
+    "label": "Contacts"
+  },
+  {
+    "title": "One private search",
+    "startSec": 15,
     "label": "Everyindex"
   },
   {
-    "title": "Nine read-only sources",
-    "startSec": 10,
-    "label": "Mac apps"
-  },
-  {
-    "title": "Find a slide in a recording",
-    "startSec": 16,
-    "label": "Video"
-  },
-  {
-    "title": "Find a photo from memory",
-    "startSec": 25,
-    "label": "Photos"
-  },
-  {
     "title": "Search three machines over Tailscale",
-    "startSec": 33,
+    "startSec": 20,
     "label": "Tailnet"
   },
   {
+    "title": "Ten read-only sources and Markdown vaults",
+    "startSec": 28,
+    "label": "Sources"
+  },
+  {
+    "title": "Jump to a slide in a recording",
+    "startSec": 36,
+    "label": "Video"
+  },
+  {
+    "title": "Find a photo offline",
+    "startSec": 45,
+    "label": "Photos"
+  },
+  {
     "title": "One local model for words and images",
-    "startSec": 41,
+    "startSec": 53,
     "label": "Ranking"
   },
   {
     "title": "Three tools for AI agents",
-    "startSec": 48,
+    "startSec": 60,
     "label": "Agents"
   },
   {
     "title": "Read-only by design",
-    "startSec": 54,
+    "startSec": 66,
     "label": "Privacy"
   },
   {
-    "title": "Install Everyindex",
-    "startSec": 58,
+    "title": "Install and run guided setup",
+    "startSec": 70,
     "label": "Get started"
   }
 ]

@@ -243,7 +243,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
     <summary>Contents</summary>
     <div class="steps">
       <a href="#video">Walkthrough</a>
-      <a href="#step-1"><small>01</small>Register Sources, then sync</a><a href="#step-2"><small>02</small>Search five more Mac apps</a><a href="#step-3"><small>03</small>Check that your unified reranker is ready</a><a href="#step-4"><small>04</small>How local reranking works</a><a href="#step-5"><small>05</small>Find a slide that appears after the midpoint</a><a href="#step-6"><small>06</small>One search across your Tailnet</a><a href="#step-7"><small>07</small>Triage with calibrated Clef Decisions</a><a href="#step-8"><small>08</small>Keep the Catalog fresh on its own</a><a href="#step-9"><small>09</small>Remove a Source, compact the Catalog, add completions</a><a href="#step-10"><small>10</small>Hand the Catalog to your Agent, read-only</a>
+      <a href="#step-1"><small>01</small>Choose what to index</a><a href="#step-2"><small>02</small>Register Sources, then sync</a><a href="#step-3"><small>03</small>Search inside five Mac apps</a><a href="#step-4"><small>04</small>Find a note by its alias</a><a href="#step-5"><small>05</small>Check that your unified reranker is ready</a><a href="#step-6"><small>06</small>Find Sarah’s directions</a><a href="#step-7"><small>07</small>Search from Raycast</a><a href="#step-8"><small>08</small>How local reranking works</a><a href="#step-9"><small>09</small>Find a slide that appears after the midpoint</a><a href="#step-10"><small>10</small>Keep a peer available at login</a><a href="#step-11"><small>11</small>Search across your Tailnet</a><a href="#step-12"><small>12</small>Triage with calibrated Clef Decisions</a><a href="#step-13"><small>13</small>Keep the Catalog fresh on its own</a><a href="#step-14"><small>14</small>Remove a Source, compact the Catalog, add completions</a><a href="#step-15"><small>15</small>Hand the Catalog to your Agent, read-only</a>
       <a href="#prompts">Agent prompts</a>
     </div>
   </details>
@@ -256,16 +256,16 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
 </header>
 <section class="hero" id="top">
   <div class="hero-inner">
-    <div class="eyebrow">Visual Guide · v0.3.0</div>
+    <div class="eyebrow">Visual Guide · v0.4.0</div>
     <h1>Everyindex</h1>
-    <p>Find a slide in a recording or a note on another Mac. Search nine sources in place and connect trusted machines over Tailscale.</p>
+    <p>Find Sarah’s directions, a slide in a recording or a note in your vault. Search ten read-only sources across your Mac and Linux machines.</p>
     <div class="actions">
-      <a class="btn btn-primary" href="#video"><span aria-hidden="true">▶</span> Watch tour</a>
+      <a class="btn btn-primary" href="#video"><span aria-hidden="true">▶</span> Watch 76s tour</a>
       <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF ↗</a>
       <a class="btn btn-ghost" href="GUIDE.md">Markdown ↗</a>
     </div>
   </div>
-  <a class="sample" href="#step-5" aria-label="See how Everyindex found Ledger 7742 in the recording at 12 seconds">
+  <a class="sample" href="#step-9" aria-label="See how Everyindex found Ledger 7742 in the recording at 12 seconds">
     <svg class="signal" viewBox="0 0 760 480" aria-hidden="true">
     <defs>
       <linearGradient id="signal-ramp" gradientUnits="userSpaceOnUse" x1="0" x2="760" y1="0" y2="0">
@@ -418,7 +418,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
     </g>
   </g>
   </svg>
-      <span><small>Part 01</small>Index in place</span>
+      <span><small>Part 01</small>Set up your Catalog</span>
       <b aria-hidden="true">↗</b>
     </a>
     <a href="#part-2" class="chapter-link">
@@ -435,7 +435,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
       <g class="read"><path d="M-72 0H72" stroke-width="3"/><circle cx="-72" r="5" fill="currentColor"/></g>
     </g>
   </svg>
-      <span><small>Part 02</small>Search across machines</span>
+      <span><small>Part 02</small>Search by name or scene</span>
       <b aria-hidden="true">↗</b>
     </a>
     <a href="#part-3" class="chapter-link">
@@ -461,8 +461,8 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
 
     <section class="part" id="video">
       <div class="part-kicker">Walkthrough &nbsp; / &nbsp; 1080p</div>
-      <h2>The 64-second tour</h2>
-      <p class="lead">Explore nine sources, find words in a recording, then search a MacBook, a Mac mini and a Linux machine together.</p>
+      <h2>The 76-second tour</h2>
+      <p class="lead">Find Sarah’s message in Raycast, then look for the booking and PDF across a MacBook, a Mac mini and a Linux machine.</p>
       <div class="video-card">
         <div class="tour">
           <div class="player">
@@ -471,19 +471,19 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
               <img src="../marketing/out/poster.png" alt="Walkthrough video poster" width="1920" height="1080">
               <div class="vm-banner" role="status">
                 <strong>Video not rendered yet.</strong>
-                <span>The walkthrough MP4 (about 23 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
+                <span>The walkthrough MP4 (about 24 MB) is kept out of git. Run <code>bun marketing/render.ts</code> from the repo root to render it locally, or browse the <a href="../marketing/out/video-contact-sheet.png">video contact sheet</a>.</span>
               </div>
             </div>
           </div>
           <div class="chapters" aria-label="Video chapters">
             <span class="ch-label">Chapters</span>
-            <button class="ch" type="button" data-seek="0"><strong>0:00</strong>You know you saved it</button><button class="ch" type="button" data-seek="5"><strong>0:05</strong>One private search</button><button class="ch" type="button" data-seek="10"><strong>0:10</strong>Nine read-only sources</button><button class="ch" type="button" data-seek="16"><strong>0:16</strong>Find a slide in a recording</button><button class="ch" type="button" data-seek="25"><strong>0:25</strong>Find a photo from memory</button><button class="ch" type="button" data-seek="33"><strong>0:33</strong>Search three machines over Tailscale</button><button class="ch" type="button" data-seek="41"><strong>0:41</strong>One local model for words and images</button><button class="ch" type="button" data-seek="48"><strong>0:48</strong>Three tools for AI agents</button><button class="ch" type="button" data-seek="54"><strong>0:54</strong>Read-only by design</button><button class="ch" type="button" data-seek="58"><strong>0:58</strong>Install Everyindex</button>
+            <button class="ch" type="button" data-seek="0"><strong>0:00</strong>Where did Sarah send it?</button><button class="ch" type="button" data-seek="5"><strong>0:05</strong>Find a message by name in Raycast</button><button class="ch" type="button" data-seek="15"><strong>0:15</strong>One private search</button><button class="ch" type="button" data-seek="20"><strong>0:20</strong>Search three machines over Tailscale</button><button class="ch" type="button" data-seek="28"><strong>0:28</strong>Ten read-only sources and Markdown vaults</button><button class="ch" type="button" data-seek="36"><strong>0:36</strong>Jump to a slide in a recording</button><button class="ch" type="button" data-seek="45"><strong>0:45</strong>Find a photo offline</button><button class="ch" type="button" data-seek="53"><strong>0:53</strong>One local model for words and images</button><button class="ch" type="button" data-seek="60"><strong>1:00</strong>Three tools for AI agents</button><button class="ch" type="button" data-seek="66"><strong>1:06</strong>Read-only by design</button><button class="ch" type="button" data-seek="70"><strong>1:10</strong>Install and run guided setup</button>
           </div>
         </div>
         <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
     </section>
-  <p class="captured">Captured with <code>eidx 0.3.0</code> on 2026-12-13. Two temporary Catalogs use the synthetic <code>evals/corpus/</code> and sample app data. The peer demo runs on loopback.</p>
+  <p class="captured">Captured with <code>eidx 0.4.0</code> on 2026-12-14. Two temporary Catalogs use the synthetic <code>evals/corpus/</code> and sample app data. The peer demo runs on loopback.</p>
 
     <section class="part" id="part-1">
       <div class="part-kicker">Part 01 &nbsp; / &nbsp; 03</div>
@@ -492,16 +492,43 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
       <div class="stack">
       <article class="card" id="step-1">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="1. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
-            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 35 ms with 0 files copied and 0 files modified.">
+          <button class="zoom" type="button" data-src="annotated/11-setup.png" data-cap="1. Choose what to index" aria-label="Enlarge Choose what to index">
+            <img src="annotated/11-setup.png" loading="lazy" width="1440" height="900" alt="The dry run lists ten Source kinds, including two browser choices. The JSON plan starts with all changes disabled.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 3</div>
+          <div class="kicker"><span class="num">01</span> Part 1 · Step 1 of 5</div>
+          <h3>Choose what to index</h3>
+          <p>Install the prebuilt <code>eidx</code> for Apple Silicon or glibc Linux (x86_64 or arm64). On a Mac, you can also use <code>brew install eidx</code> after adding the Everyindex tap.</p><p>Run <code>eidx setup</code> in a terminal. Pick Sources, review the plan and confirm. You can quit with <code>:q</code> or rerun the wizard to keep your registrations.</p>
+          <ul class="facts"><li><strong>Preview</strong><span><code>--dry-run</code> checks local readiness without writes or network calls. Add <code>--json</code> for scripts.</span></li><li><strong>Ten kinds</strong><span>Ardia/Chromium and Safari share the Browser Connector. This empty demo home has no app data yet.</span></li><li><strong>Opt in</strong><span>Sync, background services and MCP configuration start unchecked.</span></li></ul>
+
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="# Prebuilt release for macOS or Linux
+curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
+export PATH=&quot;$HOME/.local/bin:$PATH&quot;
+eidx setup --dry-run --json
+eidx setup">Copy</button></div>
+            <pre><code># Prebuilt release for macOS or Linux
+curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
+export PATH=&quot;$HOME/.local/bin:$PATH&quot;
+eidx setup --dry-run --json
+eidx setup</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-2">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="2. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
+            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 37 ms with 0 files copied and 0 files modified.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 5</div>
           <h3>Register Sources, then sync</h3>
-          <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 13.7 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 35 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.7 MB.</span></li></ul>
+          <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. After upgrading, sync each machine to fill in Catalog v6 people fields and Markdown metadata. Once up to date, unchanged Items are skipped.</p>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 8.0 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 37 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.3 MB.</span></li></ul>
           <div class="note"><strong>More Sources:</strong> Alongside local folders, use <code>--kind icloud-drive</code> for iCloud Drive, <code>--kind apple-photos</code> for Apple Photos or <code>--kind rclone</code> for Google Drive.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
@@ -515,18 +542,18 @@ eidx --visual \
           </div>
         </div>
       </article>
-      <article class="card" id="step-2">
+      <article class="card" id="step-3">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/09-mac-apps.png" data-cap="2. Search five more Mac apps" aria-label="Enlarge Search five more Mac apps">
+          <button class="zoom" type="button" data-src="annotated/09-mac-apps.png" data-cap="3. Search inside five Mac apps" aria-label="Enlarge Search inside five Mac apps">
             <img src="annotated/09-mac-apps.png" loading="lazy" width="1440" height="900" alt="Five read-only Mac Connectors and their --kind aliases. The desk Catalog lists one synthetic Source per app. Sync indexes one Item in each with zero errors.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 3</div>
-          <h3>Search five more Mac apps</h3>
+          <div class="kicker"><span class="num">03</span> Part 1 · Step 3 of 5</div>
+          <h3>Search inside five Mac apps</h3>
           <p>The <code>desk</code> Catalog has one synthetic Item per app. Sync and Peek left all five unchanged.</p><p>Private SQLite snapshots keep live app databases free of locks from Everyindex. Recordings, bookmarks and Mail files are read in place.</p>
-          <ul class="facts"><li><strong>Apple Notes</strong><span>Search unlocked notes with <code>apple-notes</code> or <code>notes</code>.</span></li><li><strong>Voice Memos</strong><span>Use <code>apple-voice-memos</code> or <code>voicememos</code>. Whisper transcribes speech.</span></li><li><strong>Browser</strong><span>Bookmarks and history. <code>browser</code>, <code>ardia</code> and <code>safari</code> prefer Ardia, then Safari.</span></li><li><strong>Messages</strong><span>iMessage and SMS by day. Use <code>apple-messages</code>, <code>messages</code> or <code>imessage</code>.</span></li><li><strong>Apple Mail</strong><span>Use <code>apple-mail</code> or <code>mail</code> for local <code>.eml</code> and <code>.emlx</code> files.</span></li></ul>
+          <ul class="facts"><li><strong>Apple Notes</strong><span>Search unlocked notes with <code>apple-notes</code> or <code>notes</code>.</span></li><li><strong>Voice Memos</strong><span>Use <code>apple-voice-memos</code> or <code>voicememos</code>. Whisper transcribes speech.</span></li><li><strong>Browser</strong><span>Ardia/Chromium or Safari bookmarks and history. Pass a profile directory to choose one.</span></li><li><strong>Messages</strong><span>iMessage and SMS by day. Use <code>apple-messages</code>, <code>messages</code> or <code>imessage</code>.</span></li><li><strong>Apple Mail</strong><span>Use <code>apple-mail</code> or <code>mail</code> for local <code>.eml</code> and <code>.emlx</code> files.</span></li></ul>
           <div class="note"><strong>Mac permissions:</strong> If macOS blocks access, check System Settings &gt; Privacy &amp; Security &gt; Full Disk Access for the app running <code>eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="# Pick the apps to include, then run eidx sync
@@ -544,15 +571,42 @@ eidx source add --kind apple-mail --name mail</code></pre>
           </div>
         </div>
       </article>
-      <article class="card" id="step-3">
+      <article class="card" id="step-4">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="3. Check that your unified reranker is ready" aria-label="Enlarge Check that your unified reranker is ready">
+          <button class="zoom" type="button" data-src="annotated/13-markdown.png" data-cap="4. Find a note by its alias" aria-label="Enlarge Find a note by its alias">
+            <img src="annotated/13-markdown.png" loading="lazy" width="1440" height="900" alt="An alias and a wiki-link both find trip.md. Peek shows the original note and the title, alias, tags, heading and link extracted by Sync.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">04</span> Part 1 · Step 4 of 5</div>
+          <h3>Find a note by its alias</h3>
+          <p>You remember “Pine Hideaway”. The file is called <code>trip.md</code>. Its frontmatter gives the cabin that alias, and the directions mention <code>[[Red Bridge]]</code>. Either phrase finds the note.</p><p>Add an Obsidian vault like any other folder. Sync reads local <code>.md</code> and <code>.markdown</code> files automatically. Peek shows the original text first.</p>
+          <ul class="facts"><li><strong>Frontmatter</strong><span>A flat YAML block supplies the title, aliases and tags.</span></li><li><strong>Body</strong><span>Headings, inline tags and wiki-links become searchable. Links and embeds are never followed.</span></li><li><strong>Fallback</strong><span>If metadata cannot be parsed, the plain text stays searchable.</span></li></ul>
+
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Documents/Vault --name vault
+eidx sync --source vault
+eidx search &quot;Pine Hideaway&quot; --source vault
+eidx search &quot;Red Bridge&quot; --source vault
+eidx peek ~/Documents/Vault/trip.md">Copy</button></div>
+            <pre><code>eidx source add ~/Documents/Vault --name vault
+eidx sync --source vault
+eidx search &quot;Pine Hideaway&quot; --source vault
+eidx search &quot;Red Bridge&quot; --source vault
+eidx peek ~/Documents/Vault/trip.md</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-5">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/07-doctor-and-status.png" data-cap="5. Check that your unified reranker is ready" aria-label="Enlarge Check that your unified reranker is ready">
             <img src="annotated/07-doctor-and-status.png" loading="lazy" width="1440" height="900" alt="eidx doctor reports the unified rerank_model cache status. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">03</span> Part 1 · Step 3 of 3</div>
+          <div class="kicker"><span class="num">05</span> Part 1 · Step 5 of 5</div>
           <h3>Check that your unified reranker is ready</h3>
           <p>On Apple Silicon, <code>eidx doctor</code> checks one unified multimodal reranker (<code>Qwen3-VL-Reranker-2B</code>, 1.8 GB). Search never downloads weights.</p><p>Sync fetches it automatically the first time, or run <code>eidx fetch-rerank-model</code> up front. One model replaces the earlier three-model stack and saves 2.5 GB.</p>
           <ul class="facts"><li><strong>Unified model</strong><span>Look for <code>rerank_model</code> followed by <code>cached</code>. It scores text, screenshots, photos, and video frames.</span></li><li><strong>Offline-safe</strong><span>If missing, search still runs cleanly and skips reranking until cached.</span></li><li><strong>Status</strong><span>The folder Catalog has 4 Sources, 25 active Items and 0 stale Items.</span></li></ul>
@@ -582,17 +636,69 @@ eidx status</code></pre>
     <section class="part" id="part-2">
       <div class="part-kicker">Part 02 &nbsp; / &nbsp; 03</div>
       <h2>Hybrid Search, Bounded Peek &amp; Clef Triage</h2>
-      <p class="lead">Your Agent looks in two steps. <strong>Search</strong> returns small <strong>Matches</strong>. <strong>Peek</strong> opens one Match with a bounded view. <strong>Triage</strong> adds calibrated Decisions you can filter by.</p>
+      <p class="lead">Start with a name, a phrase or a picture. <strong>Search</strong> returns compact <strong>Matches</strong> for you or your Agent. <strong>Peek</strong> shows an excerpt or frame. <strong>Triage</strong> adds Decisions you can filter by.</p>
       <div class="stack">
-      <article class="card" id="step-4">
+      <article class="card" id="step-6">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="4. How local reranking works" aria-label="Enlarge How local reranking works">
+          <button class="zoom" type="button" data-src="annotated/12-contacts.png" data-cap="6. Find Sarah’s directions" aria-label="Enlarge Find Sarah’s directions">
+            <img src="annotated/12-contacts.png" loading="lazy" width="1440" height="900" alt="Syncing only Sarah Chen’s vCard connects a phone number in Messages and an email address in Mail. The cabin query finds the red bridge.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">06</span> Part 2 · Step 1 of 7</div>
+          <h3>Find Sarah’s directions</h3>
+          <p>Messages recorded a number. Mail recorded an address. Sarah Chen’s vCard connects both to her name and nickname, Sal.</p><p>Register a <code>.vcf</code> file or folder on macOS or Linux. Each machine resolves names at search time. After editing the export, sync only <code>people</code>. The original messages stay indexed.</p>
+          <ul class="facts"><li><strong>--with</strong><span>Includes senders, recipients and chat members, even silent ones.</span></li><li><strong>--from</strong><span>Requires a sender. Messages returns the whole UTC chat day, including other people’s words.</span></li><li><strong>By app</strong><span>Repeat <code>--source-kind</code> to include multiple kinds. Use <code>--source</code> to select a named Source.</span></li></ul>
+          <div class="note"><strong>Privacy:</strong> Mail and Messages never import Contacts automatically. Trusted peers can search any directory you add.</div>
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add --kind contacts ~/Documents/people.vcf --name people
+eidx sync --source people
+eidx search &quot;messages with Sarah about the cabin last month&quot;
+eidx search cabin --source-kind messages --with Sarah
+eidx search --source-kind mail --from Sal">Copy</button></div>
+            <pre><code>eidx source add --kind contacts ~/Documents/people.vcf --name people
+eidx sync --source people
+eidx search &quot;messages with Sarah about the cabin last month&quot;
+eidx search cabin --source-kind messages --with Sarah
+eidx search --source-kind mail --from Sal</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-7">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/14-quick-search.png" data-cap="7. Search from Raycast" aria-label="Enlarge Search from Raycast">
+            <img src="annotated/14-quick-search.png" loading="lazy" width="1440" height="900" alt="Illustrated Raycast search using a real remote Match from desk. Return inspects an excerpt. Command-C copies the peer locator.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">07</span> Part 2 · Step 2 of 7</div>
+          <h3>Search from Raycast</h3>
+          <p>On a Mac with Node.js 22.22.2 or newer, run <code>npm ci</code> and <code>npm run dev</code> in <code>extensions/raycast</code>. Run <strong>Search Everyindex</strong>, type a phrase and optionally pick a Source kind.</p><p>Try “recent emails” to see the newest first. Add “about the cabin” to rank by topic. A date works too, as in “voice memo from yesterday”.</p>
+          <ul class="facts"><li><strong>Return</strong><span>Inspect a short excerpt or transcript. Copy the complete locator with Command-C.</span></li><li><strong>Local first</strong><span>Median warm local search took 8 ms in a synthetic CLI test, excluding typing delay. Typeahead skips semantic search, reranking and logging.</span></li><li><strong>Tailnet</strong><span>Enable Tailnet Peers to include <code>desk</code> as shown. Peers can then see partial queries as you type.</span></li></ul>
+
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="# From the checkout with Raycast and Node.js 22.22.2 or newer
+cd extensions/raycast
+npm ci
+npm run dev">Copy</button></div>
+            <pre><code># From the checkout with Raycast and Node.js 22.22.2 or newer
+cd extensions/raycast
+npm ci
+npm run dev</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-8">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/02-hybrid-search.png" data-cap="8. How local reranking works" aria-label="Enlarge How local reranking works">
             <img src="annotated/02-hybrid-search.png" loading="lazy" width="1440" height="900" alt="eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">04</span> Part 2 · Step 1 of 4</div>
+          <div class="kicker"><span class="num">08</span> Part 2 · Step 3 of 7</div>
           <h3>How local reranking works</h3>
           <p><code>eidx search</code> runs one <code>Plan -&gt; Retrieve -&gt; Rank</code> pipeline over words, meaning and Clipstral Matches.</p><p><strong>Stage 1</strong> scores text in the top 10 distinct Items with <code>Qwen3-VL-Reranker-2B</code> (repeated video Segments count once).</p><p><strong>Stage 2</strong> uses the same model on visual top-5 results: joint <code>(image + OCR)</code> screenshots, <code>(frame + transcript)</code> videos, and <code>384 px</code> photos.</p>
           <ul class="facts"><li><strong>Visual</strong><span>Clipstral finds the lighthouse by scene</span></li><li><strong>Speech</strong><span>Whisper locates the spoken phrase</span></li><li><strong>Look-alike</strong><span><code>--image</code> ranks ocean_lighthouse_art.png closest at 0.7210</span></li></ul>
@@ -605,15 +711,15 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
           </div>
         </div>
       </article>
-      <article class="card" id="step-5">
+      <article class="card" id="step-9">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="5. Find a slide that appears after the midpoint" aria-label="Enlarge Find a slide that appears after the midpoint">
+          <button class="zoom" type="button" data-src="annotated/03-bounded-peek.png" data-cap="9. Find a slide that appears after the midpoint" aria-label="Enlarge Find a slide that appears after the midpoint">
             <img src="annotated/03-bounded-peek.png" loading="lazy" width="1440" height="900" alt="The first Segment contains Ledger 7742 in its multi-frame OCR even though the midpoint keyframe shows the dashboard.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">05</span> Part 2 · Step 2 of 4</div>
+          <div class="kicker"><span class="num">09</span> Part 2 · Step 4 of 7</div>
           <h3>Find a slide that appears after the midpoint</h3>
           <p>Search for <code>ledger 7742</code>. The first Match starts at zero, but its 7.5 s keyframe shows a dashboard. The ledger appears at 12 s.</p><p>With <code>video-ocr-v3</code>, Apple Vision reads early, middle and late frames in each default 15 s <strong>Segment</strong>. It keeps each distinct line once. Text between samples can still be missed.</p><p><code>eidx peek</code> returns the stored OCR excerpt and, with <code>--keyframe</code>, a single JPEG. The excerpt can include words absent from that frame.</p>
           <ul class="facts"><li><strong>This Segment</strong><span>213 OCR characters and one 11 KB frame</span></li><li><strong>Limits</strong><span>Excerpts default to 1000 characters. Page with <code>--offset</code>. Keyframes default to 512 px.</span></li><li><strong>Speech</strong><span>Use <code>--transcript</code> for a timestamped window of speech.</span></li></ul>
@@ -626,38 +732,63 @@ eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe</code></p
           </div>
         </div>
       </article>
-      <article class="card" id="step-6">
+      <article class="card" id="step-10">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/10-tailnet.png" data-cap="6. One search across your Tailnet" aria-label="Enlarge One search across your Tailnet">
+          <button class="zoom" type="button" data-src="annotated/15-peer-service.png" data-cap="10. Keep a peer available at login" aria-label="Enlarge Keep a peer available at login">
+            <img src="annotated/15-peer-service.png" loading="lazy" width="1440" height="900" alt="The launchd preview shows how the service would start at login and stay running. A chronological Mail query returns the desk peer’s Match.">
+            <span class="zoom-tag">Enlarge</span>
+          </button>
+        </div>
+        <div class="card-copy">
+          <div class="kicker"><span class="num">10</span> Part 2 · Step 5 of 7</div>
+          <h3>Keep a peer available at login</h3>
+          <p>Sync the host, connect Tailscale and preview <code>eidx peer service print --name desk</code>. The Mac preview shows how launchd keeps the peer running. Linux uses <code>systemd --user</code>.</p><p>Run <code>eidx peer service install --name desk --generate-token</code>. Transfer the token securely and set <code>DESK_TOKEN</code> on the caller. Use the host’s Tailscale address with <code>eidx peer add</code>.</p>
+          <ul class="facts"><li><strong>Host</strong><span><code>eidx peer service status</code> checks the service. Run Sync separately to keep results fresh.</span></li><li><strong>Caller</strong><span><code>eidx peer status</code> checks the connection. “Recent emails” sorts across machines by date.</span></li><li><strong>Remove</strong><span><code>eidx peer service uninstall</code> stops the service and keeps the token and Catalog.</span></li></ul>
+          <div class="note"><strong>Trust:</strong> Restrict access to the whole served Catalog, including Contacts. This demo uses an authenticated loopback peer. The preview writes nothing.</div>
+          <div class="cli">
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="# Host
+eidx peer service print --name desk
+eidx peer service install --name desk --generate-token
+eidx peer service status
+# Caller, with DESK_TOKEN set and the example IP replaced
+eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
+eidx peer status
+eidx search &quot;recent emails&quot;">Copy</button></div>
+            <pre><code># Host
+eidx peer service print --name desk
+eidx peer service install --name desk --generate-token
+eidx peer service status
+# Caller, with DESK_TOKEN set and the example IP replaced
+eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
+eidx peer status
+eidx search &quot;recent emails&quot;</code></pre>
+          </div>
+        </div>
+      </article>
+      <article class="card" id="step-11">
+        <div class="card-media">
+          <button class="zoom" type="button" data-src="annotated/10-tailnet.png" data-cap="11. Search across your Tailnet" aria-label="Enlarge Search across your Tailnet">
             <img src="annotated/10-tailnet.png" loading="lazy" width="1440" height="900" alt="Search returns two local recording Segments and a remote Apple Note. Peek shows the note about lighthouse tickets. With desk offline the local Match survives alongside a warning.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">06</span> Part 2 · Step 3 of 4</div>
-          <h3>One search across your Tailnet</h3>
-          <p>One query finds a local slide and a note on <code>desk</code>. Each Mac or Linux peer keeps its own Catalog. No cloud index is needed.</p><p>Set a strong <code>EIDX_PEER_TOKEN</code> on the host and run <code>eidx peer serve --name desk</code>. On the laptop, set <code>DESK_TOKEN</code> to match. Use <code>eidx peer add</code> with the host’s Tailscale address.</p>
+          <div class="kicker"><span class="num">11</span> Part 2 · Step 6 of 7</div>
+          <h3>Search across your Tailnet</h3>
+          <p>One query finds a local slide and a note on <code>desk</code>. Each Mac or Linux peer keeps its own Catalog. No cloud index is needed.</p><p>The caller embeds text or a reference image once. Peers search compatible semantic and visual embeddings. The original image stays on the caller, which can rerank the combined Matches on Apple Silicon.</p>
           <ul class="facts"><li><strong>Search</strong><span>Parallel by default. Use <code>--peer desk</code> for one peer or <code>--local-only</code> to skip peers.</span></li><li><strong>Peek</strong><span>Keep the full <code>peer://&lt;name&gt;/&lt;locator&gt;</code> and Segment suffix. That peer returns a bounded excerpt, keyframe or transcript.</span></li><li><strong>Offline</strong><span>A sleeping peer triggers a warning. Other Matches still appear.</span></li></ul>
-          <div class="note"><strong>Privacy boundary:</strong> Tailscale encrypts traffic. Peers see queries and filters. Restrict access. Callers can search the whole Catalog and page through excerpts.</div>
+          <div class="note"><strong>Privacy boundary:</strong> Tailscale encrypts traffic. Peers see queries, filters and optional embeddings. Reranking can request short passages and JPEG previews.</div>
           <div class="cli">
-            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="# On the host with EIDX_PEER_TOKEN set
-# eidx peer serve --name desk
-# On the laptop, set DESK_TOKEN and replace the sample IP
-eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
-eidx peer list
-eidx peer status
+            <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx --visual search &quot;coastal lighthouse&quot;
+eidx --visual search --image ./sample.jpg --peer desk
 eidx search &quot;ledger 7742&quot;
 eidx search &quot;ledger 7742&quot; --peer desk
 eidx search &quot;ledger 7742&quot; --local-only
 # Paste the exact locator from a Match
 # eidx peek 'peer://desk/&lt;locator&gt;' --max-chars 120
 # To disconnect later: eidx peer remove desk">Copy</button></div>
-            <pre><code># On the host with EIDX_PEER_TOKEN set
-# eidx peer serve --name desk
-# On the laptop, set DESK_TOKEN and replace the sample IP
-eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
-eidx peer list
-eidx peer status
+            <pre><code>eidx --visual search &quot;coastal lighthouse&quot;
+eidx --visual search --image ./sample.jpg --peer desk
 eidx search &quot;ledger 7742&quot;
 eidx search &quot;ledger 7742&quot; --peer desk
 eidx search &quot;ledger 7742&quot; --local-only
@@ -667,15 +798,15 @@ eidx search &quot;ledger 7742&quot; --local-only
           </div>
         </div>
       </article>
-      <article class="card" id="step-7">
+      <article class="card" id="step-12">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/04-clef-triage.png" data-cap="7. Triage with calibrated Clef Decisions" aria-label="Enlarge Triage with calibrated Clef Decisions">
+          <button class="zoom" type="button" data-src="annotated/04-clef-triage.png" data-cap="12. Triage with calibrated Clef Decisions" aria-label="Enlarge Triage with calibrated Clef Decisions">
             <img src="annotated/04-clef-triage.png" loading="lazy" width="1440" height="900" alt="Clef triage scores every screenshot with a calibrated yes or no Decision, 1 of 12 clear the synthetic 0.80 demo bar, and eidx search --decision filters Matches by that stored Decision.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">07</span> Part 2 · Step 4 of 4</div>
+          <div class="kicker"><span class="num">12</span> Part 2 · Step 7 of 7</div>
           <h3>Triage with calibrated Clef Decisions</h3>
           <p><code>eidx triage</code> asks Clef a typed question: <code>noul</code> for yes or no, <code>choice</code> for one of your options, <code>score</code> for a number.</p><p>Each <strong>Decision</strong> stores its outcome, probabilities, and confidence in the Catalog. <code>eidx search --decision</code> filters Matches by it. Decisions never change Items.</p><p>The 0.80 bar is a synthetic demo threshold. The Clef eval suite grades at 0.85.</p>
           <ul class="facts"><li><strong>Clutter</strong><span>1 of 12 screenshots cleared the 0.80 demo bar</span></li><li><strong>Keepers</strong><span>The tax summary came back no at 0.99 confidence</span></li><li><strong>Choice</strong><span>The hotel receipt landed in receipt at 0.96 probability</span></li></ul>
@@ -701,7 +832,7 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
           <thead><tr><th>Command</th><th>Returns</th></tr></thead>
           <tbody><tr><td><code>eidx search &quot;words&quot;</code></td><td>Compact Matches fusing lexical + semantic text (exact duplicate copies pushed to the end)</td></tr><tr><td><code>eidx --visual search &quot;a scene&quot;</code></td><td>Fuses visual Matches above the 0.18 similarity floor</td></tr><tr><td><code>eidx --visual search --image &lt;file&gt;</code></td><td>Look-alike Images and video Segments</td></tr><tr><td><code>eidx search --kind image --after 2025-03-01 --place &quot;Oregon Coast&quot;</code></td><td>Items filtered by kind, sound, format, size, offline dates (<code>--after</code>/<code>--before</code>), or local places (<code>--place</code>)</td></tr><tr><td><code>eidx search --decision key=outcome</code></td><td>Matches filtered by a stored Decision</td></tr><tr><td><code>eidx peek &lt;locator&gt; --keyframe</code></td><td>One bounded JPEG frame</td></tr><tr><td><code>eidx peek &lt;locator&gt; --transcript</code></td><td>One bounded transcript window</td></tr><tr><td><code>eidx triage --source screens --all --question is_clutter --kind noul --instructions &quot;Is this throwaway clutter?&quot; --expect yes --min-confidence 0.85</code></td><td>Calibrated yes or no Decisions at the 0.85 eval bar (also <code>choice</code> and <code>score</code>)</td></tr></tbody>
         </table></div>
-        <p class="ref-foot">Use <code>eidx peer list</code> to see registered machines, <code>eidx peer status</code> to check availability and <code>eidx peer remove desk</code> to forget a peer. Remote Matches carry the peer name. Reference images and Triage stay local.</p>
+        <p class="ref-foot">Use <code>eidx peer list</code> to see registered machines, <code>eidx peer status</code> to check availability and <code>eidx peer remove desk</code> to forget a peer. Remote Matches carry the peer name. Reference image bytes and Triage stay local.</p>
       </div>
     </section>
     <section class="part" id="part-3">
@@ -709,17 +840,17 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
       <h2>Always-On Sync, Upkeep &amp; Read-Only MCP</h2>
       <p class="lead">Keep the Catalog fresh without thinking about it, then hand it to your Agent through MCP. Every tool reads. None can change a file.</p>
       <div class="stack">
-      <article class="card" id="step-8">
+      <article class="card" id="step-13">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/05-watch-and-launchd.png" data-cap="8. Keep the Catalog fresh on its own" aria-label="Enlarge Keep the Catalog fresh on its own">
+          <button class="zoom" type="button" data-src="annotated/05-watch-and-launchd.png" data-cap="13. Keep the Catalog fresh on its own" aria-label="Enlarge Keep the Catalog fresh on its own">
             <img src="annotated/05-watch-and-launchd.png" loading="lazy" width="1440" height="900" alt="eidx watch listens for filesystem events, a new screenshot lands, one events tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">08</span> Part 3 · Step 1 of 3</div>
+          <div class="kicker"><span class="num">13</span> Part 3 · Step 1 of 3</div>
           <h3>Keep the Catalog fresh on its own</h3>
-          <p><code>eidx watch</code> listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.</p><p>Here it runs in the background while a screenshot is copied in. <code>--max-runs</code> bounds the loop, <code>--debounce-ms</code> tunes the quiet period, and <code>--poll --interval-secs N</code> keeps the old timed loop.</p><p><code>eidx launchd install</code> writes a LaunchAgent that syncs on <code>WatchPaths</code> changes with a 300 s <code>StartInterval</code> fallback. <code>--no-load</code> only writes the plist. <code>launchd status</code> and <code>uninstall</code> manage it.</p>
+          <p>On macOS, <code>eidx watch</code> listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.</p><p>Here it runs in the background while a screenshot is copied in. <code>--max-runs</code> bounds the loop, <code>--debounce-ms</code> tunes the quiet period, and <code>--poll --interval-secs N</code> keeps the old timed loop.</p><p><code>eidx launchd install</code> writes a LaunchAgent that syncs on <code>WatchPaths</code> changes with a 300 s <code>StartInterval</code> fallback. <code>--no-load</code> only writes the plist. <code>launchd status</code> and <code>uninstall</code> manage it.</p>
           <ul class="facts"><li><strong>Listening</strong><span>4 Source roots, an <code>initial</code> tick skips all 25 Items</span></li><li><strong>New file</strong><span>The <code>events</code> tick synced only <code>screens</code>: indexed=1</span></li><li><strong>LaunchAgent</strong><span><code>com.everyindex.sync</code> watches all 4 Source folders</span></li></ul>
 
           <div class="cli">
@@ -736,18 +867,18 @@ eidx --visual launchd install --no-load</code></pre>
           </div>
         </div>
       </article>
-      <article class="card" id="step-9">
+      <article class="card" id="step-14">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/08-maintenance.png" data-cap="9. Remove a Source, compact the Catalog, add completions" aria-label="Enlarge Remove a Source, compact the Catalog, add completions">
-            <img src="annotated/08-maintenance.png" loading="lazy" width="1440" height="900" alt="eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 24.0 KB of Catalog space, and eidx completions prints a zsh completion script.">
+          <button class="zoom" type="button" data-src="annotated/08-maintenance.png" data-cap="14. Remove a Source, compact the Catalog, add completions" aria-label="Enlarge Remove a Source, compact the Catalog, add completions">
+            <img src="annotated/08-maintenance.png" loading="lazy" width="1440" height="900" alt="eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 28.0 KB of Catalog space, and eidx completions prints a zsh completion script.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">09</span> Part 3 · Step 2 of 3</div>
+          <div class="kicker"><span class="num">14</span> Part 3 · Step 2 of 3</div>
           <h3>Remove a Source, compact the Catalog, add completions</h3>
           <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
-          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>24.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.3.0</code></span></li></ul>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>28.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.4.0</code></span></li></ul>
           <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch
@@ -759,18 +890,18 @@ eidx completions zsh | head -n 6</code></pre>
           </div>
         </div>
       </article>
-      <article class="card" id="step-10">
+      <article class="card" id="step-15">
         <div class="card-media">
-          <button class="zoom" type="button" data-src="annotated/06-mcp-and-privacy.png" data-cap="10. Hand the Catalog to your Agent, read-only" aria-label="Enlarge Hand the Catalog to your Agent, read-only">
+          <button class="zoom" type="button" data-src="annotated/06-mcp-and-privacy.png" data-cap="15. Hand the Catalog to your Agent, read-only" aria-label="Enlarge Hand the Catalog to your Agent, read-only">
             <img src="annotated/06-mcp-and-privacy.png" loading="lazy" width="1440" height="900" alt="eidx mcp setup prints the Privacy boundary warning and a client config, and a real tools/list call over stdio shows only search, peek, and triage, with no tool that changes files.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
         <div class="card-copy">
-          <div class="kicker"><span class="num">10</span> Part 3 · Step 3 of 3</div>
+          <div class="kicker"><span class="num">15</span> Part 3 · Step 3 of 3</div>
           <h3>Hand the Catalog to your Agent, read-only</h3>
-          <p><code>eidx mcp setup</code> prints the <strong>Privacy boundary</strong> warning and a ready MCP client config.</p><p><code>eidx mcp serve</code> speaks standard MCP over stdio and lists exactly 3 tools: <code>search</code>, <code>peek</code>, <code>triage</code>. None can move, rename, delete, or write a Source file. <code>triage</code> only stores Decisions in the Catalog.</p>
-          <ul class="facts"><li><strong>Read-only</strong><span><code>search</code> and <code>peek</code> carry <code>readOnlyHint: true</code></span></li><li><strong>Destructive</strong><span><code>destructiveHint: false</code> on every tool</span></li></ul>
+          <p><code>eidx mcp setup</code> prints the <strong>Privacy boundary</strong> warning and a ready MCP client config.</p><p><code>eidx mcp serve</code> speaks standard MCP over stdio and lists 3 tools by default: <code>search</code>, <code>peek</code>, <code>triage</code>. None can move, rename, delete, or write a Source file. <code>triage</code> only stores Decisions in the Catalog.</p>
+          <ul class="facts"><li><strong>Read-only</strong><span><code>search</code> and <code>peek</code> carry <code>readOnlyHint: true</code></span></li><li><strong>Query log</strong><span>Opt in with <code>--query-log</code> to add <code>mark</code>. Local hill-climb replay preserves people, Source and date filters from <code>query_log.jsonl</code>.</span></li></ul>
           <div class="note"><strong>Privacy boundary:</strong> A cloud model connected as your Agent receives whatever search, peek, and triage return (Matches, excerpts, keyframes, transcripts, and Decisions). Prefer a local or privacy-preserving model.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx mcp setup
@@ -785,7 +916,7 @@ eidx mcp serve</code></pre>
         <h3>Always-on and MCP at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
-          <tbody><tr><td><code>eidx watch</code></td><td>Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. <code>--poll</code>, <code>--debounce-ms</code>, and <code>--max-runs</code> tune it.</td></tr><tr><td><code>eidx launchd install</code></td><td>A LaunchAgent with WatchPaths and a timed fallback. Also <code>status</code> and <code>uninstall</code>.</td></tr><tr><td><code>eidx doctor</code>, <code>eidx status</code></td><td>Environment and Catalog health, then totals per Source. Both read-only.</td></tr><tr><td><code>eidx source remove &lt;NAME&gt;</code></td><td>Drops a Source from the Catalog. Files on disk stay.</td></tr><tr><td><code>eidx compact</code>, <code>eidx completions &lt;shell&gt;</code></td><td>Reclaim Catalog space, or print a shell completion script</td></tr><tr><td><code>eidx mcp setup</code></td><td>The Privacy boundary warning plus a copy-paste client config</td></tr><tr><td><code>eidx mcp serve</code></td><td>Three MCP tools over stdio: search, peek, and triage</td></tr><tr><td><strong>Source Items</strong></td><td>Indexed in place. Never copied, moved, renamed, or modified.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. Enabled peers receive text queries and filters. Agent providers see tool results.</td></tr></tbody>
+          <tbody><tr><td><code>eidx watch</code></td><td>Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. <code>--poll</code>, <code>--debounce-ms</code>, and <code>--max-runs</code> tune it.</td></tr><tr><td><code>eidx launchd install</code></td><td>A LaunchAgent with WatchPaths and a timed fallback. Also <code>status</code> and <code>uninstall</code>.</td></tr><tr><td><code>eidx doctor</code>, <code>eidx status</code></td><td>Environment and Catalog health, then totals per Source. Both read-only.</td></tr><tr><td><code>eidx source remove &lt;NAME&gt;</code></td><td>Drops a Source from the Catalog. Files on disk stay.</td></tr><tr><td><code>eidx compact</code>, <code>eidx completions &lt;shell&gt;</code></td><td>Reclaim Catalog space, or print a shell completion script</td></tr><tr><td><code>eidx mcp setup</code></td><td>The Privacy boundary warning plus a copy-paste client config</td></tr><tr><td><code>eidx mcp serve</code></td><td>Search, Peek and Triage by default. The opt-in Query log adds mark.</td></tr><tr><td><strong>Source Items</strong></td><td>Indexed in place. Never copied, moved, renamed, or modified.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. Enabled peers receive text queries and filters. Agent providers see tool results.</td></tr></tbody>
         </table></div>
         <p class="ref-foot">MCP tools: search, peek, triage. No tool changes a file.</p>
       </div>
@@ -823,9 +954,9 @@ eidx mcp serve</code></pre>
           <button class="copy" type="button" data-copy="Search for ledger 7742 here and on my registered peers. Peek at the note on desk and tell me what the ledger paid for.">Copy prompt</button>
         </div>
         <div class="prompt">
-          <div class="pm-head"><span class="pm-tag">6. Sort it</span><span class="pm-sub">choice</span></div>
-          <blockquote>Ask Clef which bucket Receipt Scan 2026-10-14.png belongs in: receipt, reference, debug, or personal. Do not store the Decision.</blockquote>
-          <button class="copy" type="button" data-copy="Ask Clef which bucket Receipt Scan 2026-10-14.png belongs in: receipt, reference, debug, or personal. Do not store the Decision.">Copy prompt</button>
+          <div class="pm-head"><span class="pm-tag">6. By name</span><span class="pm-sub">Contacts</span></div>
+          <blockquote>Find messages with Sarah about the cabin last month. Peek at the chat day and tell me which landmark to look for.</blockquote>
+          <button class="copy" type="button" data-copy="Find messages with Sarah about the cabin last month. Peek at the chat day and tell me which landmark to look for.">Copy prompt</button>
         </div>
       </div>
     </section>
@@ -834,7 +965,7 @@ eidx mcp serve</code></pre>
   <div class="eyebrow">Everyindex</div>
   <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNjMGZmNDciLz4KICA8ZyBmaWxsPSIjMGEwYzBiIj4KICAgIDxwYXRoIGQ9Ik0xMyAxM2g0MWwtNiAxMEg3em0wIDE0aDMzbC02IDEwSDd6bTAgMTRoMjNsLTYgMTBIN3oiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDYiIHI9IjYiLz4KICA8L2c+Cjwvc3ZnPgo=" alt="">
   <h2>What will you find first?</h2>
-  <div class="closing-cmd panel"><code>eidx source add ~/Desktop --name desktop</code><button class="copy" type="button" data-copy="eidx source add ~/Desktop --name desktop">Copy</button></div>
+  <div class="closing-cmd panel"><code>eidx setup</code><button class="copy" type="button" data-copy="eidx setup">Copy</button></div>
 </section>
 <footer>Everyindex · Local, private, read-only, agent-first · <a href="GUIDE.md">Markdown</a> · <a href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF</a> · <a href="../README.md">README</a></footer>
 <dialog class="panel" id="lb" aria-label="Enlarged plate"><img id="lb-img" alt=""><div class="lb-bar"><span id="lb-cap"></span><button class="lb-close" type="button">Close</button></div></dialog>

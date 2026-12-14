@@ -100,7 +100,7 @@ const BASE_CSS = `
   .spotgrp:first-child { margin-top: 8px; }
   .pr { color: var(--accent); font-weight: 600; }
   .bin { color: var(--ink); font-weight: 700; }
-  .flag { color: #9edcfd; }
+  .flag { color: #9edcfd; white-space: nowrap; }
   .str { color: #dafa9b; }
   .ln.cmd.first { padding-right: 78px; }
   .took { position: absolute; right: 0; top: 0.12em; font-size: 0.82em; color: var(--secondary); padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; line-height: 1.5; }
@@ -254,7 +254,7 @@ function syncCard(session) {
     ['Idle pass', `${f.sync2Ms} ms, updated=${f.idleUpdated}, indexed=${f.idleIndexed}`, 'inplace'],
     ['Files copied', `${f.filesCopied}`, 'inplace'],
     ['Files modified', `${f.filesModified} (sha1 + mtime, before vs after)`, 'inplace'],
-    ['Catalog', `one SQLite file, ${(f.catalogBytes / 1e6).toFixed(1)} MB`, ''],
+    ['Catalog', `one SQLite file, ${(f.catalogBytes / (1024 * 1024)).toFixed(1)} MB`, ''],
   ];
   return win('in-place check · temp HOME', `
     <div class="kf-rows fit sync-rows" data-max="17">${rows.map(([a, b, sp]) => `<div class="kr"${sp ? ` data-spot="${sp}"` : ''}><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`, { style: 'flex: 1 1 auto;' });
@@ -336,8 +336,88 @@ export function plateSpecs(session, captureDir) {
   const S = session.steps;
   const kfUri = `data:image/jpeg;base64,${fs.readFileSync(path.join(captureDir, 'keyframe.jpg')).toString('base64')}`;
   const T = 'zsh · /workspace/everyindex';
+  const setup = JSON.parse(S.setup_json.out);
+  const hit = JSON.parse(S.raycast.out).matches[0];
   const f = session.facts;
   return [
+    {
+      id: '11-setup',
+      alt: 'The dry run lists ten Source kinds, including two browser choices. The JSON plan starts with all changes disabled.',
+      html: page(`
+        <div class="col" style="flex: 1.6;">${term('First launch · isolated home', [
+          block(S.setup, { roots: { match: /enter a root/ }, empty: { match: /^No changes/ } }),
+        ], { style: 'flex: 1;', max: 21 })}</div>
+        <div class="col" style="flex: 1;">${win('eidx setup --dry-run --json · plan', `
+          <div class="kf-rows fit sync-rows" data-max="21">
+            ${Object.entries(setup.plan).map(([key, value]) => `<div class="kr"><span>${esc(key)}</span><b>${esc(JSON.stringify(value))}</b></div>`).join('')}
+            <div class="kr" data-spot="catalog"><span>catalog_exists</span><b>${setup.catalog_exists}</b></div>
+          </div>`, { style: 'flex: 1;' })}</div>`, KF_CSS + SYNC_CSS + '.sync-rows .kr { grid-template-columns: 1fr auto; }'),
+    },
+    {
+      id: '12-contacts',
+      alt: 'Syncing only Sarah Chen’s vCard connects a phone number in Messages and an email address in Mail. The cabin query finds the red bridge.',
+      html: page(`
+        <div class="col" style="flex: 1;">${term('desk · one vCard, two handles', [
+          block(S.contacts_add), block(S.contacts_sync, { sync: { match: /indexed=1/ } }),
+          block(S.contacts_search, { contact: { match: 'all' } }),
+        ], { style: 'flex: 1;', max: 21 })}</div>
+        <div class="col" style="flex: 1.15;">${term('desk · name, participant and sender', [
+          block(S.people_search, { name: { cmd: true, match: 'all' } }),
+          block(S.with_search), block(S.from_search, { sender: { cmd: true } }),
+        ], { style: 'flex: 1;', max: 21 })}</div>`),
+    },
+    {
+      id: '13-markdown',
+      alt: 'An alias and a wiki-link both find trip.md. Peek shows the original note and the title, alias, tags, heading and link extracted by Sync.',
+      html: page(`
+        <div class="col" style="flex: 1.1;">${term('Vault · search by alias or link', [
+          block(S.vault_add), block(S.vault_sync),
+          block(S.vault_alias, { alias: { cmd: true } }), block(S.vault_link, { link: { cmd: true } }),
+        ], { style: 'flex: 1;', max: 20 })}</div>
+        <div class="col" style="flex: 1;">${term('trip.md · original text and Markdown fields', [
+          block(S.vault_peek, { fields: { match: /^(# Cabin weekend|= Pine Hideaway|#cabin|#travel|\[\[Red Bridge\]\])$/ } }),
+        ], { style: 'flex: 1;', max: 20 })}</div>`),
+    },
+    {
+      id: '14-quick-search',
+      alt: 'Illustrated Raycast search using a real remote Match from desk. Return inspects an excerpt. Command-C copies the peer locator.',
+      html: page(`
+        <div class="col" style="flex: 1.2;">${win('Raycast · Search Everyindex · illustrated with a captured Match', `
+          <div class="quick fit">
+            <div class="question" data-spot="query">${esc(S.raycast.display.split('"')[1])}</div>
+            <div class="answer" data-spot="result">
+              <div><b>${esc(hit.source_name)}</b><span>${esc(hit.peer)}</span></div>
+              <p>${esc(hit.snippet)}</p>
+            </div>
+            <div class="keys"><span><kbd>↵</kbd> Inspect</span><span><kbd>⌘C</kbd> Copy Locator</span></div>
+          </div>`, { style: 'flex: 1;' })}</div>
+        <div class="col" style="flex: 1;">${term('Search by topic, recency or date', [
+          block(S.mail_search, { topic: { cmd: true } }), block(S.recent_search),
+          block(S.memo_search, { date: { cmd: true } }),
+        ], { style: 'flex: 1;', max: 20 })}</div>`, `
+          .quick { display: grid; align-content: center; gap: 36px; padding: 40px; font-size: 30px; }
+          .question { font-size: 1.2em; font-weight: 600; letter-spacing: -.035em; padding: 18px; }
+          .answer { padding: 24px; line-height: 1.32; overflow-wrap: anywhere; }
+          .answer div, .keys { display: flex; align-items: center; justify-content: space-between; font-size: .8em; }
+          .answer div { color: var(--accent); margin-bottom: 20px; }
+          .answer span, kbd { border-radius: 8px; padding: 6px 12px; background: var(--tint); color: var(--accent); }
+          .keys { color: var(--body); }
+        `),
+    },
+    {
+      id: '15-peer-service',
+      alt: 'The launchd preview shows how the service would start at login and stay running. A chronological Mail query returns the desk peer’s Match.',
+      html: page(`
+        <div class="col" style="flex: 1.3;">${term('macOS · launchd preview · excerpt', [
+          block({ ...S.service, out: S.service.out.split('<key>EnvironmentVariables')[0].trimEnd() },
+            { token: { match: /token-file|peer\.token/ }, active: { match: /RunAtLoad|KeepAlive|<true\/>/ } }),
+        ], { style: 'flex: 1;', max: 19 })}</div>
+        <div class="col" style="flex: 1;">${term('Laptop · authenticated loopback peer', [
+          block(S.peer_add, {}, { took: false }),
+          block(S.peer_status, { up: { match: /^desk/ } }),
+          block(S.peer_recent, { mail: { match: /peer:\/\/desk/ } }),
+        ], { style: 'flex: 1;', max: 20 })}</div>`, '.term-body { tab-size: 9; }'),
+    },
     {
       id: '01-sources-and-sync',
       alt: `eidx source add registers ${f.sources} Sources in place, a first sync indexes ${f.itemsIndexed} Items, and an idle sync skips all ${f.idleSkipped} in ${f.sync2Ms} ms with 0 files copied and 0 files modified.`,
@@ -441,7 +521,7 @@ export function plateSpecs(session, captureDir) {
         <div class="col" style="flex: 1.68;">${term('desk · synthetic app data', [
           block(S.app_list, { roots: { match: 'all' } }),
           block(S.app_sync, { sync: { match: /^Synced / } }),
-          block(S.app_search, { message: { match: /Meet at the lighthouse/ } }),
+          block(S.app_search, { message: { match: /red bridge/ } }),
         ], { style: 'flex: 1;', max: 19 })}</div>`, `
           .apps { display: grid; padding: 0 32px; flex: 1; grid-template-rows: repeat(5, 1fr); font-size: 20px; }
           .app { display: grid; align-content: center; gap: 10px; }
@@ -465,7 +545,7 @@ export function plateSpecs(session, captureDir) {
           block(S.peer_peek, { excerpt: { match: /^Ledger 7742/ } }, { took: false }),
         ], { style: 'flex: 1.32;' })}${term('Same search · desk offline', [
           block(S.peer_offline, { warning: { match: /^warning:/ } }),
-        ], { style: 'flex: 1;' })}</div>`, '.term-body { tab-size: 9; } .flag { white-space: nowrap; }'),
+        ], { style: 'flex: 1;' })}</div>`, '.term-body { tab-size: 9; }'),
     },
   ];
 }

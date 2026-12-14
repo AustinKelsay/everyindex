@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Everyindex | Index in place. Find anything.</title>
+<title>Everyindex v0.4.0 | Find it the way you remember it.</title>
 <link rel="stylesheet" href="assets/phosphor.css">
 <style>
 html, body, #stage, section { width:1920px; height:1080px; overflow:hidden }
@@ -53,12 +53,21 @@ em { color:var(--accent); font-style:normal }
 #reveal .lockup img { width:174px; filter:drop-shadow(0 0 66px #baff4733) }
 #reveal h2 { top:495px; font-size:74px; font-weight:500; letter-spacing:-.044em }
 #reveal .badge { top:632px; font-size:49px }
-#sources h2 { top:110px; font-size:114px }
-.apps { top:322px; width:1620px; display:grid; gap:28px }
+#people .query { width:1600px; font-size:61px; gap:28px; padding:0 40px }
+#people .badge { top:455px; font-size:48px }
+#people .reply { top:574px; width:1460px; padding:48px 64px; text-align:left }
+.sender { justify-content:flex-start; font-size:48px; font-weight:600 }
+.sender .icon { color:#62db90; width:66px; height:66px }
+.sender span { margin-left:auto; font-size:42px; color:#cdd3d2; font-weight:400 }
+.reply p { font-size:72px; margin-top:38px; font-weight:500; letter-spacing:-.047em }
+#sources h2 { top:102px; font-size:110px }
+.apps { top:303px; width:1650px; display:grid; gap:26px }
 .apps .row { gap:24px }
-.apps span { display:flex; align-items:center; width:524px; height:175px; padding-left:35px; gap:22px;
-  font-size:57px; font-weight:600; letter-spacing:-.045em }
-.apps .icon { width:84px; height:84px; color:var(--color); stroke-width:1.65 }
+.apps span { display:flex; flex-direction:column; justify-content:center; align-items:center;
+  width:310px; height:220px; gap:21px; font-size:43px; font-weight:600; letter-spacing:-.045em }
+.apps .icon { width:92px; height:92px; color:var(--color); stroke-width:1.65 }
+.apps .vault { font-size:52px; margin-top:45px; font-weight:500 }
+.vault em { font-family:var(--mono); font-size:46px }
 #peers .query { width:900px; top:253px; height:135px }
 .routes { position:absolute; top:375px; left:0; width:1920px; height:142px; z-index:-1 }
 .routes path { stroke:var(--accent); stroke-width:5; stroke-linecap:round; fill:none; stroke-dasharray:100 }
@@ -155,8 +164,8 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
 <body>
 <main id="stage">
 <section id="lost">
-  <h2 class="center">You know you<br><em>saved it.</em></h2>
-  <p class="center" data-in="2.1">But where?</p>
+  <h2 class="center">Sarah sent<br><em>directions.</em></h2>
+  <p class="center" data-in="2.1">Where’s the cabin?</p>
   <div class="glass tile">
     <div class="art chart"><svg viewBox="0 0 330 198"><path d="M0 50H330M0 99H330M0 148H330M82 0V198M165 0V198M248 0V198" stroke="#fff3"/>
       <path d="M0 177L53 124L80 137L136 75L193 115L243 58L274 76L330 24" stroke="#fff" stroke-width="7" fill="none"/><circle cx="243" cy="58" r="11" fill="#c0ff47"/></svg></div>
@@ -171,34 +180,43 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
     <div class="row">iMessage</div>
   </div>
   <div class="glass tile">
-    <div class="art paper"><b>Oregon trip</b></div>
+    <div class="art paper"><b>Cabin trip</b></div>
     <div class="row">Notes</div>
+  </div>
+</section>
+<section id="people" class="demo">
+  <h2 class="center">Ask in <em>Raycast.</em></h2>
+  <div class="query glass center"></div>
+  <div class="badge center"><i data-icon="person"></i>Sarah Chen · Matched via Contacts</div>
+  <div class="glass reply center">
+    <div class="sender row"><i data-icon="message"></i>iMessage <span>Mac mini · Last month</span></div>
+    <p>The cabin is just past the <em>red bridge.</em></p>
   </div>
 </section>
 <section id="reveal">
   <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex</div>
-  <h2 class="center" data-in=".7">One search across your machines.</h2>
-  <div class="center badge" data-in="2.35"><i data-icon="lock"></i>Private by default. Read-only by design.</div>
+  <h2 class="center" data-in=".7">Find it the way you remember it.</h2>
+  <div class="center badge" data-in="2.35"><i data-icon="lock"></i>v0.4.0 · Private and read-only</div>
   <svg class="ribbon" viewBox="0 0 1920 360" fill="none"></svg>
 </section>
 <section id="sources">
-  <h2 class="center"><em>Nine sources.</em> All read-only.</h2>
+  <h2 class="center"><em>Ten sources.</em> All read-only.</h2>
   <div class="apps center">
     <div class="row">
-      <span class="glass" style="--color:#ffd760"><i data-icon="note"></i>Notes</span>
-      <span class="glass" style="--color:#62db90"><i data-icon="message"></i>iMessage</span>
+      <span class="glass" style="--color:#ffb178"><i data-icon="person"></i>Contacts</span>
+      <span class="glass" style="--color:#62db90"><i data-icon="message"></i>Messages</span>
       <span class="glass" style="--color:#70bcff"><i data-icon="mail"></i>Mail</span>
-    </div>
-    <div class="row">
+      <span class="glass" style="--color:#ffd760"><i data-icon="note"></i>Notes</span>
       <span class="glass" style="--color:#ff8175"><i data-icon="wave"></i>Voice Memos</span>
-      <span class="glass" style="--color:#79dded"><i data-icon="globe"></i>Browser</span>
-      <span class="glass" style="--color:#caa3ff"><i data-icon="photo"></i>Photos</span>
     </div>
     <div class="row">
-      <span class="glass" style="--color:#71cbff"><i data-icon="folder"></i>Mac folders</span>
+      <span class="glass" style="--color:#71cbff"><i data-icon="folder"></i>Folders</span>
       <span class="glass" style="--color:#93aeff"><i data-icon="cloud"></i>iCloud Drive</span>
-      <span class="glass" style="--color:#c0ff47"><i data-icon="drive"></i>Google Drive</span>
+      <span class="glass" style="--color:#caa3ff"><i data-icon="photo"></i>Photos</span>
+      <span class="glass" style="--color:#79dded"><i data-icon="globe"></i>Browser</span>
+      <span class="glass" style="--color:#c0ff47"><i data-icon="drive"></i>rclone</span>
     </div>
+    <div class="row vault">Markdown &amp; Obsidian vaults <em>#cabin</em> <em>[[Red Bridge]]</em></div>
   </div>
 </section>
 <section id="video" class="demo">
@@ -221,7 +239,7 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
     <div class="crop"><img src="assets/demo-late.png" alt="">
       <div class="transcript">AURORA BILLING <b>LEDGER 7742</b></div>
     </div>
-    <div class="row time"><span>Screen recording</span><em>00:12</em></div>
+    <div class="row time"><span>First 15 seconds</span><em>00:12</em></div>
     <div class="track"></div>
   </div>
 </section>
@@ -248,9 +266,9 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
     <path pathLength="100" d="M1130 0v29q0 33 33 33h300q33 0 33 33v45"/>
   </svg>
   <div class="machines row center">
-    <div class="glass machine"><i data-icon="laptop"></i><h3>MacBook</h3><p class="row"><i data-icon="mail"></i>Tickets</p></div>
-    <div class="glass machine"><i data-icon="mini"></i><h3>Mac mini</h3><p class="row"><i data-icon="wave"></i>Voice memo</p></div>
-    <div class="glass machine"><i data-icon="server"></i><h3>Linux</h3><p class="row"><i data-icon="doc"></i>Route.pdf</p></div>
+    <div class="glass machine"><i data-icon="laptop"></i><h3>MacBook</h3><p class="row"><i data-icon="mail"></i>Booking</p></div>
+    <div class="glass machine"><i data-icon="mini"></i><h3>Mac mini</h3><p class="row"><i data-icon="message"></i>Directions</p></div>
+    <div class="glass machine"><i data-icon="server"></i><h3>Linux</h3><p class="row"><i data-icon="doc"></i>Cabin.pdf</p></div>
   </div>
   <div class="badge center" data-in="4.5"><i data-icon="lock"></i>Private Tailscale network. No cloud index.</div>
 </section>
@@ -276,7 +294,7 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
     <div class="glass tool"><i data-icon="peek"></i><h3>Peek</h3><p>Short excerpts</p></div>
     <div class="glass tool"><i data-icon="triage"></i><h3>Triage</h3><p>Review decisions</p></div>
   </div>
-  <div class="badge center" data-in="3.2"><i data-icon="lock"></i>Small previews. No full files.</div>
+  <div class="badge center" data-in="3.2"><i data-icon="lock"></i>Read-only access to your files.</div>
 </section>
 <section id="privacy">
   <div class="center shield"><i data-icon="shield"></i></div>
@@ -284,10 +302,10 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
   <p class="center" data-in=".55">Everyindex can’t move, edit or delete files.</p>
 </section>
 <section id="closing">
-  <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex<small>v0.3.0</small></div>
-  <h2 class="center">Index in place. <em>Find anything.</em></h2>
-  <p class="center" data-in=".4">Free · Open source · Local on Apple Silicon</p>
-  <div class="row command center" data-in=".85"><i data-icon="terminal"></i>brew install eidx</div>
+  <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex<small>v0.4.0</small></div>
+  <h2 class="center">Guided setup. <em>You choose.</em></h2>
+  <p class="center" data-in=".4">macOS · brew install eidx &nbsp; / &nbsp; Linux · install.sh</p>
+  <div class="row command center" data-in=".85"><i data-icon="terminal"></i>eidx setup</div>
   <div class="url center" data-in="1.15">github.com/AustinKelsay/everyindex</div>
 </section>
 </main>
@@ -295,6 +313,7 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
 const timing = await (await fetch('timing.json')).json();
 const scenes = timing.scenes.map(s => ({ ...s, el:document.getElementById(s.id) }));
 const icons = {
+  person:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0Z"/>',
   search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
   laptop:'<rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20"/>',
   photo:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 5"/>',
@@ -365,7 +384,11 @@ function demo(s,u) {
   q('.query').style.transform = `translateY(${242*(1-lift)}px) scale(${1.16-.32*lift})`;
   q('h2').style.transform = `translateY(${172*(1-lift)}px)`;
   q('.enter').style.transform = `scale(${1-.17*Math.sin(Math.PI*clamp((u-s.typeAt-s.interval*s.query.length)/.24))})`;
-  if (s.id === 'peers') {
+  if (s.id === 'people') {
+    q('.query').style.transform = `translateY(${242*(1-lift)}px) scale(${1.055-.055*lift})`;
+    arrive(q('.badge'),u-s.snap);
+    arrive(q('.reply'),u-s.reply);
+  } else if (s.id === 'peers') {
     s.el.querySelectorAll('.routes path').forEach(path => path.style.strokeDashoffset = 100*(1-smooth((u-s.snap)/.65)));
     s.el.querySelectorAll('.machine p').forEach((el,i) => arrive(el,u-3.5-i*.25,18));
   } else if (s.samples) {

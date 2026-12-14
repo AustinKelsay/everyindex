@@ -124,17 +124,38 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
   fixture('messages/chat.db', `
     CREATE TABLE chat(display_name,chat_identifier);
     CREATE TABLE chat_message_join(chat_id,message_id);
-    CREATE TABLE message(date INTEGER, text, is_from_me);
+    CREATE TABLE handle(id);
+    CREATE TABLE message(date INTEGER, text, handle_id, is_from_me);
+    INSERT INTO handle VALUES('+15550100123');
     INSERT INTO chat VALUES('Coast crew','trip');
     INSERT INTO chat_message_join VALUES(1,1);
-    INSERT INTO message VALUES(725760000,'Meet at the lighthouse at noon.',1);`);
+    INSERT INTO message VALUES(unixepoch('now','start of month','-15 days')-978307200,
+      'The cabin is just past the red bridge.',1,0);`);
   fs.writeFileSync(path.join(root, 'web/Bookmarks'), JSON.stringify({
     roots: { bar: { name: 'Trips', children: [{ type: 'url', name: 'Lighthouse trail', url: 'https://example.org/trail' }] } },
   }));
   fs.writeFileSync(path.join(root, 'mail/tickets.eml'),
-    'From: trips@example.org\r\nSubject: Oregon trip\r\n\r\nYour lighthouse tickets are attached to the reservation.\r\n');
+    'From: trips@example.org\r\nSubject: Cabin reservation\r\n\r\nYour cabin is booked for Friday.\r\n');
+  fs.writeFileSync(path.join(root, 'people.vcf'), [
+    'BEGIN:VCARD', 'VERSION:3.0', 'UID:demo', 'FN:Sarah Chen', 'NICKNAME:Sal',
+    'EMAIL:trips@example.org', 'TEL:+1 (555) 010-0123', 'END:VCARD', '',
+  ].join('\r\n'));
+  fs.mkdirSync(path.join(root, 'Vault'));
+  fs.writeFileSync(path.join(root, 'Vault/trip.md'), [
+    '---', 'title: Cabin weekend', 'aliases: [Pine Hideaway]', 'tags: [cabin, travel]',
+    '---', '## Directions', 'Turn left after [[Red Bridge]].', '',
+  ].join('\n'));
   // The corpus export is audio-only AAC in an MP4 container.
-  fs.copyFileSync(path.join(repo, 'evals/corpus/media/telegram_voice_export.mp4'), path.join(root, 'memos/Travel.m4a'));
+  const memo = path.join(root, 'memos/Travel.m4a');
+  const yesterday = new Date();
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  yesterday.setUTCHours(12, 0, 0, 0);
+  // Search prefers the embedded recording date over the file modification time.
+  const remux = spawnSync('ffmpeg', [
+    '-v', 'error', '-i', path.join(repo, 'evals/corpus/media/telegram_voice_export.mp4'),
+    '-c', 'copy', '-metadata', `creation_time=${yesterday.toISOString()}`, memo,
+  ], { env, encoding: 'utf8' });
+  if (remux.status !== 0) throw new Error(`[capture] Voice Memo fixture: ${remux.stderr}`);
   const snapshot = () => walk(root).map(f => [f, sha1(f), fs.statSync(f).mtimeMs]);
   const before = snapshot();
   const catalog = path.join(H, 'Demo/desk.sqlite');
@@ -149,8 +170,39 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
     throw new Error(`[capture] expected one Item per Mac app: ${steps.app_sync.out}`);
   }
 
-  run('app_search', 'eidx --no-semantic --no-rerank search "lighthouse" --source messages', { env: desk });
-  if (!steps.app_search.out.includes('Meet at the lighthouse')) throw new Error('[capture] missing iMessage');
+  // Match the Raycast extension’s lightweight search settings.
+  const settings = { EIDX_RERANK: '0', EIDX_SEMANTIC: '0', EIDX_QUERY_LOG: '0' };
+  const quick = { ...desk, ...settings };
+  const expectStep = (key, command, expected, context = quick) => {
+    run(key, command, { env: context });
+    if (!steps[key].out.includes(expected)) throw new Error(`[capture] ${key} missing ${expected}: ${steps[key].out}`);
+  };
+  expectStep('app_search', 'eidx search "cabin" --source-kind messages', 'red bridge');
+  const question = 'messages with Sarah about the cabin last month';
+  const ask = `eidx search "${question}"`;
+  const beforeContacts = run('before_contacts', ask, { env: quick, hidden: true });
+  if (beforeContacts.includes('red bridge')) throw new Error('[capture] unexpected name before Contacts');
+  run('contacts_add', 'eidx source add --kind contacts ~/Demo/Apps/people.vcf --name people', { env: quick });
+  expectStep('contacts_sync', 'eidx sync --source people', 'indexed=1');
+  expectStep('contacts_search', 'eidx search Sarah --source-kind contacts', 'Sarah Chen');
+  expectStep('people_search', ask, 'red bridge');
+  expectStep('with_search', 'eidx search cabin --source-kind messages --with Sarah', 'red bridge');
+  expectStep('from_search', 'eidx search --source-kind mail --from Sal', 'Cabin reservation');
+  expectStep('mail_search', 'eidx search "in my emails about the cabin"', 'Cabin reservation');
+  expectStep('recent_search', 'eidx search "recent emails"', 'Cabin reservation');
+
+  expectStep('memo_search', 'eidx search "voice memo from yesterday"', 'Travel.m4a');
+  run('vault_add', 'eidx source add ~/Demo/Apps/Vault --name vault', { env: quick });
+  expectStep('vault_sync', 'eidx sync --source vault', 'indexed=1');
+  expectStep('vault_alias', 'eidx search "Pine Hideaway" --source vault', 'trip.md');
+  expectStep('vault_link', 'eidx search "Red Bridge" --source vault', 'trip.md');
+  expectStep('vault_peek', 'eidx peek ~/Demo/Apps/Vault/trip.md', '--- markdown');
+  const fields = steps.vault_peek.out.split('--- markdown').at(-1).split('\n');
+  for (const field of ['# Cabin weekend', '= Pine Hideaway', '#cabin', '## Directions', '[[Red Bridge]]']) {
+    if (!fields.includes(field)) throw new Error(`[capture] missing Markdown field ${field}`);
+  }
+  // Preview the service without touching the system service manager.
+  expectStep('service', 'eidx peer service print --name desk', 'KeepAlive');
 
   // Exercise the real protocol with a temporary token on an OS-assigned
   // loopback port. Never ask Tailscale for an address or contact a real peer.
@@ -173,6 +225,11 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
     run('peer_add', `eidx peer add desk http://${address} --token-env EIDX_GUIDE_DESK_TOKEN`, { env: laptop });
     run('peer_list', 'eidx peer list', { env: laptop });
     run('peer_status', 'eidx peer status', { env: laptop });
+    const raycast = { ...laptop, ...settings };
+    expectStep('raycast', `eidx --json search -- "${question}"`, 'red bridge', raycast);
+    const hit = JSON.parse(steps.raycast.out).matches[0];
+    if (hit.peer !== 'desk' || !hit.locator.startsWith('peer://desk/')) throw new Error('[capture] missing remote message');
+    expectStep('peer_recent', 'eidx search "recent emails"', 'peer://desk/', raycast);
     run('peer_search', query + ' --limit 3', { env: laptop });
     const locator = steps.peer_search.out.match(/peer:\/\/desk\/notes:\/\/\S+/)?.[0];
     if (!locator || !steps.peer_search.out.includes('(recordings:ocr)')) throw new Error('[capture] missing local or remote Match');
@@ -223,8 +280,8 @@ export async function runCapture({ repo, outDir }) {
     for (const [from, to] of [
       [H, '~'],
       [H.replace(/^\/private/, ''), '~'],
-      [T, '/tmp/eidx-guide'],
-      [T.replace(/^\/private/, ''), '/tmp/eidx-guide'],
+      [T, '~/Demo'],
+      [T.replace(/^\/private/, ''), '~/Demo'],
       [repo, '/workspace/everyindex'],
       [RH, '~'],
     ]) t = t.split(from).join(to);
@@ -286,6 +343,14 @@ export async function runCapture({ repo, outDir }) {
       return raw;
     };
     const json = (key, display) => JSON.parse(run(key, display, { hidden: true }));
+
+    run('setup', 'eidx setup --dry-run');
+    run('setup_json', 'eidx setup --dry-run --json');
+    const preview = JSON.parse(steps.setup_json.out);
+    if (!preview.dry_run || preview.catalog_exists || preview.choices.some(c => c.selected)
+        || new Set(preview.choices.map(c => c.kind)).size !== 10 || fs.existsSync(path.join(dataDir, 'catalog.sqlite'))) {
+      throw new Error('[capture] expected ten Source kinds, all unchecked, and no Catalog');
+    }
 
     // 2. Sources + sync. Every Source is read in place.
     for (const l of LAYOUT) run(`add_${l.name}`, `eidx source add ~/${l.to} --name ${l.name}`);
@@ -406,7 +471,7 @@ EOF`, { shell: true });
     const sumField = (txt, f) => [...txt.matchAll(new RegExp(`${f}=(\\d+)`, 'g'))].reduce((a, m) => a + Number(m[1]), 0);
     await captureMacAndPeer({ H, repo, env, run, steps, whisperFlag });
     const session = {
-      schema: 2,
+      schema: 3,
       capturedOn: new Date().toISOString().slice(0, 10),
       clefModel,
       whisper: hasWhisper,
