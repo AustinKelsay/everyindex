@@ -138,7 +138,7 @@ impl Catalog {
     pub(super) fn search_by_decisions(
         &self,
         filters: &[DecisionFilter],
-        source: Option<&str>,
+        scope: super::SearchScope<'_>,
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<Match>> {
@@ -154,7 +154,7 @@ impl Catalog {
 
         let mut bound: Vec<Value> = Vec::new();
         let p_anchor_q = push_sql_val(&mut bound, Value::Text(sql_filters[0].question_key.clone()));
-        let p_source = push_sql_opt_text(&mut bound, source);
+        let scope = scope.predicate(&mut bound);
 
         // Construct the anchor candidate domain independently of model_id / schema_version so
         // Segment scopes inherit matching item-level Decisions identically for filter 0 and 1..N.
@@ -165,8 +165,7 @@ impl Catalog {
                 JOIN items ON items.id = d.item_id
                 JOIN sources ON sources.id = items.source_id
                 WHERE d.question_key = {p_anchor_q}
-                  AND items.status = 'active'
-                  AND ({p_source} IS NULL OR sources.name = {p_source})
+                  AND {scope}
             )"
         )];
         let parts =

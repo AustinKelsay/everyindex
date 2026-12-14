@@ -146,32 +146,6 @@ impl Catalog {
         Ok(rows.next().transpose()?)
     }
 
-    /// True if any active Item in scope has a stored `place_name` matching `place`
-    /// (case-insensitive substring). Used to validate natural-language place mentions against
-    /// real Catalog metadata so ordinary phrases like "notes in markdown" never mis-filter.
-    pub(super) fn has_matching_place(&self, place: &str, source: Option<&str>) -> Result<bool> {
-        let trimmed = place.trim();
-        if trimmed.is_empty() {
-            return Ok(false);
-        }
-        let pattern = format!("%{}%", escape_like(&trimmed.to_lowercase()));
-        let exists: i64 = self.conn.query_row(
-            "SELECT EXISTS(
-                 SELECT 1
-                 FROM media_facts f
-                 JOIN items i ON i.id = f.item_id
-                 JOIN sources s ON s.id = i.source_id
-                 WHERE i.status = 'active'
-                   AND (?1 IS NULL OR s.name = ?1)
-                   AND f.place_name IS NOT NULL
-                   AND LOWER(f.place_name) LIKE ?2 ESCAPE '\\'
-             )",
-            params![source, pattern],
-            |row| row.get(0),
-        )?;
-        Ok(exists != 0)
-    }
-
     /// The subset of `item_ids` that pass `filter`.
     pub(super) fn item_ids_passing_media_filter(
         &self,
@@ -184,8 +158,8 @@ impl Catalog {
             let placeholders = vec!["?"; chunk.len()].join(", ");
             let conditions = media_filter_conditions(filter, &mut bound);
             let sql = format!(
-                "SELECT i.id FROM items i LEFT JOIN media_facts f ON f.item_id = i.id
-                 WHERE i.id IN ({placeholders}){conditions}"
+                "SELECT items.id FROM items LEFT JOIN media_facts f ON f.item_id = items.id
+                 WHERE items.id IN ({placeholders}){conditions}"
             );
             let mut stmt = self.conn.prepare(&sql)?;
             let ids = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| row.get(0))?;
@@ -235,7 +209,7 @@ impl Catalog {
     }
 }
 
-/// `" AND …"` SQL conditions over `items i` and `media_facts f` for every set field of
+/// `" AND …"` SQL conditions over `items` and `media_facts f` for every set field of
 /// `filter`, pushing their values onto `bound` (positional `?` parameters).
 pub(super) fn media_filter_conditions(filter: &MediaFilter, bound: &mut Vec<Value>) -> String {
     let mut sql = String::new();
@@ -250,7 +224,7 @@ pub(super) fn media_filter_conditions(filter: &MediaFilter, bound: &mut Vec<Valu
         bound.extend(values);
     };
     any_of(
-        "i.media_kind",
+        "items.media_kind",
         filter
             .kinds
             .iter()
@@ -280,11 +254,11 @@ pub(super) fn media_filter_conditions(filter: &MediaFilter, bound: &mut Vec<Valu
         bound.push(Value::Integer(i64::from(min)));
     }
     if let Some(after_ns) = filter.created_after_ns {
-        sql.push_str(" AND COALESCE(f.captured_at_ns, i.modified_ns) >= ?");
+        sql.push_str(" AND COALESCE(f.captured_at_ns, items.modified_ns) >= ?");
         bound.push(Value::Integer(after_ns));
     }
     if let Some(before_ns) = filter.created_before_ns {
-        sql.push_str(" AND COALESCE(f.captured_at_ns, i.modified_ns) < ?");
+        sql.push_str(" AND COALESCE(f.captured_at_ns, items.modified_ns) < ?");
         bound.push(Value::Integer(before_ns));
     }
     if let Some(ref place) = filter.place {
@@ -302,7 +276,7 @@ pub(super) fn media_filter_conditions(filter: &MediaFilter, bound: &mut Vec<Valu
     sql
 }
 
-fn escape_like(input: &str) -> String {
+pub(super) fn escape_like(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         if matches!(ch, '\\' | '%' | '_') {

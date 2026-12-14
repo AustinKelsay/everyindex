@@ -1,12 +1,12 @@
 //! sqlite-vec kNN over stored text-chunk embeddings (`--semantic`), max-sim per Item.
 
-use super::ReadSnapshotGuard;
+use super::{ReadSnapshotGuard, SearchScope};
 use crate::catalog::snippet::{format_compact_snippet, truncate_chars};
 use crate::catalog::{Catalog, CatalogError, Match, Result};
 
 use crate::connector::ItemMediaKind;
 use crate::interpreter::{chunk_text_for_embedding, embedding_to_le_bytes};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, params, params_from_iter};
 use std::collections::HashSet;
 
 /// One Item-level dense match: its best chunk's cosine similarity to the query.
@@ -18,21 +18,22 @@ pub(super) struct DenseMatch {
 }
 
 impl Catalog {
-    pub(super) fn active_text_chunk_count_for_source(
+    pub(super) fn active_text_chunk_count(
         &self,
-        source: Option<&str>,
+        scope: SearchScope<'_>,
         model: (&str, &str),
     ) -> Result<usize> {
-        let mut stmt = self.conn.prepare_cached(
+        let mut bound = vec![model.0.to_owned().into(), model.1.to_owned().into()];
+        let scope = scope.predicate(&mut bound);
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT COUNT(*)
              FROM text_chunks
              JOIN items ON items.id = text_chunks.item_id
              JOIN sources ON sources.id = items.source_id
-             WHERE items.status = 'active'
-               AND text_chunks.interpreter_name = ?2 AND text_chunks.interpreter_version = ?3
-               AND (?1 IS NULL OR sources.name = ?1)",
-        )?;
-        let count: i64 = stmt.query_row(params![source, model.0, model.1], |row| row.get(0))?;
+             WHERE text_chunks.interpreter_name = ? AND text_chunks.interpreter_version = ?
+               AND {scope}",
+        ))?;
+        let count: i64 = stmt.query_row(params_from_iter(bound), |row| row.get(0))?;
         Ok(count.max(0) as usize)
     }
 
@@ -41,7 +42,7 @@ impl Catalog {
         &self,
         normalized_query: &[f32],
         model: (&str, &str),
-        source: Option<&str>,
+        scope: SearchScope<'_>,
         depth: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<DenseMatch>> {
@@ -59,7 +60,15 @@ impl Catalog {
         }
         let query_blob = embedding_to_le_bytes(normalized_query);
 
-        let knn_sql = r#"
+        let mut bound = vec![
+            query_blob.into(),
+            0.into(),
+            model.0.to_owned().into(),
+            model.1.to_owned().into(),
+        ];
+        let predicate = scope.predicate(&mut bound);
+        let knn_sql = format!(
+            r#"
             WITH knn AS (
                 SELECT rowid, distance
                 FROM vec_text_chunks
@@ -72,11 +81,11 @@ impl Catalog {
             JOIN text_chunks ON text_chunks.id = knn.rowid
             JOIN items ON items.id = text_chunks.item_id
             JOIN sources ON sources.id = items.source_id
-            WHERE items.status = 'active'
-              AND text_chunks.interpreter_name = ?4 AND text_chunks.interpreter_version = ?5
-              AND (?3 IS NULL OR sources.name = ?3)
+            WHERE text_chunks.interpreter_name = ? AND text_chunks.interpreter_version = ?
+              AND {predicate}
             ORDER BY knn.distance ASC, items.id ASC
-        "#;
+        "#
+        );
 
         let max_knn_k = total.min(SQLITE_VEC_MAX_K);
         let mut k = (depth * 12).max(256).min(max_knn_k);
@@ -84,11 +93,11 @@ impl Catalog {
         loop {
             matches = Vec::new();
             let mut seen = HashSet::new();
-            let mut stmt = self.conn.prepare_cached(knn_sql)?;
-            let rows = stmt.query_map(
-                params![&query_blob, k as i64, source, model.0, model.1],
-                |row| map_dense_row(row, max_snippet_chars),
-            )?;
+            bound[1] = (k as i64).into();
+            let mut stmt = self.conn.prepare_cached(&knn_sql)?;
+            let rows = stmt.query_map(params_from_iter(&bound), |row| {
+                map_dense_row(row, max_snippet_chars)
+            })?;
             for row in rows {
                 let dense = row?;
                 if seen.insert(dense.item.item_id) {
@@ -108,7 +117,10 @@ impl Catalog {
         // Past 4,096 chunks the global top-k can be saturated by other Sources or stale
         // Items; fall back to an exact source-scoped scan so recall never silently drops.
         if matches.len() < depth && total > SQLITE_VEC_MAX_K {
-            let exact_sql = r#"
+            // Exact distance uses the same predicate and bindings except k (?2).
+            bound.remove(1);
+            let exact_sql = format!(
+                r#"
                 SELECT vec_distance_L2(vec_text_chunks.embedding, ?1) AS distance,
                        items.id, items.locator, items.relative_path,
                        sources.name, items.media_kind, text_chunks.chunk_index
@@ -116,15 +128,15 @@ impl Catalog {
                 JOIN vec_text_chunks ON vec_text_chunks.rowid = text_chunks.id
                 JOIN items ON items.id = text_chunks.item_id
                 JOIN sources ON sources.id = items.source_id
-                WHERE items.status = 'active'
-                  AND text_chunks.interpreter_name = ?3 AND text_chunks.interpreter_version = ?4
-                  AND (?2 IS NULL OR sources.name = ?2)
+                WHERE text_chunks.interpreter_name = ? AND text_chunks.interpreter_version = ?
+                  AND {predicate}
                 ORDER BY distance ASC, items.id ASC
-            "#;
+            "#
+            );
             matches = Vec::new();
             let mut seen = HashSet::new();
-            let mut stmt = self.conn.prepare_cached(exact_sql)?;
-            let rows = stmt.query_map(params![&query_blob, source, model.0, model.1], |row| {
+            let mut stmt = self.conn.prepare_cached(&exact_sql)?;
+            let rows = stmt.query_map(params_from_iter(bound), |row| {
                 map_dense_row(row, max_snippet_chars)
             })?;
             for row in rows {

@@ -1,6 +1,6 @@
 //! Public data types, error definitions, and query/request builders for [`crate::catalog::Catalog`].
 
-use crate::connector::{ConnectorError, ItemMediaKind, ItemStatus};
+use crate::connector::{ConnectorError, ItemMediaKind, ItemStatus, SourceKind};
 use crate::interpreter::{DEFAULT_KEYFRAME_MAX_DIM, DecisionResult, InterpreterError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -236,6 +236,8 @@ pub struct SearchQuery {
     pub text: Option<String>,
     pub image_path: Option<PathBuf>,
     pub source: Option<String>,
+    /// Match any of these Source kinds, intersected with the optional Source name.
+    pub source_kinds: Vec<SourceKind>,
     pub decision_filters: Vec<DecisionFilter>,
     pub limit: usize,
     pub max_snippet_chars: usize,
@@ -392,6 +394,7 @@ impl SearchQuery {
             text: Some(text.into()),
             image_path: None,
             source: None,
+            source_kinds: Vec::new(),
             decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
@@ -408,6 +411,7 @@ impl SearchQuery {
             text: None,
             image_path: Some(path.into()),
             source: None,
+            source_kinds: Vec::new(),
             decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
@@ -428,6 +432,7 @@ impl SearchQuery {
             text: None,
             image_path: None,
             source: None,
+            source_kinds: Vec::new(),
             decision_filters,
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
@@ -437,6 +442,11 @@ impl SearchQuery {
             media_filter: MediaFilter::default(),
             rerank: None,
         }
+    }
+
+    /// List active Items from any of these Source kinds, newest first.
+    pub fn from_source_kinds(kinds: impl IntoIterator<Item = SourceKind>) -> Self {
+        Self::from_decisions(Vec::new()).with_source_kinds(kinds)
     }
 
     /// A listing of every Item that passes `filter`, without a text or image query.
@@ -451,6 +461,17 @@ impl SearchQuery {
 
     pub fn with_source(mut self, source: impl Into<String>) -> Self {
         self.source = Some(source.into());
+        self
+    }
+
+    /// Restrict candidates to the given Source kinds. An empty set allows every kind.
+    pub fn with_source_kinds(mut self, kinds: impl IntoIterator<Item = SourceKind>) -> Self {
+        self.source_kinds.clear();
+        for kind in kinds {
+            if !self.source_kinds.contains(&kind) {
+                self.source_kinds.push(kind);
+            }
+        }
         self
     }
 

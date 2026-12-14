@@ -1275,3 +1275,48 @@ fn mcp_peek_keyframe_returns_native_mcp_image_block_without_base64_in_text_json(
         "expected non-empty JPEG base64 image block"
     );
 }
+
+#[test]
+fn mcp_source_kinds_accept_aliases_and_canonical_names_and_reject_unknowns() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("memo.txt"), "quasar").unwrap();
+    let mut catalog = Catalog::open(":memory:").unwrap();
+    catalog
+        .register_local_source(tmp.path(), Some("mail"))
+        .unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
+    let mut server = McpServer::new(catalog);
+    for (args, count) in [
+        (json!({"source_kinds":["local"]}), 1),
+        (
+            json!({"source_kinds":["local_folder","local","apple-mail"],"after":"2000"}),
+            1,
+        ),
+        (
+            json!({"source_kinds":["mail","apple_mail"],"query":"quasar"}),
+            0,
+        ),
+        (
+            json!({"source_kinds":["mail","messages","notes","voicememos","photos","browser","icloud","rclone"]}),
+            0,
+        ),
+    ] {
+        let (result, error) = call_tool(&mut server, 1, "search", args);
+        assert!(!error, "{result}");
+        assert_eq!(result["count"], count);
+    }
+    for args in [
+        json!({"query":"quasar","source_kinds":["unknown"]}),
+        json!({"source_kinds":[]}),
+    ] {
+        assert!(call_tool(&mut server, 2, "search", args).1);
+    }
+    let tools = everyindex::mcp::tool_definitions();
+    let search = tools.iter().find(|tool| tool["name"] == "search").unwrap();
+    assert_eq!(
+        search["inputSchema"]["properties"]["source_kinds"]["type"],
+        "array"
+    );
+}

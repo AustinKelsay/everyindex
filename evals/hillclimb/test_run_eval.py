@@ -77,7 +77,8 @@ class ReplayTest(unittest.TestCase):
         media = dict(kinds=["video"], formats=["mov"], has_audio=False, place="private-place",
                      min_width=720, min_height=480, created_after_ns=1735689600000000000,
                      created_before_ns=1738368001000000000, peer="excluded")
-        filters = dict(source="private-source", media=media, decisions=decisions,
+        filters = dict(source="private-source", source_kinds=["apple_mail", "apple_messages"],
+                       media=media, decisions=decisions,
                        limit=1, semantic=False, rerank=False, peer="excluded", local_only=False)
         self.evaluate([dict(self.base, filters=filters), dict(self.base, id="old", style="question")],
                       "--semantic", "--rerank")
@@ -92,6 +93,7 @@ class ReplayTest(unittest.TestCase):
         self.assertIn("--semantic", cmd)
         self.assertIn("--rerank", cmd)
         expected = dict(query="private-words", limit=20, source="private-source", decisions=decisions,
+                        source_kinds=["apple_mail", "apple_messages"],
                         kinds=["video"], formats=["mov"], has_audio=False, place="private-place",
                         min_width=720, min_height=480, after="2025-01-01", before="2025-02-01T00:00:01Z")
         self.assertEqual([c for c in calls if "name" in c], [

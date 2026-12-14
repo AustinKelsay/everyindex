@@ -709,3 +709,46 @@ fn ten_distinct_slots_are_shared_by_all_peers_and_unavailable_models_request_no_
         server.join().unwrap();
     }
 }
+
+#[test]
+fn old_peer_rejecting_source_kinds_never_contributes_unfiltered_results() {
+    use everyindex::connector::SourceKind;
+    let mut local = Node::new(&[("example.txt", "orchard")], &fast_stub_interpreters());
+    let unfiltered = local
+        .catalog
+        .search_closest(&SearchQuery::new("orchard"))
+        .unwrap();
+    assert_eq!(unfiltered.matches.len(), 1);
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    let server = spawn_mock_http_server(move |req| {
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        let attempt = count.fetch_add(1, Ordering::SeqCst);
+        if body.get("source_kinds").is_none() {
+            return MockHttpResponse::ok_json(&json!(unfiltered));
+        }
+        assert_eq!(body["source_kinds"], json!(["apple_mail"]));
+        assert_eq!(body.get("visual_embedding").is_some(), attempt == 0);
+        assert_eq!(body.get("include_rerank_context").is_some(), attempt == 0);
+        MockHttpResponse::status(400, "{}")
+    })
+    .expect_requests(3);
+    local.register(server.url());
+    local
+        .catalog
+        .set_visual_interpreter(Some(Box::<Visual>::default()));
+    local
+        .catalog
+        .set_reranker(Box::new(TextRank(Arc::default())), true);
+    for q in [
+        SearchQuery::new("orchard").with_source_kinds([SourceKind::AppleMail]),
+        SearchQuery::from_source_kinds([SourceKind::AppleMail]),
+    ] {
+        let result = peer::search(&local.catalog, &q, false, Some("desk")).unwrap();
+        assert!(result.outcome.matches.is_empty());
+        assert_eq!(result.peer_warnings.len(), 1);
+        assert_eq!(result.peer_warnings[0].peer, "desk");
+        assert!(result.peer_warnings[0].message.contains("source_kinds"));
+    }
+    server.join().unwrap();
+}

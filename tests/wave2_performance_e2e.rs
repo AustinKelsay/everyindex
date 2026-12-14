@@ -874,7 +874,7 @@ fn visual_search_exceeding_4096_embeddings_falls_back_cleanly_with_full_small_so
 
     let mut catalog = Catalog::open(&db_path).unwrap();
     catalog
-        .register_local_source(&big_dir, Some("big"))
+        .register_icloud_source(&big_dir, Some("big"))
         .unwrap();
     catalog
         .register_local_source(&small_dir, Some("small"))
@@ -966,6 +966,18 @@ fn visual_search_exceeding_4096_embeddings_falls_back_cleanly_with_full_small_so
         "exact source-scoped fallback must recall both small items past k=4096: {hits:?}"
     );
     assert!(hits.iter().all(|m| m.source_name == "small"));
+    let reference = big_dir.join("reference.png");
+    std::fs::write(&reference, b"query").unwrap();
+    for query in [
+        SearchQuery::new("visual lookup"),
+        SearchQuery::from_image(reference),
+    ] {
+        let result = reopened
+            .search(&query.with_source_kinds([SourceKind::LocalFolder]))
+            .unwrap();
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|m| m.source_name == "small"));
+    }
 }
 
 #[test]

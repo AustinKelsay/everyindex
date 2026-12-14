@@ -54,7 +54,7 @@ impl Catalog {
             time_place::extract_nl_time_place(raw_text, now_secs, |cand| {
                 !has_explicit_place
                     && self
-                        .has_matching_place(cand, query.source.as_deref())
+                        .has_matching_place(cand, query.scope())
                         .unwrap_or(false)
             })
         } else {

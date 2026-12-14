@@ -997,3 +997,54 @@ fn dense_search_only_uses_chunks_from_the_active_model_and_version() {
     assert!(catalog.search(&paraphrase).unwrap().is_empty());
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
+
+#[test]
+fn source_kind_recovers_a_semantic_match_below_the_global_knn_ceiling() {
+    use everyindex::connector::SourceKind;
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("db");
+    let mut catalog = Catalog::open(&path).unwrap();
+    let docs = tmp.path().join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(
+        docs.join("target.txt"),
+        "invoice invoice invoice invoice due",
+    )
+    .unwrap();
+    catalog.register_local_source(&docs, Some("docs")).unwrap();
+    catalog
+        .register_icloud_source(tmp.path(), Some("cloud"))
+        .unwrap();
+    let (model, _, queries) = FakeTextEmbedder::new("v1");
+    catalog
+        .sync_source("docs", &suite(Some(FakeTextEmbedder::new("v1").0)))
+        .unwrap();
+    catalog.set_text_interpreter(Some(Box::new(model)));
+
+    // Each of the 4,100 iCloud Items is closer than the one local paraphrase.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4100)
+        INSERT INTO items(source_id, locator, relative_path, media_kind, size_bytes, modified_ns, content_hash, first_seen_at_ms, last_seen_at_ms)
+        SELECT sources.id, 'cloud/'||x, x||'.txt', 'text', 1, 1, x, 1, 1 FROM n, sources WHERE sources.name='cloud';
+        INSERT INTO text_chunks(item_id,chunk_index,interpreter_name,interpreter_version,created_at_ms)
+        SELECT id,0,'fake_text_embed','v1',1 FROM items WHERE locator LIKE 'cloud/%';").unwrap();
+    let blob: Vec<u8> = embed_words("payment")
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    db.execute("INSERT INTO vec_text_chunks(rowid,embedding) SELECT id,?1 FROM text_chunks WHERE item_id IN (SELECT id FROM items WHERE locator LIKE 'cloud/%')", [blob]).unwrap();
+    let query = SearchQuery::new("payment");
+    let hits = catalog
+        .search(&query.clone().with_source_kinds([SourceKind::LocalFolder]))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].relative_path, "target.txt");
+    assert_eq!(hits[0].interpretation_kind, "semantic");
+    assert!(
+        catalog
+            .search(&query.with_source_kinds([SourceKind::AppleMail]))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(queries.load(Ordering::SeqCst), 1);
+}

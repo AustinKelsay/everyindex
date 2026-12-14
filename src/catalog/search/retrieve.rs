@@ -1,7 +1,6 @@
 //! Fixed-depth signal retrieval, gated two-step fusion and rerank admission.
 use super::semantic::DenseMatch;
 use super::*;
-use rusqlite::params_from_iter;
 use std::collections::HashSet;
 
 use super::rerank::{IMAGE_RERANK_MIN_OCR_CHARS, RERANK_CANDIDATE_ITEMS};
@@ -73,6 +72,7 @@ impl Catalog {
         context: bool,
     ) -> Result<Pool> {
         let query = &plan.query;
+        let scope = query.scope();
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
         let filtered = !query.decision_filters.is_empty() || !query.media_filter.is_empty();
@@ -91,12 +91,9 @@ impl Catalog {
                 v.semantic_scope(),
             ),
         };
-        let active_in_scope =
-            visual && self.active_embedding_count_for_source(query.source.as_deref())? > 0;
+        let active_in_scope = visual && self.active_embedding_count(scope)? > 0;
         let semantic_in_scope = match model {
-            Some(model) => {
-                self.active_text_chunk_count_for_source(query.source.as_deref(), model)? > 0
-            }
+            Some(model) => self.active_text_chunk_count(scope, model)? > 0,
             None => false,
         };
         let candidate_limit = limit.max(if filtered {
@@ -107,7 +104,7 @@ impl Catalog {
         if !active_in_scope && !semantic_in_scope {
             let hits = self.search_lexical_fts(
                 raw_text,
-                query.source.as_deref(),
+                scope,
                 candidate_limit,
                 max_snippet_chars,
                 false,
@@ -127,12 +124,8 @@ impl Catalog {
             return self.prepare_pool(plan, hits, evidence, false, context);
         }
 
-        let (exact_lexical_hits, or_fallback_hits) = self.search_lexical_fts_tiered(
-            raw_text,
-            query.source.as_deref(),
-            candidate_limit,
-            max_snippet_chars,
-        )?;
+        let (exact_lexical_hits, or_fallback_hits) =
+            self.search_lexical_fts_tiered(raw_text, scope, candidate_limit, max_snippet_chars)?;
 
         let local;
         let vectors = match source {
@@ -155,7 +148,7 @@ impl Catalog {
         {
             self.search_visual_knn(
                 embedding,
-                query.source.as_deref(),
+                scope,
                 candidate_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,
@@ -172,7 +165,7 @@ impl Catalog {
             self.search_semantic_knn(
                 embedding,
                 model,
-                query.source.as_deref(),
+                scope,
                 SEMANTIC_DENSE_DEPTH,
                 max_snippet_chars,
             )?
@@ -407,8 +400,19 @@ impl Catalog {
             return Ok(Vec::new());
         }
         let expression = format!("content : ({})", tokens.join(" OR "));
-        let mut stmt = self.conn.prepare("SELECT interpretations.item_id, items.locator FROM interpretations_fts JOIN interpretations ON interpretations.id=interpretations_fts.rowid JOIN items ON items.id=interpretations.item_id JOIN sources ON sources.id=items.source_id WHERE interpretations_fts MATCH ?1 AND interpretations.kind='transcript' AND items.status='active' AND (?2 IS NULL OR sources.name=?2) ORDER BY bm25(interpretations_fts), items.id")?;
-        let rows = stmt.query_map(params![expression, query.source], |r| {
+        let mut bound = vec![expression.into()];
+        let scope = query.scope().predicate(&mut bound);
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT interpretations.item_id, items.locator
+             FROM interpretations_fts
+             JOIN interpretations ON interpretations.id = interpretations_fts.rowid
+             JOIN items ON items.id = interpretations.item_id
+             JOIN sources ON sources.id = items.source_id
+             WHERE interpretations_fts MATCH ? AND interpretations.kind = 'transcript'
+               AND {scope}
+             ORDER BY bm25(interpretations_fts), items.id"
+        ))?;
+        let rows = stmt.query_map(params_from_iter(bound), |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })?;
         let mut seen = HashSet::new();

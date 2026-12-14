@@ -148,15 +148,16 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         (None, None) if !decision_filters.is_empty() => {
             SearchQuery::from_decisions(decision_filters.clone())
         }
-        (None, None) if !media_filter.is_empty() => {
+        (None, None) if !media_filter.is_empty() || !args.source_kind.is_empty() => {
             SearchQuery::from_media_filter(media_filter.clone())
         }
         _ => {
             return Err(
-                "provide a search <QUERY>, --image <PATH>, --decision <KEY[=OUTCOME]>, or a media filter (--kind, --has-audio, --format, --min-width, --min-height)".into(),
+                "provide a search <QUERY>, --source-kind <KIND>, --image <PATH>, --decision <KEY[=OUTCOME]>, or a media filter (--kind, --has-audio, --format, --min-width, --min-height)".into(),
             );
         }
     }
+    .with_source_kinds(args.source_kind.iter().copied().map(Into::into))
     .with_media_filter(media_filter)
     .with_limit(args.limit)
     .with_max_snippet_chars(args.max_snippet_chars);

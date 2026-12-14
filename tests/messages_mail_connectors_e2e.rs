@@ -554,3 +554,115 @@ fn sidecar_is_unique_during_partial_to_full_delivery() {
     assert!(local[0].metadata_note.as_ref().unwrap().contains("Résumé"));
     assert_eq!(source.materialize(&local[0].locator).unwrap().path(), side);
 }
+
+#[test]
+fn cli_source_kind_lists_both_mail_sources_and_intersects_name_date_and_media() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&path).unwrap();
+    for name in ["personal", "work"] {
+        let root = tmp.path().join(name);
+        emlx(
+            &root.join("Inbox.mbox/1.emlx"),
+            &format!("{HEADERS}\nemail {name}"),
+        );
+        catalog
+            .register_source(SourceKind::AppleMail, root.to_str().unwrap(), Some(name))
+            .unwrap();
+    }
+    let notes = tmp.path().join("notes");
+    fs::create_dir(&notes).unwrap();
+    Connection::open(notes.join("NoteStore.sqlite")).unwrap().execute_batch(
+        "CREATE TABLE ZICCLOUDSYNCINGOBJECT(Z_PK INTEGER PRIMARY KEY,ZTITLE1 TEXT,ZSNIPPET TEXT);
+        INSERT INTO ZICCLOUDSYNCINGOBJECT VALUES(1,'Memo','email reminder');"
+    ).unwrap();
+    catalog
+        .register_source(
+            SourceKind::AppleNotes,
+            notes.to_str().unwrap(),
+            Some("journal"),
+        )
+        .unwrap();
+    let chat = tmp.path().join("chat");
+    let _db = with_attachments(&chat);
+    catalog
+        .register_source(
+            SourceKind::AppleMessages,
+            chat.to_str().unwrap(),
+            Some("chat"),
+        )
+        .unwrap();
+    let files = tmp.path().join("files");
+    fs::create_dir(&files).unwrap();
+    fs::write(files.join("shot.png"), BLUE).unwrap();
+    fs::write(files.join("brief.pdf"), "email").unwrap();
+    catalog
+        .register_local_source(&files, Some("files"))
+        .unwrap();
+    struct TextPdf;
+    impl everyindex::interpreter::PdfInterpreter for TextPdf {
+        fn name(&self) -> &str {
+            "synthetic"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn extract_text(
+            &self,
+            path: &Path,
+        ) -> Result<String, everyindex::interpreter::InterpreterError> {
+            Ok(String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned())
+        }
+    }
+    catalog
+        .sync_all_sources(&InterpreterSuite::new(
+            Box::new(common::NoopOcr),
+            Box::new(TextPdf),
+        ))
+        .unwrap();
+    let search = |args: &[&str]| {
+        let out = common::eidx_bin()
+            .arg("--catalog")
+            .arg(&path)
+            .args(["--json", "search", "--local-only"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let hits: Vec<everyindex::catalog::Match> = serde_json::from_slice(&out.stdout).unwrap();
+        let mut names: Vec<_> = hits.into_iter().map(|hit| hit.source_name).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(search(&["email"]), ["files", "journal", "personal", "work"]);
+    assert_eq!(
+        search(&["email", "--source-kind", "mail", "--source-kind", "notes"]),
+        ["journal", "personal", "work"]
+    );
+    assert_eq!(search(&["--source-kind", "mail"]), ["personal", "work"]);
+    assert_eq!(
+        search(&["email", "--source-kind", "apple_mail"]),
+        ["personal", "work"]
+    );
+    assert_eq!(
+        search(&[
+            "--source-kind",
+            "mail",
+            "--source",
+            "work",
+            "--after",
+            "2024"
+        ]),
+        ["work"]
+    );
+    assert!(search(&["--source-kind", "mail", "--after", "2025"]).is_empty());
+    assert!(search(&["email", "--source-kind", "mail", "--source", "files"]).is_empty());
+    assert_eq!(
+        search(&["--source-kind", "messages", "--kind", "image"]),
+        ["chat"]
+    );
+}

@@ -163,6 +163,21 @@ class FromQueryLogTest(unittest.TestCase):
         self.assertEqual(qs[3]["expected_locators"], ["loc/shot-b.png", "loc/talk-d.mov"])
         self.assertEqual({q["signal"] for q in qs}, {"peek"})
 
+    def test_source_kind_sets_round_trip_independently_of_the_target_kind(self):
+        kinds = ["local_folder", "apple_photos"]
+        doc, _ = self.build([
+            search(T0, "trip", [10], filters={"source_kinds": kinds}), peek(T0 + 1, 10),
+            search(T0 + 2, "trip", [12], filters={"source_kinds": kinds[::-1]}), peek(T0 + 3, 12),
+            search(T0 + 4, "trip", [10], filters={"source_kinds": ["local_folder"]}), mark(T0 + 5, T0 + 4, 1, 10),
+            search(T0 + 6, "trip", [10], filters={"source_kinds": []}), peek(T0 + 7, 10),
+        ])
+        mixed, local, unfiltered = doc["queries"]
+        self.assertEqual(mixed["filters"], {"source_kinds": kinds})
+        self.assertEqual(mixed["source_kind"], "mixed")
+        self.assertEqual(local["filters"], {"source_kinds": ["local_folder"]})
+        self.assertNotIn("filters", unfiltered)
+        self.assertEqual({q["split"] for q in doc["queries"]}, {fql.split_for("trip")})
+
     def test_modality_follows_item_kind_and_source(self):
         events = []
         for n, item in enumerate([11, 12, 13, 15]):

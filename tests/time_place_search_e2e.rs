@@ -269,6 +269,20 @@ fn apple_photos_capture_date_and_place_support_explicit_and_nl_search() {
     assert_eq!(nl_tokyo[0].relative_path, "tokyo_leap.mov");
     assert_eq!(nl_tokyo[0].media_kind, ItemMediaKind::Video);
 
+    // A Photos place must not turn a literal phrase in another Source into a hard filter.
+    let docs = tmp.path().join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("agenda.txt"), "conference in Austin").unwrap();
+    catalog.register_local_source(docs, Some("docs")).unwrap();
+    catalog
+        .sync_source("docs", &InterpreterSuite::native())
+        .unwrap();
+    let scoped = SearchQuery::new("conference in Austin")
+        .with_source_kinds([everyindex::connector::SourceKind::LocalFolder]);
+    let literal = catalog.search(&scoped).unwrap();
+    assert_eq!(literal.len(), 1);
+    assert_eq!(literal[0].relative_path, "agenda.txt");
+
     // 6. MCP `search` tool honors explicit `after`, `before`, and `place` parameters.
     let mut mcp = McpServer::new(catalog);
     let resp = mcp

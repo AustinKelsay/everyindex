@@ -18,6 +18,7 @@ mod plan;
 mod reference_image;
 mod rerank;
 mod retrieve;
+mod scope;
 mod semantic;
 pub(crate) mod time_place;
 mod visual;
@@ -31,7 +32,8 @@ use crate::interpreter::{
     l2_normalize_embedding, normalize_text_embedding,
 };
 pub(crate) use plan::QueryPlan;
-use rusqlite::params;
+use rusqlite::params_from_iter;
+use scope::SearchScope;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -240,7 +242,7 @@ impl Catalog {
             let knn_limit = fetch_limit.saturating_add(usize::from(vectors.exclude.is_some()));
             let mut hits = self.search_visual_knn(
                 embedding,
-                query.source.as_deref(),
+                query.scope(),
                 knn_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,
@@ -255,16 +257,16 @@ impl Catalog {
             if !query.decision_filters.is_empty() {
                 let hits = self.search_by_decisions(
                     &query.decision_filters,
-                    query.source.as_deref(),
+                    query.scope(),
                     fetch_limit,
                     max_snippet_chars,
                 )?;
                 return confident(self.apply_item_filters(hits, query, limit));
             }
-            if !query.media_filter.is_empty() {
+            if !query.media_filter.is_empty() || !query.source_kinds.is_empty() {
                 return confident(self.search_by_media(
                     &query.media_filter,
-                    query.source.as_deref(),
+                    query.scope(),
                     limit,
                     max_snippet_chars,
                 ));
@@ -387,7 +389,10 @@ impl Catalog {
     ) -> Result<Vec<Match>> {
         let limit = limit.max(1);
         let max_snippet_chars = max_snippet_chars.max(16);
-        let mut stmt = self.conn.prepare(
+        let mut bound = Vec::new();
+        let scope = SearchScope::named(source).predicate(&mut bound);
+        bound.push((limit as i64).into());
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT
                  items.id,
                  items.locator,
@@ -408,12 +413,11 @@ impl Catalog {
                  ) AS first_content
              FROM items
              JOIN sources ON sources.id = items.source_id
-             WHERE items.status = 'active'
-               AND (?1 IS NULL OR sources.name = ?1)
+             WHERE {scope}
              ORDER BY items.id ASC
-             LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![source, limit as i64], |row| {
+             LIMIT ?",
+        ))?;
+        let rows = stmt.query_map(params_from_iter(bound), |row| {
             let media_str: String = row.get(4)?;
             let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(

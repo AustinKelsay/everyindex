@@ -118,6 +118,18 @@ eidx completions zsh > ~/.zfunc/_eidx
 
 `--visual` launches the bundled `helpers/clipstral/clipstral_embed.py` helper; point `--clipstral-helper` (or `EIDX_CLIPSTRAL_HELPER`) elsewhere if needed. Subsequent idle sync passes skip unchanged **Items** and already-probed empty stages via `interpreter_runs`, completing in milliseconds with `updated=0, errors=0`.
 
+#### Search within an app
+
+`--source-kind` searches every registered **Source** of that kind. Repeat it to include several kinds. Add `--source` to narrow the search to one registered name. Media, date and Decision filters still apply.
+
+```bash
+eidx search "travel receipt" --source-kind mail --source-kind notes
+eidx search --source-kind messages --kind image
+eidx search --source-kind voicememos --after "last month"
+```
+
+The MCP `search` tool accepts the same names in `source_kinds`, such as `["mail", "notes"]`. A peer that rejects this filter contributes no Matches and returns a warning.
+
 #### Semantic (dense text) search, on by default
 
 Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged while broad requests like "find all beach photos" still return results. On the private eval, confident answers to queries with no real match fall from 1.00 (lexical only) to 0.00. Request phrasing such as "find me all" is ignored, and screenshots and photos stay about even with lexical search. Embedding runs locally (ADR 0012).

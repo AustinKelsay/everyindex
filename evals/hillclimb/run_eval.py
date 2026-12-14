@@ -58,7 +58,7 @@ def replay_metadata(q):
 
 
 def mcp_filters(recorded):
-    """MCP takes flat media fields and UTC bounds. The log stores resolved Unix ns."""
+    """Pass source and source_kinds through, flatten media fields and convert Unix ns to UTC."""
     args = replay_filters(recorded)
     media = args.pop("media", {})
     for name in ("after", "before"):

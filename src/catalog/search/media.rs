@@ -1,13 +1,47 @@
 //! Media filters ([`MediaFilter`]): narrowing any query by Item kind and stored media facts,
 //! and listing Items by those facts alone.
 
-use crate::catalog::media_facts::media_filter_conditions;
+use crate::catalog::media_facts::{escape_like, media_filter_conditions};
 use crate::catalog::snippet::truncate_chars;
 use crate::catalog::{Catalog, CatalogError, Match, MediaFacts, MediaFilter, Result, SearchQuery};
 use crate::connector::ItemMediaKind;
 use rusqlite::types::Value;
 
 impl Catalog {
+    /// True if any active Item in scope has a stored `place_name` matching `place`
+    /// (case-insensitive substring). Used to validate natural-language place mentions against
+    /// real Catalog metadata so ordinary phrases like "notes in markdown" never mis-filter.
+    pub(super) fn has_matching_place(
+        &self,
+        place: &str,
+        scope: super::SearchScope<'_>,
+    ) -> Result<bool> {
+        let trimmed = place.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let pattern = format!("%{}%", escape_like(&trimmed.to_lowercase()));
+        let mut bound = Vec::new();
+        let scope = scope.predicate(&mut bound);
+        bound.push(pattern.into());
+        let exists: i64 = self.conn.query_row(
+            &format!(
+                "SELECT EXISTS(
+                 SELECT 1
+                 FROM media_facts f
+                 JOIN items ON items.id = f.item_id
+                 JOIN sources ON sources.id = items.source_id
+                 WHERE {scope}
+                   AND f.place_name IS NOT NULL
+                   AND LOWER(f.place_name) LIKE ? ESCAPE '\\'
+             )"
+            ),
+            rusqlite::params_from_iter(bound),
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
     /// Applies the media filter, then the Decision filters, then the limit.
     pub(super) fn apply_item_filters(
         &self,
@@ -29,25 +63,23 @@ impl Catalog {
     pub(super) fn search_by_media(
         &self,
         filter: &MediaFilter,
-        source: Option<&str>,
+        scope: super::SearchScope<'_>,
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<Match>> {
-        let mut bound: Vec<Value> = vec![
-            source.map_or(Value::Null, |s| Value::Text(s.to_string())),
-            source.map_or(Value::Null, |s| Value::Text(s.to_string())),
-        ];
+        let mut bound = Vec::new();
+        let scope = scope.predicate(&mut bound);
         let conditions = media_filter_conditions(filter, &mut bound);
         bound.push(Value::Integer(limit as i64));
         let sql = format!(
-            "SELECT i.id, i.locator, i.relative_path, s.name, i.media_kind,
+            "SELECT items.id, items.locator, items.relative_path, sources.name, items.media_kind,
                     f.width, f.height, f.duration_ms, f.has_audio, f.format,
                     f.captured_at_ns, f.latitude, f.longitude, f.place_name
-             FROM items i
-             JOIN sources s ON s.id = i.source_id
-             LEFT JOIN media_facts f ON f.item_id = i.id
-             WHERE i.status = 'active' AND (? IS NULL OR s.name = ?){conditions}
-             ORDER BY COALESCE(f.captured_at_ns, i.modified_ns) DESC, i.id ASC
+             FROM items
+             JOIN sources ON sources.id = items.source_id
+             LEFT JOIN media_facts f ON f.item_id = items.id
+             WHERE {scope}{conditions}
+             ORDER BY COALESCE(f.captured_at_ns, items.modified_ns) DESC, items.id ASC
              LIMIT ?"
         );
         let mut stmt = self.conn.prepare(&sql)?;

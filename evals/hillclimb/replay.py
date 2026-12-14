@@ -51,8 +51,9 @@ def replay_filters(recorded):
     """Exclude empty defaults, evaluator settings and any peer or other tool arguments."""
     recorded = recorded or {}
     filters = {}
-    if recorded.get("source"):
-        filters["source"] = recorded["source"]
+    for field in ("source", "source_kinds"):
+        if recorded.get(field):
+            filters[field] = recorded[field]
     media = recorded.get("media") or {}
     media = {k: media[k] for k in MEDIA_FIELDS if media.get(k) not in (None, [], "")}
     if media:
