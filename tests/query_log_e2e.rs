@@ -1052,3 +1052,77 @@ fn an_mcp_mark_after_a_cli_search_targets_that_search() {
     let marked = call(&mut server, 2, "mark", json!({"rank": 1}));
     assert_eq!(marked["item_id"], again[0]["item_id"]);
 }
+
+#[test]
+fn people_filters_list_mail_and_log_only_the_owner_supplied_values() {
+    let f = Fixture::new();
+    let mail = f.tmp.path().join("mail");
+    std::fs::create_dir(&mail).unwrap();
+    std::fs::write(
+        mail.join("a.eml"),
+        "From: Alex Rivera <private@example.test>\nTo: Jo Lee <recipient@example.test>\n\nledger",
+    )
+    .unwrap();
+    let mut catalog = Catalog::open(f.catalog()).unwrap();
+    catalog
+        .register_source(
+            everyindex::connector::SourceKind::AppleMail,
+            mail.to_str().unwrap(),
+            Some("mail"),
+        )
+        .unwrap();
+    catalog
+        .sync_source("mail", &common::fast_stub_interpreters())
+        .unwrap();
+    let out = f.eidx(
+        &[("EIDX_QUERY_LOG", "1")],
+        &["--json", "search", "--from", "ALEX", "--with", "Jo"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let hits: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(hits.len(), 1);
+    let mut server = mcp_server(&f, false, false);
+    let defs = listed_tools(&mut server);
+    let props = &tool(&defs, "search").unwrap()["inputSchema"]["properties"];
+    for field in ["from", "with"] {
+        assert_eq!(props[field]["type"], "string");
+    }
+    assert_eq!(
+        call(
+            &mut server,
+            1,
+            "search",
+            json!({"from":"Alex","with":"Lee"})
+        )["count"],
+        1
+    );
+    assert_eq!(
+        call(
+            &mut server,
+            2,
+            "search",
+            json!({"from":"Lee","query":"ledger"})
+        )["count"],
+        0
+    );
+    assert_eq!(
+        call(
+            &mut server,
+            3,
+            "search",
+            json!({"query":"emails from Alex about ledger"})
+        )["count"],
+        1
+    );
+    let events = f.events();
+    assert_eq!(events[0]["filters"]["from"], "ALEX");
+    assert_eq!(events[0]["filters"]["with"], "Jo");
+    assert_eq!(events[1]["filters"]["from"], "Alex");
+    assert_eq!(events[1]["filters"]["with"], "Lee");
+    assert!(events[3]["filters"].get("from").is_none());
+    assert!(
+        !std::fs::read_to_string(f.log())
+            .unwrap()
+            .contains("example.test")
+    );
+}

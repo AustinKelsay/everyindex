@@ -1,15 +1,80 @@
 //! Only a leading app noun with a grammatical cue can narrow a search.
-use crate::connector::SourceKind;
+use super::{SearchQuery, time_place};
+use crate::connector::{SourceKind, normalize_handle};
+
+fn split(text: &str) -> (&str, &str) {
+    text.split_once(char::is_whitespace)
+        .map_or((text, ""), |(word, rest)| (word, rest.trim_start()))
+}
+
+fn topic(rest: &str) -> &str {
+    let (article, topic) = split(rest);
+    if article.eq_ignore_ascii_case("the") && !topic.is_empty() {
+        topic
+    } else {
+        rest
+    }
+}
+
+/// Only the span between an app cue and "about" or a date can be a
+/// participant. Explicit filters can express arbitrary names and handles.
+fn person(tail: &str, now_secs: i64) -> Option<(&str, &str)> {
+    let (_, rest) = split(tail);
+    let date = time_place::first_time_word(tail, now_secs);
+    if matches!(date, Some(0 | 1)) {
+        return None;
+    }
+    let mut remaining = rest;
+    let mut index = 1;
+    while !remaining.is_empty() && date != Some(index) {
+        let (word, after) = split(remaining);
+        if word.eq_ignore_ascii_case("about") {
+            break;
+        }
+        remaining = after;
+        index += 1;
+    }
+    let value = rest[..rest.len() - remaining.len()].trim();
+    let (cue, words) = split(remaining);
+    let residual = if cue.eq_ignore_ascii_case("about") {
+        topic(words)
+    } else {
+        remaining
+    };
+    let handle = normalize_handle(value);
+    let digits = handle.strip_prefix('+').unwrap_or(&handle);
+    let is_handle = (!digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()))
+        || (value.contains('@') && !value.contains(char::is_whitespace));
+    let is_name = value.split_whitespace().all(|word| {
+        word.starts_with(char::is_alphabetic)
+            && word
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '-' | '’' | '\'' | '.'))
+    }) && !matches!(
+        split(value).0.to_ascii_lowercase().as_str(),
+        "the"
+            | "a"
+            | "an"
+            | "my"
+            | "attachments"
+            | "photos"
+            | "images"
+            | "videos"
+            | "links"
+            | "files"
+            | "pdfs"
+    );
+    (!value.is_empty() && (is_handle || is_name)).then_some((value, residual))
+}
 
 /// Leave date clauses intact for the UTC parser. Recency alone asks for a
 /// listing, while "recent emails about X" still retrieves and ranks X.
-pub(super) fn extract(text: &str) -> Option<(SourceKind, &str)> {
+pub(super) fn extract<'a>(
+    text: &'a str,
+    now_secs: i64,
+    query: &mut SearchQuery,
+) -> Option<(SourceKind, &'a str)> {
     use SourceKind::*;
-
-    fn split(text: &str) -> (&str, &str) {
-        text.split_once(char::is_whitespace)
-            .map_or((text, ""), |(word, rest)| (word, rest.trim_start()))
-    }
 
     let text = match split(text) {
         (word, rest) if word.eq_ignore_ascii_case("in") => rest,
@@ -42,14 +107,20 @@ pub(super) fn extract(text: &str) -> Option<(SourceKind, &str)> {
     let (cue, rest) = split(tail);
     match cue.to_ascii_lowercase().as_str() {
         "" if recent => Some((kind, "")),
-        "about" if !rest.is_empty() => {
-            let (article, topic) = split(rest);
-            let topic = if article.eq_ignore_ascii_case("the") && !topic.is_empty() {
-                topic
+        "about" if !rest.is_empty() => Some((kind, topic(rest))),
+        "from" | "with" if matches!(kind, AppleMail | AppleMessages) && !rest.is_empty() => {
+            let author = cue.eq_ignore_ascii_case("from");
+            if let Some((value, residual)) = person(tail, now_secs) {
+                let filter = if author {
+                    &mut query.from
+                } else {
+                    &mut query.with
+                };
+                filter.get_or_insert_with(|| value.to_owned());
+                Some((kind, residual))
             } else {
-                rest
-            };
-            Some((kind, topic))
+                author.then_some((kind, tail))
+            }
         }
         "from" if !rest.is_empty() => Some((kind, tail)),
         _ => None,

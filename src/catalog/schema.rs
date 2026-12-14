@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 5;
+pub const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -48,6 +48,34 @@ CREATE TABLE IF NOT EXISTS items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_items_source_status ON items(source_id, status);
+
+-- A successful scan, including a Source with no addresses, is distinct from
+-- a v5 Source whose participants have never been collected.
+CREATE TABLE IF NOT EXISTS participant_coverage (
+    source_id INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE
+);
+
+-- Roles are extensible. One handle may have several roles on an Item.
+CREATE TABLE IF NOT EXISTS item_participants (
+    id INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    display_name TEXT,
+    name_key TEXT,
+    UNIQUE(item_id, role, handle)
+);
+CREATE INDEX IF NOT EXISTS idx_participants_handle ON item_participants(handle, role, item_id);
+CREATE INDEX IF NOT EXISTS idx_participants_name ON item_participants(name_key, role, item_id);
+CREATE INDEX IF NOT EXISTS idx_participants_item ON item_participants(item_id);
+
+-- Exact word matches without wildcard scans or tokenizing email addresses.
+CREATE TABLE IF NOT EXISTS participant_words (
+    participant_id INTEGER NOT NULL REFERENCES item_participants(id) ON DELETE CASCADE,
+    word TEXT NOT NULL,
+    PRIMARY KEY(participant_id, word)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_participant_word ON participant_words(word, participant_id);
 
 CREATE TABLE IF NOT EXISTS segments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

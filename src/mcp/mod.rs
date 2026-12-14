@@ -341,12 +341,12 @@ impl McpServer {
             (None, None) if !decision_filters.is_empty() => {
                 SearchQuery::from_decisions(decision_filters.clone())
             }
-            (None, None) if !media_filter.is_empty() || !input.source_kinds.is_empty() => {
+            (None, None) if !media_filter.is_empty() || !input.source_kinds.is_empty() || input.from.is_some() || input.with.is_some() => {
                 SearchQuery::from_media_filter(media_filter.clone())
             }
             _ => {
                 return Err(
-                    "search requires at least one of 'query', 'image_path', 'source_kinds', 'decisions', or a media filter ('kinds', 'has_audio', 'formats', 'min_width', 'min_height')"
+                    "search requires at least one of 'query', 'image_path', 'source_kinds', 'from', 'with', 'decisions', or a media filter ('kinds', 'has_audio', 'formats', 'min_width', 'min_height')"
                         .to_string(),
                 );
             }
@@ -356,6 +356,8 @@ impl McpServer {
         .with_limit(applied_limit)
         .with_max_snippet_chars(applied_max_snippet_chars);
 
+        sq.from = input.from;
+        sq.with = input.with;
         if let Some(enabled) = input.rerank {
             sq = sq.with_rerank(enabled);
         }
@@ -770,6 +772,8 @@ struct SearchToolArgs {
     source: Option<String>,
     #[serde(default)]
     source_kinds: Vec<SourceKind>,
+    from: Option<String>,
+    with: Option<String>,
     #[serde(default)]
     decisions: Vec<DecisionFilterInput>,
     #[serde(default)]
@@ -928,7 +932,7 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "search",
-            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source, Decision and media filters. Source kind or media filters alone (no query) list matching Items, newest first: for example `kinds: [\"video\"], has_audio: false` lists videos without sound. Unknown facts never match (an iCloud-only video whose sound could not be checked is in neither list); `peek` shows an Item's stored facts under `media`. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
+            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source, Decision and media filters. Source kind, people or media filters alone (no query) list matching Items, newest first: for example `kinds: [\"video\"], has_audio: false` lists videos without sound. Unknown facts never match (an iCloud-only video whose sound could not be checked is in neither list); `peek` shows an Item's stored facts under `media`. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -947,6 +951,14 @@ pub fn tool_definitions() -> Vec<Value> {
                     "source": {
                         "type": "string",
                         "description": "Restrict Matches to a registered Source name."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "Sender name or handle. Apple Messages returns the whole UTC chat day if this person sent a message that day. Use 'me' for outgoing messages. Attachments match their own sender."
+                    },
+                    "with": {
+                        "type": "string",
+                        "description": "Sender, To/Cc recipient or chat member, including silent members. People filters alone list Items newest first."
                     },
                     "source_kinds": {
                         "type": "array",

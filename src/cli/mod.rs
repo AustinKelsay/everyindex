@@ -333,7 +333,7 @@ pub struct SearchArgs {
     #[arg(long)]
     pub peer: Option<String>,
     /// Natural-language search query text
-    #[arg(required_unless_present_any = ["image", "decision", "source_kind", "kind", "has_audio", "format", "min_width", "min_height", "after", "before", "place"])]
+    #[arg(required_unless_present_any = ["image", "decision", "source_kind", "from", "with", "kind", "has_audio", "format", "min_width", "min_height", "after", "before", "place"])]
     pub query: Option<String>,
     /// Reference image path for visual similarity search across Images and video Segments
     #[arg(long, conflicts_with = "query")]
@@ -341,6 +341,14 @@ pub struct SearchArgs {
     /// Restrict matches to a named Source
     #[arg(long)]
     pub source: Option<String>,
+    /// Sender name or handle. Apple Messages returns the whole UTC chat day
+    /// if they sent a message that day. Use "me" for outgoing messages.
+    #[arg(long, value_name = "PERSON")]
+    pub from: Option<String>,
+    /// Sender, To/Cc recipient or chat member, including silent members.
+    /// With no query, list matching Items newest first.
+    #[arg(long, value_name = "PERSON")]
+    pub with: Option<String>,
     /// Search any of these Source kinds (e.g. mail, messages, notes, voicememos).
     /// Repeatable. With no query, lists matching Items newest first.
     #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]

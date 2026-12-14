@@ -5,7 +5,8 @@ mod media;
 
 use super::{
     Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
-    MaterializedItem, MediaHints, ScannedItem, SourceKind, native,
+    MaterializedItem, MediaHints, Participant, ParticipantRole, Participants, ScannedItem,
+    SourceKind, native,
 };
 use mailparse::{DispositionType, MailHeaderMap, ParsedMail};
 use std::{
@@ -21,6 +22,7 @@ pub const MAIL_SCHEME: &str = "mail://";
 
 pub struct AppleMailConnector {
     root: PathBuf,
+    people: RefCell<Participants>,
     hints: RefCell<Option<HashMap<String, MediaHints>>>,
 }
 
@@ -28,6 +30,7 @@ impl AppleMailConnector {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            people: Default::default(),
             hints: Default::default(),
         }
     }
@@ -93,6 +96,37 @@ fn mailbox(relative: &Path) -> String {
     } else {
         names.join("/")
     }
+}
+
+fn participants(mail: &ParsedMail<'_>) -> Vec<Participant> {
+    use mailparse::{MailAddr, addrparse_header};
+    let mut people = Vec::new();
+    for (field, role) in [
+        ("From", ParticipantRole::Sender),
+        ("To", ParticipantRole::Recipient),
+        ("Cc", ParticipantRole::Cc),
+    ] {
+        for header in mail.headers.get_all_headers(field) {
+            // Parse the original header so encoded punctuation stays inside names.
+            let Ok(list) = addrparse_header(header) else {
+                continue;
+            };
+            for entry in list.iter() {
+                let addresses = match entry {
+                    MailAddr::Single(address) => std::slice::from_ref(address),
+                    MailAddr::Group(group) => group.addrs.as_slice(),
+                };
+                for address in addresses {
+                    people.push(Participant::new(
+                        role,
+                        &address.addr,
+                        address.display_name.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    people
 }
 
 struct Message {
@@ -184,6 +218,8 @@ impl Connector for AppleMailConnector {
 
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
         self.hints.take();
+        self.people.take();
+        let mut people = Participants::new();
         let prefix = self.prefix()?;
         let mut items = Vec::new();
         let mut hints = HashMap::new();
@@ -224,7 +260,13 @@ impl Connector for AppleMailConnector {
             });
             message.attachments(&mut items, &mail, &prefix, rel);
             message.sidecars(&mut items, &self.root, &prefix, relative)?;
+            // One envelope covers the message, embedded parts and local sidecars.
+            // As with hints, the first (full) delivery wins a shared sidecar.
+            let addresses = participants(&mail);
             for item in &items[start..] {
+                people
+                    .entry(item.locator.clone())
+                    .or_insert_with(|| addresses.clone());
                 hints
                     .entry(item.locator.clone())
                     .or_insert_with(|| MediaHints {
@@ -233,10 +275,18 @@ impl Connector for AppleMailConnector {
                     });
             }
         }
+        self.people.replace(people);
         self.hints.replace(Some(hints));
         items.sort_by(|a, b| a.locator.cmp(&b.locator));
         items.dedup_by(|a, b| a.locator == b.locator);
         Ok(items)
+    }
+
+    fn participants(&self) -> Result<Participants, ConnectorError> {
+        if self.hints.borrow().is_none() {
+            self.scan()?;
+        }
+        Ok(self.people.borrow().clone())
     }
 
     fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {

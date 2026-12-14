@@ -10,6 +10,9 @@ pub mod browser;
 pub mod icloud;
 pub mod local;
 mod native;
+mod participants;
+pub use participants::{Participant, ParticipantRole, Participants};
+pub(crate) use participants::{name_key, normalize_handle};
 pub mod rclone;
 mod sqlite_ro;
 
@@ -284,6 +287,10 @@ pub trait Connector {
     /// Defaults to [`Self::materialize`].
     fn materialize_preview(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         self.materialize(locator)
+    }
+    /// Structured authors, addressees and members keyed by scanned locator.
+    fn participants(&self) -> Result<Participants, ConnectorError> {
+        Ok(HashMap::new())
     }
     /// Media facts this Connector knows without opening any file, keyed by locator. Used by
     /// the `media_facts` stage before it probes local files; most Connectors know none.

@@ -1,6 +1,6 @@
 //! Read-only iMessage and SMS conversation days from a private chat.db snapshot.
 use super::{
-    ConnectorError, MediaHints, SourceKind,
+    ConnectorError, MediaHints, Participant, ParticipantRole, SourceKind,
     native::{self, Inventory, NativeSource},
     sqlite_ro::{marked, snapshot, table_columns},
 };
@@ -115,6 +115,9 @@ fn message_fields(columns: &HashSet<String>, media: bool) -> String {
         "IS_FROM_ME",
         "HANDLE_ID",
         "DATE_RETRACTED",
+        "IS_RETRACTED",
+        "IS_UNSENT",
+        "DATE_UNSENT",
         "IS_DELETED",
         "DATE_DELETED",
         "ASSOCIATED_MESSAGE_TYPE",
@@ -144,6 +147,12 @@ fn message_fields(columns: &HashSet<String>, media: bool) -> String {
 struct Chat {
     name: Option<String>,
     members: BTreeSet<String>,
+}
+
+fn members(chat: Option<&Chat>) -> impl Iterator<Item = Participant> {
+    chat.into_iter()
+        .flat_map(|c| &c.members)
+        .map(|handle| Participant::new(ParticipantRole::Member, handle, None))
 }
 
 fn chats(
@@ -184,7 +193,8 @@ fn chats(
 
 #[derive(Default)]
 struct Day {
-    senders: BTreeSet<String>,
+    labels: BTreeSet<String>,
+    authors: HashSet<Participant>,
     lines: Vec<(i64, i64, String)>,
 }
 
@@ -258,6 +268,9 @@ impl AppleMessagesConnector {
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 if marked(row, "date_retracted")
+                    || marked(row, "is_retracted")
+                    || marked(row, "is_unsent")
+                    || marked(row, "date_unsent")
                     || marked(row, "is_deleted")
                     || marked(row, "date_deleted")
                 {
@@ -269,14 +282,22 @@ impl AppleMessagesConnector {
                 let message_id = row.get::<_, i64>(1)?;
                 let dt = OffsetDateTime::from_unix_timestamp_nanos(ns.into()).unwrap();
                 let chat = chats.get(&chat_id);
-                let sender = if marked(row, "is_from_me") {
+                let outgoing = marked(row, "is_from_me");
+                let handle = row
+                    .get::<_, i64>("handle_id")
+                    .ok()
+                    .and_then(|id| handles.get(&id));
+                let sender = if outgoing {
                     "Me"
                 } else {
-                    row.get::<_, i64>("handle_id")
-                        .ok()
-                        .and_then(|id| handles.get(&id))
-                        .map(String::as_str)
-                        .unwrap_or("Unknown")
+                    handle.map_or("Unknown", String::as_str)
+                };
+                let author = || {
+                    if outgoing {
+                        Some(Participant::new(ParticipantRole::SelfSender, "me", None))
+                    } else {
+                        handle.map(|id| Participant::new(ParticipantRole::Sender, id, None))
+                    }
                 };
                 if media {
                     if marked(row, "associated_message_type") && message_body(row).is_none() {
@@ -302,8 +323,15 @@ impl AppleMessagesConnector {
                     let id: i64 = row.get("attachment_id")?;
                     let name = chat.and_then(|c| c.name.as_deref()).unwrap_or(sender);
                     let file = path.file_name().unwrap().to_string_lossy();
+                    let locator = format!("{prefix}/attachment/{chat_id}/{message_id}/{id}");
+                    if include_text {
+                        inventory.people.insert(
+                            locator.clone(),
+                            author().into_iter().chain(members(chat)).collect(),
+                        );
+                    }
                     inventory.local(
-                        format!("{prefix}/attachment/{chat_id}/{message_id}/{id}"),
+                        locator,
                         format!("{}/{}/{file}", native::component(name), dt.date()),
                         path,
                         kind,
@@ -325,7 +353,8 @@ impl AppleMessagesConnector {
                     None => continue,
                 };
                 let day = days.entry((chat_id, dt.date())).or_default();
-                day.senders.insert(sender.to_owned());
+                day.labels.insert(sender.to_owned());
+                day.authors.extend(author());
 
                 day.lines.push((
                     ns,
@@ -341,17 +370,17 @@ impl AppleMessagesConnector {
         }
         for ((id, date), mut day) in days {
             if let Some(chat) = chats.get(&id) {
-                day.senders.extend(chat.members.iter().cloned());
+                day.labels.extend(chat.members.iter().cloned());
             }
             day.lines.sort_unstable();
             let latest = day.lines.last().map(|l| l.0);
             let name = chats
                 .get(&id)
                 .and_then(|c| c.name.as_deref())
-                .or_else(|| day.senders.iter().find(|s| *s != "Me").map(String::as_str))
+                .or_else(|| day.labels.iter().find(|s| *s != "Me").map(String::as_str))
                 .unwrap_or("Unknown");
             let participants = day
-                .senders
+                .labels
                 .iter()
                 .map(String::as_str)
                 .collect::<Vec<_>>()
@@ -362,8 +391,16 @@ impl AppleMessagesConnector {
                 text.push_str(&line);
                 text.push('\n');
             }
+            let locator = format!("{prefix}/chat/{id}/{date}");
+            inventory.people.insert(
+                locator.clone(),
+                day.authors
+                    .into_iter()
+                    .chain(members(chats.get(&id)))
+                    .collect(),
+            );
             inventory.text(
-                format!("{prefix}/chat/{id}/{date}"),
+                locator,
                 format!("{}/{date}.txt", native::component(name)),
                 text,
                 latest,

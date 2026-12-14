@@ -34,7 +34,8 @@ impl QueryPlan {
         self.metadata_only
             && self.query.image_path.is_none()
             && self.query.decision_filters.is_empty()
-            && (self.query.source.is_some()
+            && (self.query.has_people()
+                || self.query.source.is_some()
                 || !self.query.source_kinds.is_empty()
                 || !self.query.media_filter.is_empty())
     }
@@ -55,7 +56,8 @@ impl Catalog {
             } else {
                 stripped
             };
-            let residual = if let Some((kind, residual)) = app::extract(text) {
+            let residual = if let Some((kind, residual)) = app::extract(text, now_secs, &mut scoped)
+            {
                 if query.source.is_none() && query.source_kinds.is_empty() {
                     scoped.source_kinds.push(kind);
                 }
@@ -183,6 +185,96 @@ mod tests {
             assert_eq!(plan.metadata_only, topic.is_empty(), "{text}");
             assert_eq!(plan.rerank_text, text);
             assert!(plan.query.media_filter.is_empty() && plan.soft_time_boost.is_none());
+        }
+    }
+
+    #[test]
+    fn app_people_preserve_topics_dates_and_explicit_filters() {
+        let catalog = Catalog::open(":memory:").unwrap();
+        let plan = |text| catalog.plan_search_at(&SearchQuery::new(text), 1_709_251_200);
+        for (text, kind, from, with, topic) in [
+            (
+                "emails from Alex about invoices",
+                AppleMail,
+                Some("Alex"),
+                None,
+                "invoices",
+            ),
+            ("in my emails from Alex", AppleMail, Some("Alex"), None, ""),
+            (
+                "messages with Sarah",
+                AppleMessages,
+                None,
+                Some("Sarah"),
+                "",
+            ),
+            (
+                "emails from Alex Rivera about the cabin",
+                AppleMail,
+                Some("Alex Rivera"),
+                None,
+                "cabin",
+            ),
+            (
+                "messages with Sarah about the cabin last month",
+                AppleMessages,
+                None,
+                Some("Sarah"),
+                "cabin last month",
+            ),
+            (
+                "iMessage from Alex yesterday",
+                AppleMessages,
+                Some("Alex"),
+                None,
+                "yesterday",
+            ),
+            (
+                "emails from yesterday",
+                AppleMail,
+                None,
+                None,
+                "from yesterday",
+            ),
+            (
+                "messages from March 2025",
+                AppleMessages,
+                None,
+                None,
+                "from March 2025",
+            ),
+        ] {
+            let p = plan(text);
+            assert_eq!(p.query.source_kinds, [kind], "{text}");
+            assert_eq!(
+                (p.query.from.as_deref(), p.query.with.as_deref()),
+                (from, with),
+                "{text}"
+            );
+            assert_eq!(p.retrieval_text, topic, "{text}");
+            assert_eq!(p.rerank_text, text);
+        }
+        let dated = plan("iMessage from Alex yesterday");
+        assert!(dated.chronological() && dated.query.media_filter.created_after_ns.is_some());
+        let topic = plan("messages with Sarah about the cabin last month");
+        assert!(topic.soft_time_boost.is_some());
+        assert_eq!(topic.fallback_text.as_deref(), Some("cabin"));
+        let explicit = catalog
+            .plan_search(&SearchQuery::new("emails from Alex about invoices").with_from("Jo"));
+        assert_eq!(explicit.query.from.as_deref(), Some("Jo"));
+        assert_eq!(explicit.retrieval_text, "invoices");
+        let explicit =
+            catalog.plan_search(&SearchQuery::new("messages with Sarah").with_participant("Lee"));
+        assert_eq!(explicit.query.with.as_deref(), Some("Lee"));
+        for text in [
+            "letter from Oregon",
+            "coffee with milk",
+            "photo from yesterday",
+            "messages with attachments",
+            "notes from Alex",
+            "emails about coffee with milk",
+        ] {
+            assert!(!plan(text).query.has_people(), "{text}");
         }
     }
 

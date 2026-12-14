@@ -130,6 +130,21 @@ eidx search --source-kind voicememos --after "last month"
 
 The MCP `search` tool accepts the same names in `source_kinds`, such as `["mail", "notes"]`. A peer that rejects this filter contributes no Matches and returns a warning.
 
+#### Find messages and email by person
+
+```bash
+eidx search --from Alex
+eidx search --source-kind messages --with +15550100123
+eidx search "emails from Alex about invoices"
+eidx search "messages with Sarah about the cabin last month"
+```
+
+`--from` requires an actual sender. Apple Messages returns a whole UTC chat day if the person sent a message that day. Other people on that day may have written the matching words. Use `--from me` for outgoing messages. Each attachment matches its own message’s sender.
+
+`--with` includes senders, To and Cc recipients, and silent chat members. Both filters use handles or display names recorded by the app. A name in the body alone never qualifies. Use the full phone number as stored, including any leading `+`. Everyindex does not look up names in Contacts.
+
+Without a topic, results appear newest first. MCP accepts `from` and `with` on `search`. After upgrading, run a normal `eidx sync` on each machine to populate these fields. A peer that rejects a people filter contributes no Matches and returns a warning. The opt-in Query log records the filter values you supply.
+
 #### Semantic (dense text) search, on by default
 
 Semantic search embeds the text already stored for each **Item** (PDF text, plain text, OCR, transcripts) with a local Ollama model and fuses dense matches into `search`. On the private eval it lifts document recall@10 from 0.40 to 0.95. When nothing clears a confidence floor, `search` still shows the closest **Matches** but marks them as not confident (a stderr note in the CLI, `"confident": false` over MCP), so a likely no-match is flagged while broad requests like "find all beach photos" still return results. On the private eval, confident answers to queries with no real match fall from 1.00 (lexical only) to 0.00. Request phrasing such as "find me all" is ignored, and screenshots and photos stay about even with lexical search. Embedding runs locally (ADR 0012).

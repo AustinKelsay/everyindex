@@ -469,6 +469,19 @@ fn visual_reranking_uses_local_and_embedded_media_and_preserves_ocr() {
         catalog.search(&SearchQuery::new("Crocus")).unwrap().len(),
         3
     );
+    assert_eq!(
+        catalog
+            .search(&SearchQuery::new("").with_participant("mint@example.org"))
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(
+        catalog
+            .search(&SearchQuery::new("").with_participant("team@example.org"))
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(ocr.load(Ordering::Relaxed), 3);
     assert!(side.is_file());
 }
@@ -850,4 +863,223 @@ fn app_phrasing_scopes_topics_and_lists_only_the_requested_sources() {
             assert!(hits[0].locator.ends_with("/note/1"));
         }
     }
+}
+
+#[test]
+fn mail_people_are_structured_addresses_even_on_partial_messages() {
+    use everyindex::connector::ParticipantRole::*;
+    let dir = tempfile::tempdir().unwrap();
+    emlx(
+        &dir.path().join("1.partial.emlx"),
+        "From: =?UTF-8?Q?Alex_Riv=C3=A9ra?= <ALEX@Example.Test>\nTo: Team: Jo <jo@example.test>, ash@example.test;\nCc: Lee <lee@example.test>\n\n",
+    );
+    let mail = AppleMailConnector::new(dir.path());
+    let items = mail.scan().unwrap();
+    assert!(items[0].cloud_only);
+    let people = mail.participants().unwrap();
+    let entries = &people[&items[0].locator];
+    assert_eq!(
+        entries
+            .iter()
+            .map(|p| (p.role, p.handle.as_str(), p.display_name.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (Sender, "alex@example.test", Some("Alex Rivéra")),
+            (Recipient, "jo@example.test", Some("Jo")),
+            (Recipient, "ash@example.test", None),
+            (Cc, "lee@example.test", Some("Lee")),
+        ]
+    );
+}
+
+#[test]
+fn messages_distinguish_members_from_authors_and_track_attachment_only_senders() {
+    use everyindex::connector::ParticipantRole::*;
+    let dir = tempfile::tempdir().unwrap();
+    let db = with_attachments(dir.path());
+    db.execute_batch(
+        "CREATE TABLE chat_handle_join(chat_id,handle_id);
+        INSERT INTO handle VALUES('+1 (555) 010-01.23'),('silent@example.test');
+        INSERT INTO chat_handle_join VALUES(1,2),(1,3);
+        UPDATE message SET attributedBody=NULL, handle_id=2 WHERE rowid=2;",
+    )
+    .unwrap();
+    let source = AppleMessagesConnector::new(dir.path());
+    let items = source.scan().unwrap();
+    let people = source.participants().unwrap();
+    assert_eq!(items.len(), 3);
+    for item in items {
+        let has = |role, handle| {
+            people[&item.locator]
+                .iter()
+                .any(|p| p.role == role && p.handle == handle)
+        };
+        assert!(has(Member, "silent@example.test"));
+        assert!(!has(Sender, "silent@example.test"));
+        assert!(!has(Sender, "fern@example.org"));
+        assert_eq!(
+            has(Sender, "+15550100123"),
+            item.media_kind != ItemMediaKind::Image
+        );
+        assert_eq!(has(SelfSender, "me"), item.media_kind != ItemMediaKind::Pdf);
+    }
+}
+
+#[test]
+fn people_search_is_scoped_before_ranking_and_refreshes_on_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let mail = dir.path().join("mail");
+    let chat = dir.path().join("chat");
+    let db = with_attachments(&chat);
+    db.execute_batch(
+        "CREATE TABLE chat_handle_join(chat_id,handle_id);
+        INSERT INTO handle VALUES('+1 (555) 010-0123');
+        INSERT INTO chat_handle_join VALUES(1,1),(1,2);
+        UPDATE message SET attributedBody=NULL WHERE rowid=2;",
+    )
+    .unwrap();
+    mail_media(&mail);
+    let path = mail.join("123.emlx");
+    emlx(
+        &path,
+        "From: Alex Rivera <ALEX@example.test>\nTo: Alex R <a@example.test>\nCc: Alex Rivera <alex@example.test>\nDate: Fri, 1 Mar 2024 00:00:00 +0000\n\ninvoices",
+    );
+    emlx(
+        &mail.join("124.partial.emlx"),
+        "From: Alex Rivera <alex@example.test>\nDate: Thu, 1 Feb 2024 00:00:00 +0000\n\n",
+    );
+    for n in 0..90 {
+        emlx(
+            &mail.join(format!("other{n}.emlx")),
+            "From: Jo <jo@example.test>\n\ninvoices invoices Alex",
+        );
+    }
+    let mut catalog = Catalog::open(":memory:").unwrap();
+    for (kind, name, root) in [
+        (SourceKind::AppleMessages, "chat", &chat),
+        (SourceKind::AppleMail, "mail", &mail),
+    ] {
+        catalog
+            .register_source(kind, root.to_str().unwrap(), Some(name))
+            .unwrap();
+    }
+    let suite = common::fast_stub_interpreters();
+    catalog.sync_all_sources(&suite).unwrap();
+    let from = |name: &str| SearchQuery::new("").with_from(name);
+    let with = |name: &str| SearchQuery::new("").with_participant(name);
+    for name in ["Alex", "RIVERA", " alex   rivera ", "Alex@Example.Test"] {
+        let hits = catalog.search(&from(name)).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(hits[0].locator.ends_with("123.emlx"));
+        assert!(hits[1].locator.ends_with("124.partial.emlx"));
+    }
+    assert!(catalog.search(&from("Ale")).unwrap().is_empty());
+    assert_eq!(catalog.search(&with("Alex")).unwrap().len(), 2);
+    assert_eq!(
+        catalog
+            .search(&from("Alex").with_participant("a@example.test"))
+            .unwrap()
+            .len(),
+        1
+    );
+    let hit = catalog
+        .search(&SearchQuery::new("invoices").with_from("Alex").with_limit(1))
+        .unwrap();
+    assert_eq!(hit.len(), 1);
+    assert!(hit[0].locator.ends_with("123.emlx"));
+    assert_eq!(catalog.search(&from("Pat’s")).unwrap().len(), 4);
+    for name in ["Team", "lee@example.org"] {
+        assert_eq!(catalog.search(&with(name)).unwrap().len(), 4);
+        assert!(catalog.search(&from(name)).unwrap().is_empty());
+    }
+    assert_eq!(catalog.search(&from("ME")).unwrap().len(), 2);
+    assert!(catalog.search(&with("me")).unwrap().is_empty());
+    assert_eq!(catalog.search(&from("fern@example.org")).unwrap().len(), 2);
+    assert_eq!(catalog.search(&with("+15550100123")).unwrap().len(), 3);
+    assert!(catalog.search(&with("5550100123")).unwrap().is_empty());
+    assert!(catalog.search(&from("+15550100123")).unwrap().is_empty());
+    db.execute_batch("UPDATE message SET date_retracted=1 WHERE rowid=2")
+        .unwrap();
+    catalog.sync_source("chat", &suite).unwrap();
+    assert!(
+        catalog
+            .search(&from("fern@example.org"))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(catalog.search(&with("fern@example.org")).unwrap().len(), 2);
+    emlx(
+        &path,
+        "From: Jo <jo@example.test>\nTo: Alex Rivera <alex@example.test>\n\ninvoices",
+    );
+    fs::remove_file(mail.join("124.partial.emlx")).unwrap();
+    catalog.sync_source("mail", &suite).unwrap();
+    assert!(catalog.search(&from("Alex")).unwrap().is_empty());
+    assert_eq!(catalog.search(&with("Alex")).unwrap().len(), 1);
+    catalog.remove_source("mail").unwrap();
+    assert!(catalog.search(&with("Alex")).unwrap().is_empty());
+}
+
+#[test]
+fn people_filters_intersect_decisions_and_reference_images_before_limit() {
+    use everyindex::catalog::DecisionFilter;
+    use everyindex::interpreter::DecisionResult;
+    let tmp = tempfile::tempdir().unwrap();
+    let mail = tmp.path().join("mail");
+    let sidecar = mail_media(&mail);
+    let chat = tmp.path().join("chat");
+    let db = with_attachments(&chat);
+    let mut cat = Catalog::open(":memory:")
+        .unwrap()
+        .with_visual_interpreter(Box::<common::DeterministicVisual>::default());
+    let suite =
+        common::fast_stub_interpreters().with_visual(Box::<common::DeterministicVisual>::default());
+    for (kind, name, root) in [
+        (SourceKind::AppleMail, "mail", &mail),
+        (SourceKind::AppleMessages, "chat", &chat),
+    ] {
+        cat.register_source(kind, root.to_str().unwrap(), Some(name))
+            .unwrap();
+    }
+    cat.sync_source("mail", &suite).unwrap();
+    let listing = SearchQuery::new("").with_from("Pat’s");
+    assert!(matches!(
+        cat.search(&listing),
+        Err(everyindex::catalog::CatalogError::PeopleSyncRequired)
+    ));
+    assert_eq!(cat.search(&listing.with_source("mail")).unwrap().len(), 4);
+    cat.sync_source("chat", &suite).unwrap();
+    let reference = SearchQuery::from_image(&sidecar).with_limit(1);
+    let hits = cat.search(&reference.clone().with_from("me")).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].locator.contains("/attachment/"));
+    assert!(
+        cat.search(&reference.with_from("fern@example.org"))
+            .unwrap()
+            .is_empty()
+    );
+    for (person, score) in [("me", 0.82), ("Pat’s", 0.99)] {
+        let hit = &cat.search(&SearchQuery::new("").with_from(person)).unwrap()[0];
+        cat.store_decision(
+            hit.item_id,
+            None,
+            &DecisionResult::noul("review", "1", "test", score).unwrap(),
+        )
+        .unwrap();
+    }
+    let decision = SearchQuery::by_decision(DecisionFilter::new("review"))
+        .with_from("me")
+        .with_limit(1);
+    assert_eq!(cat.search(&decision).unwrap()[0].source_name, "chat");
+    db.execute_batch(
+        "ALTER TABLE message ADD COLUMN is_unsent INTEGER;
+        UPDATE message SET is_unsent=1 WHERE rowid=1;",
+    )
+    .unwrap();
+    cat.sync_source("chat", &suite).unwrap();
+    assert!(
+        cat.search(&SearchQuery::new("").with_from("me"))
+            .unwrap()
+            .is_empty()
+    );
 }

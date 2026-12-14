@@ -2,7 +2,7 @@
 //! fingerprinted, without reopening a live database for every Item.
 use super::{
     Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
-    MaterializedItem, MediaHints, ScannedItem, SourceKind,
+    MaterializedItem, MediaHints, Participants, ScannedItem, SourceKind,
 };
 use std::{
     cell::RefCell,
@@ -105,6 +105,7 @@ pub(super) struct Inventory {
     items: Vec<ScannedItem>,
     content: HashMap<String, Content>,
     hints: HashMap<String, MediaHints>,
+    pub(super) people: Participants,
 }
 
 impl Inventory {
@@ -226,6 +227,13 @@ impl<T: NativeSource> Connector for T {
         match self.cache().borrow().as_ref() {
             Some(inventory) => inventory.materialize(locator),
             None => self.load()?.materialize(locator),
+        }
+    }
+
+    fn participants(&self) -> Result<Participants, ConnectorError> {
+        match self.cache().borrow().as_ref() {
+            Some(inventory) => Ok(inventory.people.clone()),
+            None => Ok(self.load()?.people),
         }
     }
 
