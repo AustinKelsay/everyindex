@@ -2,7 +2,7 @@
 use super::{Catalog, SearchQuery, strip_request_phrasing, time_place};
 use crate::catalog::now_epoch_ms;
 
-pub(super) struct QueryPlan {
+pub(crate) struct QueryPlan {
     pub query: SearchQuery,
     pub metadata_only: bool,
     pub retrieval_text: String,
@@ -12,7 +12,27 @@ pub(super) struct QueryPlan {
 }
 
 impl Catalog {
-    pub(super) fn plan_text(&self, query: &SearchQuery, raw_text: &str) -> QueryPlan {
+    pub(crate) fn plan_search(&self, query: &SearchQuery) -> QueryPlan {
+        if query.image_path.is_none()
+            && let Some(text) = query
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            return self.plan_text(query, text);
+        }
+        QueryPlan {
+            query: query.clone(),
+            metadata_only: true,
+            retrieval_text: String::new(),
+            fallback_text: None,
+            rerank_text: String::new(),
+            soft_time_boost: None,
+        }
+    }
+
+    fn plan_text(&self, query: &SearchQuery, raw_text: &str) -> QueryPlan {
         let stripped = strip_request_phrasing(raw_text);
         let raw_text = if stripped.is_empty() {
             raw_text

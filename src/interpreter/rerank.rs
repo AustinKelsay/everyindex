@@ -205,6 +205,11 @@ pub fn fetch_rerank_model_with_timeout(
 
 /// Local search-time relevance probabilities; no indexing or Source access.
 pub trait RerankInterpreter: Send + Sync {
+    /// Avoid requesting remote passages when the caller cannot run the model.
+    fn available(&self) -> bool {
+        true
+    }
+
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError>;
 
     /// Cheap precondition indicating whether [`Self::rerank_images`] is ready to score images.
@@ -552,6 +557,12 @@ impl RerankSubprocessInterpreter {
 }
 
 impl RerankInterpreter for RerankSubprocessInterpreter {
+    fn available(&self) -> bool {
+        self.platform_supported
+            && !self.startup_failed.load(Ordering::SeqCst)
+            && self.availability.as_ref().is_none_or(|ready| ready())
+    }
+
     fn rerank(&self, query: &str, documents: &[String]) -> Result<Vec<f64>, InterpreterError> {
         let response = self.call(&HelperRequest::Rerank { query, documents })?;
         Ok(response.scores.expect("validated under the worker lock"))

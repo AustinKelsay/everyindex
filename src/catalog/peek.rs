@@ -47,6 +47,14 @@ impl Catalog {
     }
 
     pub fn peek(&self, request: &PeekRequest) -> Result<PeekResult> {
+        self.peek_inner(request, false)
+    }
+
+    pub(crate) fn peek_inner(
+        &self,
+        request: &PeekRequest,
+        rerank_preview: bool,
+    ) -> Result<PeekResult> {
         let (mut result, mut resolved_segment) =
             self.resolve_item_and_segment(&request.locator, request.item_id, request.segment_id)?;
 
@@ -219,8 +227,16 @@ impl Catalog {
             let source = self
                 .load_source_for_item(result.item_id)?
                 .ok_or_else(|| CatalogError::SourceNotFound(result.source_name.clone()))?;
-            let connector = self.connector_for_source(&source)?;
-            let materialized = connector.materialize(&result.locator)?;
+            let materialized = if rerank_preview {
+                // Recheck at Peek time in case Sync changed the Source after search.
+                if source.kind == crate::connector::SourceKind::Rclone {
+                    return Ok(result);
+                }
+                self.materialize_preview_for_source(&source, &result.locator)?
+            } else {
+                self.connector_for_source(&source)?
+                    .materialize(&result.locator)?
+            };
             // A video whose only local media is a still preview renders that image.
             let still = crate::connector::is_still_image_path(materialized.path());
             let extracted = if result.media_kind == ItemMediaKind::Image || still {

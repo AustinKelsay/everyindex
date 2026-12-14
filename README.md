@@ -224,7 +224,7 @@ A fact Everyindex could not check is unknown and matches no filter (when capture
 
 ## Search across your Tailnet
 
-One text search runs locally and on enabled Mac and Linux peers in parallel over Tailscale. Peers use built-in retrieval without starting model helpers. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results. Each machine keeps its own Catalog. No cloud index or file replication is required.
+Text, filter and reference-image searches run locally and on enabled Mac and Linux peers in parallel over Tailscale. Your machine embeds the query once. Each peer searches its own Catalog with SQLite and sqlite-vec, skipping missing or incompatible embeddings. Serving searches requires neither MLX nor Ollama. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results. Each machine keeps its own Catalog. No cloud index or file replication is required.
 
 After a local Sync, connect Tailscale and install the peer on the machine you want to search. The command prints the path to a new private token file. Transfer its contents securely to the laptop, set `DESK_TOKEN` there, and replace the example IP with the desk machine’s Tailscale address.
 
@@ -239,6 +239,8 @@ eidx peer list
 eidx peer status --json
 eidx search "workshop" --json
 eidx search "workshop" --peer desk
+eidx --visual search "red bicycle"
+eidx --visual search --image ./sample.jpg --peer desk
 # Paste a locator returned by search, keeping both slashes before an absolute path
 eidx peek 'peer://desk//demo/workshop.mov#0-15000' --keyframe --transcript
 eidx search "workshop" --local-only
@@ -251,9 +253,11 @@ The default `peer.token` sits beside the Catalog (mode 0600). Reinstall without 
 
 Use `--peer desk` to search only that machine or `--local-only` to skip peers. Pass the exact `peer://<name>/<locator>` from a Match to Peek, including any `#start-end` suffix. Only that peer returns the bounded excerpt, keyframe, or transcript.
 
-Federated CLI JSON contains `matches`, `confident` and, when needed, `peer_warnings`. Local-only searches keep their original JSON array. MCP accepts `local_only` and `peer` on `search` and the same locators on `peek`. Reference images and triage stay local. Set `EIDX_LOCAL_ONLY=1` to keep retrieval local or `EIDX_PEER_TIMEOUT_MS` to change the 2,500 ms request timeout.
+Federated CLI JSON contains `matches`, `confident` and, when needed, `peer_warnings`. Local-only searches keep their original JSON array. MCP accepts `local_only` and `peer` on `search` and the same locators on `peek`. MCP `image_path` and `image_item_id` refer to local images. Triage stays local. Older v0.3.0 peers can answer lexical searches. They return a warning for reference-image requests. Set `EIDX_LOCAL_ONLY=1` to keep retrieval local or `EIDX_PEER_TIMEOUT_MS` to change the 2,500 ms request timeout.
 
-**Privacy boundary.** Registering a peer sends it text queries and filters by default. Authorized callers can search the entire served Catalog and page through excerpts. Restrict Tailnet access. HTTP relies on the Tailnet for encryption. The server detects its address with `tailscale ip -4` or accepts `--bind <ip>:7742`. Prefer `--token-file` or environment variables to command-line secrets. Client `--token` stores a secret in `peers.json` (mode 0600) beside the Catalog. See [ADR 0016](docs/adr/0016-federated-tailnet-peer-search.md) for limits and trust assumptions.
+When the local reranker is available, it ranks results across machines together, even for `--peer`. Use `--no-rerank`, `EIDX_RERANK=0` or MCP `rerank: false` to skip this pass. Use `--no-semantic` to disable semantic query embeddings.
+
+**Privacy boundary.** Registered peers receive text, filters and optional semantic or visual query embeddings. A reference image’s bytes and path stay on the caller. Reranking can bring back up to 2,000 characters of evidence per Match and fetch 384 px JPEG previews for up to five visual slots. It skips rclone previews. Authorized callers can search the entire served Catalog and page through excerpts. Restrict Tailnet access. HTTP relies on the Tailnet for encryption. The server detects its address with `tailscale ip -4` or accepts `--bind <ip>:7742`. Prefer `--token-file` or environment variables to command-line secrets. Client `--token` stores a secret in `peers.json` (mode 0600) beside the Catalog. See [ADR 0016](docs/adr/0016-federated-tailnet-peer-search.md) for limits and trust assumptions.
 
 ## Always-On Background Sync (`watch` & macOS `launchd`)
 
@@ -346,6 +350,6 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Privacy Boundary
 
-Each machine keeps its **Catalog** and **Interpreters** local. If you enable [Tailnet peers](#search-across-your-tailnet), they receive your text queries and filters and can return Matches and bounded previews. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
+Each machine keeps its **Catalog** and **Interpreters** local. If you enable [Tailnet peers](#search-across-your-tailnet), they receive text, filters and optional query embeddings and can return Matches, bounded passages and previews. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
 
 The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is separate from the optional peer registry. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.

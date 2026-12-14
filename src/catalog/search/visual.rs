@@ -11,6 +11,19 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
 impl Catalog {
+    // vec0 has one fixed dimension per table. An empty table cannot answer a query.
+    pub(super) fn compatible_visual(&self, vector: &[f32]) -> Result<bool> {
+        let dim = self
+            .conn
+            .query_row(
+                "SELECT vec_length(embedding) FROM vec_embeddings LIMIT 1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(dim == Some(vector.len() as i64))
+    }
+
     fn embedding_count(&self) -> Result<usize> {
         let mut stmt = self
             .conn

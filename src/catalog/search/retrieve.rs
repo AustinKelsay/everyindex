@@ -10,9 +10,58 @@ use super::rerank::{IMAGE_RERANK_MIN_OCR_CHARS, RERANK_CANDIDATE_ITEMS};
 #[derive(Default)]
 pub(super) struct TextBatch {
     pub documents: Vec<String>,
-    pub indices: HashMap<i64, usize>,
+    pub indices: HashMap<ItemKey, usize>,
     pub slots: Vec<usize>,
     pub competitors: Vec<(usize, usize)>, // candidate index, one-based prior rank
+}
+
+impl QueryVectors {
+    // Prefix the Interpreter name with its byte length. Both the name and the
+    // version (e.g. an Ollama model tag plus chunking recipe) can contain ':'.
+    fn semantic_scope(&self) -> Option<(&str, &str)> {
+        if self.semantic_embedding.as_ref()?.len() != TEXT_EMBEDDING_DIM {
+            return None;
+        }
+        let (length, model) = self.semantic_model.as_deref()?.split_once(':')?;
+        model.split_at_checked(length.parse().ok()?)
+    }
+
+    pub(super) fn embed(
+        raw_text: &str,
+        visual: Option<&dyn VisualEmbeddingInterpreter>,
+        text_interpreter: Option<&dyn TextEmbeddingInterpreter>,
+    ) -> Result<Self> {
+        // Only the independent interpreter calls run concurrently; SQLite stays on this thread.
+        let (visual_embedding, query_embedding) = match (visual, text_interpreter) {
+            (Some(visual), Some(text)) => std::thread::scope(|scope| {
+                let semantic = scope.spawn(|| embed_semantic_query(text, raw_text));
+                let visual_embedding = visual.embed_text(raw_text);
+                let query_embedding = match semantic.join() {
+                    Ok(embedding) => embedding,
+                    // A visual error wins, as it did when the calls ran one after the other.
+                    Err(_) if visual_embedding.is_err() => None,
+                    Err(panic) => std::panic::resume_unwind(panic),
+                };
+                (Some(visual_embedding), query_embedding)
+            }),
+            (Some(visual), None) => (Some(visual.embed_text(raw_text)), None),
+            (None, Some(text)) => (None, embed_semantic_query(text, raw_text)),
+            (None, None) => (None, None),
+        };
+        let visual_embedding = match (visual, visual_embedding) {
+            (Some(v), Some(raw)) => Some(l2_normalize_embedding(raw?, v.dimension())?),
+            _ => None,
+        };
+        Ok(Self {
+            visual_embedding,
+            semantic_model: query_embedding
+                .as_ref()
+                .and(text_interpreter)
+                .map(|m| format!("{}:{}{}", m.name().len(), m.name(), m.version())),
+            semantic_embedding: query_embedding,
+            ..Default::default()
+        })
+    }
 }
 
 impl Catalog {
@@ -20,20 +69,34 @@ impl Catalog {
         &self,
         plan: &QueryPlan,
         raw_text: &str,
-        visual: Option<&dyn VisualEmbeddingInterpreter>,
+        source: Embeddings<'_>,
+        context: bool,
     ) -> Result<Pool> {
         let query = &plan.query;
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
         let filtered = !query.decision_filters.is_empty() || !query.media_filter.is_empty();
-        // 3. Check whether we can run hybrid lexical + visual (+ semantic) search for the Source.
-        let active_in_scope = if visual.is_some() {
-            self.active_embedding_count_for_source(query.source.as_deref())?
-        } else {
-            0
+        let (visual, model) = match source {
+            Embeddings::Local(v) => (
+                v.is_some(),
+                self.text_interpreter
+                    .as_deref()
+                    .map(|m| (m.name(), m.version())),
+            ),
+            Embeddings::Provided(v) => (
+                match &v.visual_embedding {
+                    Some(e) => self.compatible_visual(e)?,
+                    None => false,
+                },
+                v.semantic_scope(),
+            ),
         };
-        let semantic_in_scope = match self.text_interpreter.as_deref() {
-            Some(_) => self.active_text_chunk_count_for_source(query.source.as_deref())? > 0,
+        let active_in_scope =
+            visual && self.active_embedding_count_for_source(query.source.as_deref())? > 0;
+        let semantic_in_scope = match model {
+            Some(model) => {
+                self.active_text_chunk_count_for_source(query.source.as_deref(), model)? > 0
+            }
             None => false,
         };
         let candidate_limit = limit.max(if filtered {
@@ -41,7 +104,7 @@ impl Catalog {
         } else {
             CANDIDATE_DEPTH
         });
-        if active_in_scope == 0 && !semantic_in_scope {
+        if !active_in_scope && !semantic_in_scope {
             let hits = self.search_lexical_fts(
                 raw_text,
                 query.source.as_deref(),
@@ -61,7 +124,7 @@ impl Catalog {
                     )
                 })
                 .collect();
-            return self.prepare_pool(plan, hits, evidence, false);
+            return self.prepare_pool(plan, hits, evidence, false, context);
         }
 
         let (exact_lexical_hits, or_fallback_hits) = self.search_lexical_fts_tiered(
@@ -71,47 +134,44 @@ impl Catalog {
             max_snippet_chars,
         )?;
 
-        let text_interpreter = self
-            .text_interpreter
+        let local;
+        let vectors = match source {
+            Embeddings::Provided(v) => v,
+            Embeddings::Local(visual) => {
+                local = QueryVectors::embed(
+                    raw_text,
+                    visual.filter(|_| active_in_scope),
+                    self.text_interpreter
+                        .as_deref()
+                        .filter(|_| semantic_in_scope),
+                )?;
+                &local
+            }
+        };
+        let visual_hits = if let Some(embedding) = vectors
+            .visual_embedding
+            .as_deref()
+            .filter(|_| active_in_scope)
+        {
+            self.search_visual_knn(
+                embedding,
+                query.source.as_deref(),
+                candidate_limit,
+                max_snippet_chars,
+                query.min_visual_similarity,
+            )?
+        } else {
+            Vec::new()
+        };
+        let query_embedding = vectors
+            .semantic_embedding
             .as_deref()
             .filter(|_| semantic_in_scope);
-        let visual = visual.filter(|_| active_in_scope > 0);
-
-        // Only the independent interpreter calls run concurrently; SQLite stays on this thread.
-        let (visual_embedding, query_embedding) = match (visual, text_interpreter) {
-            (Some(visual), Some(text)) => std::thread::scope(|scope| {
-                let semantic = scope.spawn(|| embed_semantic_query(text, raw_text));
-                let visual_embedding = visual.embed_text(raw_text);
-                let query_embedding = match semantic.join() {
-                    Ok(embedding) => embedding,
-                    // A visual error wins, as it did when the calls ran one after the other.
-                    Err(_) if visual_embedding.is_err() => None,
-                    Err(panic) => std::panic::resume_unwind(panic),
-                };
-                (Some(visual_embedding), query_embedding)
-            }),
-            (Some(visual), None) => (Some(visual.embed_text(raw_text)), None),
-            (None, Some(text)) => (None, embed_semantic_query(text, raw_text)),
-            (None, None) => (None, None),
-        };
-        let visual_hits = match (visual, visual_embedding) {
-            (Some(visual), Some(embedding)) => {
-                let normalized = l2_normalize_embedding(embedding?, visual.dimension())?;
-                self.search_visual_knn(
-                    &normalized,
-                    query.source.as_deref(),
-                    candidate_limit,
-                    max_snippet_chars,
-                    query.min_visual_similarity,
-                )?
-            }
-            _ => Vec::new(),
-        };
-
         let dense_available = query_embedding.is_some();
-        let dense = if let Some(embedding) = query_embedding {
+        let dense = if let (Some(embedding), Some(model)) = (query_embedding, model) {
             self.search_semantic_knn(
-                &embedding,
+                embedding,
+                model,
                 query.source.as_deref(),
                 SEMANTIC_DENSE_DEPTH,
                 max_snippet_chars,
@@ -126,7 +186,13 @@ impl Catalog {
             dense,
             candidate_limit,
         );
-        self.prepare_pool(plan, hits, evidence, active_in_scope > 0 && dense_available)
+        self.prepare_pool(
+            plan,
+            hits,
+            evidence,
+            active_in_scope && dense_available,
+            context,
+        )
     }
 
     fn prepare_pool(
@@ -135,6 +201,7 @@ impl Catalog {
         hits: Vec<Match>,
         mut evidence: HashMap<CandidateKey, RetrievalEvidence>,
         both_embeddings: bool,
+        context: bool,
     ) -> Result<Pool> {
         let mut hits = self.apply_item_filters(hits, &plan.query, usize::MAX)?;
         // Strict FTS can return multiple Interpretations for one scope.
@@ -142,10 +209,8 @@ impl Catalog {
         hits.retain(|m| seen.insert((m.item_id, m.segment_id)));
         let base_len = hits.len();
         let mut passages = HashMap::new();
-        let enabled = base_len > 0
-            && self.reranker.is_some()
-            && plan.query.rerank.unwrap_or(self.rerank_enabled);
-        let mut transcript_slots = Vec::new();
+        let enabled = base_len > 0 && context;
+        let mut transcript_slots = HashMap::new();
         if enabled {
             // Count the first three eligible transcripts *before* removing
             // overlap with the fused window. An overlap keeps its fused prior.
@@ -156,9 +221,9 @@ impl Catalog {
                 .enumerate()
             {
                 if let Some(i) = hits.iter().position(|m| m.item_id == extra.item_id) {
-                    transcript_slots.push((i, None));
+                    transcript_slots.insert(i, rank);
                 } else {
-                    transcript_slots.push((hits.len(), Some(21 + rank)));
+                    transcript_slots.insert(hits.len(), rank);
                     hits.push(extra);
                 }
             }
@@ -201,7 +266,8 @@ impl Catalog {
         );
         let candidates = hits
             .into_iter()
-            .map(|hit| {
+            .enumerate()
+            .map(|(slot, hit)| {
                 let id = hit.item_id;
                 Candidate {
                     item_locator: locators.get(&id).cloned().unwrap_or_default(),
@@ -209,39 +275,46 @@ impl Catalog {
                     duplicate: duplicates.contains(&id),
                     in_window: in_window.contains(&id),
                     rerank: Default::default(),
+                    provisional: slot >= base_len,
+                    transcript_rank: transcript_slots.get(&slot).copied(),
+                    rerank_text: passages.remove(&id),
+                    visual_previewable: false,
+                    ocr_chars: None,
                     hit,
                 }
             })
             .collect::<Vec<_>>();
-        let text = if enabled {
-            self.text_batch(
-                &candidates,
-                base_len,
-                &plan.rerank_text,
-                &mut passages,
-                transcript_slots,
-            )
-            .ok()
-            .flatten()
-        } else {
-            None
-        };
         Ok(Pool {
             candidates,
             base_len,
-            text,
             both_embeddings,
+            confident: false,
         })
     }
 
-    fn text_batch(
-        &self,
-        candidates: &[Candidate],
-        base_len: usize,
-        text: &str,
-        passages: &mut HashMap<i64, String>,
-        transcripts: Vec<(usize, Option<usize>)>,
-    ) -> Result<Option<TextBatch>> {
+    pub(super) fn candidate_passage(&self, c: &Candidate, text: &str) -> Result<String> {
+        if c.hit.media_kind == ItemMediaKind::Image {
+            let chars = if c.hit.peer.is_some() {
+                c.ocr_chars.unwrap_or_default()
+            } else {
+                self.ocr_chars(c.hit.item_id)?
+            };
+            if chars < IMAGE_RERANK_MIN_OCR_CHARS {
+                return Ok(String::new());
+            }
+        }
+        if let Some(passage) = &c.rerank_text {
+            return Ok(passage.clone());
+        }
+        if c.hit.peer.is_some() {
+            return Ok(c.hit.snippet.clone());
+        }
+        self.rerank_passage(c.hit.item_id, text)
+    }
+
+    pub(super) fn text_batch(&self, pool: &Pool, text: &str) -> Result<Option<TextBatch>> {
+        let candidates = &pool.candidates;
+        let base_len = pool.base_len;
         let mut batch = TextBatch::default();
         let mut distinct = HashSet::new();
         for (rank, (slot, c)) in candidates[..base_len]
@@ -250,23 +323,18 @@ impl Catalog {
             .filter(|(_, c)| !c.duplicate)
             .enumerate()
         {
-            let m = &c.hit;
-            if distinct.len() >= RERANK_CANDIDATE_ITEMS && !distinct.contains(&m.item_id) {
+            let id = c.item_key();
+            if distinct.len() >= RERANK_CANDIDATE_ITEMS && !distinct.contains(&id) {
                 break;
             }
-            if distinct.insert(m.item_id) {
-                if m.media_kind == ItemMediaKind::Image
-                    && !self.image_has_rerankable_text(m.item_id)?
-                {
-                    continue;
-                }
-                let passage = self.cached_passage(passages, m.item_id, text)?;
+            if distinct.insert(id.clone()) {
+                let passage = self.candidate_passage(c, text)?;
                 if passage.trim().chars().count() >= 20 {
-                    batch.indices.insert(m.item_id, batch.documents.len());
-                    batch.documents.push(passage.to_owned());
+                    batch.indices.insert(id.clone(), batch.documents.len());
+                    batch.documents.push(passage);
                 }
             }
-            if batch.indices.contains_key(&m.item_id) {
+            if batch.indices.contains_key(&id) {
                 batch.slots.push(slot);
                 batch.competitors.push((slot, rank + 1));
             }
@@ -274,26 +342,31 @@ impl Catalog {
         if batch.slots.is_empty() {
             return Ok(None);
         }
-        for (slot, rank) in transcripts {
+        let mut transcripts: Vec<_> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, c)| Some((slot, c.transcript_rank?)))
+            .collect();
+        transcripts.sort_by_key(|&(_, rank)| rank);
+        for (index, (slot, _)) in transcripts.into_iter().take(3).enumerate() {
             let c = &candidates[slot];
-            let id = c.hit.item_id;
+            let id = c.item_key();
             if c.duplicate || batch.indices.contains_key(&id) {
                 continue;
             }
-            let rank =
-                rank.unwrap_or_else(|| candidates[..=slot].iter().filter(|c| !c.duplicate).count());
+            let rank = if c.provisional {
+                21 + index
+            } else {
+                candidates[..=slot].iter().filter(|c| !c.duplicate).count()
+            };
             batch.indices.insert(id, batch.documents.len());
-            batch.documents.push(
-                passages
-                    .remove(&id)
-                    .expect("eligible transcript has a passage"),
-            );
+            batch.documents.push(self.candidate_passage(c, text)?);
             batch.competitors.push((slot, rank));
         }
         Ok(Some(batch))
     }
 
-    fn cached_passage<'a>(
+    pub(super) fn cached_passage<'a>(
         &self,
         passages: &'a mut HashMap<i64, String>,
         id: i64,
@@ -308,13 +381,13 @@ impl Catalog {
 
     /// Screenshots and scanned pages carry real text in their OCR; photos carry little or none.
     /// Only images with at least [`IMAGE_RERANK_MIN_OCR_CHARS`] characters of OCR take part.
-    pub(super) fn image_has_rerankable_text(&self, item_id: i64) -> Result<bool> {
+    pub(super) fn ocr_chars(&self, item_id: i64) -> Result<usize> {
         let chars: i64 = self.conn.query_row(
             "SELECT COALESCE(SUM(LENGTH(content)), 0) FROM interpretations WHERE item_id=?1 AND kind='ocr'",
             [item_id],
             |r| r.get(0),
         )?;
-        Ok(chars >= IMAGE_RERANK_MIN_OCR_CHARS)
+        Ok(chars as usize)
     }
 
     fn transcript_or_candidates(

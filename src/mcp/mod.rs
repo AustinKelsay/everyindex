@@ -198,8 +198,8 @@ impl McpServer {
                     Some("search") => {
                         let props = &mut tool["inputSchema"]["properties"];
                         props["local_only"] = json!({"type":"boolean","description":"Keep this search on the local machine."});
-                        props["peer"] = json!({"type":"string","description":"Search only this registered peer. Incompatible with local_only and image queries."});
-                        " Text and filter searches also query enabled peers by default. Check peer_warnings for partial results. Use the full peer:// locator for remote Peek, since IDs are machine-local."
+                        props["peer"] = json!({"type":"string","description":"Search only this registered peer. Incompatible with local_only. Reference images are embedded on this machine."});
+                        " Searches also send text, filters and optional query embeddings to enabled peers by default. Raw reference images stay here. Check peer_warnings for partial results. Use the full peer:// locator for remote Peek, since IDs are machine-local."
                     }
                     Some("peek") => " Pass the complete peer:// locator to read a remote Match.",
                     _ => continue,
@@ -229,7 +229,7 @@ impl McpServer {
     fn handle_initialize(&self, id: Value, _params: &Value) -> Value {
         let mut instructions = privacy_boundary_notice().to_owned();
         if crate::peer::enabled(&self.catalog) {
-            instructions.push_str(" Peer search is enabled. Text queries and filters go to registered machines unless local_only is true. Remote Peek sends the locator to its named machine.");
+            instructions.push_str(" Peer search is enabled. Text, filters and optional query embeddings go to registered machines unless local_only is true. The local reranker can request bounded passages and 384 px previews. Raw reference images stay here. Remote Peek sends the locator to its named machine.");
         }
         jsonrpc_ok(
             id,
@@ -982,7 +982,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "rerank": {
                         "type": "boolean",
-                        "description": "Opt in to local text reranking (or disable the server default); failures preserve original results."
+                        "description": "Enable or disable caller-side text and visual reranking across all searched machines. Failures preserve the earlier ranking."
                     },
                     "min_visual_similarity": {
                         "type": "number",

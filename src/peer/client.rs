@@ -4,7 +4,11 @@ use super::{
     registry::Peer,
     safe_ip,
 };
-use crate::catalog::{Catalog, PeekRequest, PeekResult, PeekView, SearchOutcome, SearchQuery};
+use crate::catalog::search::{Embeddings, Pool, QueryVectors};
+use crate::catalog::{
+    Catalog, Match, PeekRequest, PeekResult, PeekView, SearchOutcome, SearchQuery,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, io, path::Path, thread, time::Duration};
 use ureq::{
@@ -62,6 +66,7 @@ pub struct FederatedSearch {
     pub federated: bool,
 }
 
+const BAD_REQUEST: &str = "peer rejected request (400)";
 type Remote<T> = Result<T, &'static str>;
 
 fn timeout() -> Duration {
@@ -109,6 +114,7 @@ impl Peer {
         }
         .map_err(|e| match e {
             ureq::Error::StatusCode(401 | 403) => "unauthorized",
+            ureq::Error::StatusCode(400) => BAD_REQUEST,
             ureq::Error::StatusCode(_) => "peer rejected request",
             ureq::Error::Timeout(_) => "timed out",
             _ => "unreachable",
@@ -118,32 +124,49 @@ impl Peer {
         }
         response
             .body_mut()
+            .with_config()
+            .limit(super::protocol::MAX_RESPONSE as u64)
             .read_json()
             .map_err(|_| "invalid or incomplete peer response")
     }
 
-    fn search(&self, q: &SearchQuery) -> Remote<SearchOutcome> {
-        let request = Search {
-            query: q.text.clone(),
-            limit: Some(q.limit),
-            source: q.source.clone(),
-            media_filter: q.media_filter.clone(),
-            decision_filters: q.decision_filters.clone(),
-            max_snippet_chars: Some(q.max_snippet_chars),
-            ..Default::default()
+    fn search(&self, q: &SearchQuery, vectors: &QueryVectors, context: bool) -> Remote<Pool> {
+        let send = |request: Search| {
+            self.request(
+                "/v1/search",
+                Some(serde_json::to_vec(&request).map_err(|_| "invalid query")?),
+            )
         };
-        let mut remote: SearchOutcome = self.request(
-            "/v1/search",
-            Some(serde_json::to_vec(&request).map_err(|_| "invalid query")?),
-        )?;
+        let mut request = Search::new(q, vectors, context);
+        let limit = if context {
+            crate::mcp::MAX_MCP_SEARCH_LIMIT
+        } else {
+            q.limit.clamp(1, crate::mcp::MAX_MCP_SEARCH_LIMIT)
+        };
+        request.limit = Some(limit);
+        let mut legacy = false;
+        let mut remote: Pool = match send(request) {
+            Err(BAD_REQUEST)
+                if !vectors.visual_only
+                    && (context
+                        || vectors.visual_embedding.is_some()
+                        || vectors.semantic_embedding.is_some()) =>
+            {
+                legacy = true;
+                let mut fallback = Search::new(q, &QueryVectors::default(), false);
+                fallback.limit = Some(limit);
+                send(fallback)?
+            }
+            result => result?,
+        };
         let max_chars = q.max_snippet_chars.clamp(
             crate::mcp::MIN_MCP_SNIPPET_CHARS,
             crate::mcp::MAX_MCP_SNIPPET_CHARS,
         );
-        remote
-            .matches
-            .truncate(q.limit.clamp(1, crate::mcp::MAX_MCP_SEARCH_LIMIT));
-        for m in &mut remote.matches {
+        remote.candidates.truncate(limit);
+        remote.bound_context(legacy);
+        for candidate in &mut remote.candidates {
+            let m = &mut candidate.hit;
             if let Some((end, _)) = m.snippet.char_indices().nth(max_chars) {
                 m.snippet.truncate(end);
             }
@@ -154,6 +177,34 @@ impl Peer {
             m.locator = format_peer_locator(&self.name, &m.locator);
         }
         Ok(remote)
+    }
+
+    fn preview(&self, hit: &Match, locator: &str, dim: u32) -> Option<Vec<u8>> {
+        let mut req = PeekRequest::new(locator);
+        req.views = vec![PeekView::Keyframe];
+        req.keyframe_max_dim = dim;
+        req.segment_id = hit.segment_id;
+        let result = self.peek(locator, &req, true).ok()?;
+        if result.item_id != hit.item_id {
+            return None;
+        }
+        let frame = result.keyframe?;
+        // Bound allocation before decoding. Check the JPEG itself before handing
+        // any peer-controlled bytes to the local model's image decoder.
+        const MAX_JPEG: usize = 1024 * 1024;
+        if frame.mime_type != "image/jpeg"
+            || frame.width.min(frame.height) == 0
+            || frame.byte_len > MAX_JPEG
+            || frame.data_base64.len() > MAX_JPEG.div_ceil(3) * 4
+        {
+            return None;
+        }
+        let bytes = STANDARD.decode(frame.data_base64).ok()?;
+        (bytes.len() == frame.byte_len
+            && bytes.ends_with(&[0xff, 0xd9])
+            && crate::interpreter::video::parse_jpeg_dimensions(&bytes)
+                == Some((frame.width, frame.height)))
+        .then_some(bytes)
     }
 
     fn probe(&self) -> PeerStatus {
@@ -204,17 +255,14 @@ fn local_only() -> bool {
 type ResultBox<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Run local retrieval on the calling thread and merge enabled peers in registry order.
-/// Reference-image retrieval stays local. A named peer never falls back to local results.
+/// A named peer never falls back to local results.
 pub fn search(
     catalog: &Catalog,
     q: &SearchQuery,
     only_local: bool,
     target: Option<&str>,
 ) -> ResultBox<FederatedSearch> {
-    let skip = only_local
-        || local_only()
-        || q.image_path.is_some()
-        || catalog.path == Path::new(":memory:");
+    let skip = only_local || local_only() || catalog.path == Path::new(":memory:");
     let peers = if skip {
         Vec::new()
     } else {
@@ -227,7 +275,7 @@ pub fn search(
     if peers.is_empty() {
         if target.is_some() {
             return Err(if skip {
-                "peer targeting is incompatible with local-only or reference-image search"
+                "peer targeting is incompatible with local-only search"
             } else {
                 "unknown or disabled peer"
             }
@@ -239,25 +287,36 @@ pub fn search(
             federated: false,
         });
     }
+    let mut plan = catalog.plan_search(q);
+    let context = catalog.federated_rerank(&plan);
+    plan.query.rerank = Some(context);
+    let vectors = &catalog.federated_vectors(&plan)?;
     thread::scope(|s| {
         let handles: Vec<_> = peers
             .iter()
-            .map(|p| (p, s.spawn(move || p.search(q))))
+            .map(|p| (p, s.spawn(move || p.search(q, vectors, context))))
             .collect();
-        let mut outcome = if target.is_some() {
-            SearchOutcome {
-                matches: vec![],
-                confident: false,
-            }
-        } else {
-            catalog.search_closest(q)?
+        let mut pools = Vec::new();
+        let mut outcome = SearchOutcome {
+            matches: vec![],
+            confident: false,
         };
+        if target.is_none() {
+            if context {
+                pools.push(catalog.candidates(&plan, vectors)?);
+            } else {
+                outcome = catalog.search_plan(&plan, Embeddings::Provided(vectors))?;
+            }
+        }
         let mut peer_warnings = Vec::new();
         for (peer, h) in handles {
             match h.join().unwrap_or(Err("peer request failed")) {
+                Ok(remote) if context => pools.push(remote),
                 Ok(remote) => {
                     outcome.confident |= remote.confident;
-                    outcome.matches.extend(remote.matches);
+                    outcome
+                        .matches
+                        .extend(remote.candidates.into_iter().map(|c| c.hit));
                 }
                 Err(message) => peer_warnings.push(PeerWarning {
                     peer: peer.name.clone(),
@@ -265,13 +324,23 @@ pub fn search(
                 }),
             }
         }
-        // Stable sorting retains each Catalog's own ordering among equal scores.
-        outcome.matches.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.peer.cmp(&b.peer))
-        });
-        outcome.matches.truncate(q.limit.max(1));
+        if context {
+            outcome = catalog.rank(Pool::merge(pools), &plan, &|hit, dim| {
+                let (name, locator) = parse_peer_locator(&hit.locator)?;
+                peers
+                    .iter()
+                    .find(|p| p.name == name)?
+                    .preview(hit, locator, dim)
+            });
+        } else {
+            // Stable sorting retains each Catalog's own ordering among equal scores.
+            outcome.matches.sort_by(|a, b| {
+                b.score
+                    .total_cmp(&a.score)
+                    .then_with(|| a.peer.cmp(&b.peer))
+            });
+            outcome.matches.truncate(q.limit.max(1));
+        }
         Ok(FederatedSearch {
             outcome,
             peer_warnings,
@@ -294,45 +363,53 @@ pub fn peek(catalog: &Catalog, req: &PeekRequest) -> ResultBox<PeekResult> {
         .into_iter()
         .find(|p| p.enabled && p.name == name)
         .ok_or("unknown or disabled peer")?;
-    let p = Peek {
-        locator: remote.into(),
-        max_chars: Some(req.max_chars),
-        offset: req.offset,
-        keyframe: req.views.contains(&PeekView::Keyframe),
-        transcript: req.views.contains(&PeekView::Transcript),
-        max_keyframe_dim: Some(req.keyframe_max_dim),
-        segment_id: req.segment_id,
-        views: Some(req.views.clone()),
-    };
-    let mut result: PeekResult = peer.request("/v1/peek", Some(serde_json::to_vec(&p)?))?;
-    // A misconfigured endpoint must not bypass the caller's MCP budgets.
-    let max_chars = req.max_chars.clamp(1, crate::mcp::MAX_MCP_PEEK_CHARS);
-    let dim = req.keyframe_max_dim.clamp(
-        crate::mcp::MIN_MCP_KEYFRAME_DIM,
-        crate::mcp::MAX_MCP_KEYFRAME_DIM,
-    );
-    if result.locator.is_empty()
-        || result.locator.starts_with("peer://")
-        || result
-            .excerpts
-            .iter()
-            .any(|e| e.text.chars().count() > max_chars)
-        || result
-            .transcript
-            .as_ref()
-            .is_some_and(|t| !p.transcript || t.text.chars().count() > max_chars)
-        || result
-            .keyframe
-            .as_ref()
-            .is_some_and(|k| !p.keyframe || k.width.max(k.height) > dim)
-    {
-        return Err("invalid peer preview".into());
+    peer.peek(remote, req, false)
+}
+
+impl Peer {
+    fn peek(&self, remote: &str, req: &PeekRequest, rerank_preview: bool) -> ResultBox<PeekResult> {
+        let name = &self.name;
+        let p = Peek {
+            rerank_preview,
+            locator: remote.into(),
+            max_chars: Some(req.max_chars),
+            offset: req.offset,
+            keyframe: req.views.contains(&PeekView::Keyframe),
+            transcript: req.views.contains(&PeekView::Transcript),
+            max_keyframe_dim: Some(req.keyframe_max_dim),
+            segment_id: req.segment_id,
+            views: Some(req.views.clone()),
+        };
+        let mut result: PeekResult = self.request("/v1/peek", Some(serde_json::to_vec(&p)?))?;
+        // A misconfigured endpoint must not bypass the caller's MCP budgets.
+        let max_chars = req.max_chars.clamp(1, crate::mcp::MAX_MCP_PEEK_CHARS);
+        let dim = req.keyframe_max_dim.clamp(
+            crate::mcp::MIN_MCP_KEYFRAME_DIM,
+            crate::mcp::MAX_MCP_KEYFRAME_DIM,
+        );
+        if result.locator.is_empty()
+            || result.locator.starts_with("peer://")
+            || result
+                .excerpts
+                .iter()
+                .any(|e| e.text.chars().count() > max_chars)
+            || result
+                .transcript
+                .as_ref()
+                .is_some_and(|t| !p.transcript || t.text.chars().count() > max_chars)
+            || result
+                .keyframe
+                .as_ref()
+                .is_some_and(|k| !p.keyframe || k.width.max(k.height) > dim)
+        {
+            return Err("invalid peer preview".into());
+        }
+        result.locator = format_peer_locator(name, &result.locator);
+        if let Some(seg) = &mut result.segment {
+            seg.timestamp_locator = format_peer_locator(name, &seg.timestamp_locator);
+        }
+        Ok(result)
     }
-    result.locator = format_peer_locator(name, &result.locator);
-    if let Some(seg) = &mut result.segment {
-        seg.timestamp_locator = format_peer_locator(name, &seg.timestamp_locator);
-    }
-    Ok(result)
 }
 
 pub(crate) fn enabled(catalog: &Catalog) -> bool {
