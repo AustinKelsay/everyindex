@@ -34,11 +34,12 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   const at = (id: string) => scenes.find((s) => s.id === id)!.start;
   const changes: [number, number[]][] = [
     [0, C.Am9], [3, C.G69],
+    [at("people"), C.Em7], [at("people")+4, C.Fmaj9], [at("people")+5.5, C.Cmaj9],
     [at("reveal"), C.Cmaj9], [at("reveal")+3, C.Fmaj9],
+    [at("peers"), C.Am9], [at("peers")+2, C.Fmaj9], [at("peers")+5, C.Cmaj9],
     [at("sources"), C.G69], [at("sources")+3, C.Em7],
     [at("video"), C.Am9], [at("video")+3, C.G69], [at("video")+5, C.Cmaj9],
     [at("photo"), C.Fmaj9], [at("photo")+3, C.Cmaj9], [at("photo")+6, C.G69],
-    [at("peers"), C.Am9], [at("peers")+2, C.Fmaj9], [at("peers")+5, C.Cmaj9],
     [at("model"), C.Em7], [at("model")+2, C.Am9],
     [at("size"), C.Fmaj9],
     [at("tools"), C.Am9], [at("tools")+3, C.Fmaj9],
@@ -131,7 +132,7 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
     const t = beat*.5;
     const notes = changes.filter(([start]) => start<=t).at(-1)![1];
     const bass = notes[0] / (notes[0] > 100 ? 2 : 1);
-    const sparse = t < at("reveal") || t >= at("privacy");
+    const sparse = t < at("people") || t >= at("privacy");
     const typing = scenes.some(s => s.query && t>=s.start && t<s.start+s.snap!);
     if (!sparse || beat%2===0) {
       voice(t, .36, 0, x => .125*Math.exp(-14*x)*Math.sin(tau*(52*x+2.5*(1-Math.exp(-44*x)))));
@@ -162,6 +163,11 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
       rise(s.start+s.snap!, .42);
       chime(s.start+s.snap!, 659.25, -.15, .062, .45);
       chime(s.start+s.snap!+.125, 987.77, .15, .042, .61);
+    }
+    if (s.reply != null) {
+      // The incoming message answers the two high notes of the Contacts match.
+      chime(s.start+s.reply, 523.25, -.2, .072, .65);
+      chime(s.start+s.reply+.125, 783.99, .2, .061, .86);
     }
     s.samples?.forEach((dt,i) => tap(s.start+dt, 400+160*i, (i-1)*.38, .07));
     s.cards?.forEach((dt,i) => {

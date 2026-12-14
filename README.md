@@ -1,38 +1,26 @@
 # Everyindex (`eidx`)
 
-**One read-only search across nine sources and your trusted Tailscale peers.**
+**Find it the way you remember it.** Search ten read-only sources on one machine or across trusted Macs and Linux machines on your private Tailscale network.
 
-Everyindex v0.3.0 adds Notes, Voice Memos, browser bookmarks and history, Messages, and Mail to Mac folders, Photos, iCloud Drive, and Google Drive. Search your Mac alone or include other Macs and Linux machines on your Tailnet.
+```bash
+eidx search "messages with Sarah about the cabin last month"
+```
 
-[![Walkthrough Video Poster](marketing/out/poster.png)](./guide/GUIDE.md)
+In **v0.4.0**, that sentence selects Messages, looks up Sarah’s phone number in the Contacts export you chose to index, and limits the search to last month. Try the same query from [Raycast](#quick-search-in-raycast) or an [AI Agent](#read-only-mcp-server).
 
-> **Explore visually:** [Interactive Visual Guide (`guide/index.html`)](./guide/index.html) · [Widescreen PDF Guide (release asset)](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown Guide (`guide/GUIDE.md`)](./guide/GUIDE.md) · [Video Contact Sheet](./marketing/out/video-contact-sheet.png) · [Chapters (`chapters.json`)](./marketing/out/chapters.json)
+[![Everyindex v0.4.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
 
-Find a phrase on a slide, a lighthouse you remember, or the note that went with it. Each machine keeps its own SQLite **Catalog** (`FTS5` + `sqlite-vec`) of where **Items** live and what they contain. You and your AI **Agents** can **Search** for compact **Matches**, **Peek** at a short excerpt or frame, and **Triage** with Clef. Everyindex never moves, edits, or deletes a Source file.
-
----
-
-## How It Works
-
-| Layer | Responsibility | Shipped Implementations |
-| --- | --- | --- |
-| **Connectors** | Read nine kinds of **Sources** in place | Local folders, iCloud Drive (skips evicted files), Apple Photos (uses local previews), Google Drive via `rclone`, Apple Notes, Apple Voice Memos, browser bookmarks and history (Ardia or Safari), Apple Messages (iMessage and SMS), Apple Mail |
-| **Tailnet peers** | [Search across machines](#search-across-your-tailnet) without replicating Catalogs | Opt-in parallel search on Mac and Linux, machine-tagged Matches, bounded Peek via `peer://` |
-| **Interpreters** | Extract searchable meaning locally on Apple Silicon; cached per stage in `interpreter_runs` | **Apple Vision OCR**, **`pdftotext`**, **Clipstral MLX** (`8bit` default, `15s` video **Segments**, macOS `sips`/`ffmpeg` fallback for `.HEIC` & oversized PNGs), **Whisper** (`whisper-cli -mc 0 -sns`), **Clef** (`clef-flash` 9B default; `clef` 27B via `--clef-model clef`, `<= 1024px` JPEG render) |
-| **Search & Peek** | Two-stage bounded retrieval so **Agents** never flood context | Tiered hybrid RRF (**exact lexical > visual >= 0.18 > lexical OR fallback**) + dense semantic text + unified local MLX multimodal reranking (`Qwen3-VL-Reranker-2B` for text, joint image+OCR screenshots, photos & video frames), offline date/place & media filters, reference-image similarity (`exclude_self` by default), **Decision** filters, and bounded `peek` excerpts, keyframes, and transcripts |
-| **Triage** | Typed, calibrated **Decisions** over **Matches** or message lists | Clef `noul` / `choice` / `score` questions with confidence and score thresholds; **Decisions** are stored in the **Catalog** only, never written to a **Source** |
-
----
+[76-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
 
 ## Quick Start
 
-### Install (Apple Silicon macOS or Linux x86_64 and arm64)
+### Install on macOS or Linux
 
-The installer selects a checksum-verified tarball for Apple Silicon or glibc Linux and installs `eidx` and shell completions under `~/.local`. Add `~/.local/bin` to your PATH. Apple Vision OCR and the bundled MLX helpers require a Mac.
+Prebuilt releases support **macOS on Apple Silicon** and **glibc Linux on x86_64 or arm64**. The installer verifies the checksum and installs `eidx` and shell completions under `~/.local`. Apple Vision OCR and the bundled MLX helpers require a Mac.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
-eidx doctor
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 For media and PDF tools, use `brew install ffmpeg poppler uv` on macOS, `sudo apt install ffmpeg poppler-utils` on Debian or Ubuntu, or `sudo dnf install ffmpeg poppler-utils` on Fedora with FFmpeg available.
@@ -44,7 +32,42 @@ brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex
 brew install eidx
 ```
 
-### Build from Source (macOS Apple Silicon)
+### Guided setup
+
+```bash
+eidx setup --dry-run --json
+eidx setup
+eidx status
+```
+
+Choose your Sources and select Sync in the wizard, then try a phrase from a file or message. All choices start unchecked. Review the plan before confirming. Enter `:q` at any prompt to cancel. Rerun setup to keep existing registrations and resume after a failed step.
+
+`eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Add `--json` for a script-friendly report that omits Source names, roots, and credentials. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
+
+On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, to trusted peers.
+
+**Upgrading to v0.4.0?** Run `eidx sync` on each machine to populate the Catalog v6 people fields and pick up Markdown metadata. Use `eidx doctor` to check permissions, tools and model availability.
+
+### Quick search in Raycast
+
+On macOS, [import the optional extension](./extensions/raycast/README.md) and run **Search Everyindex**. Type a phrase, narrow by Source kind and press **Return** to inspect a short excerpt or transcript. **⌘C** copies the locator, including any peer name and timestamp range.
+
+In a [synthetic Raycast test](./extensions/raycast/test/e2e.test.mjs) on a Mac, the median local search took **8 ms** over ten warm CLI runs, excluding typing delay. Typeahead disables semantic search, reranking and the Query log. **Visual Search** and **Tailnet Peers** are separate opt-ins. Enabling peers sends partial queries after a 200 ms pause.
+
+## How It Works
+
+Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items** live and what they contain. Everyindex never moves, edits or deletes a Source file.
+
+| Layer | What it does |
+| --- | --- |
+| **Ten read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (`.vcf`) and `rclone` remotes such as Google Drive. |
+| **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
+| **Interpreters** | Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
+| **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
+| **Search and Peek** | Search combines text, semantic and visual Matches. One local 1.8 GB model can rerank them on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
+| **Triage** | Clef answers yes/no, choice or score questions. Decisions stay in the Catalog. |
+
+## Build from Source (macOS Apple Silicon)
 
 ```bash
 # 1. Install local media, PDF, and Python helper tools
@@ -53,7 +76,7 @@ brew install ffmpeg poppler uv
 # 2. Build release binaries (`eidx` leans fast without `eval`; add `--features eval` for `eidx-eval`)
 cargo build --release --features eval --bin eidx --bin eidx-eval
 
-# 3. Symlink onto PATH (optional — Clipstral helper resolves automatically through symlinks)
+# 3. Symlink onto PATH (optional, Clipstral helper resolves automatically through symlinks)
 mkdir -p ~/.local/bin
 ln -sf "$PWD/target/release/eidx" ~/.local/bin/eidx
 ln -sf "$PWD/target/release/eidx-eval" ~/.local/bin/eidx-eval
@@ -69,13 +92,7 @@ Optional local models:
 
 The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Override it with `--catalog <PATH>` or `EIDX_CATALOG`.
 
-### Guided setup
-
-Run `eidx setup` in a terminal to choose Sources, review optional services, and confirm the changes together. All choices start unchecked. Enter `:q` at any prompt to cancel. Rerun setup to keep existing registrations and resume after a failed step.
-
-`eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Add `--json` for a script-friendly report that omits Source names, roots, and credentials. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
-
-On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, to trusted peers.
+## Using Everyindex
 
 ### 1. Register Sources & Sync Incrementally
 
@@ -93,6 +110,9 @@ eidx source add --kind browser --name web                 # ardia, safari
 eidx source add --kind apple-messages --name messages     # messages, imessage
 eidx source add --kind apple-mail --name mail             # mail
 
+# Optional on macOS or Linux. Use a vCard export or a directory of exports.
+eidx source add --kind contacts ~/Documents/people.vcf --name people
+
 # Optional libraries and cloud Sources
 eidx source add --kind icloud-drive --name icloud-docs
 eidx source add --kind apple-photos --name photos
@@ -101,13 +121,16 @@ eidx source list
 # Remove a Source from the Catalog later without touching files on disk:
 # eidx source remove downloads
 
-# Run OCR + PDF + Clipstral 8bit + Whisper across all Sources
+# Basic Sync on macOS or Linux
+eidx sync
+
+# Optional visual and speech indexing on Apple Silicon
 eidx --visual \
   --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   sync
 ```
 
-The browser aliases select the same Connector. It looks for the default Ardia profile first, then Safari. Pass the profile directory as the positional root to pick one explicitly.
+iCloud Drive skips evicted files and Apple Photos uses local previews. The browser aliases select the same Connector. It looks for the default Ardia profile first, then Safari. Pass the profile directory as the positional root to pick one explicitly.
 
 **Another computer?** Sync its own Sources there, then [register it as a Tailnet peer](#search-across-your-tailnet) with `eidx peer add`. The peer keeps its own Catalog, so you can skip adding its folders on this machine.
 
@@ -126,7 +149,29 @@ eidx completions zsh > ~/.zfunc/_eidx
 
 `--visual` launches the bundled `helpers/clipstral/clipstral_embed.py` helper; point `--clipstral-helper` (or `EIDX_CLIPSTRAL_HELPER`) elsewhere if needed. Subsequent idle sync passes skip unchanged **Items** and already-probed empty stages via `interpreter_runs`, completing in milliseconds with `updated=0, errors=0`.
 
+#### Markdown and Obsidian vaults
+
+Register a vault as a folder. If a Source already includes it, just run Sync. Everyindex reads locally available `.md` and `.markdown` files automatically. It indexes flat YAML frontmatter titles, aliases and tags, plus headings, inline tags and `[[wiki-links]]`. It never follows links or embeds.
+
+```bash
+eidx source add ~/Documents/Vault --name vault
+eidx sync --source vault
+eidx search "Pine Hideaway" --source vault
+eidx search "Red Bridge" --source vault
+eidx peek ~/Documents/Vault/trip.md
+```
+
+In the [guide example](./guide/annotated/13-markdown.png), both searches find `trip.md`. “Pine Hideaway” is an alias and `[[Red Bridge]]` appears in the directions. Peek shows the original text first, followed by the extracted fields. Unsupported frontmatter leaves the plain text searchable.
+
 #### Search within an app
+
+Use an app name in the query to narrow the search. “Recent emails” lists the newest first across enabled machines. “Recent emails about the cabin” ranks by topic.
+
+```bash
+eidx search "in my emails about the cabin"
+eidx search "voice memo from yesterday"
+eidx search "recent emails"
+```
 
 `--source-kind` searches every registered **Source** of that kind. Repeat it to include several kinds. Add `--source` to narrow the search to one registered name. Media, date and Decision filters still apply.
 
@@ -151,7 +196,7 @@ eidx search "messages with Sarah about the cabin last month"
 
 `--with` includes senders, To and Cc recipients, and silent chat members. Both filters use handles or display names recorded by the app. A name in the body alone never qualifies. Use the full phone number as stored, including any leading `+`.
 
-Without a topic, results appear newest first. MCP accepts `from` and `with` on `search`. After upgrading, run a normal `eidx sync` on each machine to populate these fields. A peer that rejects a people filter contributes no Matches and returns a warning. The opt-in Query log records the filter values you supply.
+Without a topic, results appear newest first. MCP accepts `from` and `with` on `search`. A peer that rejects a people filter contributes no Matches and returns a warning. The opt-in Query log records the filter values you supply.
 
 #### Use a vCard directory for names and nicknames
 
@@ -186,8 +231,6 @@ Without Ollama or the model, `sync` prints one note and skips the step, and `sea
 `--semantic-model` (or `EIDX_SEMANTIC_MODEL`) swaps the Ollama embedding model (1,024-dimensional output required) and `--ollama-url` points at a non-default Ollama host. Changing the model re-embeds once on the next Sync.
 
 ### 2. Two-Stage Search & Peek
-
-On macOS, [import the optional Raycast extension](./extensions/raycast/README.md) to search a synced Catalog, filter by Source kind, and inspect a Match without opening the Item. Typeahead stays local by default and never writes to the Query log. Visual search and Tailnet peers are separate opt-ins.
 
 ```bash
 # Compact Matches across text, OCR, visual embeddings, and transcripts
@@ -234,10 +277,12 @@ Off by default. To build future evals from your real searches, turn on a local l
 ```bash
 export EIDX_QUERY_LOG=1          # or pass --query-log; `eidx mcp setup --query-log` forwards it to the MCP server
 eidx doctor                      # shows whether it is on and its size
-eidx query-log clear             # deletes it
+# eidx query-log clear           # delete the log when finished
 ```
 
-Each local-only `search` and local `peek` (CLI and MCP), and each `mark`, appends one JSON line to `query_log.jsonl` beside the Catalog (mode 0600): your query text, filters, flags, and result **ids**. It never holds snippets, OCR, transcripts, file contents, or paths, and nothing leaves your Mac (ADR 0015). `evals/hillclimb/from_query_log.py` turns it into real known-item queries, preferring your marks over peeks; see `evals/hillclimb/README.md`.
+Each local-only `search` and local `peek` (CLI and MCP), and each `mark`, appends one JSON line to `query_log.jsonl` beside the Catalog (mode 0600): your query text, filters, flags, and result **ids**. It never holds snippets, OCR, transcripts, file contents, or paths, and stays on the machine that recorded it (ADR 0015).
+
+[Replay real searches in the hill climb](./evals/hillclimb/README.md#8-real-queries-from-the-query-log) with `evals/hillclimb/from_query_log.py` and `run_eval.py`. Replay preserves Source names and kinds, sender and participant filters, media and date bounds, and Decisions. Marks take precedence over inferred targets from Peek. Evaluation runs locally with peer access and logging disabled. Keep query files and Scorecards outside the repository.
 
 With the log on, local-only `eidx search` numbers its results and hints at `eidx mark`: run `eidx mark 3` if the third Match was the right one, or `eidx mark none` if nothing was. The mark records the number and the Match's ids, never your query text or paths. An MCP server started with the log on also lists a `mark` tool, so an Agent can record the same thing when you tell it a result was right or wrong; without the log the tool is not listed.
 
@@ -276,12 +321,15 @@ A fact Everyindex could not check is unknown and matches no filter (when capture
 
 ## Search across your Tailnet
 
-Text, filter and reference-image searches run locally and on enabled Mac and Linux peers in parallel over Tailscale. Your machine embeds the query once. Each peer searches its own Catalog with SQLite and sqlite-vec, skipping missing or incompatible embeddings. Serving searches requires neither MLX nor Ollama. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results. Each machine keeps its own Catalog. No cloud index or file replication is required.
+Query local and remote Catalogs in parallel over Tailscale. Semantic text, visual and reference-image searches use compatible embeddings. Requests without a topic, such as `recent emails`, merge by date. For ranked queries, an Apple Silicon caller can rerank local and remote Matches together.
+
+Your machine embeds the query once. Each peer searches its own Catalog with SQLite and sqlite-vec, skipping missing or incompatible embeddings. Serving searches requires neither MLX nor Ollama. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results.
 
 After a local Sync, connect Tailscale and install the peer on the machine you want to search. The command prints the path to a new private token file. Transfer its contents securely to the laptop, set `DESK_TOKEN` there, and replace the example IP with the desk machine’s Tailscale address.
 
 ```bash
 # On the desk machine, after a local Sync
+eidx peer service print --name desk
 eidx peer service install --name desk --generate-token
 eidx peer service status
 
@@ -289,6 +337,8 @@ eidx peer service status
 eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
 eidx peer list
 eidx peer status --json
+eidx search "recent emails"
+eidx search "messages with Sarah about the cabin last month"
 eidx search "workshop" --json
 eidx search "workshop" --peer desk
 eidx --visual search "red bicycle"
@@ -296,10 +346,10 @@ eidx --visual search --image ./sample.jpg --peer desk
 # Paste a locator returned by search, keeping both slashes before an absolute path
 eidx peek 'peer://desk//demo/workshop.mov#0-15000' --keyframe --transcript
 eidx search "workshop" --local-only
-eidx peer remove desk
+# To disconnect later: eidx peer remove desk
 ```
 
-The service starts at login via macOS launchd or Linux systemd (user unit). For a headless Linux box that should serve before login, enable lingering with `loginctl enable-linger "$USER"` if permitted. Use `eidx peer service print` to preview, `install --no-load` to write only, or `eidx peer service uninstall` to stop and remove it. Uninstall leaves the Catalog and token intact.
+The service starts at login via macOS `launchd` or Linux `systemd --user`. It serves the existing Catalog. Use Sync or Watch separately to keep it fresh. For a headless Linux box that should serve before login, enable lingering with `loginctl enable-linger "$USER"` if permitted. Use `eidx peer service print` to preview, `install --no-load` to write only, or `eidx peer service uninstall` to stop and remove it. Uninstall leaves the Catalog and token intact.
 
 The default `peer.token` sits beside the Catalog (mode 0600). Reinstall without `--generate-token` to reuse it, use `--token-file <PATH>` for a different file, or rotate with `--generate-token --force` and update callers. Only an explicit loopback bind permits a service with `--no-auth`. For foreground use, run `eidx peer serve --token-file <PATH>`. `eidx doctor` checks local app permissions, Tailscale, enabled peer count and the default service file. `eidx peer status` probes peers.
 
@@ -378,6 +428,8 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Visual Walkthrough & Media
 
+The [11 chapters](./guide/GUIDE.md#walkthrough-video) include Raycast and Contacts at **0:05**, Tailnet search at **0:20**, ten Sources and Markdown at **0:28**, and guided setup at **1:10**. Open the HTML guide locally for playback after rendering.
+
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |
 | Interactive HTML Visual Guide | [guide/index.html](./guide/index.html) | `node guide/build.mjs` (`--capture` to re-run `eidx`) |
@@ -404,4 +456,4 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 Each machine keeps its **Catalog** and **Interpreters** local. If you enable [Tailnet peers](#search-across-your-tailnet), they receive text, filters and optional query embeddings and can return Matches, bounded passages and previews. Source **Items** are indexed in place, never modified, and never uploaded during indexing. Connecting a non-private cloud LLM as an **Agent** sends the data returned by MCP tools (`search` **Matches**, `peek` excerpts, keyframes, transcripts, and **Decisions**, and `triage` **Matches** and **Decisions**) off-host to that provider, so prefer local models or a privacy-preserving provider.
 
-The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is separate from the optional peer registry. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It never leaves your Mac and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.
+The opt-in **Query log** (`--query-log` or `EIDX_QUERY_LOG=1`, ADR 0015) is separate from the optional peer registry. It is off by default, local-only, created with mode 0600 beside the Catalog, and holds only your query text, filters, and result ids (no snippets, contents, or paths). It stays on the machine that recorded it and no MCP tool can read it back (`mark` only appends ids). `eidx doctor` shows whether it is on and its size, and `eidx query-log clear` deletes it.

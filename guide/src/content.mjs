@@ -75,7 +75,7 @@ export function guideSpec(session, video) {
   const S = session.steps;
   const dates = session.refreshedOn ? `${session.capturedOn} and ${session.refreshedOn}` : session.capturedOn;
   const s1 = (f.sync1Ms / 1000).toFixed(1);
-  const mb = (f.catalogBytes / 1e6).toFixed(1);
+  const mb = (f.catalogBytes / (1024 * 1024)).toFixed(1);
   const tax = session.board.find((r) => /^Tax Summary/.test(r.name));
   const ocrChars = S.peek_keyframe.out.match(/total_chars=(\d+)/)?.[1];
   const kfKb = (session.keyframe.byte_len / 1024).toFixed(0);
@@ -89,8 +89,8 @@ export function guideSpec(session, video) {
   return {
     title: 'Everyindex, Visually',
     shortTitle: `Visual Guide · v${f.version}`,
-    subtitle: 'Find a slide in a recording or a note on another Mac. Search nine sources in place and connect trusted machines over Tailscale.',
-    audience: 'For Mac owners and their AI Agents',
+    subtitle: 'Find Sarah’s directions, a slide in a recording or a note in your vault. Search ten read-only sources across your Mac and Linux machines.',
+    audience: 'For people using macOS or Linux and their AI Agents',
     capturedOn: dates,
     capturedNote: `Captured with \`eidx ${f.version}\` on ${dates}. Two temporary Catalogs use the synthetic \`evals/corpus/\` and sample app data. The peer demo runs on loopback.`,
     video,
@@ -98,15 +98,34 @@ export function guideSpec(session, video) {
       {
         nav: 'Connect',
         title: 'Connect & Index in Place',
-        short: 'Nine Connectors, incremental Sync and local models',
+        short: 'Guided setup, ten Connectors and Markdown vaults',
         lead: 'Point `eidx` at folders you already use. It reads them in place and keeps a small local **Catalog** of what is inside. Your files are never copied, moved, or modified.',
         steps: [
+          {
+            plate: '11-setup',
+            title: 'Choose what to index',
+            paragraphs: [
+              'Install the prebuilt `eidx` for Apple Silicon or glibc Linux (x86_64 or arm64). On a Mac, you can also use `brew install eidx` after adding the Everyindex tap.',
+              'Run `eidx setup` in a terminal. Pick Sources, review the plan and confirm. You can quit with `:q` or rerun the wizard to keep your registrations.',
+            ],
+            bullets: [
+              { label: 'Preview', desc: '`--dry-run` checks local readiness without writes or network calls. Add `--json` for scripts.' },
+              { label: 'Ten kinds', desc: 'Ardia/Chromium and Safari share the Browser Connector. This empty demo home has no app data yet.' },
+              { label: 'Opt in', desc: 'Sync, background services and MCP configuration start unchecked.' },
+            ],
+            cli: [
+              '# Prebuilt release for macOS or Linux',
+              'curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash',
+              'export PATH="$HOME/.local/bin:$PATH"',
+              S.setup_json.display, 'eidx setup',
+            ].join('\n'),
+          },
           {
             plate: '01-sources-and-sync',
             title: 'Register Sources, then sync',
             paragraphs: [
               '`eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.',
-              '`eidx sync` runs local **Interpreters** on new or changed Items. After upgrading, sync again to refresh video OCR. Once up to date, unchanged Items are skipped.',
+              '`eidx sync` runs local **Interpreters** on new or changed Items. After upgrading, sync each machine to fill in Catalog v6 people fields and Markdown metadata. Once up to date, unchanged Items are skipped.',
             ],
             bullets: [
               { label: 'First pass', desc: `${f.itemsIndexed} Items across ${f.sources} Sources in ${s1} s` },
@@ -118,7 +137,7 @@ export function guideSpec(session, video) {
           },
           {
             plate: '09-mac-apps',
-            title: 'Search five more Mac apps',
+            title: 'Search inside five Mac apps',
             paragraphs: [
               'The `desk` Catalog has one synthetic Item per app. Sync and Peek left all five unchanged.',
               'Private SQLite snapshots keep live app databases free of locks from Everyindex. Recordings, bookmarks and Mail files are read in place.',
@@ -126,7 +145,7 @@ export function guideSpec(session, video) {
             bullets: [
               { label: 'Apple Notes', desc: 'Search unlocked notes with `apple-notes` or `notes`.' },
               { label: 'Voice Memos', desc: 'Use `apple-voice-memos` or `voicememos`. Whisper transcribes speech.' },
-              { label: 'Browser', desc: 'Bookmarks and history. `browser`, `ardia` and `safari` prefer Ardia, then Safari.' },
+              { label: 'Browser', desc: 'Ardia/Chromium or Safari bookmarks and history. Pass a profile directory to choose one.' },
               { label: 'Messages', desc: 'iMessage and SMS by day. Use `apple-messages`, `messages` or `imessage`.' },
               { label: 'Apple Mail', desc: 'Use `apple-mail` or `mail` for local `.eml` and `.emlx` files.' },
             ],
@@ -139,6 +158,20 @@ export function guideSpec(session, video) {
               'eidx source add --kind apple-messages --name messages',
               'eidx source add --kind apple-mail --name mail',
             ].join('\n'),
+          },
+          {
+            plate: '13-markdown',
+            title: 'Find a note by its alias',
+            paragraphs: [
+              'You remember “Pine Hideaway”. The file is called `trip.md`. Its frontmatter gives the cabin that alias, and the directions mention `[[Red Bridge]]`. Either phrase finds the note.',
+              'Add an Obsidian vault like any other folder. Sync reads local `.md` and `.markdown` files automatically. Peek shows the original text first.',
+            ],
+            bullets: [
+              { label: 'Frontmatter', desc: 'A flat YAML block supplies the title, aliases and tags.' },
+              { label: 'Body', desc: 'Headings, inline tags and wiki-links become searchable. Links and embeds are never followed.' },
+              { label: 'Fallback', desc: 'If metadata cannot be parsed, the plain text stays searchable.' },
+            ],
+            cli: ['eidx source add ~/Documents/Vault --name vault', S.vault_sync.display, S.vault_alias.display, S.vault_link.display, 'eidx peek ~/Documents/Vault/trip.md'].join('\n'),
           },
           {
             plate: '07-doctor-and-status',
@@ -175,9 +208,38 @@ export function guideSpec(session, video) {
       {
         nav: 'Search',
         title: 'Hybrid Search, Bounded Peek & Clef Triage',
-        short: 'Video OCR, Tailnet peers and calibrated Decisions',
-        lead: 'Your Agent looks in two steps. **Search** returns small **Matches**. **Peek** opens one Match with a bounded view. **Triage** adds calibrated Decisions you can filter by.',
+        short: 'Contacts, Raycast, video OCR and Tailnet peers',
+        lead: 'Start with a name, a phrase or a picture. **Search** returns compact **Matches** for you or your Agent. **Peek** shows an excerpt or frame. **Triage** adds Decisions you can filter by.',
         steps: [
+          {
+            plate: '12-contacts',
+            title: 'Find Sarah’s directions',
+            paragraphs: [
+              'Messages recorded a number. Mail recorded an address. Sarah Chen’s vCard connects both to her name and nickname, Sal.',
+              'Register a `.vcf` file or folder on macOS or Linux. Each machine resolves names at search time. After editing the export, sync only `people`. The original messages stay indexed.',
+            ],
+            bullets: [
+              { label: '--with', desc: 'Includes senders, recipients and chat members, even silent ones.' },
+              { label: '--from', desc: 'Requires a sender. Messages returns the whole UTC chat day, including other people’s words.' },
+              { label: 'By app', desc: 'Repeat `--source-kind` to include multiple kinds. Use `--source` to select a named Source.' },
+            ],
+            note: { kicker: 'Privacy', text: 'Mail and Messages never import Contacts automatically. Trusted peers can search any directory you add.' },
+            cli: ['eidx source add --kind contacts ~/Documents/people.vcf --name people', S.contacts_sync.display, S.people_search.display, S.with_search.display, S.from_search.display].join('\n'),
+          },
+          {
+            plate: '14-quick-search',
+            title: 'Search from Raycast',
+            paragraphs: [
+              'On a Mac with Node.js 22.22.2 or newer, run `npm ci` and `npm run dev` in `extensions/raycast`. Run **Search Everyindex**, type a phrase and optionally pick a Source kind.',
+              'Try “recent emails” to see the newest first. Add “about the cabin” to rank by topic. A date works too, as in “voice memo from yesterday”.',
+            ],
+            bullets: [
+              { label: 'Return', desc: 'Inspect a short excerpt or transcript. Copy the complete locator with Command-C.' },
+              { label: 'Local first', desc: 'Median warm local search took 8 ms in a synthetic CLI test, excluding typing delay. Typeahead skips semantic search, reranking and logging.' },
+              { label: 'Tailnet', desc: 'Enable Tailnet Peers to include `desk` as shown. Peers can then see partial queries as you type.' },
+            ],
+            cli: ['# From the checkout with Raycast and Node.js 22.22.2 or newer', 'cd extensions/raycast', 'npm ci', 'npm run dev'].join('\n'),
+          },
           {
             plate: '02-hybrid-search',
             title: 'How local reranking works',
@@ -210,25 +272,36 @@ export function guideSpec(session, video) {
             cli: [S.search_ocr.display, S.peek_keyframe.display].join('\n'),
           },
           {
+            plate: '15-peer-service',
+            title: 'Keep a peer available at login',
+            paragraphs: [
+              'Sync the host, connect Tailscale and preview `eidx peer service print --name desk`. The Mac preview shows how launchd keeps the peer running. Linux uses `systemd --user`.',
+              'Run `eidx peer service install --name desk --generate-token`. Transfer the token securely and set `DESK_TOKEN` on the caller. Use the host’s Tailscale address with `eidx peer add`.',
+            ],
+            bullets: [
+              { label: 'Host', desc: '`eidx peer service status` checks the service. Run Sync separately to keep results fresh.' },
+              { label: 'Caller', desc: '`eidx peer status` checks the connection. “Recent emails” sorts across machines by date.' },
+              { label: 'Remove', desc: '`eidx peer service uninstall` stops the service and keeps the token and Catalog.' },
+            ],
+            note: { kicker: 'Trust', text: 'Restrict access to the whole served Catalog, including Contacts. This demo uses an authenticated loopback peer. The preview writes nothing.' },
+            cli: ['# Host', S.service.display, 'eidx peer service install --name desk --generate-token', 'eidx peer service status', '# Caller, with DESK_TOKEN set and the example IP replaced', 'eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN', 'eidx peer status', S.peer_recent.display].join('\n'),
+          },
+          {
             plate: '10-tailnet',
-            title: 'One search across your Tailnet',
+            title: 'Search across your Tailnet',
             paragraphs: [
               'One query finds a local slide and a note on `desk`. Each Mac or Linux peer keeps its own Catalog. No cloud index is needed.',
-              'Set a strong `EIDX_PEER_TOKEN` on the host and run `eidx peer serve --name desk`. On the laptop, set `DESK_TOKEN` to match. Use `eidx peer add` with the host’s Tailscale address.',
+              'The caller embeds text or a reference image once. Peers search compatible semantic and visual embeddings. The original image stays on the caller, which can rerank the combined Matches on Apple Silicon.',
             ],
             bullets: [
               { label: 'Search', desc: 'Parallel by default. Use `--peer desk` for one peer or `--local-only` to skip peers.' },
               { label: 'Peek', desc: 'Keep the full `peer://<name>/<locator>` and Segment suffix. That peer returns a bounded excerpt, keyframe or transcript.' },
               { label: 'Offline', desc: 'A sleeping peer triggers a warning. Other Matches still appear.' },
             ],
-            note: { kicker: 'Privacy boundary', text: 'Tailscale encrypts traffic. Peers see queries and filters. Restrict access. Callers can search the whole Catalog and page through excerpts.' },
+            note: { kicker: 'Privacy boundary', text: 'Tailscale encrypts traffic. Peers see queries, filters and optional embeddings. Reranking can request short passages and JPEG previews.' },
             cli: [
-              '# On the host with EIDX_PEER_TOKEN set',
-              '# eidx peer serve --name desk',
-              '# On the laptop, set DESK_TOKEN and replace the sample IP',
-              'eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN',
-              'eidx peer list',
-              'eidx peer status',
+              'eidx --visual search "coastal lighthouse"',
+              'eidx --visual search --image ./sample.jpg --peer desk',
               'eidx search "ledger 7742"',
               'eidx search "ledger 7742" --peer desk',
               'eidx search "ledger 7742" --local-only',
@@ -269,7 +342,7 @@ export function guideSpec(session, video) {
             ['`eidx peek <locator> --transcript`', 'One bounded transcript window'],
             ['`eidx triage --source screens --all --question is_clutter --kind noul --instructions "Is this throwaway clutter?" --expect yes --min-confidence 0.85`', 'Calibrated yes or no Decisions at the 0.85 eval bar (also `choice` and `score`)'],
           ],
-          foot: 'Use `eidx peer list` to see registered machines, `eidx peer status` to check availability and `eidx peer remove desk` to forget a peer. Remote Matches carry the peer name. Reference images and Triage stay local.',
+          foot: 'Use `eidx peer list` to see registered machines, `eidx peer status` to check availability and `eidx peer remove desk` to forget a peer. Remote Matches carry the peer name. Reference image bytes and Triage stay local.',
         },
       },
       {
@@ -282,7 +355,7 @@ export function guideSpec(session, video) {
             plate: '05-watch-and-launchd',
             title: 'Keep the Catalog fresh on its own',
             paragraphs: [
-              '`eidx watch` listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.',
+              'On macOS, `eidx watch` listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.',
               'Here it runs in the background while a screenshot is copied in. `--max-runs` bounds the loop, `--debounce-ms` tunes the quiet period, and `--poll --interval-secs N` keeps the old timed loop.',
               '`eidx launchd install` writes a LaunchAgent that syncs on `WatchPaths` changes with a 300 s `StartInterval` fallback. `--no-load` only writes the plist. `launchd status` and `uninstall` manage it.',
             ],
@@ -313,11 +386,11 @@ export function guideSpec(session, video) {
             title: 'Hand the Catalog to your Agent, read-only',
             paragraphs: [
               '`eidx mcp setup` prints the **Privacy boundary** warning and a ready MCP client config.',
-              `\`eidx mcp serve\` speaks standard MCP over stdio and lists exactly ${tools.length} tools: ${tools.map((t) => `\`${t}\``).join(', ')}. None can move, rename, delete, or write a Source file. \`triage\` only stores Decisions in the Catalog.`,
+              `\`eidx mcp serve\` speaks standard MCP over stdio and lists ${tools.length} tools by default: ${tools.map((t) => `\`${t}\``).join(', ')}. None can move, rename, delete, or write a Source file. \`triage\` only stores Decisions in the Catalog.`,
             ],
             bullets: [
               { label: 'Read-only', desc: '`search` and `peek` carry `readOnlyHint: true`' },
-              { label: 'Destructive', desc: '`destructiveHint: false` on every tool' },
+              { label: 'Query log', desc: 'Opt in with `--query-log` to add `mark`. Local hill-climb replay preserves people, Source and date filters from `query_log.jsonl`.' },
             ],
             note: { kicker: 'Privacy boundary', text: 'A cloud model connected as your Agent receives whatever search, peek, and triage return (Matches, excerpts, keyframes, transcripts, and Decisions). Prefer a local or privacy-preserving model.' },
             cli: [S.mcp_setup.display, 'eidx mcp serve'].join('\n'),
@@ -333,7 +406,7 @@ export function guideSpec(session, video) {
             ['`eidx source remove <NAME>`', 'Drops a Source from the Catalog. Files on disk stay.'],
             ['`eidx compact`, `eidx completions <shell>`', 'Reclaim Catalog space, or print a shell completion script'],
             ['`eidx mcp setup`', 'The Privacy boundary warning plus a copy-paste client config'],
-            ['`eidx mcp serve`', 'Three MCP tools over stdio: search, peek, and triage'],
+            ['`eidx mcp serve`', 'Search, Peek and Triage by default. The opt-in Query log adds mark.'],
             ['**Source Items**', 'Indexed in place. Never copied, moved, renamed, or modified.'],
             ['**Privacy boundary**', 'Indexing stays local. Enabled peers receive text queries and filters. Agent providers see tool results.'],
           ],
@@ -348,12 +421,12 @@ export function guideSpec(session, video) {
       { tag: 'Look-alikes', sub: 'image search', text: 'Find pictures that look like sunset_mountain_landscape.png and tell me the closest match.' },
       { tag: 'Triage', sub: 'noul', text: 'Triage my screens Source with the yes or no question is_throwaway_clutter. List only yes answers at 0.80 confidence or higher.' },
       { tag: 'Across machines', sub: 'Tailnet', text: 'Search for ledger 7742 here and on my registered peers. Peek at the note on desk and tell me what the ledger paid for.' },
-      { tag: 'Sort it', sub: 'choice', text: 'Ask Clef which bucket Receipt Scan 2026-10-14.png belongs in: receipt, reference, debug, or personal. Do not store the Decision.' },
+      { tag: 'By name', sub: 'Contacts', text: 'Find messages with Sarah about the cabin last month. Peek at the chat day and tell me which landmark to look for.' },
     ],
     closing: {
       eyebrow: 'Everyindex',
       title: 'What will you find first?',
-      command: 'eidx source add ~/Desktop --name desktop',
+      command: 'eidx setup',
     },
   };
 }

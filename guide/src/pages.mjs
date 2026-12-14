@@ -67,7 +67,7 @@ export function buildHtml(spec) {
     `<a href="#part-${i + 1}">${esc(part.nav)}</a>`).join('');
   const steps = spec.parts.flatMap(part => part.steps);
   const example = steps.find(step => step.plate === '03-bounded-peek');
-  const titles = ['Index in place', 'Search across machines', 'Stay read-only'];
+  const titles = ['Set up your Catalog', 'Search by name or scene', 'Stay read-only'];
   const chapters = spec.parts.map((part, i) => `
     <a href="#part-${i + 1}" class="chapter-link">
       ${drawing(i + 1)}
@@ -120,7 +120,7 @@ export function buildHtml(spec) {
     <section class="part" id="video">
       <div class="part-kicker">Walkthrough &nbsp; / &nbsp; 1080p</div>
       <h2>The ${Math.round(v.duration)}-second tour</h2>
-      <p class="lead">Explore nine sources, find words in a recording, then search a MacBook, a Mac mini and a Linux machine together.</p>
+      <p class="lead">Find Sarah’s message in Raycast, then look for the booking and PDF across a MacBook, a Mac mini and a Linux machine.</p>
       <div class="video-card">
         <div class="tour">
           <div class="player">
@@ -206,7 +206,7 @@ ${fs.readFileSync(new URL('./guide.css', import.meta.url), 'utf8')}
     <h1>Everyindex</h1>
     <p>${esc(spec.subtitle)}</p>
     <div class="actions">
-      ${v.chapters.length || v.exists ? '<a class="btn btn-primary" href="#video"><span aria-hidden="true">▶</span> Watch tour</a>' : '<a class="btn btn-primary" href="#part-1">Start reading</a>'}
+      ${v.chapters.length || v.exists ? `<a class="btn btn-primary" href="#video"><span aria-hidden="true">▶</span> Watch ${Math.round(v.duration)}s tour</a>` : '<a class="btn btn-primary" href="#part-1">Start reading</a>'}
       <a class="btn btn-ghost" href="https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf">PDF ↗</a>
       <a class="btn btn-ghost" href="GUIDE.md">Markdown ↗</a>
     </div>
@@ -345,7 +345,7 @@ export function buildPdfHtml(spec, { guideDir }) {
       <div class="rh-sec">${esc(label)}</div>
     </header>
     <div class="page-main">${body}</div>
-    <footer class="run-foot"><span>Local, private, read-only, agent-first</span><span class="rf-page">${pad2(page)} / ${pad2(total)}</span></footer>
+    <footer class="run-foot"><span>Everyindex · ${esc(spec.shortTitle)}</span><span class="rf-page">${pad2(page)} / ${pad2(total)}</span></footer>
   </section>`;
 
   const pages = [];
@@ -374,7 +374,7 @@ export function buildPdfHtml(spec, { guideDir }) {
         <aside class="copy">
           <div class="cp-kicker">Walkthrough video</div>
           <h2>The ${Math.round(v.duration)}-second tour</h2>
-          <div class="cp-body"><p>See nine sources and one search across three machines.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
+          <div class="cp-body"><p>From a name in Contacts to a message on another Mac.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>
         </aside>
       </div>`, 'video'));
