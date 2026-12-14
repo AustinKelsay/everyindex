@@ -468,6 +468,9 @@ impl Catalog {
             SourceKind::AppleMessages => {
                 self.register_directory_source(kind, Path::new(root), name, "messages")
             }
+            SourceKind::Contacts => {
+                self.register_directory_source(kind, Path::new(root), name, "contacts")
+            }
             SourceKind::AppleMail => {
                 self.register_directory_source(kind, Path::new(root), name, "mail")
             }
@@ -519,15 +522,31 @@ impl Catalog {
                 });
             }
         }
-        if !canonical.is_dir() {
+        let contacts = kind == SourceKind::Contacts;
+        if !canonical.is_dir()
+            && !(contacts
+                && canonical.is_file()
+                && crate::connector::contacts::is_vcard(&canonical))
+        {
             return Err(CatalogError::InvalidSourcePath {
                 path: canonical.display().to_string(),
-                reason: "path is not a directory".to_string(),
+                reason: if contacts {
+                    "expected a .vcf file or a directory of vCards"
+                } else {
+                    "path is not a directory"
+                }
+                .into(),
             });
         }
         let root_locator = canonical.to_string_lossy().into_owned();
 
         if let Some(existing) = self.find_source_by_root(&root_locator)? {
+            if existing.kind != kind && (contacts || existing.kind == SourceKind::Contacts) {
+                return Err(CatalogError::InvalidSourcePath {
+                    path: root_locator,
+                    reason: format!("already registered as {}", existing.kind),
+                });
+            }
             return Ok(existing);
         }
 

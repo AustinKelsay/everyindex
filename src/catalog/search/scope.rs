@@ -71,15 +71,26 @@ impl<'a> SearchScope<'a> {
 
 /// Keep each role test on the matching observation. Two filters may be
 /// satisfied by different participants, but never multiply an Item's score.
+/// Resolve directory names only here, across this Catalog's active Contacts
+/// regardless of the requested app. The Query log and peer request keep the input.
 fn append_person(sql: &mut String, bound: &mut Vec<Value>, value: &str, roles: &str) {
     sql.push_str(&format!(
         " AND EXISTS (
             SELECT 1 FROM item_participants p
             WHERE p.item_id=items.id AND p.role IN ({roles})
               AND p.id IN (
-                  SELECT id FROM item_participants WHERE handle=?
-                  UNION ALL SELECT id FROM item_participants WHERE name_key=?
-                  UNION ALL SELECT participant_id FROM participant_words WHERE word=?
+                  WITH named(id) AS (
+                      SELECT id FROM item_participants WHERE name_key=?
+                      UNION ALL SELECT participant_id FROM participant_words WHERE word=?
+                  )
+                  SELECT id FROM named
+                  UNION ALL SELECT id FROM item_participants WHERE handle=?
+                  UNION ALL SELECT id FROM item_participants WHERE handle IN (
+                      SELECT c.handle FROM named
+                      JOIN item_participants c ON c.id=named.id
+                      JOIN items card ON card.id=c.item_id
+                      WHERE c.role='contact_identity' AND card.status='active'
+                  )
               ))"
     ));
     let name = name_key(value);
@@ -88,7 +99,7 @@ fn append_person(sql: &mut String, bound: &mut Vec<Value>, value: &str, roles: &
     } else {
         normalize_handle(value)
     };
-    bound.extend([Value::Text(handle), name.clone().into(), name.into()]);
+    bound.extend([Value::Text(name.clone()), name.into(), handle.into()]);
 }
 
 impl Catalog {

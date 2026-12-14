@@ -141,9 +141,24 @@ eidx search "messages with Sarah about the cabin last month"
 
 `--from` requires an actual sender. Apple Messages returns a whole UTC chat day if the person sent a message that day. Other people on that day may have written the matching words. Use `--from me` for outgoing messages. Each attachment matches its own message’s sender.
 
-`--with` includes senders, To and Cc recipients, and silent chat members. Both filters use handles or display names recorded by the app. A name in the body alone never qualifies. Use the full phone number as stored, including any leading `+`. Everyindex does not look up names in Contacts.
+`--with` includes senders, To and Cc recipients, and silent chat members. Both filters use handles or display names recorded by the app. A name in the body alone never qualifies. Use the full phone number as stored, including any leading `+`.
 
 Without a topic, results appear newest first. MCP accepts `from` and `with` on `search`. After upgrading, run a normal `eidx sync` on each machine to populate these fields. A peer that rejects a people filter contributes no Matches and returns a warning. The opt-in Query log records the filter values you supply.
+
+#### Use a vCard directory for names and nicknames
+
+On macOS or Linux, explicitly register a `.vcf` export or a directory of exports. Adding Mail or Messages alone never reads Contacts.
+
+```bash
+eidx source add --kind contacts people.vcf --name people
+eidx sync --source people
+eidx search "Sarah" --source-kind contacts
+eidx search "cabin" --source-kind messages --with Sarah
+```
+
+The directory makes names, nicknames, organizations, email addresses and phone numbers searchable. Notes and photos stay out of the Catalog. **Serving this Catalog lets trusted Tailnet peers search the directory** (ADR 0016).
+
+Each machine resolves `--from` and `--with` against its own directory. If several contacts match Sarah, the search includes handles from all of them. Only the original filter goes to peers and the opt-in Query log. After replacing the export, run `eidx sync --source people` to refresh the names without reindexing Mail or Messages. Use `eidx source remove people` to remove the directory and its name associations from the Catalog.
 
 #### Semantic (dense text) search, on by default
 

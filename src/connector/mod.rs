@@ -7,6 +7,7 @@ pub mod apple_notes;
 pub mod apple_photos;
 pub mod apple_voice_memos;
 pub mod browser;
+pub mod contacts;
 pub mod icloud;
 pub mod local;
 mod native;
@@ -22,6 +23,7 @@ pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
 pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
 pub use apple_voice_memos::{AppleVoiceMemosConnector, VOICEMEMOS_SCHEME};
 pub use browser::{BROWSER_SCHEME, BrowserConnector};
+pub use contacts::{CONTACTS_SCHEME, ContactsConnector};
 pub use icloud::IcloudDriveConnector;
 pub use local::LocalFolderConnector;
 pub use rclone::{RCLONE_SCHEME, RcloneConnector};
@@ -41,6 +43,7 @@ pub enum SourceKind {
     ApplePhotos,
     AppleMessages,
     AppleMail,
+    Contacts,
     AppleNotes,
     AppleVoiceMemos,
     Browser,
@@ -55,6 +58,7 @@ impl SourceKind {
             SourceKind::ApplePhotos => "apple_photos",
             SourceKind::AppleMessages => "apple_messages",
             SourceKind::AppleMail => "apple_mail",
+            SourceKind::Contacts => "contacts",
             SourceKind::AppleNotes => "apple_notes",
             SourceKind::AppleVoiceMemos => "apple_voice_memos",
             SourceKind::Browser => "browser",
@@ -69,6 +73,7 @@ impl SourceKind {
             "icloud" | "icloud_drive" => Some(SourceKind::IcloudDrive),
             "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
             "apple_messages" | "messages" | "imessage" => Some(SourceKind::AppleMessages),
+            "contacts" | "apple_contacts" | "vcard" => Some(SourceKind::Contacts),
             "apple_mail" | "mail" => Some(SourceKind::AppleMail),
             "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
             "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),

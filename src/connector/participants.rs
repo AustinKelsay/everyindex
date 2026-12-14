@@ -1,5 +1,5 @@
-//! People observed in structured Source metadata. A handle belongs to this
-//! observation only. No address book or cross-handle inference is involved.
+//! People observed in structured Source metadata. Directory entries stay
+//! separate from app observations until a people filter is evaluated.
 use std::collections::HashMap;
 
 pub type Participants = HashMap<String, Vec<Participant>>;
@@ -12,6 +12,8 @@ pub enum ParticipantRole {
     Member,
     /// The Owner sent an outgoing message. Apple supplies no sender handle.
     SelfSender,
+    /// An explicitly registered directory entry, never a message participant.
+    ContactIdentity,
 }
 
 impl ParticipantRole {
@@ -22,6 +24,7 @@ impl ParticipantRole {
             Self::Cc => "cc",
             Self::Member => "member",
             Self::SelfSender => "self",
+            Self::ContactIdentity => "contact_identity",
         }
     }
 }
@@ -31,6 +34,8 @@ pub struct Participant {
     pub role: ParticipantRole,
     pub handle: String,
     pub display_name: Option<String>,
+    /// Additional names for the same directory handle.
+    pub aliases: Vec<String>,
 }
 
 impl Participant {
@@ -39,6 +44,7 @@ impl Participant {
             role,
             handle: normalize_handle(handle),
             display_name,
+            aliases: Vec::new(),
         }
     }
 }

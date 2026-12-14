@@ -10,7 +10,7 @@ use super::{Catalog, CatalogError, Result, row_to_source};
 
 use crate::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
-    AppleVoiceMemosConnector, BrowserConnector, Connector, IcloudDriveConnector,
+    AppleVoiceMemosConnector, BrowserConnector, Connector, ContactsConnector, IcloudDriveConnector,
     LocalFolderConnector, MaterializedItem, RcloneConnector, Source, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
@@ -72,6 +72,7 @@ impl Catalog {
             SourceKind::AppleMessages => {
                 Box::new(AppleMessagesConnector::new(&source.root_locator))
             }
+            SourceKind::Contacts => Box::new(ContactsConnector::new(&source.root_locator)),
             SourceKind::AppleMail => Box::new(AppleMailConnector::new(&source.root_locator)),
             SourceKind::AppleNotes => Box::new(AppleNotesConnector::new(&source.root_locator)),
             SourceKind::AppleVoiceMemos => {

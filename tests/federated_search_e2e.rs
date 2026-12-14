@@ -1068,3 +1068,87 @@ fn people_search_on_a_readonly_v5_peer_never_migrates_or_returns_unfiltered_hits
         5
     );
 }
+
+fn contact_node(handle: &str) -> Node {
+    let mut node = mail_node(1);
+    let path = node.dir.path().join("people.vcf");
+    fs::write(&path, format!("BEGIN:VCARD\nUID:privateid\nFN:Sarah Localname\nTEL:+15550100123\nEMAIL:{handle}\nEND:VCARD\n")).unwrap();
+    node.catalog
+        .register_source(
+            everyindex::connector::SourceKind::Contacts,
+            path.to_str().unwrap(),
+            Some("people"),
+        )
+        .unwrap();
+    fs::write(
+        node.dir.path().join("inbox/mail.eml"),
+        format!("From: {handle}\r\n\r\ncabin"),
+    )
+    .unwrap();
+    node.catalog
+        .sync_all_sources(&fast_stub_interpreters())
+        .unwrap();
+    node
+}
+
+#[test]
+fn contact_handles_never_cross_the_wire_and_old_peers_fail_closed() {
+    let local = contact_node("local@example.test");
+    let server = spawn_mock_http_server(|req| {
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        for private in [
+            "15550100123",
+            "local@example.test",
+            "Localname",
+            "privateid",
+            "contacts://",
+        ] {
+            assert!(!req.body.contains(private), "{}", req.body);
+        }
+        if body["source_kinds"] == json!(["contacts"]) {
+            return MockHttpResponse::status(400, "{}");
+        }
+        assert_eq!(body["with"], "Sarah");
+        assert_eq!(body["query"], "cabin");
+        MockHttpResponse::ok_json(&json!({"matches":[], "confident":false}))
+    })
+    .expect_requests(2);
+    local.register(server.url());
+    let query = SearchQuery::new("emails with Sarah about the cabin");
+    let result = peer::search(&local.catalog, &query, false, None).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    assert_eq!(result.outcome.matches.len(), 1);
+    assert_eq!(result.outcome.matches[0].source_name, "inbox");
+    let directory =
+        SearchQuery::new("Sarah").with_source_kinds([everyindex::connector::SourceKind::Contacts]);
+    let result = peer::search(&local.catalog, &directory, false, None).unwrap();
+    assert_eq!(result.outcome.matches.len(), 1);
+    assert_eq!(result.outcome.matches[0].source_name, "people");
+    assert_eq!(result.peer_warnings.len(), 1);
+    assert_eq!(result.peer_warnings[0].peer, "desk");
+    assert!(result.peer_warnings[0].message.contains("source_kinds"));
+    server.join().unwrap();
+}
+
+#[test]
+fn readonly_peer_resolves_the_same_name_against_its_own_directory() {
+    let local = contact_node("local@example.test");
+    let mut remote = contact_node("remote@example.test");
+    let _server = local.connect(&remote);
+    let query = SearchQuery::new("cabin").with_from("Sarah");
+    let result = peer::search(&local.catalog, &query, false, None).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    assert_eq!(result.outcome.matches.len(), 2);
+    assert!(
+        result
+            .outcome
+            .matches
+            .iter()
+            .any(|m| m.peer.as_deref() == Some("desk"))
+    );
+    remote.catalog.remove_source("people").unwrap();
+    let result = peer::search(&local.catalog, &query, false, None).unwrap();
+    assert!(result.peer_warnings.is_empty());
+    assert_eq!(result.outcome.matches.len(), 1);
+    assert!(result.outcome.matches[0].peer.is_none());
+}

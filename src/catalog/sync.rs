@@ -464,7 +464,10 @@ impl Catalog {
                 // Keep the stale locator, but never return the old body from Peek.
                 if matches!(
                     source.kind,
-                    SourceKind::AppleNotes | SourceKind::AppleMessages | SourceKind::AppleMail
+                    SourceKind::AppleNotes
+                        | SourceKind::AppleMessages
+                        | SourceKind::AppleMail
+                        | SourceKind::Contacts
                 ) {
                     replace_item_segments(&tx, item_id, &[])?;
                     clear_item_level_interpretations(&tx, item_id)?;
@@ -475,7 +478,7 @@ impl Catalog {
         }
         if matches!(
             source.kind,
-            SourceKind::AppleMail | SourceKind::AppleMessages
+            SourceKind::AppleMail | SourceKind::AppleMessages | SourceKind::Contacts
         ) {
             refresh_participants(&tx, source.id, people)?;
         }
@@ -1216,11 +1219,15 @@ fn refresh_participants(
     source_id: i64,
     mut people: crate::connector::Participants,
 ) -> Result<()> {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     let mut items =
         tx.prepare("SELECT id, locator FROM items WHERE source_id=? AND status='active'")?;
     let mut current =
         tx.prepare("SELECT role, handle, display_name FROM item_participants WHERE item_id=?")?;
+    let mut stored_words = tx.prepare(
+        "SELECT w.word FROM participant_words w JOIN item_participants p ON p.id=w.participant_id
+         WHERE p.item_id=? AND p.role='contact_identity' AND p.handle=?",
+    )?;
     let mut clear = tx.prepare("DELETE FROM item_participants WHERE item_id=?")?;
     let mut insert = tx.prepare("INSERT INTO item_participants(item_id,role,handle,display_name,name_key) VALUES(?,?,?,?,?)")?;
     let mut word =
@@ -1230,7 +1237,20 @@ fn refresh_participants(
         let id: i64 = row.get(0)?;
         let locator: String = row.get(1)?;
         let mut expected = BTreeMap::new();
+        let mut directory_words = BTreeMap::new();
         for p in people.remove(&locator).unwrap_or_default() {
+            if p.role == crate::connector::ParticipantRole::ContactIdentity {
+                let mut words = BTreeSet::new();
+                if let Some(display) = &p.display_name {
+                    words.extend(name_words(&crate::connector::name_key(display)));
+                }
+                for alias in p.aliases {
+                    let key = crate::connector::name_key(&alias);
+                    words.extend(name_words(&key));
+                    words.insert(key);
+                }
+                directory_words.insert(p.handle.clone(), words);
+            }
             let key = (p.role.as_str().to_owned(), p.handle);
             let name = expected.entry(key).or_insert(None);
             if name.is_none() {
@@ -1241,19 +1261,30 @@ fn refresh_participants(
             .query_map([id], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
             .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
         if existing == expected {
-            continue;
+            // A nickname can change without changing the primary display name.
+            let mut unchanged = true;
+            for (handle, words) in &directory_words {
+                let stored = stored_words
+                    .query_map(params![id, handle], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+                if *words != stored {
+                    unchanged = false;
+                    break;
+                }
+            }
+            if unchanged {
+                continue;
+            }
         }
         clear.execute([id])?;
         for ((role, handle), display) in expected {
             let key = display.as_deref().map(crate::connector::name_key);
             let participant = insert.insert(params![id, role, handle, display, key])?;
-            if let Some(key) = key {
-                for token in key
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|t| !t.is_empty() && *t != key)
-                {
-                    word.execute(params![participant, token])?;
-                }
+            let words = directory_words
+                .remove(&handle)
+                .unwrap_or_else(|| key.as_deref().into_iter().flat_map(name_words).collect());
+            for token in words {
+                word.execute(params![participant, token])?;
             }
         }
     }
@@ -1262,4 +1293,10 @@ fn refresh_participants(
         [source_id],
     )?;
     Ok(())
+}
+
+fn name_words(key: &str) -> impl Iterator<Item = String> + '_ {
+    key.split(|c: char| !c.is_alphanumeric())
+        .filter(move |t| !t.is_empty() && *t != key)
+        .map(str::to_owned)
 }

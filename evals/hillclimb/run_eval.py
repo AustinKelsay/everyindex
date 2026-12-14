@@ -42,7 +42,7 @@ MODALITIES = ["doc", "screenshot", "photo", "av"]
 STYLES = ["question", "partial_memory", "short_keywords", "visual_description", "vague_paraphrase"]
 # Only fixed labels may reach a report, even from a previously saved Scorecard.
 SOURCE_KINDS = ("local_folder", "icloud_drive", "apple_photos", "apple_messages", "apple_mail",
-                "apple_notes", "apple_voice_memos", "browser", "rclone", "mixed", "unknown")
+                "apple_notes", "apple_voice_memos", "contacts", "browser", "rclone", "mixed", "unknown")
 SIGNALS = ("mark", "peek")
 
 
