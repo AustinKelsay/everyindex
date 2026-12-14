@@ -12,6 +12,7 @@ default-run = "eidx"
 exclude = [
     ".scratch/",
     "guide/",
+    "extensions/",
     "marketing/",
     "evals/",
 ]

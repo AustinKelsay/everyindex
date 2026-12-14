@@ -1,0 +1,50 @@
+# Search Everyindex in Raycast
+
+Search a synced **Catalog** from Raycast on macOS. The extension calls your installed `eidx` for each search and explicit **Peek**. It runs no Sync, starts no service and saves no results to disk.
+
+## Import
+
+1. [Install Everyindex and sync your Sources](../../README.md#quick-start). Check that `eidx search "workshop"` works in Terminal with a phrase from your Catalog.
+2. Install Raycast and Node.js 22.22.2 or newer. From this checkout, run the following commands.
+
+   ```sh
+   cd extensions/raycast
+   npm ci
+   npm run dev
+   ```
+
+3. In Raycast, run **Search Everyindex**. For manual import, run **Import Extension** and choose the `extensions/raycast` folder containing `package.json`. Use [Raycast’s development command](https://developers.raycast.com/basics/contribute-to-an-extension) to rebuild on edits.
+
+## Search and inspect
+
+Type a phrase and optionally select a Source kind. **All** includes all registered kinds, including iCloud Drive and rclone. **Local** filters to local folders on the machines being searched. The peer badge identifies the remote machine. **Closest matches** signals low confidence. A peer warning leaves the other Matches available.
+
+Press **Return** to **Inspect**. This requests up to 1,000 characters per stored excerpt and transcript, scoped to the matching Segment when present. No keyframe or original media is requested. **Copy Locator** (⌘C) preserves the entire locator, including the peer prefix and timestamp range.
+
+**Reveal in Finder** and **Open** require an explicit action. The extension checks macOS file metadata before offering the actions and again before invoking them. Only regular files with canonical absolute paths and local data qualify. It excludes remote and app locators, symlinks, placeholders, standard cloud folders and mounted shares. If a check fails, Inspect and Copy Locator remain available.
+
+## Preferences and privacy
+
+| Raycast preference | Behavior |
+| --- | --- |
+| **eidx Binary** | Optional absolute path or `~/…`. With no override, lookup checks `~/.local/bin/eidx`, `/opt/homebrew/bin/eidx`, `/usr/local/bin/eidx`, then absolute entries in Raycast’s `PATH`. |
+| **Catalog** | Optional path to an existing Catalog for `--catalog`. Otherwise the CLI uses `EIDX_CATALOG` or `~/.local/share/everyindex/catalog.sqlite`. |
+| **Visual Search** | Off by default. Enables `--visual` for text queries. The local Clipstral helper and its dependencies must be available to Raycast. |
+| **Tailnet Peers** | Off by default. Enabling this sends partial queries, filters and optional visual embeddings to [registered peers](../../README.md#search-across-your-tailnet) after a 200 ms typing pause. Raycast needs access to any configured token environment variables. The CLI still respects `EIDX_LOCAL_ONLY=1`. |
+
+The extension forces `EIDX_QUERY_LOG=0` for every search and Peek. It disables semantic embeddings and reranking to keep typeahead lightweight and prevent automatic media previews. Ranking can therefore differ from a default Terminal search. Copy Locator puts the locator on the system clipboard.
+
+## Verify without Raycast
+
+Run these commands in this directory. The tests use Node’s built-in test runner. The end-to-end test needs the repository’s Rust toolchain, Cargo dependencies, `ffmpeg` and `ffprobe` on PATH.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
+
+With npm and Cargo dependencies already cached, use `npm ci --offline` and `CARGO_NET_OFFLINE=true npm test`. The build writes to `dist/`. Raycast generates `raycast-env.d.ts` during builds. Neither file generation nor the desktop app is required for typechecking or tests.
+
+The tests exercise the command with a substitute Raycast host and build the real debug `eidx`. They sync synthetic Mail, Messages and Voice Memos, use deterministic speech spans over generated audio, and start a temporary authenticated peer on loopback. They compare Source contents and modification times and check both Catalog directories for Query log writes. The timing diagnostics measure the first call and the median of ten repeats, each with a fresh CLI process. They exclude typing delay and do not flush OS caches.

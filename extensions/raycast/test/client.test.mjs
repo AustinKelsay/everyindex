@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { setTimeout as pause } from "node:timers/promises";
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { search, peek, resolveBinary, searchArgs, peekArgs } from "../src/client.ts";
+
+function temp(t) {
+  const dir = mkdtempSync(join(tmpdir(), "eidx test "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("explicit executable wins over ~/.local/bin, with guidance on invalid paths", (t) => {
+  const home = temp(t);
+  const dir = join(home, ".local/bin");
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "eidx");
+  const other = join(home, "custom eidx");
+  for (const path of [bin, other]) writeFileSync(path, "", { mode: 0o755 });
+  assert.equal(resolveBinary("~/custom eidx", home), other);
+  assert.equal(resolveBinary(undefined, home), bin);
+  assert.throws(() => resolveBinary("~/missing", home), /Install eidx.*eidx Binary/);
+  assert.throws(() => resolveBinary(dir, home), /eidx Binary/);
+  assert.throws(() => resolveBinary("eidx", home), /absolute path/);
+});
+
+test("search protects option-like text, applies preferences and uses the search-only local flag", () => {
+  assert.deepEqual(searchArgs({}, "--query-log"), ["--json", "search", "--local-only", "--", "--query-log"]);
+  const prefs = { enablePeers: true, enableVisual: true, catalogPath: "/tmp/a b" };
+  assert.deepEqual(searchArgs(prefs, "hello", "apple-mail"), [
+    "--json",
+    "--catalog",
+    "/tmp/a b",
+    "--visual",
+    "search",
+    "--source-kind",
+    "apple-mail",
+    "--",
+    "hello",
+  ]);
+});
+
+test("Peek keeps opaque locators and Segment ids intact, never requests materialization", () => {
+  for (const locator of [
+    "apple-mail://a",
+    "apple-messages://b",
+    "contacts://c%23",
+    "messages://x/attachment/1/1/1",
+    "mail://x",
+  ]) {
+    assert.deepEqual(peekArgs({}, { locator, segment_id: null }), [
+      "--json",
+      "peek",
+      "--max-chars",
+      "1000",
+      "--transcript",
+      "--",
+      locator,
+    ]);
+  }
+  const segment = { locator: "peer://desk//demo/a #b.mov#0-1000", segment_id: 17, peer: "desk" };
+  assert.throws(() => peekArgs({}, segment), /peers/i);
+  assert.deepEqual(peekArgs({ enablePeers: true }, segment), [
+    "--json",
+    "peek",
+    "--max-chars",
+    "1000",
+    "--transcript",
+    "--segment",
+    "17",
+    "--",
+    segment.locator,
+  ]);
+});
+
+function fake(t, body) {
+  const dir = temp(t);
+  const eidxPath = join(dir, "fake eidx");
+  writeFileSync(eidxPath, "#!" + process.execPath + "\n" + body, { mode: 0o755 });
+  return { eidxPath, dir };
+}
+
+test("both child processes disable inherited logging, previews and visual helpers, without shell expansion", async (t) => {
+  const { eidxPath, dir } = fake(
+    t,
+    `
+    const env = process.env;
+    require("node:fs").appendFileSync(__dirname + "/calls", JSON.stringify([
+      env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL, env.EIDX_CLIPSTRAL_CMD,
+      env.EIDX_CLIPSTRAL_HELPER, process.argv.at(-1)]) + "\\n");
+    console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
+      item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
+      media_kind: "text", status: "active", size_bytes: 5, modified_ms: 0, excerpts: []
+    }));
+  `,
+  );
+  const original = process.env;
+  process.env = {
+    ...original,
+    EIDX_QUERY_LOG: "1",
+    EIDX_VISUAL: "true",
+    EIDX_CLIPSTRAL_CMD: "cmd",
+    EIDX_CLIPSTRAL_HELPER: "helper",
+  };
+  t.after(() => {
+    process.env = original;
+  });
+  const query = "--query-log; $(echo hi) '$HOME'";
+  await search({ eidxPath }, query);
+  await peek({ eidxPath }, { locator: "contacts://abc", segment_id: null });
+  const calls = readFileSync(join(dir, "calls"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    calls,
+    [query, "contacts://abc"].map((arg) => ["0", "0", "0", null, null, null, arg]),
+  );
+});
+
+test("nonzero eidx exit reports stderr without echoing the command line", async (t) => {
+  const prefs = fake(t, 'console.error("Catalog unavailable"); process.exit(2)');
+  await assert.rejects(search(prefs, "sensitive"), { message: "Catalog unavailable" });
+});
+
+test("aborting a search terminates the running child", async (t) => {
+  const prefs = fake(
+    t,
+    'require("node:fs").writeFileSync(__dirname + "/pid", String(process.pid)); setInterval(() => {}, 1000)',
+  );
+  const abort = new AbortController();
+  const result = search(prefs, "slow", "", abort.signal);
+  t.after(() => abort.abort());
+  const file = join(prefs.dir, "pid");
+  for (let i = 0; i < 200 && !existsSync(file); i++) await pause(10);
+  const pid = Number(readFileSync(file, "utf8"));
+  abort.abort();
+  await assert.rejects(result, { name: "AbortError" });
+  for (let i = 0; i < 100; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      assert.equal(error.code, "ESRCH");
+      return;
+    }
+    await pause(10);
+  }
+  assert.fail("child kept running");
+});

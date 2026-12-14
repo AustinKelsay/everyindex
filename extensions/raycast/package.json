@@ -1,0 +1,75 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "everyindex",
+  "title": "Everyindex",
+  "description": "Search your Everyindex Catalog and inspect a bounded excerpt or transcript.",
+  "icon": "icon.png",
+  "author": "austinkelsay",
+  "platforms": ["macOS"],
+  "categories": ["Productivity"],
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.22.2" },
+  "commands": [
+    {
+      "name": "search",
+      "title": "Search Everyindex",
+      "description": "Find Items and Segments by text and Source kind",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "eidxPath",
+      "type": "textfield",
+      "required": false,
+      "title": "eidx Binary",
+      "description": "Absolute executable path. Leave blank for automatic detection.",
+      "placeholder": "~/.local/bin/eidx"
+    },
+    {
+      "name": "catalogPath",
+      "type": "textfield",
+      "required": false,
+      "title": "Catalog",
+      "description": "Absolute path to an existing Catalog. Leave blank for the eidx default.",
+      "placeholder": "~/.local/share/everyindex/catalog.sqlite"
+    },
+    {
+      "name": "enableVisual",
+      "type": "checkbox",
+      "required": false,
+      "title": "Visual Search",
+      "label": "Use Clipstral for visual search",
+      "description": "Embed text with the local visual helper. This can slow down typing.",
+      "default": false
+    },
+    {
+      "name": "enablePeers",
+      "type": "checkbox",
+      "required": false,
+      "title": "Tailnet Peers",
+      "label": "Search enabled peers",
+      "description": "Send queries as you type, filters and optional embeddings to your registered peers.",
+      "default": false
+    }
+  ],
+  "scripts": {
+    "dev": "ray develop",
+    "build": "ray build -e dist -o dist",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@raycast/api": "2.16.2",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "esbuild": "^0.28.2",
+    "react-test-renderer": "19.3.1",
+    "typescript": "5.9.3"
+  }
+}

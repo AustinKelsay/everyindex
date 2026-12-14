@@ -187,6 +187,8 @@ Without Ollama or the model, `sync` prints one note and skips the step, and `sea
 
 ### 2. Two-Stage Search & Peek
 
+On macOS, [import the optional Raycast extension](./extensions/raycast/README.md) to search a synced Catalog, filter by Source kind, and inspect a Match without opening the Item. Typeahead stays local by default and never writes to the Query log. Visual search and Tailnet peers are separate opt-ins.
+
 ```bash
 # Compact Matches across text, OCR, visual embeddings, and transcripts
 eidx --visual search "quarterly invoice"
