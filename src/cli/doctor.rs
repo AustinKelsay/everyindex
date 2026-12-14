@@ -8,7 +8,7 @@ use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
-    AppleVoiceMemosConnector, BrowserConnector,
+    AppleVoiceMemosConnector, BrowserConnector, SourceKind,
 };
 use everyindex::peer::{Registry, service};
 use everyindex::query_log::{query_log_path, query_log_size};
@@ -356,92 +356,166 @@ fn probe(root: &Path, files: &[&str], require_file: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn access(name: &str, stores: &[(&str, Option<PathBuf>, &[&str], bool)]) -> DoctorCheck {
-    let mut check = DoctorCheck {
-        name: name.into(),
-        status: CheckStatus::Ok,
-        detail: String::new(),
-        hint: None,
-    };
-    if !cfg!(target_os = "macos") {
-        check.detail = "skipped (non-macOS)".into();
-        return check;
-    }
-    let mut details = Vec::new();
-    for (app, root, files, required) in stores {
-        let state = match root.as_ref().map(|p| probe(p, files, *required)) {
-            Some(Ok(())) => "readable",
-            Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => "not present",
-            Some(Err(e)) if e.kind() == io::ErrorKind::PermissionDenied => {
-                check.status = CheckStatus::Warn;
-                check.hint = Some("Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.".into());
-                "permission denied"
-            }
-            _ => {
-                check.status = CheckStatus::Warn;
-                check
-                    .hint
-                    .get_or_insert_with(|| "Check HOME and local file permissions.".into());
-                "unavailable"
-            }
-        };
-        details.push(format!("{app} {state}"));
-    }
-    check.detail = details.join(", ");
-    check
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Readiness {
+    Readable,
+    Missing,
+    Denied,
+    Unavailable,
+    Explicit,
 }
 
-fn native_checks() -> [DoctorCheck; 6] {
-    let (ardia, safari) = BrowserConnector::default_profiles().unzip();
+impl Readiness {
+    pub(super) fn description(self) -> &'static str {
+        match self {
+            Self::Readable => "readable",
+            Self::Missing => "not present",
+            Self::Denied => "permission denied",
+            Self::Unavailable => "unavailable",
+            Self::Explicit => "enter a root",
+        }
+    }
+}
+
+/// Only fixed labels and access states may appear in diagnostics.
+#[derive(Serialize)]
+pub(super) struct Store {
+    pub kind: SourceKind,
+    pub label: &'static str,
+    #[serde(skip)]
+    pub root: Option<PathBuf>,
+    pub readiness: Readiness,
+}
+
+impl Store {
+    pub(super) fn inspect(
+        kind: SourceKind,
+        label: &'static str,
+        root: Option<PathBuf>,
+        files: &[&str],
+        required: bool,
+    ) -> Self {
+        let readiness = match root.as_deref().map(|p| probe(p, files, required)) {
+            Some(Ok(())) => Readiness::Readable,
+            Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => Readiness::Missing,
+            Some(Err(e)) if e.kind() == io::ErrorKind::PermissionDenied => Readiness::Denied,
+            _ => Readiness::Unavailable,
+        };
+        Self {
+            kind,
+            label,
+            root,
+            readiness,
+        }
+    }
+}
+
+pub(super) fn native_stores() -> [(&'static str, Vec<Store>); 6] {
+    fn group(
+        name: &'static str,
+        inspect: impl FnOnce() -> Vec<Store>,
+    ) -> (&'static str, Vec<Store>) {
+        (
+            name,
+            if cfg!(target_os = "macos") {
+                inspect()
+            } else {
+                vec![]
+            },
+        )
+    }
     [
-        access(
-            "apple_photos_fda",
-            &[(
+        group("apple_photos_fda", || {
+            vec![Store::inspect(
+                SourceKind::ApplePhotos,
                 "Photos",
                 ApplePhotosConnector::default_root(),
                 &["database/Photos.sqlite"],
                 true,
-            )],
-        ),
-        access(
-            "apple_notes_fda",
-            &[(
+            )]
+        }),
+        group("apple_notes_fda", || {
+            vec![Store::inspect(
+                SourceKind::AppleNotes,
                 "Notes",
                 AppleNotesConnector::default_root(),
                 &["NoteStore.sqlite"],
                 true,
-            )],
-        ),
-        access(
-            "apple_voice_memos",
-            &[(
+            )]
+        }),
+        group("apple_voice_memos", || {
+            vec![Store::inspect(
+                SourceKind::AppleVoiceMemos,
                 "Voice Memos",
                 AppleVoiceMemosConnector::default_root(),
                 &["CloudRecordings.db"],
                 false,
-            )],
-        ),
-        access(
-            "browser_profiles",
-            &[
-                ("Ardia/Chromium", ardia, &["History", "Bookmarks"], false),
-                ("Safari", safari, &["History.db", "Bookmarks.plist"], false),
-            ],
-        ),
-        access(
-            "apple_messages_fda",
-            &[(
+            )]
+        }),
+        group("browser_profiles", || {
+            let (ardia, safari) = BrowserConnector::default_profiles().unzip();
+            vec![
+                Store::inspect(
+                    SourceKind::Browser,
+                    "Ardia/Chromium",
+                    ardia,
+                    &["History", "Bookmarks"],
+                    false,
+                ),
+                Store::inspect(
+                    SourceKind::Browser,
+                    "Safari",
+                    safari,
+                    &["History.db", "Bookmarks.plist"],
+                    false,
+                ),
+            ]
+        }),
+        group("apple_messages_fda", || {
+            vec![Store::inspect(
+                SourceKind::AppleMessages,
                 "Messages",
                 AppleMessagesConnector::default_root(),
                 &["chat.db"],
                 true,
-            )],
-        ),
-        access(
-            "apple_mail_fda",
-            &[("Mail", AppleMailConnector::default_root(), &[], false)],
-        ),
+            )]
+        }),
+        group("apple_mail_fda", || {
+            vec![Store::inspect(
+                SourceKind::AppleMail,
+                "Mail",
+                AppleMailConnector::default_root(),
+                &[],
+                false,
+            )]
+        }),
     ]
+}
+
+fn native_checks() -> [DoctorCheck; 6] {
+    native_stores().map(|(name, stores)| {
+        let hint = if stores.iter().any(|s| s.readiness == Readiness::Denied) {
+            Some("Grant Full Disk Access to your terminal or agent in System Settings -> Privacy & Security -> Full Disk Access.".into())
+        } else if stores.iter().any(|s| s.readiness == Readiness::Unavailable) {
+            Some("Check HOME and local file permissions.".into())
+        } else {
+            None
+        };
+        let detail = if stores.is_empty() {
+            "skipped (non-macOS)".into()
+        } else {
+            stores.iter()
+                .map(|s| format!("{} {}", s.label, s.readiness.description()))
+                .collect::<Vec<_>>().join(", ")
+        };
+        DoctorCheck {
+            name: name.into(),
+            status: if hint.is_some() {CheckStatus::Warn} else {CheckStatus::Ok},
+            detail,
+            hint,
+        }
+    })
 }
 
 fn tailnet_peers(catalog: &Path) -> DoctorCheck {

@@ -155,7 +155,7 @@ impl Catalog {
             (conn, None)
         } else {
             let initial_fingerprint = file_size_mtime(&resolved);
-            let uri = sqlite_immutable_readonly_uri(&resolved);
+            let uri = sqlite_readonly_uri(&resolved, true);
             let conn = Connection::open_with_flags(
                 &uri,
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -582,8 +582,36 @@ impl Catalog {
         })
     }
 
+    /// Inspect registrations without initializing the Catalog or writing WAL
+    /// read marks. Even SQLITE_OPEN_READ_ONLY can normally modify shared memory.
+    pub fn inspect_sources(path: impl AsRef<Path>) -> Result<Vec<Source>> {
+        let resolved = std::fs::canonicalize(path)?;
+        let sidecar = |suffix: &str| {
+            let mut name = resolved.as_os_str().to_owned();
+            name.push(suffix);
+            Path::new(&name).try_exists()
+        };
+        let wal = sidecar("-wal")?;
+        if wal != sidecar("-shm")? {
+            return Err(std::io::Error::other("incomplete Catalog sidecars").into());
+        }
+        ensure_sqlite_vec_registered();
+        let conn = Connection::open_with_flags(
+            sqlite_readonly_uri(&resolved, !wal),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        Self::query_sources(&conn)
+    }
+
     pub fn list_sources(&self) -> Result<Vec<Source>> {
-        let mut stmt = self.conn.prepare(
+        Self::query_sources(&self.conn)
+    }
+
+    fn query_sources(conn: &Connection) -> Result<Vec<Source>> {
+        let mut stmt = conn.prepare(
             "SELECT id, name, kind, root_locator, created_at_ms, last_synced_at_ms
              FROM sources
              ORDER BY id ASC",
@@ -731,7 +759,7 @@ impl Catalog {
                     | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )?
         } else {
-            let uri = sqlite_immutable_readonly_uri(resolved);
+            let uri = sqlite_readonly_uri(resolved, true);
             Connection::open_with_flags(
                 &uri,
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -846,7 +874,7 @@ fn has_wal_or_shm_sidecar(path: &Path) -> bool {
     Path::new(&shm_os).exists()
 }
 
-fn sqlite_immutable_readonly_uri(path: &Path) -> String {
+fn sqlite_readonly_uri(path: &Path, immutable: bool) -> String {
     let raw = path.to_string_lossy();
     let mut encoded = String::with_capacity(raw.len() + 32);
     encoded.push_str("file:");
@@ -858,7 +886,11 @@ fn sqlite_immutable_readonly_uri(path: &Path) -> String {
             other => encoded.push(other),
         }
     }
-    encoded.push_str("?mode=ro&immutable=1");
+    encoded.push_str(if immutable {
+        "?mode=ro&immutable=1"
+    } else {
+        "?mode=ro&readonly_shm=1"
+    });
     encoded
 }
 

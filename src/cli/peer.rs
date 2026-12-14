@@ -1,4 +1,4 @@
-mod service;
+pub(super) mod service;
 use super::{Cli, CliResult};
 use clap::Subcommand;
 use everyindex::peer::{PeerServer, Registry, is_tailnet_or_loopback};

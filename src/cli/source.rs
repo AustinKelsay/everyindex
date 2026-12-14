@@ -56,22 +56,36 @@ fn build_launchd_config_from_cli(
     args: &LaunchdSyncArgs,
 ) -> CliResult<LaunchdConfig> {
     let source = args.source.as_deref();
+    let sources = ensure_registered_source(catalog, source)?;
+
+    launchd_config(
+        cli,
+        catalog_path,
+        args,
+        sources
+            .iter()
+            .filter(|s| source.is_none_or(|name| s.name == name))
+            .map(|s| (s.kind, s.root_locator.as_str())),
+    )
+}
+
+pub(super) fn launchd_config<'a>(
+    cli: &Cli,
+    catalog_path: &Path,
+    args: &LaunchdSyncArgs,
+    sources: impl Iterator<Item = (SourceKind, &'a str)>,
+) -> CliResult<LaunchdConfig> {
+    let source = args.source.as_deref();
     let segment_window_secs = args.segment_window_secs;
     let label = resolve_launchd_label(args.label.as_deref())?;
     let no_watch_paths = args.no_watch_paths;
 
-    let sources = ensure_registered_source(catalog, source)?;
-
-    let watch_paths: Vec<String> = if no_watch_paths {
-        Vec::new()
-    } else {
-        sources
-            .iter()
-            .filter(|s| source.is_none_or(|name| s.name == name))
-            .filter(|s| matches!(s.kind, SourceKind::LocalFolder | SourceKind::IcloudDrive))
-            .map(|s| s.root_locator.clone())
-            .collect()
-    };
+    let watch_paths: Vec<String> = sources
+        .filter(|(kind, _)| {
+            !no_watch_paths && matches!(kind, SourceKind::LocalFolder | SourceKind::IcloudDrive)
+        })
+        .map(|(_, root)| root.to_owned())
+        .collect();
 
     let start_interval_secs = if args.interval_secs == 0 {
         if watch_paths.is_empty() {
@@ -265,51 +279,68 @@ pub(crate) fn run_launchd_uninstall(
     Ok(())
 }
 
+pub(super) fn add_source(
+    catalog: &Catalog,
+    source_kind: SourceKind,
+    root: Option<&str>,
+    name: Option<&str>,
+) -> CliResult<Source> {
+    let resolved_root = match root {
+        Some(r) if !r.trim().is_empty() => r.to_owned(),
+        _ => match source_kind {
+            SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
+                .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::ApplePhotos => ApplePhotosConnector::default_root()
+                .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::AppleMessages => AppleMessagesConnector::default_root()
+                .ok_or(
+                    "could not resolve default macOS Messages directory, pass <ROOT> explicitly",
+                )?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::AppleMail => AppleMailConnector::default_root()
+                .ok_or("could not resolve default macOS Mail directory, pass <ROOT> explicitly")?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::AppleNotes => AppleNotesConnector::default_root()
+                .ok_or("could not resolve default macOS Notes container, pass <ROOT> explicitly")?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::AppleVoiceMemos => AppleVoiceMemosConnector::default_root()
+                .ok_or(
+                    "could not resolve default macOS Voice Memos directory, pass <ROOT> explicitly",
+                )?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::Browser => BrowserConnector::default_root()
+                .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
+                .to_string_lossy()
+                .into_owned(),
+            SourceKind::Contacts => {
+                return Err("Contacts requires an explicit .vcf file or directory".into());
+            }
+            SourceKind::LocalFolder => {
+                return Err("local source requires a folder <ROOT> path".into());
+            }
+            SourceKind::Rclone => {
+                return Err(
+                    "rclone source requires a remote <ROOT> (e.g. `gdrive:Documents`)".into(),
+                );
+            }
+        },
+    };
+    Ok(catalog.register_source(source_kind, &resolved_root, name)?)
+}
+
 pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceCommands) -> CliResult {
     match command {
         SourceCommands::Add { root, name, kind } => {
             let source_kind: SourceKind = (*kind).into();
-            let resolved_root = match root {
-                Some(r) if !r.trim().is_empty() => r.clone(),
-                _ => match source_kind {
-                    SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
-                        .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
-                        .to_string_lossy()
-                        .into_owned(),
-                    SourceKind::ApplePhotos => ApplePhotosConnector::default_root()
-                        .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
-                        .to_string_lossy()
-                        .into_owned(),
-                    SourceKind::AppleMessages => AppleMessagesConnector::default_root()
-                        .ok_or("could not resolve default macOS Messages directory, pass <ROOT> explicitly")?
-                        .to_string_lossy().into_owned(),
-                    SourceKind::AppleMail => AppleMailConnector::default_root()
-                        .ok_or("could not resolve default macOS Mail directory, pass <ROOT> explicitly")?
-                        .to_string_lossy().into_owned(),
-                    SourceKind::AppleNotes => AppleNotesConnector::default_root()
-                        .ok_or("could not resolve default macOS Notes container, pass <ROOT> explicitly")?
-                        .to_string_lossy().into_owned(),
-                    SourceKind::AppleVoiceMemos => AppleVoiceMemosConnector::default_root()
-                        .ok_or("could not resolve default macOS Voice Memos directory, pass <ROOT> explicitly")?
-                        .to_string_lossy().into_owned(),
-                    SourceKind::Browser => BrowserConnector::default_root()
-                        .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
-                        .to_string_lossy().into_owned(),
-                    SourceKind::Contacts => {
-                        return Err("Contacts requires an explicit .vcf file or directory".into());
-                    }
-                    SourceKind::LocalFolder => {
-                        return Err("local source requires a folder <ROOT> path".into());
-                    }
-                    SourceKind::Rclone => {
-                        return Err(
-                            "rclone source requires a remote <ROOT> (e.g. `gdrive:Documents`)"
-                                .into(),
-                        );
-                    }
-                },
-            };
-            let source = catalog.register_source(source_kind, &resolved_root, name.as_deref())?;
+            let source = add_source(catalog, source_kind, root.as_deref(), name.as_deref())?;
             if source.kind == SourceKind::Contacts {
                 eprintln!(
                     "Contacts is opt-in. Your exported directory is searchable and resolves names in Mail and Messages. Serving this Catalog exposes all searchable Sources, including Contacts, to trusted Tailnet peers."

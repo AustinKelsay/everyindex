@@ -91,7 +91,7 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
     args
 }
 
-pub(crate) fn run_mcp_setup(cli: &Cli) -> CliResult {
+pub(super) fn setup_output(cli: &Cli) -> CliResult<String> {
     let command = std::env::current_exe()
         .ok()
         .and_then(|p| p.to_str().map(str::to_string))
@@ -103,14 +103,18 @@ pub(crate) fn run_mcp_setup(cli: &Cli) -> CliResult {
             "privacy_boundary_notice": privacy_boundary_notice(),
             "mcpServers": snippet["mcpServers"]
         });
-        println!("{}", serde_json::to_string_pretty(&payload)?);
+        Ok(serde_json::to_string_pretty(&payload)?)
     } else {
-        println!("=== PRIVACY BOUNDARY WARNING (ADR 0006) ===");
-        println!("{}", privacy_boundary_notice());
-        println!();
-        println!("Add this snippet to your MCP client configuration:");
-        println!("{}", serde_json::to_string_pretty(&snippet)?);
+        Ok(format!(
+            "=== PRIVACY BOUNDARY WARNING (ADR 0006) ===\n{}\n\nAdd this snippet to your MCP client configuration:\n{}",
+            privacy_boundary_notice(),
+            serde_json::to_string_pretty(&snippet)?
+        ))
     }
+}
+
+pub(crate) fn run_mcp_setup(cli: &Cli) -> CliResult {
+    println!("{}", setup_output(cli)?);
     Ok(())
 }
 

@@ -10,6 +10,8 @@ mod mcp;
 mod peer;
 mod query;
 mod query_log;
+mod service;
+mod setup;
 mod source;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
@@ -245,6 +247,12 @@ pub enum CliDecisionKind {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Choose Sources and optional services, then review changes before applying
+    Setup {
+        /// Report local readiness and unchecked choices without prompts or changes
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Manage read-only Tailnet search and Peek
     Peer {
         #[command(subcommand)]
@@ -602,6 +610,7 @@ pub enum McpCommands {
     /// Serve the read-only Catalog tools (search, peek, triage) over standard MCP JSON-RPC 2.0 stdio transport
     Serve,
     /// Print the explicit Privacy boundary warning and copy-paste MCP Agent JSON configuration
+    #[command(visible_alias = "config")]
     Setup,
 }
 
@@ -924,6 +933,7 @@ pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
         Commands::Peer { command } => return peer::run(&cli, command),
+        Commands::Setup { dry_run } => return setup::run(&cli, *dry_run),
         Commands::Doctor => return doctor::run_doctor(&cli),
         Commands::QueryLog {
             command: QueryLogCommands::Clear,
@@ -1017,7 +1027,8 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
-        Commands::Doctor
+        Commands::Setup { .. }
+        | Commands::Doctor
         | Commands::Peer { .. }
         | Commands::QueryLog { .. }
         | Commands::Mark(_)

@@ -69,6 +69,14 @@ Optional local models:
 
 The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Override it with `--catalog <PATH>` or `EIDX_CATALOG`.
 
+### Guided setup
+
+Run `eidx setup` in a terminal to choose Sources, review optional services, and confirm the changes together. All choices start unchecked. Enter `:q` at any prompt to cancel. Rerun setup to keep existing registrations and resume after a failed step.
+
+`eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Add `--json` for a script-friendly report that omits Source names, roots, and credentials. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
+
+On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, to trusted peers.
+
 ### 1. Register Sources & Sync Incrementally
 
 Choose the Sources you want to search. For protected app data, macOS may require **Full Disk Access** for the terminal or app running `eidx` under System Settings → Privacy & Security. Notes, Voice Memos, Messages, and browser history use private temporary SQLite snapshots to avoid locking live app databases. Mail reads local `.eml` and `.emlx` files directly. Browser search uses saved titles and URLs without loading pages or reading cookies.
