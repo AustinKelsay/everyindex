@@ -37,7 +37,7 @@ class SearchServer(re_.Mcp):
     def __init__(self, cmd):
         import subprocess
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=re_.eval_env())
         self.n = 0
         self.call("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "set-eval", "version": "1"}})

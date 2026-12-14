@@ -6,8 +6,8 @@ MCP `search` tool, maps returned/expected locators to item ids, and reports hit@
 recall@5, recall@10, MRR@20 per split x bucket. Private data lives outside the repo;
 this script never prints query text, locators, or paths.
 
-  run_eval.py --eidx target/release/eidx --split all --out results/x.json
-  run_eval.py --semantic --catalog <copy with text chunks> --split dev --out results/y.json
+  run_eval.py --eidx target/release/eidx --split all --out "$H/results/x.json"
+  run_eval.py --semantic --catalog <copy with text chunks> --split dev --out "$H/results/y.json"
   run_eval.py --compare A.json B.json
   run_eval.py --semantic --catalog <copy> --check evals/hillclimb/baseline.json --config semantic
   run_eval.py --check-result results/y.json --check evals/hillclimb/baseline.json --config semantic
@@ -22,14 +22,16 @@ labelled near-duplicate of it (a burst shot, retake or edited copy). `rank_targe
 target-only rank. --no-equivalents turns it off.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
-import sqlite3
-import statistics
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from replay import eval_env, private_main, private_output, readonly_catalog, replay_filters, write_private
 
 HOME = os.path.expanduser("~")
 # Private-eval convention (see evals/hillclimb/README.md); override with EIDX_HILLCLIMB_DATA or the flags.
@@ -38,14 +40,40 @@ FORBIDDEN = os.path.realpath(os.path.join(HOME, ".local/share/everyindex/catalog
 LIMIT = 20
 MODALITIES = ["doc", "screenshot", "photo", "av"]
 STYLES = ["question", "partial_memory", "short_keywords", "visual_description", "vague_paraphrase"]
+# Only fixed labels may reach a report, even from a previously saved Scorecard.
+SOURCE_KINDS = ("local_folder", "icloud_drive", "apple_photos", "apple_messages", "apple_mail",
+                "apple_notes", "apple_voice_memos", "browser", "rclone", "mixed", "unknown")
+SIGNALS = ("mark", "peek")
+
+
+def replay_metadata(q):
+    if not any(k in q for k in ("filters", "source_kind", "signal")):
+        return {}
+    fields = {"filtered": bool(replay_filters(q.get("filters")))}
+    if "source_kind" in q:
+        fields["source_kind"] = q["source_kind"] if q["source_kind"] in SOURCE_KINDS else "unknown"
+    if q.get("signal") in SIGNALS:
+        fields["signal"] = q["signal"]
+    return fields
+
+
+def mcp_filters(recorded):
+    """MCP takes flat media fields and UTC bounds. The log stores resolved Unix ns."""
+    args = replay_filters(recorded)
+    media = args.pop("media", {})
+    for name in ("after", "before"):
+        ns = media.pop("created_" + name + "_ns", None)
+        if ns is not None:
+            # parse_date_bound produces whole seconds, including for relative dates.
+            dt = datetime.datetime.fromtimestamp(ns // 1_000_000_000, datetime.timezone.utc)
+            args[name] = dt.date().isoformat() if dt.time() == datetime.time() else dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {**args, **media}
 
 
 class Mcp:
     def __init__(self, cmd):
-        # The eval's own searches never land in a query log (ADR 0015).
-        env = {**os.environ, "EIDX_QUERY_LOG": "0"}
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=env)
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, env=eval_env())
         self.n = 0
         self.call("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "hillclimb", "version": "1"}})
@@ -66,8 +94,9 @@ class Mcp:
             if msg.get("id") == self.n:
                 return msg
 
-    def search(self, query):
-        r = self.call("tools/call", {"name": "search", "arguments": {"query": query, "limit": LIMIT}})
+    def search(self, query, filters=None):
+        args = {"query": query, "limit": LIMIT, **mcp_filters(filters)}
+        r = self.call("tools/call", {"name": "search", "arguments": args})
         if "error" in r or r["result"].get("isError"):
             raise RuntimeError("search error")
         for c in r["result"]["content"]:
@@ -81,27 +110,33 @@ class Mcp:
             self.p.wait(timeout=10)
         except Exception:
             self.p.kill()
+            self.p.wait()
+        finally:
+            self.p.stdout.close()
 
 
 def run(args):
     cat = os.path.realpath(os.path.expanduser(args.catalog))
     if cat == FORBIDDEN:
         sys.exit("refusing to run against the live catalog")
-    qs = json.load(open(args.queries))["queries"]
+    output = private_output(args.out) if args.out else None
+    with open(args.queries) as file:
+        qs = json.load(file)["queries"]
     if args.split != "all":
         qs = [q for q in qs if q["split"] == args.split]
-    db = sqlite3.connect("file:%s?mode=ro" % cat, uri=True)
     loc2id = {}
     id2hash = {}
     hash2ids = {}
-    for iid, loc, chash, status in db.execute("select id, locator, content_hash, status from items"):
-        loc2id[loc] = iid
-        if status == "active" and chash:
-            id2hash[iid] = chash
-            hash2ids.setdefault(chash, set()).add(iid)
+    with readonly_catalog(cat) as db:
+        for iid, loc, chash, status in db.execute("select id, locator, content_hash, status from items"):
+            loc2id[loc] = iid
+            if status == "active" and chash:
+                id2hash[iid] = chash
+                hash2ids.setdefault(chash, set()).add(iid)
     equivalents, equivalents_sha = {}, None
     if args.equivalents and os.path.exists(args.equivalents):
-        eq = json.load(open(args.equivalents))
+        with open(args.equivalents) as file:
+            eq = json.load(file)
         if eq.get("queries_sha256") != file_sha256(args.queries):
             sys.exit("equivalents were labelled for a different queries file; re-run label_equivalents.py")
         equivalents = eq["equivalent_locators"]
@@ -115,7 +150,8 @@ def run(args):
     cmd.append("--rerank" if args.rerank else "--no-rerank")
     if args.rerank:
         # `--rerank` makes doctor report the model even when EIDX_RERANK=0 is in the environment.
-        doctor = subprocess.run([os.path.abspath(args.eidx), "--rerank", "doctor", "--json"], capture_output=True, text=True)
+        doctor = subprocess.run([cmd[0], "--catalog", cat, "--rerank", "doctor", "--json"],
+                                capture_output=True, text=True, env=eval_env())
         try:
             model = next(c for c in json.loads(doctor.stdout)["checks"] if c["name"] == "rerank_model")
         except (ValueError, KeyError, StopIteration):
@@ -124,7 +160,7 @@ def run(args):
             sys.exit("the reranker model is not cached, so --rerank would silently measure plain search; run `eidx fetch-rerank-model`")
     cmd += ["mcp", "serve"]
     try:
-        version = subprocess.run([cmd[0], "--version"], capture_output=True, text=True).stdout.strip()
+        version = subprocess.run([cmd[0], "--version"], capture_output=True, text=True, env=eval_env()).stdout.strip()
     except OSError:
         version = ""
     try:
@@ -139,7 +175,7 @@ def run(args):
     if args.rerank:
         warm_query = next((q for q in qs if q["split"] == "dev" and q["modality"] == "doc"), None)
         if warm_query:
-            srv.search(warm_query["query"])
+            srv.search(warm_query["query"], warm_query.get("filters"))
     warm = time.time() - tw
     out, errors = [], 0
     for q in qs:
@@ -153,7 +189,7 @@ def run(args):
         exp = target | exact_copies | {loc2id[l] for l in equivalents.get(q["id"], []) if l in loc2id}
         t1 = time.time()
         try:
-            res = srv.search(q["query"])
+            res = srv.search(q["query"], q.get("filters"))
             err = False
         except Exception:
             res, err = {"matches": []}, True
@@ -166,7 +202,7 @@ def run(args):
                 ids.append(m["item_id"])
         rank = next((i + 1 for i, x in enumerate(ids[:LIMIT]) if x in exp), None)
         rank_target = next((i + 1 for i, x in enumerate(ids[:LIMIT]) if x in target), None)
-        out.append({"id": q["id"], "modality": q["modality"], "style": q["style"],
+        out.append({"id": q["id"], "modality": q["modality"], "style": q["style"], **replay_metadata(q),
                     "split": q["split"], "latency_ms": round(lat, 1), "n_results": len(ms),
                     "ranked_item_ids": ids, "top_score": ms[0]["score"] if ms else 0.0,
                     "top_is_visual": bool(ms) and ms[0].get("interpretation_kind") in ("visual", "hybrid"),
@@ -181,9 +217,8 @@ def run(args):
                     "queries_file": os.path.basename(args.queries),
                     "queries_sha256": file_sha256(args.queries),
                     "equivalents_sha256": equivalents_sha}, "queries": out}
-    if args.out:
-        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-        json.dump(res, open(args.out, "w"))
+    if output:
+        write_private(output, res)
     report(res)
     if args.check:
         sys.exit(check(res, args.check, args.config))
@@ -233,6 +268,12 @@ def buckets(qs):
         b["mod:" + mo] = [q for q in qs if q["modality"] == mo]
     for st in STYLES:
         b["style:" + st] = [q for q in qs if q["style"] == st]
+    for q in b["all_positive"]:
+        for key, labels in (("source_kind", SOURCE_KINDS), ("signal", SIGNALS)):
+            if q.get(key) in labels:
+                b.setdefault(key + ":" + q[key], []).append(q)
+        if isinstance(q.get("filtered"), bool):
+            b.setdefault("filter:filtered" if q["filtered"] else "filter:unfiltered", []).append(q)
     return {k: v for k, v in b.items() if v}
 
 
@@ -271,6 +312,9 @@ def compare(a_path, b_path):
         ba = buckets([A[i] for i in ids])
         bb = buckets([B[i] for i in ids])
         for name in ba:
+            # Earlier Scorecards may lack replay metadata. Compare only matching cohorts.
+            if name not in bb or [q["id"] for q in ba[name]] != [q["id"] for q in bb[name]]:
+                continue
             ma, mb = metrics(ba[name]), metrics(bb[name])
             keys = ["neg_fp"] if name == "mod:negative" else ["hit@1", "strict_hit@1", "pos_abstentions", "R@5", "R@10", "MRR@20"]
             keys += ["p50_ms", "p95_ms"]
@@ -311,7 +355,8 @@ def write_baseline(path, sources, merge=False):
         name, _, result_path = spec.partition("=")
         if not name or not result_path:
             sys.exit("--from expects NAME=RESULT.json")
-        res = json.load(open(result_path))
+        with open(result_path) as file:
+            res = json.load(file)
         if res["meta"].get("split") != "all":
             sys.exit("baseline results must cover --split all")
         fingerprints.add(res["meta"].get("queries_sha256"))
@@ -328,7 +373,8 @@ def write_baseline(path, sources, merge=False):
         sys.exit("all baseline results must use the same equivalents file (or none)")
     counts = {}
     for spec in sources[:1]:
-        res = json.load(open(spec.partition("=")[2]))
+        with open(spec.partition("=")[2]) as file:
+            res = json.load(file)
         for q in res["queries"]:
             key = "%s/%s" % (q["split"], q["modality"])
             counts[key] = counts.get(key, 0) + 1
@@ -351,7 +397,7 @@ def write_baseline(path, sources, merge=False):
     with open(path, "w") as f:
         json.dump(baseline, f, indent=2, sort_keys=False)
         f.write("\n")
-    print("wrote %s (%s)" % (path, ", ".join(configs)))
+    print("wrote baseline configs=%d" % len(configs))
 
 
 def check(res, baseline_path, config):
@@ -435,4 +481,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    private_main(main)

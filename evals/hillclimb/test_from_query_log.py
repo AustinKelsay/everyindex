@@ -130,6 +130,39 @@ class FromQueryLogTest(unittest.TestCase):
         b, _ = self.build(events)
         self.assertEqual(a, b)
 
+    def test_filter_variants_share_a_text_split_but_only_equivalent_filters_merge(self):
+        decisions = [{"question_key": "keep", "min_confidence": 0.0},
+                     {"question_key": "topic", "expected_outcome": "travel"}]
+        media = {"kinds": ["image", "video"], "formats": ["mov", "png"], "has_audio": False,
+                 "min_width": 640, "min_height": 480, "place": "Austin",
+                 "created_after_ns": 1735689600000000000, "created_before_ns": 1738368000000000000}
+        filters = {"source": "notes", "media": media, "decisions": decisions}
+        variants = [
+            ({}, 10), ({"limit": 4, "source": None, "media": {}, "decisions": []}, 15),
+            ({"source": "notes"}, 11), ({"source": "photos"}, 12),
+            (dict(filters, limit=1), 11),
+            (dict(filters, media=dict(media, kinds=["video", "image", "image"], formats=["png", "mov"]),
+                  decisions=list(reversed(decisions)), limit=30), 13),
+            (dict(filters, media=dict(media, has_audio=True)), 13),
+            (dict(filters, decisions=decisions[:1]), 11),
+        ]
+        events = []
+        for i, (recorded, target) in enumerate(variants):
+            ts = T0 + i * MIN
+            events += [search(ts, "Road  Trip" if i % 2 else "road trip", [target],
+                              filters=recorded, semantic=bool(i % 2), rerank=bool(i % 2)), peek(ts + 1, target)]
+        doc, _ = self.build(events)
+        qs = doc["queries"]
+        self.assertEqual(len(qs), 6)
+        self.assertEqual({q["split"] for q in qs}, {fql.split_for("road trip")})
+        self.assertFalse(qs[0].get("filters"))
+        self.assertEqual(qs[0]["expected_locators"], ["loc/doc-a.txt", "loc/doc-f.pdf"])
+        self.assertEqual([q["filters"]["source"] for q in qs[1:3]], ["notes", "photos"])
+        self.assertEqual(qs[2]["source_kind"], "apple_photos")
+        self.assertEqual(qs[3]["filters"], filters)
+        self.assertEqual(qs[3]["expected_locators"], ["loc/shot-b.png", "loc/talk-d.mov"])
+        self.assertEqual({q["signal"] for q in qs}, {"peek"})
+
     def test_modality_follows_item_kind_and_source(self):
         events = []
         for n, item in enumerate([11, 12, 13, 15]):
@@ -160,6 +193,14 @@ class FromQueryLogTest(unittest.TestCase):
         self.assertEqual((q["query"], q["expected_locators"]), ("Alpha Budget", ["loc/doc-a.txt"]))
         self.assertEqual((counts["marks"], counts["misses"], counts["pairs"], counts["queries"]), (1, 0, 1, 1))
 
+    def test_peek_after_a_listing_or_image_search_does_not_label_an_older_text_search(self):
+        doc, _ = self.build([
+            search(T0, "earlier", [10, 11]),
+            search(T0 + 1, None, [10], filters={"media": {"kinds": ["text"]}}), peek(T0 + 2, 10),
+            search(T0 + 3, None, [11], image_query=True), peek(T0 + 4, 11),
+        ])
+        self.assertEqual(doc["queries"], [])
+
     def test_a_mark_beats_peeks_of_other_results_and_ignores_the_window(self):
         events = [
             search(T0, "pick one", [10, 15, 11]),
@@ -181,6 +222,27 @@ class FromQueryLogTest(unittest.TestCase):
         self.assertEqual({q["query"]: q["expected_locators"] for q in doc["queries"]},
                          {"marked one": ["loc/doc-a.txt"], "peeked one": ["loc/doc-f.pdf"]})
         self.assertEqual([q["id"] for q in doc["queries"]], ["r0000", "r0001"])
+
+    def test_repeated_search_keeps_only_explicit_targets_when_available(self):
+        events = [
+            search(T0, "again", [13]), peek(T0 + 1, 13, 77),
+            search(T0 + 2, "again", [12]), mark(T0 + 3, T0 + 2, 1, 12),
+            search(T0 + 4, "again", [10]), peek(T0 + 5, 10),
+            search(T0 + 6, "again", [11]), mark(T0 + 7, T0 + 6, None),
+            search(T0 + 8, "again", [10], filters={"source": "notes"}), peek(T0 + 9, 10),
+        ]
+        doc, counts = self.build(events)
+        marked, implicit = doc["queries"]
+        self.assertEqual(counts["misses"], 1)
+        self.assertEqual(marked["expected_locators"], ["loc/photo-c.heic"])
+        self.assertNotIn("expected_segment_ids", marked)
+        self.assertEqual((marked["signal"], marked["source_kind"], marked["modality"], marked["source_id"]),
+                         ("mark", "apple_photos", "photo", 2))
+        self.assertEqual((implicit["signal"], implicit["source_kind"]), ("peek", "local_folder"))
+        doc, _ = self.build(events + [search(T0 + 10, "again", [11]), mark(T0 + 11, T0 + 10, 1, 11)])
+        mixed = doc["queries"][0]
+        self.assertEqual(mixed["expected_locators"], ["loc/photo-c.heic", "loc/shot-b.png"])
+        self.assertEqual(mixed["source_kind"], "mixed")
 
     def test_the_last_mark_on_a_search_wins(self):
         events = [
@@ -227,6 +289,22 @@ class FromQueryLogTest(unittest.TestCase):
         self.build([search(T0, "x", [10]), peek(T0 + 1, 10)])
         self.assertEqual(os.stat(self.catalog).st_mtime_ns, before)
         self.assertEqual(sorted(os.listdir(self.dir)), ["catalog.sqlite", "query_log.jsonl"])
+
+    def test_closed_wal_snapshot_stays_closed_and_active_wal_updates_are_visible(self):
+        db = sqlite3.connect(self.catalog)
+        self.assertEqual(db.execute("pragma journal_mode=wal").fetchone()[0], "wal")
+        db.close()
+        events = [search(T0, "x", [10]), peek(T0 + 1, 10)]
+        doc, _ = self.build(events)
+        self.assertEqual(doc["queries"][0]["expected_locators"], ["loc/doc-a.txt"])
+        self.assertEqual(sorted(os.listdir(self.dir)), ["catalog.sqlite", "query_log.jsonl"])
+        writer = sqlite3.connect(self.catalog)
+        self.addCleanup(writer.close)
+        writer.execute("update items set status = 'stale' where id = 10")
+        writer.commit()
+        self.assertTrue(os.path.exists(self.catalog + "-wal"))
+        doc, counts = self.build(events)
+        self.assertEqual((doc["queries"], counts["unresolved_items"]), ([], 1))
 
     def test_command_line_writes_a_private_file_and_prints_counts_only(self):
         self.write_log([search(T0, "needle phrase", [10]), peek(T0 + 1, 10),

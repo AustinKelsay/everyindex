@@ -18,6 +18,9 @@ reproduces queries.json byte for byte without calling the model again):
 import argparse, base64, collections, hashlib, json, os, random, re, sqlite3, subprocess, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from replay import eval_env
+
 STOP = set("this that with from have were been what when where which their there about would could should into some them then than those these your they just like also very more most other only over such will here does done each make made many much".split())
 
 STYLE_TEXT = {
@@ -72,7 +75,7 @@ class Mcp:
     """Short-lived eidx MCP server used only for peek keyframes (image bytes stay in-process)."""
     def __init__(self, eidx, catalog):
         self.p = subprocess.Popen([eidx, "--catalog", catalog, "mcp", "serve"], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=eval_env())
         self.lock = threading.Lock(); self.n = 0
         self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "gen", "version": "1"}})
         self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); self.p.stdin.flush()
