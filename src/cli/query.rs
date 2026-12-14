@@ -92,6 +92,7 @@ fn load_triage_messages(source: &str) -> CliResult<Vec<TriageTextInput>> {
 }
 
 pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) -> CliResult {
+    // Named peer searches also embed and rerank on the caller.
     if let Some(visual) = build_visual_interpreter(cli)? {
         catalog.set_visual_interpreter(Some(visual));
     }

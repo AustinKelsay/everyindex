@@ -33,7 +33,7 @@ mod maintenance;
 mod media_facts;
 mod peek;
 mod schema;
-mod search;
+pub(crate) mod search;
 mod snippet;
 mod sync;
 mod text_embedding;

@@ -17,7 +17,7 @@ use tempfile::TempDir;
 /// An image takes part in text reranking when its stored OCR text is at least this long. On the dev
 /// split of the private hill climb, every photo target had at most 59 OCR characters and every
 /// screenshot target at least 79, so 100 keeps photos out and nearly every screenshot in.
-pub(super) const IMAGE_RERANK_MIN_OCR_CHARS: i64 = 100;
+pub(super) const IMAGE_RERANK_MIN_OCR_CHARS: usize = 100;
 /// Leading distinct Items from the fused ranking eligible for text reranking (chosen on the
 /// private hill-climb dev split; non-rerankable photos stay pinned in place, and repeated
 /// Segments of one Item share a single slot budget so long multi-segment videos cannot starve
@@ -98,7 +98,7 @@ fn skip_visual(current: &[Candidate]) -> bool {
         return false;
     };
     let second = distinct
-        .find(|c| c.hit.item_id != top.hit.item_id)
+        .find(|c| c.item_key() != top.item_key())
         .and_then(|c| c.rerank.text());
     if matches!(
         top.hit.media_kind,
@@ -121,13 +121,15 @@ impl Catalog {
         pool: &mut Pool,
         text: &str,
         reranker: &dyn RerankInterpreter,
+        preview: &super::Preview<'_>,
     ) {
-        if !text_stage(pool, text, reranker) {
+        let batch = self.text_batch(pool, text).ok().flatten();
+        if !batch.is_some_and(|batch| text_stage(pool, text, reranker, batch)) {
             pool.candidates.truncate(pool.base_len);
         }
         if reranker.supports_visual_rerank() && !skip_visual(&pool.candidates) {
             // Visual preparation never invalidates a completed text pass.
-            let _ = self.visual_rerank_stage(&mut pool.candidates, text, reranker);
+            let _ = self.visual_rerank_stage(&mut pool.candidates, text, reranker, preview);
         }
     }
 
@@ -136,6 +138,7 @@ impl Catalog {
         current: &mut [Candidate],
         text: &str,
         reranker: &dyn RerankInterpreter,
+        preview: &super::Preview<'_>,
     ) -> Result<()> {
         let visual_candidates: Vec<_> = current
             .iter()
@@ -159,6 +162,7 @@ impl Catalog {
         // `VISUAL_SKIP_VIDEO_TEXT_PROB_FLOOR`, then transcode any remaining HEIC or video slots
         // concurrently so multi-HEIC/video queries do not serialize `sips`/`ffmpeg`.
         enum VisualPrep {
+            Remote(usize),
             Direct {
                 path: PathBuf,
                 _guard: MaterializedItem,
@@ -186,6 +190,18 @@ impl Catalog {
                 participating.push((slot, rank, tp));
                 continue;
             }
+            if m.peer.is_some() {
+                if candidate.visual_previewable {
+                    needs_temp_dir = true;
+                    prepared.push((
+                        slot,
+                        rank,
+                        VisualPrep::Remote(slot),
+                        self.candidate_passage(candidate, text)?,
+                    ));
+                }
+                continue;
+            }
             let Some(source) = self.load_source_for_item(m.item_id)? else {
                 continue;
             };
@@ -211,13 +227,7 @@ impl Catalog {
             };
             let path = materialized.path().to_path_buf();
             let still = m.media_kind == ItemMediaKind::Image || is_still_image_path(&path);
-            let joint_text = if m.media_kind == ItemMediaKind::Video
-                || self.image_has_rerankable_text(m.item_id)?
-            {
-                self.rerank_passage(m.item_id, text)?
-            } else {
-                String::new()
-            };
+            let joint_text = self.candidate_passage(candidate, text)?;
             let job = if still && is_pil_native_image_path(&path) {
                 VisualPrep::Direct {
                     path,
@@ -256,12 +266,19 @@ impl Catalog {
             None
         };
         let temp_root = temp_dir.as_ref().map(|d| d.path());
+        let slots = &*current;
         let resolved_paths: Vec<Option<PathBuf>> = std::thread::scope(|scope| {
             let handles: Vec<_> = prepared
                 .iter()
                 .enumerate()
                 .map(|(idx, (_, _, job, _))| {
                     scope.spawn(move || match job {
+                        VisualPrep::Remote(slot) => {
+                            let out = temp_root?.join(format!("rerank_slot_{idx}.jpg"));
+                            let bytes = preview(&slots[*slot].hit, VISUAL_RERANK_MAX_DIM)?;
+                            std::fs::write(&out, bytes).ok()?;
+                            Some(out)
+                        }
                         VisualPrep::Direct { path, .. } => Some(path.clone()),
                         VisualPrep::RenderStill { path, .. } => {
                             let dir = temp_root?;
@@ -340,10 +357,12 @@ impl Catalog {
     }
 }
 
-fn text_stage(pool: &mut Pool, text: &str, reranker: &dyn RerankInterpreter) -> bool {
-    let Some(mut batch) = pool.text.take() else {
-        return false;
-    };
+fn text_stage(
+    pool: &mut Pool,
+    text: &str,
+    reranker: &dyn RerankInterpreter,
+    mut batch: super::retrieve::TextBatch,
+) -> bool {
     let Ok(probs) = reranker.rerank(text, &batch.documents) else {
         return false;
     };
@@ -351,7 +370,7 @@ fn text_stage(pool: &mut Pool, text: &str, reranker: &dyn RerankInterpreter) -> 
         return false;
     }
     for c in &mut pool.candidates {
-        if let Some(&index) = batch.indices.get(&c.hit.item_id) {
+        if let Some(&index) = batch.indices.get(&c.item_key()) {
             c.rerank.text = Some(probs[index]);
         }
     }

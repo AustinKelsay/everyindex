@@ -11,6 +11,7 @@
 //! full content.
 
 mod decisions;
+mod federation;
 mod lexical;
 mod media;
 mod plan;
@@ -29,8 +30,9 @@ use crate::interpreter::{
     TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter, VisualEmbeddingInterpreter,
     l2_normalize_embedding, normalize_text_embedding,
 };
-use plan::QueryPlan;
+pub(crate) use plan::QueryPlan;
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// How many candidates each text signal (FTS5 lexical, visual kNN, transcript OR) contributes
@@ -65,6 +67,22 @@ fn embed_semantic_query(text: &dyn TextEmbeddingInterpreter, query: &str) -> Opt
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Embeddings<'a> {
+    Local(Option<&'a dyn VisualEmbeddingInterpreter>),
+    Provided(&'a QueryVectors),
+}
+
+#[derive(Default)]
+pub(crate) struct QueryVectors {
+    pub semantic_embedding: Option<Vec<f32>>,
+    pub semantic_model: Option<String>,
+    pub visual_embedding: Option<Vec<f32>>,
+    pub visual_only: bool,
+    // Catalog-local identity. Never serialized.
+    pub exclude: Option<i64>,
+}
+
 struct ReadSnapshotGuard<'a> {
     conn: &'a rusqlite::Connection,
     started_tx: bool,
@@ -97,35 +115,60 @@ impl Drop for ReadSnapshotGuard<'_> {
 
 type CandidateKey = (i64, Option<i64>);
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct RetrievalEvidence {
     exact: bool,
     visual_cosine: Option<f64>,
     dense: bool,
 }
 
-/// The public payload travels with its evidence. Only the display locator
-/// carries a Segment suffix. The connector always gets the canonical locator.
-struct Candidate {
-    hit: Match,
+type ItemKey = (Option<String>, i64);
+pub(crate) type Preview<'a> = dyn Fn(&Match, u32) -> Option<Vec<u8>> + Sync + 'a;
+
+/// Only the display locator carries a Segment suffix. The canonical locator
+/// and model scores stay private to this Catalog. v0.3.0 sends just the Match.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Candidate {
+    #[serde(flatten)]
+    pub hit: Match,
+    #[serde(skip)]
     item_locator: String,
+    #[serde(flatten)]
     retrieval: RetrievalEvidence,
+    #[serde(skip)]
     rerank: rerank::Scores,
+    #[serde(default)]
     in_window: bool,
+    #[serde(default)]
     duplicate: bool,
+    #[serde(default)]
+    provisional: bool,
+    transcript_rank: Option<usize>,
+    rerank_text: Option<String>,
+    ocr_chars: Option<usize>,
+    #[serde(default)]
+    visual_previewable: bool,
 }
 
-struct Pool {
-    candidates: Vec<Candidate>,
-    // Additional transcript candidates are provisional until Stage 1 succeeds.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Pool {
+    #[serde(rename = "matches")]
+    pub candidates: Vec<Candidate>,
+    #[serde(skip)]
     base_len: usize,
-    text: Option<retrieve::TextBatch>,
+    #[serde(default)]
     both_embeddings: bool,
+    pub confident: bool,
 }
 
 impl Candidate {
-    fn key(&self) -> CandidateKey {
-        (self.hit.item_id, self.hit.segment_id)
+    fn item_key(&self) -> ItemKey {
+        (self.hit.peer.clone(), self.hit.item_id)
+    }
+
+    fn key(&self) -> (ItemKey, Option<i64>) {
+        (self.item_key(), self.hit.segment_id)
     }
 }
 
@@ -158,54 +201,58 @@ impl Catalog {
         query: &SearchQuery,
         visual: Option<&dyn VisualEmbeddingInterpreter>,
     ) -> Result<SearchOutcome> {
+        let plan = self.plan_search(query);
+        let source = Embeddings::Local(visual);
+        self.search_plan(&plan, source)
+    }
+
+    pub(crate) fn search_plan(
+        &self,
+        plan: &QueryPlan,
+        source: Embeddings<'_>,
+    ) -> Result<SearchOutcome> {
+        let query = &plan.query;
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
-        let has_decision_filters = !query.decision_filters.is_empty();
-        let has_media_filter = !query.media_filter.is_empty();
-        let filtered = has_decision_filters || has_media_filter;
+        let filtered = !query.decision_filters.is_empty() || !query.media_filter.is_empty();
         let fetch_limit = if filtered {
             limit.max(FILTERED_FETCH_DEPTH)
         } else {
             limit
         };
 
-        // 1. Reference-image pure visual similarity search.
-        if let Some(ref image_path) = query.image_path {
-            let prepared = self
-                .prepare_reference_image(image_path, query.restrict_reference_image_to_sources)?;
-            let visual = visual.ok_or(CatalogError::VisualInterpreterRequired)?;
-            let self_item_id = if query.exclude_self {
-                self.resolve_item_id(&prepared.canonical_locator)?
-            } else {
-                None
+        if query.image_path.is_some() || matches!(source, Embeddings::Provided(v) if v.visual_only)
+        {
+            let local;
+            let vectors = match source {
+                Embeddings::Local(visual) => {
+                    local = self.embed_reference(query, visual)?;
+                    &local
+                }
+                Embeddings::Provided(v) => v,
             };
-            let raw_embedding = visual.embed_query_image(prepared.embed_path())?;
-            drop(prepared);
-            let normalized = l2_normalize_embedding(raw_embedding, visual.dimension())?;
-            let knn_limit = fetch_limit.saturating_add(usize::from(self_item_id.is_some()));
+            let Some(embedding) = vectors.visual_embedding.as_deref() else {
+                return confident(Ok(Vec::new()));
+            };
+            if matches!(source, Embeddings::Provided(_)) && !self.compatible_visual(embedding)? {
+                return confident(Ok(Vec::new()));
+            }
+            let knn_limit = fetch_limit.saturating_add(usize::from(vectors.exclude.is_some()));
             let mut hits = self.search_visual_knn(
-                &normalized,
+                embedding,
                 query.source.as_deref(),
                 knn_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,
             )?;
-            if let Some(excluded_id) = self_item_id {
+            if let Some(excluded_id) = vectors.exclude {
                 hits.retain(|m| m.item_id != excluded_id);
             }
             hits.truncate(fetch_limit);
             return confident(self.apply_item_filters(hits, query, limit));
         }
-
-        let trimmed_text = query
-            .text
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        // 2. Decision-only search without a text or image query.
-        let Some(raw_text) = trimmed_text else {
-            if has_decision_filters {
+        if plan.metadata_only {
+            if !query.decision_filters.is_empty() {
                 let hits = self.search_by_decisions(
                     &query.decision_filters,
                     query.source.as_deref(),
@@ -214,7 +261,7 @@ impl Catalog {
                 )?;
                 return confident(self.apply_item_filters(hits, query, limit));
             }
-            if has_media_filter {
+            if !query.media_filter.is_empty() {
                 return confident(self.search_by_media(
                     &query.media_filter,
                     query.source.as_deref(),
@@ -223,46 +270,90 @@ impl Catalog {
                 ));
             }
             return confident(Ok(Vec::new()));
-        };
-        let plan = self.plan_text(query, raw_text);
-        if plan.metadata_only {
-            let effective_query = &plan.query;
-            if has_decision_filters {
-                let hits = self.search_by_decisions(
-                    &effective_query.decision_filters,
-                    effective_query.source.as_deref(),
-                    limit.max(FILTERED_FETCH_DEPTH),
-                    max_snippet_chars,
-                )?;
-                return confident(self.apply_item_filters(hits, effective_query, limit));
-            }
-            return confident(self.search_by_media(
-                &effective_query.media_filter,
-                effective_query.source.as_deref(),
-                limit,
-                max_snippet_chars,
-            ));
         }
+        let enabled = self.reranker.is_some() && query.rerank.unwrap_or(self.rerank_enabled);
+        let pool = self.retrieve_text(plan, source, enabled)?;
+        Ok(self.rank(pool, plan, &|_, _| None))
+    }
 
-        let mut pool = self.retrieve(&plan, &plan.retrieval_text, visual)?;
+    fn embed_reference(
+        &self,
+        query: &SearchQuery,
+        visual: Option<&dyn VisualEmbeddingInterpreter>,
+    ) -> Result<QueryVectors> {
+        let prepared = self.prepare_reference_image(
+            query.image_path.as_ref().expect("reference image"),
+            query.restrict_reference_image_to_sources,
+        )?;
+        let visual = visual.ok_or(CatalogError::VisualInterpreterRequired)?;
+        let exclude = if query.exclude_self {
+            self.resolve_item_id(&prepared.canonical_locator)?
+        } else {
+            None
+        };
+        let raw = visual.embed_query_image(prepared.embed_path())?;
+        Ok(QueryVectors {
+            visual_embedding: Some(l2_normalize_embedding(raw, visual.dimension())?),
+            visual_only: true,
+            exclude,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn federated_vectors(&self, plan: &QueryPlan) -> Result<QueryVectors> {
+        if plan.query.image_path.is_some() {
+            self.embed_reference(&plan.query, self.visual_interpreter.as_deref())
+        } else if plan.metadata_only {
+            Ok(QueryVectors::default())
+        } else {
+            QueryVectors::embed(
+                &plan.retrieval_text,
+                self.visual_interpreter.as_deref(),
+                self.text_interpreter.as_deref(),
+            )
+        }
+    }
+
+    fn retrieve_text(
+        &self,
+        plan: &QueryPlan,
+        source: Embeddings<'_>,
+        context: bool,
+    ) -> Result<Pool> {
+        let mut pool = self.retrieve(plan, &plan.retrieval_text, source, context)?;
         if pool.candidates.is_empty()
             && let Some(fallback) = &plan.fallback_text
         {
-            pool = self.retrieve(&plan, fallback, visual)?;
+            pool = self.retrieve(plan, fallback, source, context)?;
         }
-        Ok(self.rank(pool, &plan, limit))
+        Ok(pool)
     }
 
-    fn rank(&self, mut pool: Pool, plan: &QueryPlan, limit: usize) -> SearchOutcome {
+    pub(crate) fn rank(
+        &self,
+        mut pool: Pool,
+        plan: &QueryPlan,
+        preview: &Preview<'_>,
+    ) -> SearchOutcome {
         if let Some(reranker) = self.reranker.as_deref()
             && plan.query.rerank.unwrap_or(self.rerank_enabled)
         {
-            self.rerank_pool(&mut pool, &plan.rerank_text, reranker);
+            self.rerank_pool(&mut pool, &plan.rerank_text, reranker, preview);
         }
         let mut candidates = pool.candidates;
         // Stable within each group: a topical date is a preference, never
         // a hard exclusion or a reason to put a copy before a distinct Item.
         candidates.sort_by_key(|c| (c.duplicate, !c.in_window));
+        let confident = Self::confidence(&candidates, plan, pool.both_embeddings);
+        let matches = candidates
+            .into_iter()
+            .take(plan.query.limit.max(1))
+            .map(|c| c.hit)
+            .collect();
+        SearchOutcome { matches, confident }
+    }
+
+    fn confidence(candidates: &[Candidate], plan: &QueryPlan, both_embeddings: bool) -> bool {
         let eligible = || candidates.iter().filter(|c| !c.duplicate);
         let exact_n = eligible().filter(|c| c.retrieval.exact).count();
         let dense = eligible().any(|c| c.retrieval.dense);
@@ -274,7 +365,7 @@ impl Catalog {
         // Unfiltered single-backend searches historically accept relaxed
         // neighbors, including explicit low visual floors. Hard filters must
         // never let such neighbors inherit confidence from a removed hit.
-        let accept_relaxed = !pool.both_embeddings
+        let accept_relaxed = !both_embeddings
             && plan.query.media_filter.is_empty()
             && plan.query.decision_filters.is_empty()
             && !candidates.is_empty();
@@ -285,9 +376,7 @@ impl Catalog {
             max_text_prob: eligible().filter_map(|c| c.rerank.text()).reduce(f64::max),
             max_visual_prob: eligible().filter_map(|c| c.rerank.visual).reduce(f64::max),
         };
-        let confident = calibrate_confidence(base, exact_n, dense, evidence);
-        let matches = candidates.into_iter().take(limit).map(|c| c.hit).collect();
-        SearchOutcome { matches, confident }
+        calibrate_confidence(base, exact_n, dense, evidence)
     }
 
     pub fn list_active_matches(

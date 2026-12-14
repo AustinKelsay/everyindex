@@ -17,7 +17,7 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 
-const MAX_REQUEST: usize = 64 * 1024;
+const MAX_REQUEST: usize = 256 * 1024;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const WORKERS: usize = 8;
 
@@ -125,7 +125,8 @@ fn serve(mut stream: TcpStream, node: &Node) -> io::Result<()> {
     // macOS accepts sockets with the listener's nonblocking flag, unlike Linux.
     stream.set_nonblocking(false)?;
     let (status, body) = match handle(&mut stream, node) {
-        Ok(body) => ("200 OK", body),
+        Ok(body) if body.len() <= super::protocol::MAX_RESPONSE => ("200 OK", body),
+        Ok(_) => (FAILED, b"{\"ok\":false}".to_vec()),
         Err(status) => (status, b"{\"ok\":false}".to_vec()),
     };
     let header = format!(
@@ -155,7 +156,7 @@ type Response = Result<Vec<u8>, &'static str>;
 fn handle(stream: &mut TcpStream, node: &Node) -> Response {
     // One request per socket. Bound total bytes and wall time, even for a trickling sender.
     let deadline = Instant::now() + SOCKET_TIMEOUT;
-    let mut bytes = [0; MAX_REQUEST];
+    let mut bytes = vec![0; MAX_REQUEST];
     let mut used: usize = 0;
     let mut read_more = |buf: &mut [u8]| {
         if buf.is_empty() {
@@ -227,7 +228,16 @@ fn handle(stream: &mut TcpStream, node: &Node) -> Response {
         return Err("405 Method Not Allowed");
     }
     let len = length.unwrap_or(0);
-    if len > body.len() {
+    // Only typed JSON searches need the larger budget for two vectors.
+    let json_search = path == "/v1/search"
+        && req.headers.iter().any(|h| {
+            h.name.eq_ignore_ascii_case("content-type")
+                && h.value
+                    .split(|&b| b == b';')
+                    .next()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(b"application/json"))
+        });
+    if len > body.len() || (!json_search && end + len > 64 * 1024) {
         return Err(LARGE);
     }
     let mut received = used - end;
@@ -262,18 +272,32 @@ fn dispatch(node: &Node, path: &str, body: &[u8]) -> Response {
             })
         }
         "/v1/search" => {
-            let query = serde_json::from_slice::<Search>(body)
-                .map_err(|_| BAD)?
-                .into_query()
-                .ok_or(BAD)?;
-            serde_json::to_vec(&catalog.search_closest(&query).map_err(|_| BAD)?)
+            let request = serde_json::from_slice::<Search>(body).map_err(|_| BAD)?;
+            let context = request.include_rerank_context;
+            let (query, vectors) = request.into_query().ok_or(BAD)?;
+            let plan = catalog.plan_search(&query);
+            if context && !plan.metadata_only {
+                serde_json::to_vec(&catalog.peer_candidates(&plan, &vectors).map_err(|_| BAD)?)
+            } else {
+                serde_json::to_vec(
+                    &catalog
+                        .search_plan(
+                            &plan,
+                            crate::catalog::search::Embeddings::Provided(&vectors),
+                        )
+                        .map_err(|_| BAD)?,
+                )
+            }
         }
         "/v1/peek" => {
-            let request = serde_json::from_slice::<Peek>(body)
-                .map_err(|_| BAD)?
-                .into_request()
-                .ok_or(BAD)?;
-            serde_json::to_vec(&catalog.peek(&request).map_err(|_| BAD)?)
+            let peek = serde_json::from_slice::<Peek>(body).map_err(|_| BAD)?;
+            let rerank_preview = peek.rerank_preview;
+            let request = peek.into_request().ok_or(BAD)?;
+            serde_json::to_vec(
+                &catalog
+                    .peek_inner(&request, rerank_preview)
+                    .map_err(|_| BAD)?,
+            )
         }
         _ => return Err("404 Not Found"),
     }

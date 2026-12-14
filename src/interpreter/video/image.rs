@@ -272,7 +272,7 @@ fn render_bounded_image_jpeg_via_sips(
 }
 
 /// Parses `(width, height)` from a JPEG byte stream by locating its SOF marker.
-fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn parse_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
         return None;
     }

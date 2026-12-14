@@ -18,10 +18,11 @@ pub(super) struct DenseMatch {
 }
 
 impl Catalog {
-    pub(super) fn active_text_chunk_count_for_source(&self, source: Option<&str>) -> Result<usize> {
-        let Some(model) = self.text_interpreter.as_deref() else {
-            return Ok(0);
-        };
+    pub(super) fn active_text_chunk_count_for_source(
+        &self,
+        source: Option<&str>,
+        model: (&str, &str),
+    ) -> Result<usize> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT COUNT(*)
              FROM text_chunks
@@ -31,9 +32,7 @@ impl Catalog {
                AND text_chunks.interpreter_name = ?2 AND text_chunks.interpreter_version = ?3
                AND (?1 IS NULL OR sources.name = ?1)",
         )?;
-        let count: i64 = stmt.query_row(params![source, model.name(), model.version()], |row| {
-            row.get(0)
-        })?;
+        let count: i64 = stmt.query_row(params![source, model.0, model.1], |row| row.get(0))?;
         Ok(count.max(0) as usize)
     }
 
@@ -41,6 +40,7 @@ impl Catalog {
     pub(super) fn search_semantic_knn(
         &self,
         normalized_query: &[f32],
+        model: (&str, &str),
         source: Option<&str>,
         depth: usize,
         max_snippet_chars: usize,
@@ -48,9 +48,6 @@ impl Catalog {
         // Hard limit enforced by sqlite-vec on `vec0` `k = ?` queries.
         const SQLITE_VEC_MAX_K: usize = 4096;
 
-        let Some(model) = self.text_interpreter.as_deref() else {
-            return Ok(Vec::new());
-        };
         let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;
         // k is global across the vec0 table, including out-of-scope models.
         let total: i64 = self
@@ -89,7 +86,7 @@ impl Catalog {
             let mut seen = HashSet::new();
             let mut stmt = self.conn.prepare_cached(knn_sql)?;
             let rows = stmt.query_map(
-                params![&query_blob, k as i64, source, model.name(), model.version()],
+                params![&query_blob, k as i64, source, model.0, model.1],
                 |row| map_dense_row(row, max_snippet_chars),
             )?;
             for row in rows {
@@ -127,10 +124,9 @@ impl Catalog {
             matches = Vec::new();
             let mut seen = HashSet::new();
             let mut stmt = self.conn.prepare_cached(exact_sql)?;
-            let rows = stmt.query_map(
-                params![&query_blob, source, model.name(), model.version()],
-                |row| map_dense_row(row, max_snippet_chars),
-            )?;
+            let rows = stmt.query_map(params![&query_blob, source, model.0, model.1], |row| {
+                map_dense_row(row, max_snippet_chars)
+            })?;
             for row in rows {
                 let dense = row?;
                 if seen.insert(dense.item.item_id) {
