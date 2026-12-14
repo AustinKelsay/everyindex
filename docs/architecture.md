@@ -58,7 +58,9 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` + `src/cli/` (`mod.rs`, `source.rs`, `query.rs`, `peer.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the eight always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `peer`, `query_log`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `setup.rs`, `setup/`, `service.rs`, `source.rs`, `query.rs`, `peer.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the eight always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `peer`, `query_log`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+
+`eidx setup` dispatches before the CLI opens a writable Catalog. Discovery shares Doctor’s fixed-store checks and uses `Catalog::inspect_sources` to read registrations without updating SQLite shared memory. A prompt Adapter drives Source selection and review. Only confirmation allows registration, Sync, or service installation. The wizard uses the same job renderers and MCP configuration output as the explicit commands. Tests in `src/cli/setup/tests.rs` and `tests/setup_e2e.rs` cover scripted prompts, service recovery, and read-only subprocess behavior.
 
 ## Module map
 

@@ -1,3 +1,4 @@
+use super::super::service::Job;
 use super::{Cli, CliResult, bind_addr};
 use clap::{Args, Subcommand};
 use everyindex::{
@@ -36,7 +37,7 @@ pub enum ServiceCommand {
     Print(Config),
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct Config {
     #[command(flatten)]
     target: Target,
@@ -57,7 +58,7 @@ pub struct Config {
     allow_non_tailnet: bool,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct Target {
     #[arg(long, conflicts_with_all = ["unit","unit_path"])]
     label: Option<String>,
@@ -191,34 +192,71 @@ fn status(cli: &Cli, linux: bool, label: &str, path: &Path) {
     }
 }
 
+impl Config {
+    fn prepare(&self, cli: &Cli, target: &Destination<'_>) -> CliResult<(Job, Option<PathBuf>)> {
+        let catalog = std::path::absolute(cli.catalog_path())?;
+        let (args, token) = self.arguments(&catalog)?;
+        if target.path == catalog
+            || token
+                .as_ref()
+                .is_some_and(|file| file == &catalog || file == &target.path)
+        {
+            return Err("Catalog, service and token files must have distinct paths".into());
+        }
+        let job = if target.linux {
+            Job::Systemd {
+                unit: target.label.to_owned(),
+                content: service::render_unit(&args),
+            }
+        } else {
+            Job::Launchd(Box::new(service::launch_agent(
+                target.label,
+                &catalog,
+                args,
+            )))
+        };
+        Ok((job, token))
+    }
+}
+
+pub(in crate::cli) fn default_job(cli: &Cli) -> CliResult<(PathBuf, Job, PathBuf)> {
+    let config = Config::default();
+    let target = config.target.resolve()?;
+    let (job, token) = config.prepare(cli, &target)?;
+    Ok((target.path, job, token.ok_or("Missing peer token path")?))
+}
+
 pub fn run(cli: &Cli, cmd: &ServiceCommand) -> CliResult {
     let target = match cmd {
         ServiceCommand::Install { config, .. } | ServiceCommand::Print(config) => &config.target,
         ServiceCommand::Status(target) | ServiceCommand::Uninstall { target, .. } => target,
     };
-    let Destination { linux, label, path } = target.resolve()?;
+    let destination = target.resolve()?;
+    let Destination {
+        linux,
+        label,
+        ref path,
+    } = destination;
     let mut token = None;
     let action = match cmd {
         ServiceCommand::Status(_) => {
-            status(cli, linux, label, &path);
+            status(cli, linux, label, path);
             return Ok(());
         }
         ServiceCommand::Uninstall { no_load, .. } => {
             if linux {
-                service::uninstall_unit(label, &path, !no_load)?;
+                service::uninstall_unit(label, path, !no_load)?;
             } else {
                 if !no_load {
                     launchd::launchd_unload(label)?;
                 }
-                launchd::remove_launchd_plist(&path)?;
+                launchd::remove_launchd_plist(path)?;
             }
             "uninstalled"
         }
         ServiceCommand::Install { config, .. } | ServiceCommand::Print(config) => {
-            let catalog = std::path::absolute(cli.catalog_path())?;
-            let (program_arguments, file) = config.arguments(&catalog)?;
+            let (job, file) = config.prepare(cli, &destination)?;
             token = file;
-            let launch_agent = || service::launch_agent(label, &catalog, program_arguments.clone());
             let ServiceCommand::Install {
                 generate_token,
                 force,
@@ -226,11 +264,7 @@ pub fn run(cli: &Cli, cmd: &ServiceCommand) -> CliResult {
                 ..
             } = cmd
             else {
-                let content = if linux {
-                    service::render_unit(&program_arguments)
-                } else {
-                    launchd::render_launchd_plist(&launch_agent())
-                };
+                let content = job.render();
                 if cli.json {
                     println!("{}", json!({"path":path,"content":content}));
                 } else {
@@ -238,13 +272,6 @@ pub fn run(cli: &Cli, cmd: &ServiceCommand) -> CliResult {
                 }
                 return Ok(());
             };
-            if path == catalog
-                || token
-                    .as_ref()
-                    .is_some_and(|file| file == &catalog || file == &path)
-            {
-                return Err("Catalog, service and token files must have distinct paths".into());
-            }
             if let Some(file) = &token {
                 if *generate_token {
                     service::generate_token(file, *force)?;
@@ -252,19 +279,7 @@ pub fn run(cli: &Cli, cmd: &ServiceCommand) -> CliResult {
                     service::validate_token_file(file)?;
                 }
             }
-            if linux {
-                service::install_unit(
-                    label,
-                    &path,
-                    &service::render_unit(&program_arguments),
-                    !no_load,
-                )?;
-            } else {
-                launchd::write_launchd_plist(&path, &launch_agent())?;
-                if !no_load {
-                    launchd::launchd_load(&path, label)?;
-                }
-            }
+            job.install(path, !no_load)?;
             "installed"
         }
     };

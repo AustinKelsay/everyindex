@@ -165,18 +165,24 @@ pub fn install_unit(unit: &str, path: &Path, content: &str, load: bool) -> io::R
     tmp.write_all(content.as_bytes())?;
     tmp.persist(path).map_err(|e| e.error)?;
     if load {
-        systemctl(&["daemon-reload"])?;
-        let target = if path == unit_path(unit)? {
-            unit
-        } else {
-            path.to_str()
-                .ok_or_else(|| io::Error::other("unit path must be UTF-8"))?
-        };
-        systemctl(&["enable", "--now", target])?;
-        // enable --now alone leaves a running process using its old configuration and token.
-        if replacing {
-            systemctl(&["restart", unit])?;
-        }
+        load_unit(unit, path, replacing)?;
+    }
+    Ok(())
+}
+
+/// Activate a unit already on disk, optionally restarting a running instance.
+pub fn load_unit(unit: &str, path: &Path, replacing: bool) -> io::Result<()> {
+    systemctl(&["daemon-reload"])?;
+    let target = if path == unit_path(unit)? {
+        unit
+    } else {
+        path.to_str()
+            .ok_or_else(|| io::Error::other("unit path must be UTF-8"))?
+    };
+    systemctl(&["enable", "--now", target])?;
+    // enable --now alone leaves a running process using its old configuration and token.
+    if replacing {
+        systemctl(&["restart", unit])?;
     }
     Ok(())
 }
