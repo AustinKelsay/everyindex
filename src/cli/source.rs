@@ -295,6 +295,9 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                     SourceKind::Browser => BrowserConnector::default_root()
                         .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
                         .to_string_lossy().into_owned(),
+                    SourceKind::Contacts => {
+                        return Err("Contacts requires an explicit .vcf file or directory".into());
+                    }
                     SourceKind::LocalFolder => {
                         return Err("local source requires a folder <ROOT> path".into());
                     }
@@ -307,6 +310,11 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                 },
             };
             let source = catalog.register_source(source_kind, &resolved_root, name.as_deref())?;
+            if source.kind == SourceKind::Contacts {
+                eprintln!(
+                    "Contacts is opt-in. Your exported directory is searchable and resolves names in Mail and Messages. Serving this Catalog exposes all searchable Sources, including Contacts, to trusted Tailnet peers."
+                );
+            }
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&source)?);
             } else {
@@ -314,10 +322,12 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                     "Registered source '{}' ({}) -> {}",
                     source.name, source.kind, source.root_locator
                 );
-                println!(
-                    "Privacy boundary: Catalog and Interpreters run locally on this Mac; \
+                if source.kind != SourceKind::Contacts {
+                    println!(
+                        "Privacy boundary: Catalog and Interpreters run locally on this Mac; \
                      indexed data stays on-host unless you connect a non-private cloud Agent."
-                );
+                    );
+                }
             }
         }
         SourceCommands::List => {

@@ -11,7 +11,7 @@ How `src/` is carved into deep **Modules**, where each **Seam** sits, and which 
 - **Leverage**: what callers get from Depth.
 - **Locality**: what maintainers get from Depth.
 
-> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the nine storage Adapters are each a **Connector**. Write "Connector" there.
+> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the ten storage Adapters are each a **Connector**. Write "Connector" there.
 
 ## Layers
 
@@ -23,6 +23,7 @@ flowchart TB
         AP[ApplePhotosConnector]
         AM[AppleMessagesConnector]
         MAIL[AppleMailConnector]
+        CONTACTS[ContactsConnector]
         AN[AppleNotesConnector]
         AVM[AppleVoiceMemosConnector]
         BR[BrowserConnector]
@@ -88,7 +89,7 @@ flowchart TB
   - WAL mode + 15 s `busy_timeout`, so background Sync and live MCP reads coexist.
   - A cross-process advisory `<catalog>.mutation.lock` serializes Sync writes; reads stay concurrent.
   - `interpreter_runs (item_id, stage)` records each of the five backfillable stages (`pdf`, `ocr`, `visual`, `speech`, and the opt-in `text_embedding`) that completed, including empty output. An idle Sync reports `updated=0`. Markers clear when an **Item**'s content hash changes or it turns `cloud_only`; when an Interpreter's `version()` changes, the stage re-runs and replaces its stale marker once the new run succeeds.
-  - Schema v6 stores structured roles and handles in `item_participants`, with indexed display names and `participant_words` for whole-word matches. Mail and Messages refresh these in the final Sync transaction alongside `participant_coverage`, including unchanged Items. Read-only v5 Catalogs keep ordinary search available. People searches require a normal Sync for each eligible Source. The caller resolves app phrasing before federation and never removes a people filter on retry.
+  - Schema v6 stores structured roles and handles in `item_participants`, with indexed display names and `participant_words` for whole-word matches. Mail, Messages and Contacts refresh these in the final Sync transaction alongside `participant_coverage`, including unchanged Items. Read-only v5 Catalogs keep ordinary search available. People searches require a normal Sync for each eligible Source. Contacts contribute only `contact_identity` rows. SearchScope resolves names locally against active cards across all registered directories before applying the sender or membership test. The caller resolves app phrasing before federation and never removes a people filter on retry.
   - `media_facts (item_id)` holds one row per active Item, NULL meaning unknown. Each row snapshots the Item's size and mtime plus a facts version, so an idle Sync probes nothing and a changed Item is probed again. Facts are best-effort: a file that can't be probed keeps those facts unknown without a Sync error, and its row stops it being probed again until it changes. `search/media.rs` applies `MediaFilter` (kinds, has-audio, formats, minimum width/height) after retrieval, overfetching like Decision filters, and lists Items by facts alone (newest first) when there is no query; an unknown fact never matches. **Peek** returns the facts as `media`.
   - `text_embedding` (semantic search, on by default; `--no-semantic` turns it off; ADR 0012) is computed only from stored Interpretations, after the per-Item Sync pass, so it never touches a Source. Chunks and vectors (`text_chunks`, `vec_text_chunks`, separate from Clipstral's `vec_embeddings`) are removed with their Item or Source and replaced when an Item's text changes or the Interpreter `version()` changes. `Catalog::backfill_text_embeddings` (`eidx sync --no-scan`) runs just this stage. Search fuses dense matches only when the best cosine is confident (0.55) and returns nothing when no lexical, dense, or visual signal clears its floor; an unreachable embedder at query time degrades to lexical + visual.
 - **Tests:** `catalog_e2e.rs`, `visual_and_video_e2e.rs`, `speech_transcript_e2e.rs`, `decision_triage_e2e.rs`, `idle_sync_idempotency.rs`, `wave1_hardening_e2e.rs`, `wave2_performance_e2e.rs`, `wave3_hardening_e2e.rs`, `wave4_cli_hygiene_e2e.rs`, `wave5_cli_ops_e2e.rs`, `semantic_search_e2e.rs`, `media_facts_e2e.rs`, `limit_stable_ranks_e2e.rs`.
@@ -96,7 +97,7 @@ flowchart TB
 ### Connector (`src/connector/`)
 
 - **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, materialize_preview, media_hints, participants }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `MaterializedItem`, `MediaHints`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method. `media_hints` defaults to none; Apple Photos reads `ZWIDTH`, `ZHEIGHT` and `ZDURATION`.
-- **Seam:** a real one, with nine production Adapters.
+- **Seam:** a real one, with ten production Adapters.
 
   | Adapter | Locator | Notes |
   | --- | --- | --- |
@@ -105,6 +106,7 @@ flowchart TB
   | `ApplePhotosConnector` | `photos://<Library>/<UUID>` | Opens `Photos.sqlite` read-only with a 5 s `busy_timeout`, caches schema queries and stat-fingerprint-validated hex derivative bucket listings across `scan()` and `materialize()`, and filters derivatives by media-kind-compatible extension at a clean `<uuid>` boundary. Local media and preview resolution lives in `apple_photos/media.rs`; the small `derivatives/masters/<bucket>` thumbnails are an Image's last local resort. A Video whose original is only in iCloud scans with `still_preview: true` when a still is local (its `masters` poster, else the middle `derivatives/cvt/<bucket>/<uuid>/` frame): `materialize` returns that image, Sync interprets it as an Image via `ScannedItem::for_interpretation` (OCR and visual embedding, no speech), the Item keeps `media_kind = video`, and `peek --keyframe` renders the still. |
   | `AppleMessagesConnector` | `messages://<root-hash>/chat/<chat-id>/<UTC-day>` or `/attachment/<chat-id>/<message-id>/<id>` | Reads a private snapshot of `chat.db`. Groups iMessage and SMS by chat and UTC day, using plain text or a length-delimited archived string. Skips retractions, deletion markers and empty tapbacks. Visual reranking shares one media inventory per Source per query. |
   | `AppleMailConnector` | `mail://<root-hash>/msg/<relative-path>`, `/att/<relative-path>#<part>` or `/side/<relative-path>` | Walks local Mail trees or backups. Parses counted EMLX and raw EML, decodes MIME and renders headers and body. Header-only partial downloads remain searchable. A preview resolves one local file and, for embedded media, one MIME part. |
+  | `ContactsConnector` | `contacts://<root-hash>/<identity-hash>` | Reads explicitly registered vCard files or directories on macOS and Linux. Projects names, nicknames, organizations, email addresses and phone numbers into text. Uses UID or normalized handles for identity (ADR 0017). |
   | `AppleNotesConnector` | `notes://<root-hash>/note/<id>` or `notes://<root-hash>/attachment/<id>` | Reads active, unlocked notes from a Notes container or its `NoteStore.sqlite`. Decodes gzip and protobuf in Rust, falling back to the snippet or title. Uses local images and PDFs in Media and FallbackImages. Visual reranking shares one attachment inventory per Source per query. |
   | `AppleVoiceMemosConnector` | `voicememos://<root-hash>/<id>` | Matches local M4A recordings with labels, capture dates and durations from `CloudRecordings.db`. Unlisted files use their names. Deleted and evicted rows suppress fallback. Renaming a recording updates search while retaining its transcript. |
   | `BrowserConnector` | `browser://<root-hash>/<url-hash>` | Reads Ardia or other Chromium profiles (`Bookmarks`, `History`) and Safari (`Bookmarks.plist`, `History.db`). Each HTTP(S) bookmark or titled history page becomes a text Item. Saved titles and folders win over visits to the same URL. |
@@ -116,7 +118,7 @@ flowchart TB
   - For Messages, Notes, Voice Memos and Browser, `sqlite_ro.rs` takes a private temporary snapshot of each app database and its WAL. SQLite runs read-only on the snapshot and rebuilds shared memory there. A checkpoint or WAL reset during the copy causes a retry. Sync fails before marking Items stale if it cannot get a stable snapshot.
   - `native.rs` keeps one inventory per scan. The SHA-256 hint covers the same UTF-8 text that Interpreters read. Local attachments and recordings stay in place. Media hints supply capture dates for time filters. When a note becomes locked or a message disappears, Sync drops stale text and embeddings so Peek cannot return the previous body.
   - Messages attachments and Mail sidecars stay under the configured root. Path traversal, symlinks and dataless files are excluded. Mail keeps media hints and typed participant metadata after scanning. It recreates rendered text and decoded attachments on demand in private temporary directories. A metadata-only change refreshes the locator summary without replacing OCR or transcripts.
-- **Tests:** `messages_mail_connectors_e2e.rs` (synthetic chat and Mail stores, WAL isolation, MIME, date filters, incremental Sync, attachment previews and OCR retention), `native_connectors_e2e.rs` (synthetic app stores, exclusive WAL writers, CLI defaults under a temporary home, date filters, speech and visual reranking), `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
+- **Tests:** `contacts_e2e.rs` (vCard privacy, directory search and query-time resolution), `messages_mail_connectors_e2e.rs` (synthetic chat and Mail stores, WAL isolation, MIME, date filters, incremental Sync, attachment previews and OCR retention), `native_connectors_e2e.rs` (synthetic app stores, exclusive WAL writers, CLI defaults under a temporary home, date filters, speech and visual reranking), `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
 
 ### Interpreter (`src/interpreter/`)
 

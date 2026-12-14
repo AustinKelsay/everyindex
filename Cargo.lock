@@ -328,6 +328,7 @@ dependencies = [
  "mailparse",
  "notify",
  "plist",
+ "quoted_printable",
  "rusqlite",
  "serde",
  "serde_json",

@@ -196,6 +196,13 @@ pub enum CliSourceKind {
     AppleMessages,
     #[value(name = "apple-mail", alias = "apple_mail", alias = "mail")]
     AppleMail,
+    #[value(
+        name = "contacts",
+        alias = "apple-contacts",
+        alias = "apple_contacts",
+        alias = "vcard"
+    )]
+    Contacts,
     #[value(name = "apple-notes", alias = "apple_notes", alias = "notes")]
     AppleNotes,
     #[value(
@@ -219,6 +226,7 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
             CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
             CliSourceKind::AppleMessages => SourceKind::AppleMessages,
+            CliSourceKind::Contacts => SourceKind::Contacts,
             CliSourceKind::AppleMail => SourceKind::AppleMail,
             CliSourceKind::AppleNotes => SourceKind::AppleNotes,
             CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
@@ -599,9 +607,9 @@ pub enum McpCommands {
 
 #[derive(Debug, Subcommand)]
 pub enum SourceCommands {
-    /// Register a folder, macOS app, iCloud Drive, or rclone remote as a read-only Source
+    /// Register a folder, vCard export, macOS app, iCloud Drive, or rclone remote as a read-only Source
     Add {
-        /// Root path or rclone remote spec. Omit for macOS app and iCloud Drive defaults.
+        /// Root path (.vcf file or directory for Contacts) or rclone remote spec. Omit for macOS app and iCloud Drive defaults.
         root: Option<String>,
         /// Optional friendly name for this Source
         #[arg(long)]
