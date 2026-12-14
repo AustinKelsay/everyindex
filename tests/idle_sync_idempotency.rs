@@ -557,3 +557,121 @@ fn idle_cli_sync_skips_audio_only_mp4_without_invoking_ffprobe() {
     assert_eq!(rep[0]["skipped"], 1);
     assert_eq!(rep[0]["errors"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn v5_people_backfill_is_readonly_safe_and_reuses_all_completed_stages() {
+    use everyindex::catalog::{CatalogError, SearchQuery};
+    use everyindex::connector::SourceKind;
+    use everyindex::interpreter::TextEmbeddingInterpreter;
+    use rusqlite::Connection;
+    struct Text(Arc<AtomicUsize>);
+    impl TextEmbeddingInterpreter for Text {
+        fn name(&self) -> &str {
+            "counting-text"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+            self.0.fetch_add(texts.len(), Ordering::SeqCst);
+            texts.iter().map(|s| self.embed_query(s)).collect()
+        }
+        fn embed_query(&self, _: &str) -> Result<Vec<f32>, InterpreterError> {
+            let mut v = vec![0.; self.dimension()];
+            v[0] = 1.;
+            Ok(v)
+        }
+    }
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("catalog.sqlite");
+    let mail = tmp.path().join("Mail");
+    let media = mail.join("Attachments/1");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(
+        mail.join("1.eml"),
+        "From: Alex Rivera <a@example.test>\nSubject: Crocus\n\nDelivery",
+    )
+    .unwrap();
+    std::fs::write(
+        mail.join("2.partial.emlx"),
+        "From: Alex Rivera <a@example.test>\nSubject: Stub\n\n",
+    )
+    .unwrap();
+    generate_silent_video_mp4(&media.join("clip.mp4"));
+    generate_wav(&media.join("note.wav"));
+    let counters: [Arc<AtomicUsize>; 4] = Default::default();
+    let [ocr, speech, visual, text] = counters.clone();
+    let suite = InterpreterSuite::new(
+        Box::new(CountingEmptyOcr {
+            calls: ocr,
+            version: "1".into(),
+        }),
+        Box::new(PdftotextInterpreter::new()),
+    )
+    .with_visual(Box::new(CountingVisual {
+        calls: visual,
+        version: "1".into(),
+    }))
+    .with_speech(Box::new(CountingSpeech {
+        calls: speech,
+        version: "1".into(),
+        spans: vec![],
+    }))
+    .with_text_embedding(Box::new(Text(text)));
+    let mut cat = Catalog::open(&path).unwrap();
+    cat.register_source(SourceKind::AppleMail, mail.to_str().unwrap(), Some("mail"))
+        .unwrap();
+    let report = cat.sync_source("mail", &suite).unwrap();
+    assert!(report.errors.is_empty(), "{report:?}");
+    let counts = || counters.each_ref().map(|n| n.load(Ordering::SeqCst));
+    let initial = counts();
+    assert!(initial.iter().all(|n| *n > 0), "{initial:?}");
+    let stats = cat.stats().unwrap();
+    drop(cat);
+    // Strip only the additive v6 tables to leave a populated v5 Catalog.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE participant_words; DROP TABLE item_participants;
+         DROP TABLE participant_coverage; PRAGMA user_version=5;",
+        )
+        .unwrap();
+    let query = SearchQuery::new("").with_from("Alex");
+    let ro = Catalog::open_readonly(&path).unwrap();
+    assert_eq!(ro.search(&SearchQuery::new("Delivery")).unwrap().len(), 1);
+    assert!(matches!(
+        ro.search(&query),
+        Err(CatalogError::PeopleSyncRequired)
+    ));
+    assert_eq!(ro.stats().unwrap().schema_version, 5);
+    drop(ro);
+    let mut upgraded = Catalog::open(&path).unwrap();
+    assert_eq!(upgraded.stats().unwrap().schema_version, 6);
+    assert!(matches!(
+        upgraded.search(&query),
+        Err(CatalogError::PeopleSyncRequired)
+    ));
+    let report = upgraded.sync_source("mail", &suite).unwrap();
+    assert_eq!((report.skipped, report.updated), (4, 0), "{report:?}");
+    assert_eq!(upgraded.search(&query).unwrap().len(), 4);
+    assert_eq!(upgraded.stats().unwrap().embeddings, stats.embeddings);
+    assert_eq!(counts(), initial);
+    // Dense and visual queries must apply the same participant predicate.
+    upgraded.set_text_interpreter(Some(Box::new(Text(counters[3].clone()))));
+    upgraded.set_visual_interpreter(Some(Box::new(CountingVisual {
+        version: "1".into(),
+        calls: counters[2].clone(),
+    })));
+    assert!(
+        !upgraded
+            .search(&SearchQuery::new("unrelated").with_from("Alex"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        upgraded
+            .search(&SearchQuery::new("unrelated").with_from("Jo"))
+            .unwrap()
+            .is_empty()
+    );
+}

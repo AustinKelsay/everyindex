@@ -206,6 +206,7 @@ impl Catalog {
         visual: Option<&dyn VisualEmbeddingInterpreter>,
     ) -> Result<SearchOutcome> {
         let plan = self.plan_search(query);
+        self.check_people_scope(&plan.query)?;
         let source = Embeddings::Local(visual);
         self.search_plan(&plan, source)
     }

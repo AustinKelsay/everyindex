@@ -72,6 +72,8 @@ enum Reply {
 }
 
 const INVALID_RESPONSE: &str = "invalid or incomplete peer response";
+const PEOPLE_REJECTED: &str =
+    "peer rejected people filters (from/with) (400). Upgrade the peer and run `eidx sync` there.";
 const BAD_REQUEST: &str = "peer rejected request (400)";
 type Remote<T> = Result<T, &'static str>;
 
@@ -176,6 +178,7 @@ impl Peer {
             // Never downgrade a listing to an unordered score merge.
             request.chronological = true;
             let mut listing: Listing = self.send_search(&request).map_err(|message| match message {
+                BAD_REQUEST if q.has_people() => PEOPLE_REJECTED,
                 BAD_REQUEST if !q.source_kinds.is_empty() =>
                     "peer rejected chronological search with source_kinds (400). Upgrade the peer.",
                 BAD_REQUEST => "peer rejected chronological search (400). Upgrade the peer.",
@@ -191,6 +194,7 @@ impl Peer {
 
         let mut legacy = false;
         let mut remote: Pool = match self.send_search(&request) {
+            Err(BAD_REQUEST) if q.has_people() => Err(PEOPLE_REJECTED),
             Err(BAD_REQUEST)
                 if !vectors.visual_only
                     && (context
@@ -329,6 +333,9 @@ pub fn search(
         });
     }
     let mut plan = catalog.plan_search(q);
+    if target.is_none() {
+        catalog.check_people_scope(&plan.query)?;
+    }
     let chronological = plan.chronological();
     let peer_query = &plan.peer_query(q);
     let context = catalog.federated_rerank(&plan);

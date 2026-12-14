@@ -21,6 +21,12 @@ pub const DEFAULT_IMAGE_MIN_VISUAL_SIMILARITY: f32 = 1e-4;
 
 #[derive(Debug, Error)]
 pub enum CatalogError {
+    #[error(
+        "people search requires a v6 Catalog and participant metadata. Run `eidx sync` for Mail and Messages on this machine"
+    )]
+    PeopleSyncRequired,
+    #[error("people filters require a non-empty name or handle")]
+    EmptyPerson,
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("io error: {0}")]
@@ -238,6 +244,10 @@ pub struct SearchQuery {
     pub source: Option<String>,
     /// Match any of these Source kinds, intersected with the optional Source name.
     pub source_kinds: Vec<SourceKind>,
+    /// Actual author of a message on the chat day, or of this email or attachment.
+    pub from: Option<String>,
+    /// Author, addressee or chat member, including silent members.
+    pub with: Option<String>,
     pub decision_filters: Vec<DecisionFilter>,
     pub limit: usize,
     pub max_snippet_chars: usize,
@@ -395,6 +405,8 @@ impl SearchQuery {
             image_path: None,
             source: None,
             source_kinds: Vec::new(),
+            from: None,
+            with: None,
             decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
@@ -412,6 +424,8 @@ impl SearchQuery {
             image_path: Some(path.into()),
             source: None,
             source_kinds: Vec::new(),
+            from: None,
+            with: None,
             decision_filters: Vec::new(),
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
@@ -433,6 +447,8 @@ impl SearchQuery {
             image_path: None,
             source: None,
             source_kinds: Vec::new(),
+            from: None,
+            with: None,
             decision_filters,
             limit: DEFAULT_SEARCH_LIMIT,
             max_snippet_chars: DEFAULT_MAX_SNIPPET_CHARS,
@@ -457,6 +473,20 @@ impl SearchQuery {
     pub fn with_rerank(mut self, enabled: bool) -> Self {
         self.rerank = Some(enabled);
         self
+    }
+
+    pub fn with_from(mut self, author: impl Into<String>) -> Self {
+        self.from = Some(author.into());
+        self
+    }
+
+    pub fn with_participant(mut self, participant: impl Into<String>) -> Self {
+        self.with = Some(participant.into());
+        self
+    }
+
+    pub(crate) fn has_people(&self) -> bool {
+        self.from.is_some() || self.with.is_some()
     }
 
     pub fn with_source(mut self, source: impl Into<String>) -> Self {

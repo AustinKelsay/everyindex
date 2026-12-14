@@ -83,6 +83,7 @@ impl Catalog {
         }
         let connector = self.connector_for_source(source)?;
         let (scanned_items, scan_errors) = connector.scan_with_errors()?;
+        let people = connector.participants()?;
         let existing_items = self.load_existing_items(source.id)?;
         let mut runs_cache = self.load_interpreter_runs_for_source(source.id)?;
         let items_with_segments = self.load_item_ids_with_segments(source.id)?;
@@ -457,6 +458,7 @@ impl Catalog {
             // Stale Items drop out of search, so their dense chunks and vectors (and the
             // stage marker, so a reactivated Item re-embeds) go with them.
             for item_id in stale_ids {
+                tx.execute("DELETE FROM item_participants WHERE item_id = ?", [item_id])?;
                 invalidate_item_text_embedding(&tx, item_id)?;
                 // Notes can be locked and messages can be retracted.
                 // Keep the stale locator, but never return the old body from Peek.
@@ -470,6 +472,12 @@ impl Catalog {
                     clear_item_interpreter_runs(&tx, item_id)?;
                 }
             }
+        }
+        if matches!(
+            source.kind,
+            SourceKind::AppleMail | SourceKind::AppleMessages
+        ) {
+            refresh_participants(&tx, source.id, people)?;
         }
         if !runs_cache.pending_markers.is_empty() {
             let mut stmt = tx.prepare_cached(
@@ -1197,5 +1205,61 @@ fn record_completed_interpreter_runs(
             now_ms,
         )?;
     }
+    Ok(())
+}
+
+/// Compare structured metadata independently of content fingerprints. This
+/// covers unchanged, partial and attachment Items without touching any stage
+/// marker or rewriting the name indexes on idle Syncs.
+fn refresh_participants(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    mut people: crate::connector::Participants,
+) -> Result<()> {
+    use std::collections::BTreeMap;
+    let mut items =
+        tx.prepare("SELECT id, locator FROM items WHERE source_id=? AND status='active'")?;
+    let mut current =
+        tx.prepare("SELECT role, handle, display_name FROM item_participants WHERE item_id=?")?;
+    let mut clear = tx.prepare("DELETE FROM item_participants WHERE item_id=?")?;
+    let mut insert = tx.prepare("INSERT INTO item_participants(item_id,role,handle,display_name,name_key) VALUES(?,?,?,?,?)")?;
+    let mut word =
+        tx.prepare("INSERT OR IGNORE INTO participant_words(participant_id, word) VALUES(?,?)")?;
+    let mut rows = items.query([source_id])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let locator: String = row.get(1)?;
+        let mut expected = BTreeMap::new();
+        for p in people.remove(&locator).unwrap_or_default() {
+            let key = (p.role.as_str().to_owned(), p.handle);
+            let name = expected.entry(key).or_insert(None);
+            if name.is_none() {
+                *name = p.display_name;
+            }
+        }
+        let existing = current
+            .query_map([id], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+        if existing == expected {
+            continue;
+        }
+        clear.execute([id])?;
+        for ((role, handle), display) in expected {
+            let key = display.as_deref().map(crate::connector::name_key);
+            let participant = insert.insert(params![id, role, handle, display, key])?;
+            if let Some(key) = key {
+                for token in key
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|t| !t.is_empty() && *t != key)
+                {
+                    word.execute(params![participant, token])?;
+                }
+            }
+        }
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO participant_coverage(source_id) VALUES(?)",
+        [source_id],
+    )?;
     Ok(())
 }

@@ -54,6 +54,10 @@ def replay_filters(recorded):
     for field in ("source", "source_kinds"):
         if recorded.get(field):
             filters[field] = recorded[field]
+    for field in ("from", "with"):
+        value = recorded.get(field)
+        if isinstance(value, str) and value.strip():
+            filters[field] = value
     media = recorded.get("media") or {}
     media = {k: media[k] for k in MEDIA_FIELDS if media.get(k) not in (None, [], "")}
     if media:

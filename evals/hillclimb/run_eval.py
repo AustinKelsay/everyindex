@@ -58,7 +58,7 @@ def replay_metadata(q):
 
 
 def mcp_filters(recorded):
-    """Pass source and source_kinds through, flatten media fields and convert Unix ns to UTC."""
+    """Pass Source and people filters through, flatten media fields and convert Unix ns to UTC."""
     args = replay_filters(recorded)
     media = args.pop("media", {})
     for name in ("after", "before"):
@@ -95,7 +95,9 @@ class Mcp:
                 return msg
 
     def search(self, query, filters=None):
-        args = {"query": query, "limit": LIMIT, **mcp_filters(filters)}
+        args = {"limit": LIMIT, **mcp_filters(filters)}
+        if query:
+            args["query"] = query
         r = self.call("tools/call", {"name": "search", "arguments": args})
         if "error" in r or r["result"].get("isError"):
             raise RuntimeError("search error")

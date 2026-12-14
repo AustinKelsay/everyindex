@@ -826,3 +826,56 @@ fn source_kinds_scope_federated_cli_mcp_and_filter_only_peer_requests() {
         }
     }
 }
+
+#[test]
+fn people_filters_cross_cli_mcp_and_readonly_peer_without_widening() {
+    let a = node("local");
+    let b = node("remote");
+    let mail = b.path().join("inbox");
+    std::fs::create_dir(&mail).unwrap();
+    std::fs::write(
+        mail.join("one.eml"),
+        "From: Alex Rivera <alex@example.test>\nCc: Jo Lee <jo@example.test>\n\nquasar",
+    )
+    .unwrap();
+    std::fs::write(
+        mail.join("two.eml"),
+        "From: Pat <pat@example.test>\n\nquasar Alex Jo",
+    )
+    .unwrap();
+    let mut cat = Catalog::open(b.path().join("catalog.sqlite")).unwrap();
+    cat.register_source(
+        everyindex::connector::SourceKind::AppleMail,
+        mail.to_str().unwrap(),
+        Some("inbox"),
+    )
+    .unwrap();
+    cat.sync_source("inbox", &InterpreterSuite::native())
+        .unwrap();
+    let server = serve(&b);
+    register(&a, &server);
+    for args in [
+        vec!["search", "--from", "Alex"],
+        vec!["search", "quasar", "--with", "Jo"],
+        vec!["search", "emails from Alex about quasar"],
+    ] {
+        let result = output_json(&a, &args);
+        assert!(result.get("peer_warnings").is_none(), "{result}");
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1, "{result}");
+        assert!(
+            result["matches"][0]["locator"]
+                .as_str()
+                .unwrap()
+                .ends_with("one.eml")
+        );
+    }
+    for (args, count) in [
+        (json!({"with":"Jo","peer":"node-b"}), 1),
+        (json!({"from":"Pat","with":"Jo","query":"quasar"}), 0),
+    ] {
+        let response = mcp(&a, "search", args);
+        let payload: Value = serde_json::from_str(response.as_str().unwrap()).unwrap();
+        assert_eq!(payload["count"], count, "{payload}");
+        assert!(payload.get("peer_warnings").is_none(), "{payload}");
+    }
+}

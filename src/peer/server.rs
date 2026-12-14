@@ -277,6 +277,7 @@ fn dispatch(node: &Node, path: &str, body: &[u8]) -> Response {
             let chronological = request.chronological;
             let (query, vectors) = request.into_query().ok_or(BAD)?;
             let plan = catalog.plan_peer_search(&query);
+            catalog.check_people_scope(&plan.query).map_err(|_| BAD)?;
             if chronological {
                 if vectors.visual_only || context || !query.decision_filters.is_empty() {
                     return Err(BAD);

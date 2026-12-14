@@ -259,6 +259,13 @@ fn is_non_place_word(word: &str) -> bool {
     )
 }
 
+/// Locate a date before interpreting an app's "from" as an author cue.
+/// Return a word offset so the caller can retain the original spelling.
+pub(super) fn first_time_word(text: &str, now_secs: i64) -> Option<usize> {
+    let clean: Vec<_> = text.split_whitespace().map(clean_token).collect();
+    (0..clean.len()).find(|&i| match_time_clause(&clean, i, now_secs).is_some())
+}
+
 fn match_time_clause(clean: &[String], i: usize, now_secs: i64) -> Option<(TimeRange, usize)> {
     let w = clean[i].as_str();
 

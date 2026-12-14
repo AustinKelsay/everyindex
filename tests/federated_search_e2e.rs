@@ -1004,3 +1004,67 @@ fn photos_of_mountains_still_reaches_visual_search_across_sources() {
             .all(|m| m.interpretation_kind == "visual")
     );
 }
+
+#[test]
+fn people_search_resolves_before_federation_and_never_downgrades_on_400() {
+    let mut local = Node::new(&[("doc.txt", "invoices")], &fast_stub_interpreters());
+    let server = spawn_mock_http_server(move |req| {
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        if body["chronological"] == true {
+            assert_eq!(body["with"], "Sarah");
+            assert!(body.get("from").is_none() && body["query"].is_null());
+        } else {
+            assert_eq!(body["from"], "Alex");
+            assert!(body.get("with").is_none());
+            assert_eq!(body["query"], "invoices");
+            assert_eq!(body["source_kinds"], json!(["apple_mail"]));
+            assert!(body.get("visual_embedding").is_some());
+        }
+        MockHttpResponse::status(400, "{}")
+    })
+    .expect_requests(2);
+    local.register(server.url());
+    local
+        .catalog
+        .set_visual_interpreter(Some(Box::<Visual>::default()));
+    for text in ["emails from Alex about invoices", "messages with Sarah"] {
+        let result =
+            peer::search(&local.catalog, &SearchQuery::new(text), false, Some("desk")).unwrap();
+        assert!(result.outcome.matches.is_empty());
+        assert_eq!(result.peer_warnings.len(), 1);
+        assert_eq!(result.peer_warnings[0].peer, "desk");
+        assert!(result.peer_warnings[0].message.contains("people"));
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn people_search_on_a_readonly_v5_peer_never_migrates_or_returns_unfiltered_hits() {
+    let local = mail_node(1);
+    let remote = mail_node(2);
+    let path = remote.dir.path().join("db");
+    let server = local.connect(&remote);
+    drop(remote.catalog);
+    rusqlite::Connection::open(&path).unwrap().execute_batch(
+        "DROP TABLE participant_words; DROP TABLE item_participants; DROP TABLE participant_coverage; PRAGMA user_version=5;").unwrap();
+    let (status, result) = post(&server, r#"{"query":"Dinner"}"#);
+    assert_eq!(status, 200);
+    assert_eq!(result["matches"].as_array().unwrap().len(), 1);
+    let result = peer::search(
+        &local.catalog,
+        &SearchQuery::new("Dinner").with_from("Alex"),
+        false,
+        Some("desk"),
+    )
+    .unwrap();
+    assert_eq!(result.peer_warnings.len(), 1);
+    assert!(result.outcome.matches.is_empty());
+    assert_eq!(
+        Catalog::open_readonly(path)
+            .unwrap()
+            .stats()
+            .unwrap()
+            .schema_version,
+        5
+    );
+}

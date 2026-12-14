@@ -81,7 +81,13 @@ def read_events(path):
 
 
 def usable_search(ev):
-    return isinstance(ev.get("query"), str) and bool(normalize(ev["query"])) and not ev.get("image_query")
+    if ev.get("image_query"):
+        return False
+    text = ev.get("query")
+    if isinstance(text, str) and normalize(text):
+        return True
+    filters = replay_filters(ev.get("filters"))
+    return (text is None or isinstance(text, str)) and ("from" in filters or "with" in filters)
 
 
 def final_marks(events):
@@ -99,7 +105,7 @@ def pair_events(events, window_ms):
     of searches the Owner marked `none`.
 
     A search with a mark is settled by it: marked with a rank, its target is that result and
-    peeks are ignored; marked `none`, it has no target at all. Any other search with query text
+    peeks are ignored; marked `none`, it has no target at all. Any other search with query text or a people filter
     is paired with the peeks of its results: the latest earlier such search whose results held
     the peeked item, within the window."""
     marks = final_marks(events)
@@ -120,7 +126,7 @@ def pair_events(events, window_ms):
                 if ev["ts_ms"] - s["ts_ms"] > window_ms:
                     break
                 if any(isinstance(r, list) and r and r[0] == ev.get("item_id") for r in s.get("results") or []):
-                    # A listing or image search can explain the Peek but cannot be replayed.
+                    # An unsupported listing or image search can explain the Peek but cannot be replayed.
                     if usable_search(s) and s["ts_ms"] not in marks:
                         pairs.append((s, ev))
                     break
@@ -154,14 +160,15 @@ def build(log_path, catalog_path, window_minutes=10):
             locator, kind, source_id, source_kind = row
             # The requested source_kinds can span several kinds even for one target.
             filters = replay_filters(search.get("filters"))
-            key = (normalize(search["query"]), filter_key(filters))
+            text = (search.get("query") or "").strip()
+            key = (normalize(text), filter_key(filters))
             signal = target["event"]
             q = by_query.get(key)
             # Across repeats, merge equally strong targets. A resolved mark supersedes
             # the entire implicit answer, including its Segment and Source metadata.
             if q is None or (signal == "mark" and q["signal"] == "peek"):
                 q = by_query[key] = {
-                    "filters": filters, "signal": signal, "query": search["query"].strip(),
+                    "filters": filters, "signal": signal, "query": text,
                     "locators": [], "segments": [], "kind": kind, "source_id": source_id,
                     "source_kind": source_kind, "modality": modality(kind, source_kind)}
             elif q["signal"] != signal:

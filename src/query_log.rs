@@ -108,6 +108,12 @@ impl QueryLog {
             "confident": outcome.confident,
             "results": results,
         });
+        // Only the Owner's original arguments, never resolved identities.
+        for (key, value) in [("from", &query.from), ("with", &query.with)] {
+            if let Some(value) = value {
+                event["filters"][key] = json!(value);
+            }
+        }
         if !query.source_kinds.is_empty() {
             event["filters"]["source_kinds"] = json!(query.source_kinds);
         }

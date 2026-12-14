@@ -83,6 +83,18 @@ class FromQueryLogTest(unittest.TestCase):
         self.assertEqual(q["id"], "r0000")
         self.assertEqual((counts["searches"], counts["peeks"], counts["pairs"], counts["queries"]), (1, 1, 1, 1))
 
+    def test_people_filters_survive_marks_peeks_and_filter_only_listings(self):
+        filters = {"from": "Alex", "with": "+1 (555) 010-0123"}
+        doc, _ = self.build([
+            search(T0, None, [10], filters={**filters, "expanded_handles": ["excluded"]}),
+            mark(T0 + 1, T0, 1, 10),
+            search(T0 + 2, "cabin", [11], filters=filters), peek(T0 + 3, 11),
+            search(T0 + 4, "cabin", [11], filters={"with": "Jo"}), peek(T0 + 5, 11),
+            search(T0 + 6, None, [10], filters=filters, image_query=True), peek(T0 + 7, 10),
+        ])
+        self.assertEqual([(q["query"], q["filters"]) for q in doc["queries"]],
+                         [("", filters), ("cabin", filters), ("cabin", {"with": "Jo"})])
+
     def test_output_has_the_queries_json_schema(self):
         doc, _ = self.build([search(T0, "x", [10]), peek(T0 + 1, 10)])
         self.assertEqual(set(doc), {"seed", "generator_model", "queries"})

@@ -148,12 +148,12 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         (None, None) if !decision_filters.is_empty() => {
             SearchQuery::from_decisions(decision_filters.clone())
         }
-        (None, None) if !media_filter.is_empty() || !args.source_kind.is_empty() => {
+        (None, None) if !media_filter.is_empty() || !args.source_kind.is_empty() || args.from.is_some() || args.with.is_some() => {
             SearchQuery::from_media_filter(media_filter.clone())
         }
         _ => {
             return Err(
-                "provide a search <QUERY>, --source-kind <KIND>, --image <PATH>, --decision <KEY[=OUTCOME]>, or a media filter (--kind, --has-audio, --format, --min-width, --min-height)".into(),
+                "provide a search <QUERY>, --from <PERSON>, --with <PERSON>, --source-kind <KIND>, --image <PATH>, --decision <KEY[=OUTCOME]>, or a media filter (--kind, --has-audio, --format, --min-width, --min-height)".into(),
             );
         }
     }
@@ -162,6 +162,8 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
     .with_limit(args.limit)
     .with_max_snippet_chars(args.max_snippet_chars);
 
+    q.from = args.from.clone();
+    q.with = args.with.clone();
     if let Some(floor) = args.min_visual_similarity {
         if !floor.is_finite() || !(-1.0..=1.0).contains(&floor) {
             return Err(format!(

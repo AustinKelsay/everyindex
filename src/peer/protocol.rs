@@ -41,6 +41,10 @@ pub(super) struct Search {
     pub source: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub source_kinds: Vec<SourceKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
     pub media_filter: MediaFilter,
     pub after: Option<String>,
     pub before: Option<String>,
@@ -78,6 +82,8 @@ impl Search {
             limit: Some(q.limit),
             source: q.source.clone(),
             source_kinds: q.source_kinds.clone(),
+            from: q.from.clone(),
+            with: q.with.clone(),
             media_filter: q.media_filter.clone(),
             decision_filters: q.decision_filters.clone(),
             max_snippet_chars: Some(q.max_snippet_chars),
@@ -134,6 +140,8 @@ impl Search {
             Some(text) => SearchQuery::new(text),
             None if self.visual_only
                 || (self.chronological && self.source.is_some())
+                || self.from.is_some()
+                || self.with.is_some()
                 || !self.source_kinds.is_empty()
                 || !filter.is_empty()
                 || !self.decision_filters.is_empty() =>
@@ -145,6 +153,8 @@ impl Search {
         q = q.with_source_kinds(self.source_kinds);
         q.media_filter = filter;
         q.source = self.source;
+        q.from = self.from;
+        q.with = self.with;
         q.decision_filters = self.decision_filters;
         q.limit = self.limit.unwrap_or(q.limit).clamp(1, MAX_MCP_SEARCH_LIMIT);
         q.max_snippet_chars = self

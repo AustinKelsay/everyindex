@@ -100,6 +100,15 @@ class ReplayTest(unittest.TestCase):
             {"name": "search", "arguments": args} for args in
             [dict(query="warmup", limit=20), expected, expected, dict(query="private-words", limit=20)]])
 
+    def test_filter_only_people_replay_omits_query_and_protects_names(self):
+        filters = {"from": "Private Alex", "with": "+15550100123"}
+        self.evaluate([dict(self.base, query="", filters=filters)])
+        calls = [json.loads(line) for line in (self.root / "calls.jsonl").read_text().splitlines()]
+        searches = [c["arguments"] for c in calls if c.get("name") == "search"]
+        self.assertEqual(searches[-1], {"limit": 20, **filters})
+        for value in filters.values():
+            self.assertNotIn(value, self.out.read_text())
+
     def test_replay_breakdowns_are_aggregate_only_and_compare_with_old_scorecards(self):
         proc = self.evaluate([
             dict(self.base, source_kind="apple_notes", signal="mark", filters={"source": "private-source"}),
