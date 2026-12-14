@@ -1,6 +1,6 @@
 use super::{
     check_token,
-    protocol::{Health, Peek, Search, Status},
+    protocol::{Health, Listing, Peek, Search, Status},
     safe_ip,
 };
 use crate::catalog::Catalog;
@@ -274,9 +274,22 @@ fn dispatch(node: &Node, path: &str, body: &[u8]) -> Response {
         "/v1/search" => {
             let request = serde_json::from_slice::<Search>(body).map_err(|_| BAD)?;
             let context = request.include_rerank_context;
+            let chronological = request.chronological;
             let (query, vectors) = request.into_query().ok_or(BAD)?;
-            let plan = catalog.plan_search(&query);
-            if context && !plan.metadata_only {
+            let plan = catalog.plan_peer_search(&query);
+            if chronological {
+                if vectors.visual_only || context || !query.decision_filters.is_empty() {
+                    return Err(BAD);
+                }
+                let (matches, confident) = if plan.chronological() {
+                    (catalog.search_by_media(&plan.query).map_err(|_| BAD)?, true)
+                } else {
+                    catalog
+                        .timed_text_matches(&plan, &vectors)
+                        .map_err(|_| BAD)?
+                };
+                serde_json::to_vec(&Listing { matches, confident })
+            } else if context && !plan.metadata_only {
                 serde_json::to_vec(&catalog.peer_candidates(&plan, &vectors).map_err(|_| BAD)?)
             } else {
                 serde_json::to_vec(

@@ -1,6 +1,6 @@
 use super::{
     Registry, check_token, format_peer_locator, parse_peer_locator,
-    protocol::{Health, Peek, Search, Status},
+    protocol::{Health, Listing, Peek, Search, Status},
     registry::Peer,
     safe_ip,
 };
@@ -66,6 +66,12 @@ pub struct FederatedSearch {
     pub federated: bool,
 }
 
+enum Reply {
+    Ranked(Pool),
+    Chronological(Listing),
+}
+
+const INVALID_RESPONSE: &str = "invalid or incomplete peer response";
 const BAD_REQUEST: &str = "peer rejected request (400)";
 type Remote<T> = Result<T, &'static str>;
 
@@ -127,16 +133,23 @@ impl Peer {
             .with_config()
             .limit(super::protocol::MAX_RESPONSE as u64)
             .read_json()
-            .map_err(|_| "invalid or incomplete peer response")
+            .map_err(|_| INVALID_RESPONSE)
     }
 
-    fn search(&self, q: &SearchQuery, vectors: &QueryVectors, context: bool) -> Remote<Pool> {
-        let send = |request: Search| {
-            self.request(
-                "/v1/search",
-                Some(serde_json::to_vec(&request).map_err(|_| "invalid query")?),
-            )
-        };
+    fn send_search<T: DeserializeOwned>(&self, request: &Search) -> Remote<T> {
+        self.request(
+            "/v1/search",
+            Some(serde_json::to_vec(request).map_err(|_| "invalid query")?),
+        )
+    }
+
+    fn search(
+        &self,
+        q: &SearchQuery,
+        vectors: &QueryVectors,
+        context: bool,
+        chronological: bool,
+    ) -> Remote<Reply> {
         let mut request = Search::new(q, vectors, context);
         let limit = if context {
             crate::mcp::MAX_MCP_SEARCH_LIMIT
@@ -144,8 +157,40 @@ impl Peer {
             q.limit.clamp(1, crate::mcp::MAX_MCP_SEARCH_LIMIT)
         };
         request.limit = Some(limit);
+        let max_chars = q.max_snippet_chars.clamp(
+            crate::mcp::MIN_MCP_SNIPPET_CHARS,
+            crate::mcp::MAX_MCP_SNIPPET_CHARS,
+        );
+        let prepare = |m: &mut Match| {
+            if let Some((end, _)) = m.snippet.char_indices().nth(max_chars) {
+                m.snippet.truncate(end);
+            }
+            if m.locator.is_empty() || m.locator.starts_with("peer://") {
+                return Err("invalid remote locator");
+            }
+            m.peer = Some(self.name.clone());
+            m.locator = format_peer_locator(&self.name, &m.locator);
+            Ok(())
+        };
+        if chronological {
+            // Never downgrade a listing to an unordered score merge.
+            request.chronological = true;
+            let mut listing: Listing = self.send_search(&request).map_err(|message| match message {
+                BAD_REQUEST if !q.source_kinds.is_empty() =>
+                    "peer rejected chronological search with source_kinds (400). Upgrade the peer.",
+                BAD_REQUEST => "peer rejected chronological search (400). Upgrade the peer.",
+                INVALID_RESPONSE => "invalid chronological response or missing sort timestamps. Upgrade the peer.",
+                other => other,
+            })?;
+            listing.matches.truncate(limit);
+            for row in &mut listing.matches {
+                prepare(&mut row.hit)?;
+            }
+            return Ok(Reply::Chronological(listing));
+        }
+
         let mut legacy = false;
-        let mut remote: Pool = match send(request) {
+        let mut remote: Pool = match self.send_search(&request) {
             Err(BAD_REQUEST)
                 if !vectors.visual_only
                     && (context
@@ -157,7 +202,7 @@ impl Peer {
                 // peers reject unknown filters and must never answer a broader query.
                 let mut fallback = Search::new(q, &QueryVectors::default(), false);
                 fallback.limit = Some(limit);
-                send(fallback)
+                self.send_search(&fallback)
             }
             result => result,
         }.map_err(|message| {
@@ -167,24 +212,12 @@ impl Peer {
                 message
             }
         })?;
-        let max_chars = q.max_snippet_chars.clamp(
-            crate::mcp::MIN_MCP_SNIPPET_CHARS,
-            crate::mcp::MAX_MCP_SNIPPET_CHARS,
-        );
         remote.candidates.truncate(limit);
         remote.bound_context(legacy);
         for candidate in &mut remote.candidates {
-            let m = &mut candidate.hit;
-            if let Some((end, _)) = m.snippet.char_indices().nth(max_chars) {
-                m.snippet.truncate(end);
-            }
-            if m.locator.is_empty() || m.locator.starts_with("peer://") {
-                return Err("invalid remote locator");
-            }
-            m.peer = Some(self.name.clone());
-            m.locator = format_peer_locator(&self.name, &m.locator);
+            prepare(&mut candidate.hit)?;
         }
-        Ok(remote)
+        Ok(Reply::Ranked(remote))
     }
 
     fn preview(&self, hit: &Match, locator: &str, dim: u32) -> Option<Vec<u8>> {
@@ -296,21 +329,32 @@ pub fn search(
         });
     }
     let mut plan = catalog.plan_search(q);
+    let chronological = plan.chronological();
+    let peer_query = &plan.peer_query(q);
     let context = catalog.federated_rerank(&plan);
     plan.query.rerank = Some(context);
     let vectors = &catalog.federated_vectors(&plan)?;
     thread::scope(|s| {
         let handles: Vec<_> = peers
             .iter()
-            .map(|p| (p, s.spawn(move || p.search(q, vectors, context))))
+            .map(|p| {
+                (
+                    p,
+                    s.spawn(move || p.search(peer_query, vectors, context, chronological)),
+                )
+            })
             .collect();
         let mut pools = Vec::new();
+        let mut listing = Vec::new();
         let mut outcome = SearchOutcome {
             matches: vec![],
             confident: false,
         };
         if target.is_none() {
-            if context {
+            if chronological {
+                listing = catalog.search_by_media(&plan.query)?;
+                outcome.confident = true;
+            } else if context {
                 pools.push(catalog.candidates(&plan, vectors)?);
             } else {
                 outcome = catalog.search_plan(&plan, Embeddings::Provided(vectors))?;
@@ -319,8 +363,12 @@ pub fn search(
         let mut peer_warnings = Vec::new();
         for (peer, h) in handles {
             match h.join().unwrap_or(Err("peer request failed")) {
-                Ok(remote) if context => pools.push(remote),
-                Ok(remote) => {
+                Ok(Reply::Chronological(remote)) => {
+                    outcome.confident |= remote.confident;
+                    listing.extend(remote.matches);
+                }
+                Ok(Reply::Ranked(remote)) if context => pools.push(remote),
+                Ok(Reply::Ranked(remote)) => {
                     outcome.confident |= remote.confident;
                     outcome
                         .matches
@@ -332,7 +380,20 @@ pub fn search(
                 }),
             }
         }
-        if context {
+        if chronological {
+            listing.sort_by(|a, b| {
+                b.sort_timestamp_ns
+                    .cmp(&a.sort_timestamp_ns)
+                    .then_with(|| a.hit.peer.cmp(&b.hit.peer))
+                    .then_with(|| a.hit.locator.cmp(&b.hit.locator))
+                    .then_with(|| a.hit.item_id.cmp(&b.hit.item_id))
+            });
+            outcome.matches = listing
+                .into_iter()
+                .take(q.limit.max(1))
+                .map(|row| row.hit)
+                .collect();
+        } else if context {
             outcome = catalog.rank(Pool::merge(pools), &plan, &|hit, dim| {
                 let (name, locator) = parse_peer_locator(&hit.locator)?;
                 peers

@@ -10,6 +10,7 @@
 //! stored media facts, or list Items by them alone. Results are bounded snippets, never
 //! full content.
 
+mod app;
 mod decisions;
 mod federation;
 mod lexical;
@@ -31,6 +32,7 @@ use crate::interpreter::{
     TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter, VisualEmbeddingInterpreter,
     l2_normalize_embedding, normalize_text_embedding,
 };
+pub(crate) use media::TimedMatch;
 pub(crate) use plan::QueryPlan;
 use rusqlite::params_from_iter;
 use scope::SearchScope;
@@ -263,13 +265,9 @@ impl Catalog {
                 )?;
                 return confident(self.apply_item_filters(hits, query, limit));
             }
-            if !query.media_filter.is_empty() || !query.source_kinds.is_empty() {
-                return confident(self.search_by_media(
-                    &query.media_filter,
-                    query.scope(),
-                    limit,
-                    max_snippet_chars,
-                ));
+            if plan.chronological() {
+                let rows = self.search_by_media(query)?;
+                return confident(Ok(rows.into_iter().map(|row| row.hit).collect()));
             }
             return confident(Ok(Vec::new()));
         }
