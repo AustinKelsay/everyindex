@@ -5,14 +5,14 @@ use crate::catalog::snippet::format_compact_snippet;
 use crate::catalog::{Catalog, CatalogError, Match, Result};
 
 use crate::connector::ItemMediaKind;
-use rusqlite::params;
+use rusqlite::params_from_iter;
 use std::collections::HashSet;
 
 impl Catalog {
     pub(super) fn search_lexical_fts_tiered(
         &self,
         raw_text: &str,
-        source: Option<&str>,
+        scope: super::SearchScope<'_>,
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<(Vec<Match>, Vec<Match>)> {
@@ -20,7 +20,7 @@ impl Catalog {
             return Ok((Vec::new(), Vec::new()));
         };
         let exact_matches =
-            self.run_fts_query(&and_expr, raw_text, source, limit, max_snippet_chars)?;
+            self.run_fts_query(&and_expr, raw_text, scope, limit, max_snippet_chars)?;
         let mut or_only = Vec::new();
 
         if exact_matches.len() < limit
@@ -32,7 +32,7 @@ impl Catalog {
                 .map(|m| (m.item_id, m.segment_id))
                 .collect();
             let or_matches =
-                self.run_fts_query(&or_expr, raw_text, source, limit, max_snippet_chars)?;
+                self.run_fts_query(&or_expr, raw_text, scope, limit, max_snippet_chars)?;
             for m in or_matches {
                 if seen.insert((m.item_id, m.segment_id)) {
                     or_only.push(m);
@@ -49,35 +49,39 @@ impl Catalog {
     pub(super) fn search_lexical_fts(
         &self,
         raw_text: &str,
-        source: Option<&str>,
+        scope: super::SearchScope<'_>,
         limit: usize,
         max_snippet_chars: usize,
         allow_or_fallback: bool,
     ) -> Result<Vec<Match>> {
         if allow_or_fallback {
             let (mut exact, or_only) =
-                self.search_lexical_fts_tiered(raw_text, source, limit, max_snippet_chars)?;
+                self.search_lexical_fts_tiered(raw_text, scope, limit, max_snippet_chars)?;
             exact.extend(or_only);
             return Ok(exact);
         }
         let Some(and_expr) = build_fts_query(raw_text, false) else {
             return Ok(Vec::new());
         };
-        self.run_fts_query(&and_expr, raw_text, source, limit, max_snippet_chars)
+        self.run_fts_query(&and_expr, raw_text, scope, limit, max_snippet_chars)
     }
 
     fn run_fts_query(
         &self,
         fts_expr: &str,
         raw_text: &str,
-        source: Option<&str>,
+        scope: super::SearchScope<'_>,
         limit: usize,
         max_snippet_chars: usize,
     ) -> Result<Vec<Match>> {
         // Compute BM25 ranking and LIMIT *before* reading `interpretations.content`, instead of
         // calling FTS5 `snippet()` inside the pre-LIMIT projection (which forces SQLite to scan
         // and tokenize every OR-matched document before sorting).
-        let sql = r#"
+        let mut bound = vec![fts_expr.to_owned().into()];
+        let scope = scope.predicate(&mut bound);
+        bound.push((limit as i64).into());
+        let sql = format!(
+            r#"
             WITH matched AS (
                 SELECT
                     interpretations.id AS interp_id,
@@ -98,10 +102,9 @@ impl Catalog {
                 JOIN sources ON sources.id = items.source_id
                 LEFT JOIN segments ON segments.id = interpretations.segment_id
                 WHERE interpretations_fts MATCH ?1
-                  AND items.status = 'active'
-                  AND (?2 IS NULL OR sources.name = ?2)
+                  AND {scope}
                 ORDER BY rank ASC, items.id ASC, COALESCE(interpretations.segment_id, -1) ASC
-                LIMIT ?3
+                LIMIT ?
             )
             SELECT
                 m.item_id,
@@ -119,11 +122,12 @@ impl Catalog {
             FROM matched m
             JOIN interpretations ON interpretations.id = m.interp_id
             ORDER BY m.rank ASC, m.item_id ASC, COALESCE(m.segment_id, -1) ASC
-        "#;
+        "#
+        );
 
         let query_terms = extract_query_terms(raw_text);
-        let mut stmt = self.conn.prepare_cached(sql)?;
-        let rows = stmt.query_map(params![fts_expr, source, limit as i64], |row| {
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(bound), |row| {
             let media_str: String = row.get(8)?;
             let media_kind = ItemMediaKind::parse(&media_str).ok_or_else(|| {
                 rusqlite::Error::FromSqlConversionFailure(

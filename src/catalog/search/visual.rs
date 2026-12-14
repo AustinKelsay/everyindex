@@ -1,13 +1,13 @@
 //! sqlite-vec visual kNN search over Clipstral embeddings, read inside one snapshot.
 
-use super::ReadSnapshotGuard;
+use super::{ReadSnapshotGuard, SearchScope};
 use crate::catalog::items::format_segment_locator;
 use crate::catalog::snippet::{format_compact_snippet, format_timestamp_ms, truncate_chars};
 use crate::catalog::{Catalog, CatalogError, Match, Result};
 
 use crate::connector::ItemMediaKind;
 use crate::interpreter::embedding_to_le_bytes;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, params, params_from_iter};
 use std::collections::HashSet;
 
 impl Catalog {
@@ -32,23 +32,24 @@ impl Catalog {
         Ok(count.max(0) as usize)
     }
 
-    pub(super) fn active_embedding_count_for_source(&self, source: Option<&str>) -> Result<usize> {
-        let mut stmt = self.conn.prepare_cached(
+    pub(super) fn active_embedding_count(&self, scope: SearchScope<'_>) -> Result<usize> {
+        let mut bound = Vec::new();
+        let scope = scope.predicate(&mut bound);
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT COUNT(*)
              FROM embeddings
              JOIN items ON items.id = embeddings.item_id
              JOIN sources ON sources.id = items.source_id
-             WHERE items.status = 'active'
-               AND (?1 IS NULL OR sources.name = ?1)",
-        )?;
-        let count: i64 = stmt.query_row(params![source], |row| row.get(0))?;
+             WHERE {scope}",
+        ))?;
+        let count: i64 = stmt.query_row(params_from_iter(bound), |row| row.get(0))?;
         Ok(count.max(0) as usize)
     }
 
     pub(super) fn search_visual_knn(
         &self,
         normalized_query: &[f32],
-        source: Option<&str>,
+        scope: SearchScope<'_>,
         limit: usize,
         max_snippet_chars: usize,
         min_visual_similarity: f32,
@@ -61,7 +62,7 @@ impl Catalog {
         // newly replaced Interpretations.
         let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;
 
-        let active = self.active_embedding_count_for_source(source)?;
+        let active = self.active_embedding_count(scope)?;
         if active == 0 {
             return Ok(Vec::new());
         }
@@ -73,7 +74,10 @@ impl Catalog {
         let query_blob = embedding_to_le_bytes(normalized_query);
         let floor = f64::from(min_visual_similarity);
 
-        let knn_sql = r#"
+        let mut bound = vec![query_blob.into(), 0.into()];
+        let predicate = scope.predicate(&mut bound);
+        let knn_sql = format!(
+            r#"
             WITH knn AS (
                 SELECT rowid, distance
                 FROM vec_embeddings
@@ -96,10 +100,10 @@ impl Catalog {
             JOIN items ON items.id = embeddings.item_id
             JOIN sources ON sources.id = items.source_id
             LEFT JOIN segments ON segments.id = embeddings.segment_id
-            WHERE items.status = 'active'
-              AND (?3 IS NULL OR sources.name = ?3)
+            WHERE {predicate}
             ORDER BY knn.distance ASC, embeddings.item_id ASC, COALESCE(embeddings.segment_id, -1) ASC
-        "#;
+        "#
+        );
 
         let max_knn_k = total.min(SQLITE_VEC_MAX_K);
         let mut k = (limit * 10).max(64).min(max_knn_k);
@@ -110,8 +114,9 @@ impl Catalog {
             let mut seen = HashSet::new();
             hit_floor = false;
 
-            let mut stmt = self.conn.prepare_cached(knn_sql)?;
-            let rows = stmt.query_map(params![&query_blob, k as i64, source], |row| {
+            bound[1] = (k as i64).into();
+            let mut stmt = self.conn.prepare_cached(&knn_sql)?;
+            let rows = stmt.query_map(params_from_iter(&bound), |row| {
                 map_visual_match_row(row, max_snippet_chars)
             })?;
 
@@ -142,7 +147,10 @@ impl Catalog {
         // (or stale Items) without reaching `effective_target` or `floor`, run an exact
         // source-scoped `vec_distance_L2` fallback so recall never breaks past 4,096 embeddings.
         if matches.len() < effective_target && !hit_floor && total > SQLITE_VEC_MAX_K {
-            let exact_sql = r#"
+            // Exact distance uses the same predicate and bindings except k (?2).
+            bound.remove(1);
+            let exact_sql = format!(
+                r#"
                 SELECT
                     vec_distance_L2(vec_embeddings.embedding, ?1) AS distance,
                     embeddings.item_id,
@@ -159,14 +167,14 @@ impl Catalog {
                 JOIN items ON items.id = embeddings.item_id
                 JOIN sources ON sources.id = items.source_id
                 LEFT JOIN segments ON segments.id = embeddings.segment_id
-                WHERE items.status = 'active'
-                  AND (?2 IS NULL OR sources.name = ?2)
+                WHERE {predicate}
                 ORDER BY distance ASC, embeddings.item_id ASC, COALESCE(embeddings.segment_id, -1) ASC
-            "#;
+            "#
+            );
             matches.clear();
             let mut seen = HashSet::new();
-            let mut stmt = self.conn.prepare_cached(exact_sql)?;
-            let rows = stmt.query_map(params![&query_blob, source], |row| {
+            let mut stmt = self.conn.prepare_cached(&exact_sql)?;
+            let rows = stmt.query_map(params_from_iter(bound), |row| {
                 map_visual_match_row(row, max_snippet_chars)
             })?;
             for row in rows {

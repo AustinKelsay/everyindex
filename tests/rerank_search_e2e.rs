@@ -1308,3 +1308,37 @@ mod invariants {
         }
     }
 }
+
+#[test]
+fn source_kind_excludes_out_of_scope_transcripts_before_reranking() {
+    use everyindex::connector::SourceKind;
+    let (tmp, catalog) = fixture();
+    let cloud = catalog
+        .register_icloud_source(tmp.path(), Some("cloud"))
+        .unwrap();
+    let db = rusqlite::Connection::open(tmp.path().join("catalog.sqlite")).unwrap();
+    db.execute(
+        "UPDATE items SET source_id=? WHERE relative_path='transcript.txt'",
+        [cloud.id],
+    )
+    .unwrap();
+    let catalog = catalog.with_reranker(Box::new(FakeReranker));
+    let query = SearchQuery::new("orchard budget");
+    let unfiltered = catalog.search_closest(&query).unwrap();
+    assert_eq!(unfiltered.matches[1].relative_path, "transcript.txt");
+    let both = query.clone().with_source_kinds([
+        SourceKind::IcloudDrive,
+        SourceKind::LocalFolder,
+        SourceKind::IcloudDrive,
+    ]);
+    assert_eq!(
+        both.source_kinds,
+        [SourceKind::IcloudDrive, SourceKind::LocalFolder]
+    );
+    assert_eq!(catalog.search_closest(&both).unwrap(), unfiltered);
+    let local = catalog
+        .search_closest(&query.with_source_kinds([SourceKind::LocalFolder]))
+        .unwrap();
+    assert!(local.confident);
+    assert!(local.matches.iter().all(|m| m.source_name == "docs"));
+}

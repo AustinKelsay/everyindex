@@ -202,6 +202,7 @@ pub enum CliSourceKind {
         name = "apple-voice-memos",
         alias = "apple_voice_memos",
         alias = "voice-memos",
+        alias = "voice_memos",
         alias = "voicememos"
     )]
     AppleVoiceMemos,
@@ -332,7 +333,7 @@ pub struct SearchArgs {
     #[arg(long)]
     pub peer: Option<String>,
     /// Natural-language search query text
-    #[arg(required_unless_present_any = ["image", "decision", "kind", "has_audio", "format", "min_width", "min_height", "after", "before", "place"])]
+    #[arg(required_unless_present_any = ["image", "decision", "source_kind", "kind", "has_audio", "format", "min_width", "min_height", "after", "before", "place"])]
     pub query: Option<String>,
     /// Reference image path for visual similarity search across Images and video Segments
     #[arg(long, conflicts_with = "query")]
@@ -340,6 +341,10 @@ pub struct SearchArgs {
     /// Restrict matches to a named Source
     #[arg(long)]
     pub source: Option<String>,
+    /// Search any of these Source kinds (e.g. mail, messages, notes, voicememos).
+    /// Repeatable. With no query, lists matching Items newest first.
+    #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]
+    pub source_kind: Vec<CliSourceKind>,
     /// Filter matches by stored Decision (`key=outcome` or `key`); repeatable
     #[arg(long = "decision", value_name = "KEY[=OUTCOME]")]
     pub decision: Vec<String>,
@@ -1005,6 +1010,25 @@ pub fn run(cli: Cli) -> CliResult {
         | Commands::Compact
         | Commands::Completions { .. } => {
             unreachable!("handled prior to opening Catalog")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_source_kinds_round_trip_cli_aliases_and_wire_names() {
+        for variant in CliSourceKind::value_variants() {
+            let expected = SourceKind::from(*variant);
+            let value = variant.to_possible_value().unwrap();
+            for name in value.get_name_and_aliases().chain([expected.as_str()]) {
+                assert_eq!(CliSourceKind::from_str(name, true).unwrap(), *variant);
+                let kind: SourceKind = serde_json::from_value(serde_json::json!(name)).unwrap();
+                assert_eq!(kind, expected);
+                assert_eq!(serde_json::to_value(kind).unwrap(), expected.as_str());
+            }
         }
     }
 }

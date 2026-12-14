@@ -153,12 +153,20 @@ impl Peer {
                         || vectors.semantic_embedding.is_some()) =>
             {
                 legacy = true;
+                // Only the optional ranking extensions can be removed. Older
+                // peers reject unknown filters and must never answer a broader query.
                 let mut fallback = Search::new(q, &QueryVectors::default(), false);
                 fallback.limit = Some(limit);
-                send(fallback)?
+                send(fallback)
             }
-            result => result?,
-        };
+            result => result,
+        }.map_err(|message| {
+            if message == BAD_REQUEST && !q.source_kinds.is_empty() {
+                "peer rejected search with source_kinds (400). Upgrade the peer to search by Source kind."
+            } else {
+                message
+            }
+        })?;
         let max_chars = q.max_snippet_chars.clamp(
             crate::mcp::MIN_MCP_SNIPPET_CHARS,
             crate::mcp::MAX_MCP_SNIPPET_CHARS,

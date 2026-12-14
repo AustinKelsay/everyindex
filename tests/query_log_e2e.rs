@@ -144,6 +144,7 @@ fn cli_search_and_peek_log_ids_only() {
     assert_eq!(search["rerank"], false, "EIDX_RERANK=0 in tests");
     assert_eq!(search["confident"], true);
     assert_eq!(search["filters"]["source"], Value::Null);
+    assert!(search["filters"].get("source_kinds").is_none());
     assert_eq!(search["filters"]["limit"], 10);
     assert!(
         search["filters"]["decisions"]
@@ -170,12 +171,29 @@ fn filters_and_flags_in_effect_are_recorded() {
     let out = f.eidx(
         ON,
         &[
-            "search", "ledger", "--source", "notes", "--kind", "text", "--limit", "1",
+            "search",
+            "ledger",
+            "--source",
+            "notes",
+            "--kind",
+            "text",
+            "--limit",
+            "1",
+            "--source-kind",
+            "local",
+            "--source-kind",
+            "mail",
+            "--source-kind",
+            "local_folder",
         ],
     );
     assert!(out.status.success(), "{}", stderr(&out));
     let search = &f.events()[0];
     assert_eq!(search["filters"]["source"], "notes");
+    assert_eq!(
+        search["filters"]["source_kinds"],
+        json!(["local_folder", "apple_mail"])
+    );
     assert_eq!(search["filters"]["media"]["kinds"], json!(["text"]));
     assert_eq!(search["filters"]["limit"], 1);
     assert_eq!(search["results"].as_array().unwrap().len(), 1);
@@ -626,7 +644,7 @@ fn mcp_search_and_peek_are_logged_when_the_server_has_a_log() {
         &mut server,
         1,
         "search",
-        json!({"query": "ledger", "limit": 5}),
+        json!({"query": "ledger", "limit": 5, "source_kinds": ["local", "local_folder"]}),
     );
     let top = found["matches"][0]["item_id"].clone();
     call(&mut server, 2, "peek", json!({"item_id": top}));
@@ -647,6 +665,7 @@ fn mcp_search_and_peek_are_logged_when_the_server_has_a_log() {
     assert_eq!(search["semantic"], true);
     assert_eq!(search["rerank"], false);
     assert_eq!(search["filters"]["limit"], 5);
+    assert_eq!(search["filters"]["source_kinds"], json!(["local_folder"]));
     let ids: Vec<&Value> = search["results"]
         .as_array()
         .unwrap()

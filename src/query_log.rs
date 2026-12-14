@@ -89,7 +89,7 @@ impl QueryLog {
             .enumerate()
             .map(|(i, m)| json!([m.item_id, m.segment_id, i + 1]))
             .collect();
-        self.append(&json!({
+        let mut event = json!({
             "v": SCHEMA_VERSION,
             "event": "search",
             "ts_ms": now_ms(),
@@ -107,7 +107,11 @@ impl QueryLog {
             "rerank": query.rerank.unwrap_or(self.rerank),
             "confident": outcome.confident,
             "results": results,
-        }));
+        });
+        if !query.source_kinds.is_empty() {
+            event["filters"]["source_kinds"] = json!(query.source_kinds);
+        }
+        self.append(&event);
     }
 
     /// Records a peek: the Item (and Segment, when the peek was of one) by id only.

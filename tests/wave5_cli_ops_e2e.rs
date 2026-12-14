@@ -277,6 +277,10 @@ fn completions_print_shell_scripts_without_touching_a_catalog() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains(marker), "{shell} script missing {marker}");
         assert!(stdout.contains("status") && stdout.contains("compact"));
+        assert!(
+            stdout.contains("source-kind"),
+            "{shell} missing source-kind"
+        );
     }
     assert!(!missing.exists());
 }

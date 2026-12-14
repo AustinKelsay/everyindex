@@ -764,3 +764,65 @@ fn targeting_and_local_only_do_not_contact_excluded_peers() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn source_kinds_scope_federated_cli_mcp_and_filter_only_peer_requests() {
+    let a = node("local");
+    let b = node("remote");
+    let mail = b.path().join("inbox");
+    std::fs::create_dir(&mail).unwrap();
+    std::fs::write(mail.join("one.eml"), "Subject: Travel\r\n\r\nquasar").unwrap();
+    let mut cat = Catalog::open(b.path().join("catalog.sqlite")).unwrap();
+    cat.register_source(
+        everyindex::connector::SourceKind::AppleMail,
+        mail.to_str().unwrap(),
+        Some("inbox"),
+    )
+    .unwrap();
+    cat.sync_source("inbox", &InterpreterSuite::native())
+        .unwrap();
+    let server = serve(&b);
+    register(&a, &server);
+    for args in [
+        vec!["search", "quasar", "--source-kind", "mail"],
+        vec!["search", "--source-kind", "apple_mail"],
+    ] {
+        let result = output_json(&a, &args);
+        assert!(result.get("peer_warnings").is_none(), "{result}");
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(result["matches"][0]["peer"], "node-b");
+        assert_eq!(result["matches"][0]["source_name"], "inbox");
+    }
+    assert_eq!(
+        output_json(&a, &["search", "--local-only", "--source-kind", "mail"]),
+        json!([])
+    );
+    let response = mcp(
+        &a,
+        "search",
+        json!({"source_kinds":["mail"],"peer":"node-b"}),
+    );
+    let payload: Value = serde_json::from_str(response.as_str().unwrap()).unwrap();
+    assert_eq!(payload["count"], 1, "{payload}");
+    assert_eq!(payload["matches"][0]["source_name"], "inbox");
+    for (kind, code) in [("mail", 200), ("apple-mail", 200), ("invalid", 400)] {
+        let body = json!({"source_kinds":[kind]}).to_string();
+        let response = request(
+            server.local_addr(),
+            "POST",
+            "/v1/search",
+            &format!("{AUTH}Content-Length: {}\r\n", body.len()),
+            &body,
+        );
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {code}")),
+            "{response}"
+        );
+        if code == 200 {
+            assert!(
+                response.contains("mail://") && !response.contains("example.txt"),
+                "{response}"
+            );
+        }
+    }
+}

@@ -3,6 +3,7 @@ use crate::catalog::search::QueryVectors;
 use crate::catalog::{
     DecisionFilter, MediaFilter, PeekRequest, PeekView, SearchQuery, parse_date_bound,
 };
+use crate::connector::SourceKind;
 use crate::interpreter::l2_normalize_embedding;
 use crate::mcp::{
     MAX_MCP_KEYFRAME_DIM, MAX_MCP_PEEK_CHARS, MAX_MCP_SEARCH_LIMIT, MAX_MCP_SNIPPET_CHARS,
@@ -38,6 +39,8 @@ pub(super) struct Search {
     pub query: Option<String>,
     pub limit: Option<usize>,
     pub source: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_kinds: Vec<SourceKind>,
     pub media_filter: MediaFilter,
     pub after: Option<String>,
     pub before: Option<String>,
@@ -64,6 +67,7 @@ impl Search {
             query: q.text.clone(),
             limit: Some(q.limit),
             source: q.source.clone(),
+            source_kinds: q.source_kinds.clone(),
             media_filter: q.media_filter.clone(),
             decision_filters: q.decision_filters.clone(),
             max_snippet_chars: Some(q.max_snippet_chars),
@@ -118,11 +122,16 @@ impl Search {
         }
         let mut q = match self.query.filter(|s| !s.trim().is_empty()) {
             Some(text) => SearchQuery::new(text),
-            None if self.visual_only || !filter.is_empty() || !self.decision_filters.is_empty() => {
+            None if self.visual_only
+                || !self.source_kinds.is_empty()
+                || !filter.is_empty()
+                || !self.decision_filters.is_empty() =>
+            {
                 SearchQuery::from_decisions(Vec::new())
             }
             None => return None,
         };
+        q = q.with_source_kinds(self.source_kinds);
         q.media_filter = filter;
         q.source = self.source;
         q.decision_filters = self.decision_filters;

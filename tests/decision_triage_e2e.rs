@@ -658,6 +658,26 @@ fn search_filters_by_decision_outcome_and_min_confidence_with_and_without_text_q
     assert_eq!(decision_only[0].interpretation_kind, "decision");
     assert!((decision_only[0].score - 0.94).abs() < 1e-6);
 
+    let scoped = SearchQuery::by_decision(DecisionFilter::new("clutter").with_outcome("yes"))
+        .with_source("desktop");
+    assert!(
+        catalog
+            .search(
+                &scoped
+                    .clone()
+                    .with_source_kinds([everyindex::connector::SourceKind::AppleMail])
+            )
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        catalog
+            .search(&scoped.with_source_kinds([everyindex::connector::SourceKind::LocalFolder]))
+            .unwrap()
+            .len(),
+        2
+    );
+
     // 2. Lowering min_confidence to 0.70 returns both clutter=yes items ranked by confidence desc
     let decision_lower = catalog
         .search(&SearchQuery::by_decision(

@@ -12,7 +12,7 @@ use crate::catalog::{
     DEFAULT_SEARCH_LIMIT, DecisionFilter, MediaFilter, PeekRequest, PeekView, SearchQuery,
     TriageCandidates, TriageOptions, TriageTextInput, parse_date_bound, triage_texts,
 };
-use crate::connector::ItemMediaKind;
+use crate::connector::{ItemMediaKind, SourceKind};
 use crate::interpreter::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionInterpreter,
     DecisionQuestion, OllamaClefInterpreter,
@@ -341,16 +341,17 @@ impl McpServer {
             (None, None) if !decision_filters.is_empty() => {
                 SearchQuery::from_decisions(decision_filters.clone())
             }
-            (None, None) if !media_filter.is_empty() => {
+            (None, None) if !media_filter.is_empty() || !input.source_kinds.is_empty() => {
                 SearchQuery::from_media_filter(media_filter.clone())
             }
             _ => {
                 return Err(
-                    "search requires at least one of 'query', 'image_path', 'decisions', or a media filter ('kinds', 'has_audio', 'formats', 'min_width', 'min_height')"
+                    "search requires at least one of 'query', 'image_path', 'source_kinds', 'decisions', or a media filter ('kinds', 'has_audio', 'formats', 'min_width', 'min_height')"
                         .to_string(),
                 );
             }
         }
+        .with_source_kinds(input.source_kinds)
         .with_media_filter(media_filter)
         .with_limit(applied_limit)
         .with_max_snippet_chars(applied_max_snippet_chars);
@@ -768,6 +769,8 @@ struct SearchToolArgs {
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
+    source_kinds: Vec<SourceKind>,
+    #[serde(default)]
     decisions: Vec<DecisionFilterInput>,
     #[serde(default)]
     limit: Option<usize>,
@@ -925,7 +928,7 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "search",
-            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source, Decision and media filters. Media filters alone (no query) list matching Items, newest first: for example `kinds: [\"video\"], has_audio: false` lists videos without sound. Unknown facts never match (an iCloud-only video whose sound could not be checked is in neither list); `peek` shows an Item's stored facts under `media`. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
+            "description": "Search the local Catalog and return strictly bounded, compact Matches (item_id, locator, Source, Segment timestamp, relevance score, and short snippet). Provide EITHER 'query' (text/hybrid visual) OR 'image_path'/'image_item_id' (image-to-image similarity) — never both — optionally combined with Source, Decision and media filters. Source kind or media filters alone (no query) list matching Items, newest first: for example `kinds: [\"video\"], has_audio: false` lists videos without sound. Unknown facts never match (an iCloud-only video whose sound could not be checked is in neither list); `peek` shows an Item's stored facts under `media`. `confident: false` means no signal cleared its floor: the Matches are only the closest candidates, so treat them as a likely 'nothing found'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -944,6 +947,11 @@ pub fn tool_definitions() -> Vec<Value> {
                     "source": {
                         "type": "string",
                         "description": "Restrict Matches to a registered Source name."
+                    },
+                    "source_kinds": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Match any of these Source kinds across registered Sources. Accepts local, icloud, photos, messages, mail, notes, voicememos, browser, rclone and canonical names such as apple_mail. Intersects with source, media and Decision filters."
                     },
                     "decisions": {
                         "type": "array",

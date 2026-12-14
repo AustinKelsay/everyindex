@@ -48,7 +48,7 @@ def split_for(norm_query):
 
 
 def filter_key(value):
-    """Kinds, formats and Decision predicates are unordered sets. Keep original order for replay."""
+    """Source kinds, media kinds, formats and Decisions are sets. Preserve their order for replay."""
     if isinstance(value, dict):
         return tuple((k, filter_key(v)) for k, v in sorted(value.items()))
     if isinstance(value, list):
@@ -152,6 +152,7 @@ def build(log_path, catalog_path, window_minutes=10):
                 unresolved += 1
                 continue
             locator, kind, source_id, source_kind = row
+            # The requested source_kinds can span several kinds even for one target.
             filters = replay_filters(search.get("filters"))
             key = (normalize(search["query"]), filter_key(filters))
             signal = target["event"]
