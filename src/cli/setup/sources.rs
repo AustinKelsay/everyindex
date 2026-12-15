@@ -1,5 +1,5 @@
 use super::{Adapter, CliResult, Discovery, Readiness, SetupPlan, SourceKind};
-use everyindex::connector::{RcloneConnector, contacts};
+use everyindex::connector::{RcloneConnector, calendar, contacts};
 use std::{fs, path::Path};
 
 pub(super) struct Addition {
@@ -12,6 +12,9 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
     if kind == SourceKind::Rclone {
         return Ok(RcloneConnector::normalize_root(root)?);
     }
+    if kind == SourceKind::Calendar && root == calendar::LIVE_ROOT {
+        return Err("Select Apple Calendar (live macOS) separately or enter an .ics path".into());
+    }
     if kind == SourceKind::Contacts && root == contacts::LIVE_ROOT {
         return Err("Select Apple Contacts (live macOS) separately or enter a .vcf path".into());
     }
@@ -23,15 +26,20 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
     let path = fs::canonicalize(path)?;
     if path.is_dir() {
         fs::read_dir(&path)?;
-    } else if kind == SourceKind::Contacts
-        && path.is_file()
-        && path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("vcf"))
-    {
-        fs::File::open(&path)?;
     } else {
-        return Err("Expected a directory or a .vcf file for Contacts".into());
+        let (extension, reason) = match kind {
+            SourceKind::Contacts => ("vcf", "Expected a directory or a .vcf file for Contacts"),
+            SourceKind::Calendar => ("ics", "Expected a directory or an .ics file for Calendar"),
+            _ => return Err("Expected a directory".into()),
+        };
+        if !path.is_file()
+            || !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case(extension))
+        {
+            return Err(reason.into());
+        }
+        fs::File::open(&path)?;
     }
     Ok(path
         .into_os_string()
@@ -76,6 +84,13 @@ impl SetupPlan {
             };
             let kind = store.kind;
             let root = match store.readiness {
+                Readiness::AppleCalendar(access) => {
+                    if !access.readable() {
+                        ui.show(calendar::ACCESS_HINT)?;
+                        continue;
+                    }
+                    Ok(calendar::LIVE_ROOT.to_owned())
+                }
                 Readiness::AppleContacts(access) => {
                     if !access.readable() {
                         ui.show(contacts::ACCESS_HINT)?;

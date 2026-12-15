@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { peek, search } from "../src/client.ts";
+import { peek, search, sources } from "../src/client.ts";
 import { localPath } from "../src/files.ts";
 
 function build() {
@@ -42,6 +42,10 @@ function makeSources(root) {
     "From: fern@example.org\r\nSubject: Workshop\r\n\r\nAmethyst " + "receipt ".repeat(250),
   );
   writeFileSync(join(root, "desk/archive.txt"), "Cinnabar workshop plans");
+  writeFileSync(
+    join(root, "appointments.ics"),
+    "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:synthetic\nDTSTART:20250703T120000Z\nSUMMARY:Topaz outing\nLOCATION:Portland\nEND:VEVENT\nEND:VCALENDAR\n",
+  );
   const db = new DatabaseSync(join(root, "messages/chat.db"));
   db.exec(`
     CREATE TABLE chat(display_name,chat_identifier);
@@ -108,7 +112,7 @@ async function measure(t, label, run) {
   return result;
 }
 
-test("real CLI retrieves Mail, Messages, Voice Memos and a loopback peer without logging or changing Sources", async (t) => {
+test("real CLI retrieves Calendar, Mail, Messages, Voice Memos and a loopback peer without logging or changing Sources", async (t) => {
   const eidxPath = build();
   const home = realpathSync(mkdtempSync(join(tmpdir(), "eidx-raycast-")));
   const root = join(home, "sources");
@@ -133,6 +137,7 @@ test("real CLI retrieves Mail, Messages, Voice Memos and a loopback peer without
       cwd: home,
     });
   for (const [name, kind] of [
+    ["appointments.ics", "calendar"],
     ["mail", "apple-mail"],
     ["messages", "apple-messages"],
     ["memos", "apple-voice-memos"],
@@ -151,6 +156,7 @@ test("real CLI retrieves Mail, Messages, Voice Memos and a loopback peer without
     cli(catalogPath, "--json", "--speech-cmd", "node speech.cjs", "sync", "--segment-window-secs", "2"),
   );
   for (const report of reports) assert.deepEqual(report.errors, []);
+  cli(remote, "source", "add", "--kind", "ics", join(root, "appointments.ics"));
   cli(remote, "source", "add", "--name", "archive", join(root, "desk"));
   cli(remote, "source", "add", "--name", "recordings", "--kind", "apple-voice-memos", join(root, "memos"));
   cli(remote, "--speech-cmd", "node speech.cjs", "sync", "--segment-window-secs", "2");
@@ -165,6 +171,13 @@ test("real CLI retrieves Mail, Messages, Voice Memos and a loopback peer without
     assert.ok(address, line);
     cli(catalogPath, "peer", "add", "desk", "http://" + address);
     const prefs = { eidxPath, catalogPath };
+    assert.equal(sources.calendar, "Calendar");
+    const events = await search(prefs, "Topaz", "calendar");
+    assert.equal(events.matches.length, 1);
+    const [event] = events.matches;
+    assert.match(event.locator, /^calendar:\/\/[a-f0-9]+\/[a-f0-9]+$/);
+    assert.equal(localPath(event), undefined);
+    assert.ok((await peek(prefs, event)).excerpts.some((e) => e.text.includes("Portland")));
     const mail = await measure(t, "local search", () => search(prefs, "Amethyst", "apple-mail"));
     assert.equal(mail.matches.length, 1);
     const [letter] = mail.matches;
@@ -190,6 +203,10 @@ test("real CLI retrieves Mail, Messages, Voice Memos and a loopback peer without
     assert.equal(excerpt.transcript.text, "Malachite quartet");
     assert.deepEqual((await search(prefs, "Cinnabar")).matches, []);
     const federated = { ...prefs, enablePeers: true };
+    const meetings = await search(federated, "meetings about Topaz");
+    const remoteEvent = meetings.matches.find((match) => match.peer === "desk");
+    assert.equal(remoteEvent.locator, "peer://desk/" + event.locator);
+    assert.ok((await peek(federated, remoteEvent)).excerpts.some((e) => e.text.includes("Portland")));
     const results = await measure(t, "federated search", () => search(federated, "Cinnabar", "local"));
     assert.equal(results.confident, true);
     assert.deepEqual(results.peer_warnings, []);

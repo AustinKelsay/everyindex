@@ -287,6 +287,9 @@ pub(super) fn add_source(
 ) -> CliResult<Source> {
     let resolved_root = match root {
         Some(r) if !r.trim().is_empty() => r.to_owned(),
+        Some(_) if source_kind == SourceKind::Calendar => {
+            return Err("An explicit Calendar root must be an .ics file or directory".into());
+        }
         Some(_) if source_kind == SourceKind::Contacts => {
             return Err("An explicit Contacts root must be a .vcf file or directory".into());
         }
@@ -323,6 +326,7 @@ pub(super) fn add_source(
                 .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
                 .to_string_lossy()
                 .into_owned(),
+            SourceKind::Calendar => everyindex::connector::calendar::LIVE_ROOT.into(),
             SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
             SourceKind::LocalFolder => {
                 return Err("local source requires a folder <ROOT> path".into());
@@ -342,9 +346,12 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
         SourceCommands::Add { root, name, kind } => {
             let source_kind: SourceKind = (*kind).into();
             let source = add_source(catalog, source_kind, root.as_deref(), name.as_deref())?;
+            if source.kind == SourceKind::Calendar {
+                eprintln!("{}", everyindex::connector::calendar::PRIVACY_NOTE);
+            }
             if source.kind == SourceKind::Contacts {
                 eprintln!(
-                    "Contacts is opt-in. Your directory is searchable and resolves names in Mail and Messages. Serving this Catalog exposes all searchable Sources, including Contacts, to trusted Tailnet peers."
+                    "Contacts is opt-in. Your directory is searchable and resolves names in Mail, Messages and Calendar. Serving this Catalog exposes all searchable Sources, including Contacts, to trusted Tailnet peers."
                 );
             }
             if cli.json {
@@ -354,7 +361,7 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                     "Registered source '{}' ({}) -> {}",
                     source.name, source.kind, source.root_locator
                 );
-                if source.kind != SourceKind::Contacts {
+                if !matches!(source.kind, SourceKind::Contacts | SourceKind::Calendar) {
                     println!(
                         "Privacy boundary: Catalog and Interpreters run locally on this Mac; \
                      indexed data stays on-host unless you connect a non-private cloud Agent."

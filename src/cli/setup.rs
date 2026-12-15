@@ -11,7 +11,7 @@ use super::{
 };
 use everyindex::{
     catalog::Catalog,
-    connector::{Source, SourceKind},
+    connector::{Source, SourceKind, calendar},
     peer::{RegistrationPlan, service},
 };
 use serde_json::json;
@@ -52,7 +52,9 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
         explicit(SourceKind::LocalFolder, "Local folder"),
         explicit(SourceKind::Contacts, "Contacts (.vcf export)"),
         explicit(SourceKind::Rclone, "rclone (remote:path)"),
+        explicit(SourceKind::Calendar, "Calendar (.ics file or directory)"),
     ];
+    choices.extend(super::doctor::calendar_authorization().map(Store::apple_calendar));
     choices.extend(super::doctor::contacts_authorization().map(Store::apple_contacts));
     #[cfg(target_os = "macos")]
     {
@@ -120,6 +122,13 @@ impl Discovery {
             .any(|s| matches!(s.readiness, Readiness::AppleContacts(_)))
         {
             writeln!(text, "Apple Contacts never prompts. {} Background Sync under launchd may have different Contacts access.", everyindex::connector::contacts::ACCESS_HINT).unwrap();
+        }
+        if self
+            .choices
+            .iter()
+            .any(|s| matches!(s.readiness, Readiness::AppleCalendar(_)))
+        {
+            writeln!(text, "Apple Calendar never prompts. {} Background Sync under launchd may have different Calendar access.", calendar::ACCESS_HINT).unwrap();
         }
         let installed = |yes| if yes { "installed" } else { "absent" };
         if let Some(background) = self.background_installed {
@@ -299,10 +308,16 @@ impl SetupPlan {
         }
         if self
             .sources(discovery)
+            .any(|(kind, _, _)| kind == SourceKind::Calendar)
+        {
+            ui.show(calendar::PRIVACY_NOTE)?;
+        }
+        if self
+            .sources(discovery)
             .any(|(kind, _, _)| kind == SourceKind::Contacts)
             || !self.jobs.is_empty()
         {
-            ui.show("Serving this Catalog exposes every searchable Source, including Contacts, to trusted Tailnet peers. Contacts also resolve names in Mail and Messages.")?;
+            ui.show("Serving this Catalog exposes every searchable Source, including Contacts, to trusted Tailnet peers. Contacts also resolve names in Mail, Messages and Calendar.")?;
         }
         #[cfg(target_os = "macos")]
         ui.show(

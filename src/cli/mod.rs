@@ -205,6 +205,13 @@ pub enum CliSourceKind {
         alias = "vcard"
     )]
     Contacts,
+    #[value(
+        name = "calendar",
+        alias = "apple-calendar",
+        alias = "apple_calendar",
+        alias = "ics"
+    )]
+    Calendar,
     #[value(name = "apple-notes", alias = "apple_notes", alias = "notes")]
     AppleNotes,
     #[value(
@@ -228,6 +235,7 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
             CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
             CliSourceKind::AppleMessages => SourceKind::AppleMessages,
+            CliSourceKind::Calendar => SourceKind::Calendar,
             CliSourceKind::Contacts => SourceKind::Contacts,
             CliSourceKind::AppleMail => SourceKind::AppleMail,
             CliSourceKind::AppleNotes => SourceKind::AppleNotes,
@@ -362,15 +370,15 @@ pub struct SearchArgs {
     /// Restrict matches to a named Source
     #[arg(long)]
     pub source: Option<String>,
-    /// Sender name or handle. Apple Messages returns the whole UTC chat day
+    /// Sender or Calendar organizer name or handle. Apple Messages returns the whole UTC chat day
     /// if they sent a message that day. Use "me" for outgoing messages.
     #[arg(long, value_name = "PERSON")]
     pub from: Option<String>,
-    /// Sender, To/Cc recipient or chat member, including silent members.
+    /// Sender, To/Cc recipient, chat member, Calendar organizer or attendee.
     /// With no query, list matching Items newest first.
     #[arg(long, value_name = "PERSON")]
     pub with: Option<String>,
-    /// Search any of these Source kinds (e.g. mail, messages, notes, voicememos).
+    /// Search any of these Source kinds (e.g. mail, messages, calendar, notes, voicememos).
     /// Repeatable. With no query, lists matching Items newest first.
     #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]
     pub source_kind: Vec<CliSourceKind>,
@@ -675,6 +683,7 @@ pub enum SourceCommands {
     Add {
         /// Path or rclone remote. Omit for macOS apps and iCloud Drive defaults.
         /// Contacts uses live macOS Contacts when omitted, or a .vcf file or directory when given.
+        /// Calendar uses live macOS Calendar when omitted, or an .ics file or directory when given.
         #[arg(required_if_eq("kind", "vcard"))]
         root: Option<String>,
         /// Optional friendly name for this Source

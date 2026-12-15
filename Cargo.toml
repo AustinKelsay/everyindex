@@ -61,8 +61,10 @@ clap_complete = "4.5"
 flate2 = "1"
 getrandom = "0.4"
 httparse = "1"
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 mailparse = "0.19"
 notify = "8"
+percent-encoding = "2"
 plist = "1"
 pulldown-cmark = { version = "0.13.4", default-features = false }
 quoted_printable = "0.5"
