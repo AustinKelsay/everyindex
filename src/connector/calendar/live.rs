@@ -3,33 +3,7 @@ use jiff::{ToSpan, Zoned};
 
 pub const ACCESS_HINT: &str = "Check System Settings -> Privacy & Security -> Calendars for Full Access for the calling app. If unavailable, use an .ics export.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Authorization {
-    NotDetermined,
-    Restricted,
-    Denied,
-    FullAccess,
-    WriteOnly,
-    Unknown,
-}
-
-impl Authorization {
-    pub fn readable(self) -> bool {
-        self == Self::FullAccess
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::NotDetermined => "not_determined",
-            Self::Restricted => "restricted",
-            Self::Denied => "denied",
-            Self::FullAccess => "full_access",
-            Self::WriteOnly => "write_only",
-            Self::Unknown => "unknown",
-        }
-    }
-}
+pub use crate::connector::eventkit::Authorization;
 
 /// Status only. No event store, permission prompt or event enumeration.
 #[cfg(target_os = "macos")]
@@ -38,14 +12,7 @@ pub fn apple_calendar_status() -> Authorization {
         fn eidx_apple_calendar_auth_status() -> i32;
     }
     // SAFETY: no pointers or caller resources cross the boundary.
-    match unsafe { eidx_apple_calendar_auth_status() } {
-        0 => Authorization::NotDetermined,
-        1 => Authorization::Restricted,
-        2 => Authorization::Denied,
-        3 => Authorization::FullAccess,
-        4 => Authorization::WriteOnly,
-        _ => Authorization::Unknown,
-    }
+    crate::connector::eventkit::authorization(unsafe { eidx_apple_calendar_auth_status() })
 }
 
 /// Return a complete JSON snapshot of the requested interval, or an error.
@@ -64,7 +31,7 @@ impl LiveCalendar for AppleCalendar {
     }
 
     fn fetch_json(&self, start_secs: i64, end_secs: i64) -> Result<Vec<u8>, ConnectorError> {
-        use std::ffi::{CStr, c_char};
+        use std::ffi::c_char;
         unsafe extern "C" {
             fn eidx_apple_calendar_fetch_json(
                 start: i64,
@@ -72,29 +39,14 @@ impl LiveCalendar for AppleCalendar {
                 json: *mut *mut c_char,
                 error: *mut *mut c_char,
             ) -> i32;
-            fn eidx_apple_eventkit_free(ptr: *mut c_char);
         }
-        let mut json = std::ptr::null_mut();
-        let mut error = std::ptr::null_mut();
-        // SAFETY: each output is NULL or an owned, NUL-terminated string.
-        // Copy before freeing both through the matching bridge allocator.
-        unsafe {
-            let code = eidx_apple_calendar_fetch_json(start_secs, end_secs, &mut json, &mut error);
-            let result = if code == 0 && !json.is_null() {
-                Ok(CStr::from_ptr(json).to_bytes().to_vec())
-            } else if code == 1 {
-                Err(ConnectorError::CalendarAccess(self.authorization()))
-            } else {
-                Err(ConnectorError::Database(if error.is_null() {
-                    "Cannot read Apple Calendar".into()
-                } else {
-                    CStr::from_ptr(error).to_string_lossy().into_owned()
-                }))
-            };
-            eidx_apple_eventkit_free(json);
-            eidx_apple_eventkit_free(error);
-            result
-        }
+        crate::connector::eventkit::snapshot(
+            // SAFETY: The bridge receives two valid output slots and returns owned strings.
+            |json, error| unsafe {
+                eidx_apple_calendar_fetch_json(start_secs, end_secs, json, error)
+            },
+            || ConnectorError::CalendarAccess(self.authorization()),
+        )
     }
 }
 

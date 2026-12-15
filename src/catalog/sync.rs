@@ -460,8 +460,8 @@ impl Catalog {
             for item_id in stale_ids {
                 tx.execute("DELETE FROM item_participants WHERE item_id = ?", [item_id])?;
                 invalidate_item_text_embedding(&tx, item_id)?;
-                if source.kind == SourceKind::Calendar {
-                    // A stale Peek must not reveal the old meeting location.
+                if matches!(source.kind, SourceKind::Calendar | SourceKind::Reminders) {
+                    // A stale Peek must not reveal the old location or reminder date.
                     tx.execute("DELETE FROM media_facts WHERE item_id=?", [item_id])?;
                 }
                 // Notes can be locked and messages can be retracted.
@@ -473,6 +473,7 @@ impl Catalog {
                         | SourceKind::AppleMail
                         | SourceKind::Contacts
                         | SourceKind::Calendar
+                        | SourceKind::Reminders
                 ) {
                     replace_item_segments(&tx, item_id, &[])?;
                     clear_item_level_interpretations(&tx, item_id)?;

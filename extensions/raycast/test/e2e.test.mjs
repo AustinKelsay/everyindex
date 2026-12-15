@@ -46,6 +46,10 @@ function makeSources(root) {
     join(root, "appointments.ics"),
     "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:synthetic\nDTSTART:20250703T120000Z\nSUMMARY:Topaz outing\nLOCATION:Portland\nEND:VEVENT\nEND:VCALENDAR\n",
   );
+  writeFileSync(
+    join(root, "tasks.ics"),
+    "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:synthetic\nDUE;VALUE=DATE:20250703\nSUMMARY:Quartz delivery\nPRIORITY:1\nEND:VTODO\nEND:VCALENDAR\n",
+  );
   const db = new DatabaseSync(join(root, "messages/chat.db"));
   db.exec(`
     CREATE TABLE chat(display_name,chat_identifier);
@@ -112,7 +116,7 @@ async function measure(t, label, run) {
   return result;
 }
 
-test("real CLI retrieves Calendar, Mail, Messages, Voice Memos and a loopback peer without logging or changing Sources", async (t) => {
+test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a loopback peer without logging or changing Sources", async (t) => {
   const eidxPath = build();
   const home = realpathSync(mkdtempSync(join(tmpdir(), "eidx-raycast-")));
   const root = join(home, "sources");
@@ -138,6 +142,7 @@ test("real CLI retrieves Calendar, Mail, Messages, Voice Memos and a loopback pe
     });
   for (const [name, kind] of [
     ["appointments.ics", "calendar"],
+    ["tasks.ics", "vtodo"],
     ["mail", "apple-mail"],
     ["messages", "apple-messages"],
     ["memos", "apple-voice-memos"],
@@ -171,6 +176,13 @@ test("real CLI retrieves Calendar, Mail, Messages, Voice Memos and a loopback pe
     assert.ok(address, line);
     cli(catalogPath, "peer", "add", "desk", "http://" + address);
     const prefs = { eidxPath, catalogPath };
+    assert.equal(sources.reminders, "Reminders");
+    const tasks = await search(prefs, "Quartz", "reminders");
+    assert.equal(tasks.matches.length, 1);
+    const [task] = tasks.matches;
+    assert.match(task.locator, /^reminders:\/\/[a-f0-9]+\/[a-f0-9]+$/);
+    assert.equal(localPath(task), undefined);
+    assert.ok((await peek(prefs, task)).excerpts.some((e) => e.text.includes("Priority: high")));
     assert.equal(sources.calendar, "Calendar");
     const events = await search(prefs, "Topaz", "calendar");
     assert.equal(events.matches.length, 1);

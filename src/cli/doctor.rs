@@ -6,12 +6,12 @@
 
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
-use everyindex::connector::calendar;
 use everyindex::connector::contacts::{ACCESS_HINT, Authorization};
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
     AppleVoiceMemosConnector, BrowserConnector, SourceKind,
 };
+use everyindex::connector::{calendar, reminders};
 use everyindex::peer::{Registry, service};
 use everyindex::query_log::{query_log_path, query_log_size};
 use serde::Serialize;
@@ -133,6 +133,26 @@ fn check_apple_calendar(access: calendar::Authorization) -> DoctorCheck {
         },
         detail: access.as_str().into(),
         hint: (!access.readable()).then(|| calendar::ACCESS_HINT.into()),
+    }
+}
+
+pub(super) fn reminders_authorization() -> Option<reminders::Authorization> {
+    #[cfg(target_os = "macos")]
+    return Some(reminders::apple_reminders_status());
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+fn check_apple_reminders(access: reminders::Authorization) -> DoctorCheck {
+    DoctorCheck {
+        name: "apple_reminders".into(),
+        status: if access.readable() {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warn
+        },
+        detail: access.as_str().into(),
+        hint: (!access.readable()).then(|| reminders::ACCESS_HINT.into()),
     }
 }
 
@@ -410,6 +430,8 @@ pub(super) enum Readiness {
     AppleContacts(Authorization),
     #[serde(untagged)]
     AppleCalendar(calendar::Authorization),
+    #[serde(untagged)]
+    AppleReminders(reminders::Authorization),
 }
 
 impl Readiness {
@@ -421,7 +443,7 @@ impl Readiness {
             Self::Unavailable => "unavailable",
             Self::Explicit => "enter a root",
             Self::AppleContacts(access) => access.as_str(),
-            Self::AppleCalendar(access) => access.as_str(),
+            Self::AppleCalendar(access) | Self::AppleReminders(access) => access.as_str(),
         }
     }
 }
@@ -443,6 +465,15 @@ impl Store {
             label: "Apple Calendar (live macOS)",
             root: None,
             readiness: Readiness::AppleCalendar(access),
+        }
+    }
+
+    pub(super) fn apple_reminders(access: reminders::Authorization) -> Self {
+        Self {
+            kind: SourceKind::Reminders,
+            label: "Apple Reminders (live macOS)",
+            root: None,
+            readiness: Readiness::AppleReminders(access),
         }
     }
 
@@ -684,6 +715,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         tailnet_peers(&cli.catalog_path()),
     ];
     checks.extend(native_checks());
+    checks.extend(reminders_authorization().map(check_apple_reminders));
     checks.extend(calendar_authorization().map(check_apple_calendar));
     checks.extend(contacts_authorization().map(check_apple_contacts));
 
@@ -833,6 +865,43 @@ mod calendar_tests {
             let choice = serde_json::json!(Store::apple_calendar(access));
             assert_eq!(choice["readiness"], label);
             assert_eq!(choice["kind"], "calendar");
+            assert!(choice.get("root").is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod reminders_tests {
+    use super::*;
+    use everyindex::connector::reminders::Authorization::*;
+
+    #[test]
+    fn reminders_readiness_matches_setup_without_a_store_or_root() {
+        for (access, label) in [
+            (FullAccess, "full_access"),
+            (WriteOnly, "write_only"),
+            (NotDetermined, "not_determined"),
+            (Restricted, "restricted"),
+            (Denied, "denied"),
+            (Unknown, "unknown"),
+        ] {
+            let check = serde_json::json!(check_apple_reminders(access));
+            assert_eq!(check["name"], "apple_reminders");
+            assert_eq!(check["detail"], label);
+            if access == FullAccess {
+                assert_eq!(check["status"], "ok");
+            } else {
+                assert_eq!(check["status"], "warn");
+                assert!(
+                    check["hint"]
+                        .as_str()
+                        .unwrap()
+                        .contains("System Settings -> Privacy & Security -> Reminders")
+                );
+            }
+            let choice = serde_json::json!(Store::apple_reminders(access));
+            assert_eq!(choice["readiness"], label);
+            assert_eq!(choice["kind"], "reminders");
             assert!(choice.get("root").is_none());
         }
     }

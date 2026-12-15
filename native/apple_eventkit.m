@@ -110,3 +110,123 @@ int eidx_apple_calendar_fetch_json(int64_t start_secs, int64_t end_secs,
         }
     }
 }
+
+int eidx_apple_reminders_auth_status(void) {
+    @autoreleasepool {
+        return (int)[EKEventStore authorizationStatusForEntityType:EKEntityTypeReminder];
+    }
+}
+
+static int reminders_denied(char **error) {
+    return fail(error, 1, "Check System Settings -> Privacy & Security -> Reminders for Full Access");
+}
+
+static NSDate *reminder_due(NSDateComponents *components) {
+    if (!components) return nil;
+    NSDateComponents *date = [components copy];
+    // Like portable DATE values, preserve an all-day reminder's written UTC day.
+    if (date.hour == NSDateComponentUndefined && date.minute == NSDateComponentUndefined &&
+        date.second == NSDateComponentUndefined) {
+        date.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    }
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = date.timeZone ?: [NSTimeZone localTimeZone];
+    return [calendar dateFromComponents:date];
+}
+
+// Store and token belong to the request queue. Publish the result only after
+// submission returns, even if EventKit calls the completion synchronously.
+@interface EidxReminderRequest : NSObject
+@property(nonatomic, strong) EKEventStore *store;
+@property(nonatomic, strong) id token;
+@property(nonatomic, strong) NSArray<EKReminder *> *result;
+@end
+@implementation EidxReminderRequest
+@end
+
+int eidx_apple_reminders_fetch_json(char **out_json, char **out_error) {
+    if (out_error) *out_error = NULL;
+    if (!out_json) return fail(out_error, 2, "Missing Reminders output buffer");
+    *out_json = NULL;
+    @autoreleasepool {
+        if (eidx_apple_reminders_auth_status() != 3) return reminders_denied(out_error);
+        @try {
+            // Keep store creation, submission and cancellation off the Sync thread.
+            // The serial queue orders cancellation behind token assignment even if
+            // fetchRemindersMatchingPredicate: itself stalls before returning.
+            dispatch_queue_t queue = dispatch_queue_create("eidx.reminders", DISPATCH_QUEUE_SERIAL);
+            dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+            __attribute__((objc_precise_lifetime)) EidxReminderRequest *request = [EidxReminderRequest new];
+            __weak EidxReminderRequest *weakRequest = request;
+            dispatch_async(queue, ^{
+                @autoreleasepool {
+                    @try {
+                        request.store = [[EKEventStore alloc] init];
+                        NSPredicate *predicate = [request.store predicateForRemindersInCalendars:nil];
+                        if (predicate) {
+                            // Retain only the queue and semaphore. A late completion
+                            // cannot retain the store or access any FFI output slots.
+                            request.token = [request.store fetchRemindersMatchingPredicate:predicate
+                                completion:^(NSArray<EKReminder *> *rows) {
+                                    dispatch_async(queue, ^{
+                                        EidxReminderRequest *pending = weakRequest;
+                                        // Only a successful submission can publish, once.
+                                        if (!pending.token) return;
+                                        pending.token = nil;
+                                        pending.result = rows;
+                                        dispatch_semaphore_signal(ready);
+                                    });
+                                }];
+                            if (request.token) return;
+                        }
+                    } @catch (NSException *exception) {
+                        // Publish only a failed snapshot.
+                    }
+                    dispatch_semaphore_signal(ready);
+                }
+            });
+            if (dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC))) {
+                dispatch_async(queue, ^{
+                    @autoreleasepool {
+                        @try {
+                            id token = request.token;
+                            request.token = nil;
+                            if (token) [request.store cancelFetchRequest:token];
+                        } @catch (NSException *exception) {
+                            // Cancellation is best effort after a timeout.
+                        }
+                    }
+                });
+                return fail(out_error, 2, "Apple Reminders fetch timed out");
+            }
+            if (eidx_apple_reminders_auth_status() != 3) return reminders_denied(out_error);
+            NSArray<EKReminder *> *result = request.result;
+            if (!result) return fail(out_error, 2, "Cannot enumerate Apple Reminders");
+
+            NSMutableArray *rows = [NSMutableArray arrayWithCapacity:result.count];
+            for (EKReminder *item in result) {
+                @autoreleasepool {
+                    NSString *identifier = item.calendarItemIdentifier;
+                    NSDateComponents *components = item.dueDateComponents;
+                    NSDate *due = reminder_due(components);
+                    NSDate *completion = item.completionDate;
+                    if (!identifier.length || (components && !due) || item.priority > 9) {
+                        return fail(out_error, 2, "Incomplete Apple Reminders item");
+                    }
+                    [rows addObject:@{
+                        @"identifier": identifier, @"list": item.calendar.title ?: @"",
+                        @"title": item.title ?: @"", @"completed": @(item.isCompleted),
+                        @"due_secs": due ? @((int64_t)due.timeIntervalSince1970) : [NSNull null],
+                        @"completion_secs": completion ? @((int64_t)completion.timeIntervalSince1970) : [NSNull null],
+                        @"priority": @(item.priority), @"notes": item.notes ?: @"",
+                        @"url": item.URL.absoluteString ?: @""
+                    }];
+                }
+            }
+            if (eidx_apple_reminders_auth_status() != 3) return reminders_denied(out_error);
+            return encode(rows, out_json, out_error);
+        } @catch (NSException *exception) {
+            return fail(out_error, 2, "Cannot read Apple Reminders");
+        }
+    }
+}

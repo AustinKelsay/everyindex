@@ -101,7 +101,7 @@ test("typeahead shows the peer and warning without a Peek until Inspect, and gua
   const log = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n");
   assert.deepEqual(
     tree.root.findAllByType("Option").map((o) => o.props.title),
-    ["All", "Mail", "Messages", "Notes", "Voice Memos", "Photos", "Browser", "Calendar", "Contacts", "Local"],
+    ["All", "Mail", "Messages", "Notes", "Voice Memos", "Photos", "Browser", "Calendar", "Reminders", "Contacts", "Local"],
   );
   await act(() => tree.root.findByType("Dropdown").props.onChange("apple-voice-memos"));
   await act(() => list().props.onSearchTextChange("reh"));

@@ -639,3 +639,53 @@ fn calendar_setup_keeps_export_and_live_choices_separate() {
         }
     }
 }
+
+#[test]
+fn reminders_setup_keeps_export_and_live_choices_separate() {
+    use everyindex::connector::reminders::{Authorization::*, LIVE_ROOT};
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("export.ics");
+    fs::write(&path, "").unwrap();
+    for status in [FullAccess, WriteOnly, Denied, Restricted, NotDetermined] {
+        let discovery = Discovery {
+            catalog_exists: false,
+            existing: vec![],
+            peer_installed: false,
+            background_installed: None,
+            choices: vec![
+                Store::apple_reminders(status),
+                Store {
+                    kind: SourceKind::Reminders,
+                    label: "Reminders (.ics file or directory)",
+                    root: None,
+                    readiness: Readiness::Explicit,
+                },
+            ],
+        };
+        let summary = discovery.summary(false);
+        assert!(
+            summary.contains("[ ] Apple Reminders (live macOS)")
+                && summary.contains("[ ] Reminders (.ics file or directory)")
+                && !summary.contains(LIVE_ROOT)
+        );
+        let mut script =
+            Script::new(&["2", LIVE_ROOT, "2", path.to_str().unwrap(), "", "1", "", ""]);
+        let mut plan = SetupPlan::default();
+        plan.choose_sources(&discovery, &mut script).unwrap();
+        assert!(script.transcript.contains("separately"));
+        assert_eq!(
+            plan.additions[0].root,
+            path.canonicalize().unwrap().to_str().unwrap()
+        );
+        if status == FullAccess {
+            assert_eq!(plan.additions[1].root, LIVE_ROOT);
+        } else {
+            assert_eq!(plan.additions.len(), 1);
+            assert!(
+                script
+                    .transcript
+                    .contains("System Settings -> Privacy & Security -> Reminders")
+            );
+        }
+    }
+}

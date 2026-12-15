@@ -116,6 +116,10 @@ impl Inventory {
         }
     }
 
+    pub(super) fn contains(&self, locator: &str) -> bool {
+        self.content.contains_key(locator)
+    }
+
     pub(super) fn text(
         &mut self,
         locator: String,
