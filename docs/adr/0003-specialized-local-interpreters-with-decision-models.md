@@ -15,11 +15,12 @@ Understanding is split across small, swappable local **Interpreters** rather tha
 ## Amendments / Current State
 
 - Shipped **Interpreters**:
+  - Built-in pure-Rust Office and ebook extractor (`.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`; ADR 0020)
   - Apple Vision OCR
   - Poppler `pdftotext`
   - Clipstral MLX (default preset `8bit`)
   - `whisper-cli` speech (`-mc 0 -sns`, to suppress hallucinated repeats and non-speech tokens)
   - Clef through Ollama (default `clef-flash`; swap to `clef` 27B with `--clef-model`)
 - The optional generative summarizer is not built yet.
-- Versioned **Interpretations** are backed by the `interpreter_runs` table. It records one marker per **Item** and stage (`pdf`, `ocr`, `visual`, `speech`), including empty results, so unchanged **Items** skip re-interpretation. A changed **Interpreter** version re-runs that stage once.
+- Versioned **Interpretations** are backed by the `interpreter_runs` table. It records one marker per **Item** and stage (`document`, `markdown`, `pdf`, `ocr`, `visual`, `speech`, `text_embedding`), including empty results, so unchanged **Items** skip re-interpretation. A changed **Interpreter** version re-runs that stage once.
 - Since ADR 0011, **Decisions** gate retrieval and triage only (`eidx triage`, `search --decision`, the MCP `triage` tool). They no longer feed an auto-approve rule, because Everyindex has no **Actions**.

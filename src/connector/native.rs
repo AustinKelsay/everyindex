@@ -91,7 +91,10 @@ pub(super) fn local_entry(root: &Path, relative: &Path) -> std::io::Result<Optio
 }
 
 pub(super) fn media_kind(path: &Path) -> Option<ItemMediaKind> {
-    LocalFolderConnector::classify_extension(path).filter(|kind| *kind != ItemMediaKind::Text)
+    LocalFolderConnector::classify_extension(path).filter(|kind| {
+        *kind != ItemMediaKind::Text
+            || crate::interpreter::DocumentFormat::from_path(path).is_some()
+    })
 }
 
 enum Content {

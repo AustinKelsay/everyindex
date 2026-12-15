@@ -47,6 +47,7 @@ fn interpretation_section_label(kind: &str) -> &'static str {
     [
         (InterpretationKind::Ocr, "Text visible in the image (OCR)"),
         (InterpretationKind::PdfText, "PDF text"),
+        (InterpretationKind::DocumentText, "Document text"),
         (InterpretationKind::Text, "File contents"),
         (InterpretationKind::Transcript, "Spoken transcript"),
         (InterpretationKind::LocatorSummary, "Summary"),

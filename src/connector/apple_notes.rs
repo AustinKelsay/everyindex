@@ -300,9 +300,10 @@ impl AppleNotesConnector {
                 .or_insert(Some(parent));
         }
         for file in media_files(&self.root)? {
-            let Some(kind @ (ItemMediaKind::Image | ItemMediaKind::Pdf)) =
-                LocalFolderConnector::classify_extension(&file)
-            else {
+            let Some(kind) = LocalFolderConnector::classify_extension(&file).filter(|k| {
+                matches!(k, ItemMediaKind::Image | ItemMediaKind::Pdf)
+                    || crate::interpreter::DocumentFormat::from_path(&file).is_some()
+            }) else {
                 continue;
             };
             let rel = file.strip_prefix(&self.root).expect("walked under root");

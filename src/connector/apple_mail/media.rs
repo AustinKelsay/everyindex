@@ -27,27 +27,33 @@ pub(super) fn decode(part: &ParsedMail<'_>) -> Option<Media> {
         .map(|s| native::component(s))
         .unwrap_or_else(|| "attachment".into());
     if native::media_kind(Path::new(&name)).is_none() {
-        let ext = match part.ctype.mimetype.as_str() {
-            "application/pdf" => "pdf",
-            "image/jpeg" => "jpg",
-            "image/tiff" => "tiff",
-            "image/png" => "png",
-            "image/heic" => "heic",
-            "image/heif" => "heif",
-            "image/gif" => "gif",
-            "image/webp" => "webp",
-            "image/bmp" => "bmp",
-            "audio/mpeg" => "mp3",
-            "audio/mp4" | "audio/x-m4a" => "m4a",
-            "audio/wav" | "audio/x-wav" => "wav",
-            "audio/ogg" => "ogg",
-            "audio/flac" => "flac",
-            "audio/aac" => "aac",
-            "video/quicktime" => "mov",
-            "video/mp4" => "mp4",
-            "video/webm" => "webm",
-            "video/x-matroska" => "mkv",
-            _ => return None,
+        let ext = if let Some(doc_fmt) =
+            crate::interpreter::DocumentFormat::from_mime(&part.ctype.mimetype)
+        {
+            doc_fmt.extension()
+        } else {
+            match part.ctype.mimetype.as_str() {
+                "application/pdf" => "pdf",
+                "image/jpeg" => "jpg",
+                "image/tiff" => "tiff",
+                "image/png" => "png",
+                "image/heic" => "heic",
+                "image/heif" => "heif",
+                "image/gif" => "gif",
+                "image/webp" => "webp",
+                "image/bmp" => "bmp",
+                "audio/mpeg" => "mp3",
+                "audio/mp4" | "audio/x-m4a" => "m4a",
+                "audio/wav" | "audio/x-wav" => "wav",
+                "audio/ogg" => "ogg",
+                "audio/flac" => "flac",
+                "audio/aac" => "aac",
+                "video/quicktime" => "mov",
+                "video/mp4" => "mp4",
+                "video/webm" => "webm",
+                "video/x-matroska" => "mkv",
+                _ => return None,
+            }
         };
         name.push('.');
         name.push_str(ext);

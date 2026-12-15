@@ -24,7 +24,7 @@ use crate::connector::{
 };
 use crate::interpreter::{
     AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite,
-    VideoSegmentSpec, markdown, plan_segments, probe_media,
+    VideoSegmentSpec, document, markdown, plan_segments, probe_media,
 };
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
@@ -1014,7 +1014,11 @@ fn persist_item_outputs(
         clear_item_text_chunks(tx, item_id)?;
         clear_item_interpreter_runs(tx, item_id)?;
     }
-    record_completed_interpreter_runs(tx, item_id, scanned, interpreters, now)?;
+    let has_document_text = outputs
+        .interpretations
+        .iter()
+        .any(|i| i.kind == InterpretationKind::DocumentText);
+    record_completed_interpreter_runs(tx, item_id, scanned, has_document_text, interpreters, now)?;
     Ok(())
 }
 
@@ -1028,6 +1032,7 @@ struct ExistingItem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum InterpreterStage {
+    Document,
     Markdown,
     Pdf,
     Ocr,
@@ -1039,6 +1044,7 @@ pub(super) enum InterpreterStage {
 impl InterpreterStage {
     fn as_str(self) -> &'static str {
         match self {
+            InterpreterStage::Document => "document",
             InterpreterStage::Markdown => "markdown",
             InterpreterStage::Pdf => "pdf",
             InterpreterStage::Ocr => "ocr",
@@ -1050,6 +1056,7 @@ impl InterpreterStage {
 
     fn parse(raw: &str) -> Option<Self> {
         match raw {
+            "document" => Some(InterpreterStage::Document),
             "markdown" => Some(InterpreterStage::Markdown),
             "pdf" => Some(InterpreterStage::Pdf),
             "ocr" => Some(InterpreterStage::Ocr),
@@ -1170,11 +1177,23 @@ fn record_completed_interpreter_runs(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
     scanned: &ScannedItem,
+    has_document_text: bool,
     interpreters: &InterpreterSuite,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
     let media_kind = scanned.media_kind;
     match media_kind {
+        ItemMediaKind::Text if has_document_text || document::eligible(scanned) => {
+            let doc = interpreters.document();
+            record_interpreter_run(
+                tx,
+                item_id,
+                InterpreterStage::Document,
+                doc.name(),
+                doc.version(),
+                now_ms,
+            )?;
+        }
         ItemMediaKind::Text if markdown::eligible(scanned) => {
             record_interpreter_run(
                 tx,

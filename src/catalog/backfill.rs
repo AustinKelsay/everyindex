@@ -21,10 +21,11 @@ use super::{Catalog, Result, SyncItemError};
 
 use crate::connector::{Connector, ItemMediaKind, MaterializedItem, ScannedItem};
 use crate::interpreter::{
-    AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite, MediaProbe,
-    VideoSegmentSpec, markdown, plan_segments, probe_media,
+    AlignedSegmentTranscript, DocumentFormat, Interpretation, InterpretationKind, InterpreterSuite,
+    MediaProbe, VideoSegmentSpec, document, markdown, plan_segments, probe_media,
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
+use std::path::Path;
 
 type LoadedSegments = (Vec<(i64, VideoSegmentSpec)>, Vec<VideoSegmentSpec>);
 
@@ -75,6 +76,8 @@ impl Catalog {
 
         // Phase 1: Determine which stages need work (consulting in-memory `runs_cache` first,
         // and queueing missing `interpreter_runs` markers when legacy Catalog rows already match).
+        let need_document =
+            self.stage_needs_document_backfill(item_id, scanned, interpreters, runs_cache)?;
         let need_pdf = self.stage_needs_pdf_backfill(item_id, scanned, interpreters, runs_cache)?;
         let need_ocr = self.stage_needs_ocr_backfill(item_id, scanned, interpreters, runs_cache)?;
         let need_visual =
@@ -82,7 +85,7 @@ impl Catalog {
         let need_speech =
             self.stage_needs_speech_backfill(item_id, scanned, interpreters, runs_cache)?;
 
-        if !need_pdf && !need_ocr && !need_visual && !need_speech {
+        if !need_document && !need_pdf && !need_ocr && !need_visual && !need_speech {
             drop(already_materialized);
             return Ok(BackfillOutcome {
                 updated: false,
@@ -163,6 +166,20 @@ impl Catalog {
         };
 
         // Phase 4: Compute outputs for each needed stage while `materialized` is alive.
+        let mut document_output: Option<String> = None;
+        if need_document && let Some(format) = DocumentFormat::detect_for_text_item(local_path) {
+            match interpreters.document().extract_text(local_path, format) {
+                Ok(text) => document_output = Some(text),
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
+                    });
+                    had_error = true;
+                }
+            }
+        }
+
         let mut pdf_output: Option<String> = None;
         if need_pdf {
             match interpreters.pdf().extract_text(local_path) {
@@ -311,7 +328,8 @@ impl Catalog {
         // Release any temporary cloud copy before opening the SQLite write transaction (ADR 0002).
         drop(materialized);
 
-        let any_stage_computed = pdf_output.is_some()
+        let any_stage_computed = document_output.is_some()
+            || pdf_output.is_some()
             || image_ocr_output.is_some()
             || video_ocr_output.is_some()
             || visual_output.is_some()
@@ -324,6 +342,21 @@ impl Catalog {
         }
 
         // Phase 5: Commit all succeeded stages in ONE transaction.
+        let existing_doc_state: Option<(Option<String>, i64)> = if document_output.is_some() {
+            let prev_doc: Option<String> = self
+                .conn
+                .prepare_cached(
+                    "SELECT content FROM interpretations
+                     WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'document_text'
+                     ORDER BY id ASC LIMIT 1",
+                )?
+                .query_row(params![item_id], |row| row.get(0))
+                .optional()?;
+            let prev_plain = self.count_item_interpretations(item_id, "text", false)?;
+            Some((prev_doc, prev_plain))
+        } else {
+            None
+        };
         let existing_any_pdf = if pdf_output.is_some() {
             self.count_item_interpretations(item_id, "pdf_text", false)?
         } else {
@@ -367,6 +400,58 @@ impl Catalog {
             } else {
                 Vec::new()
             };
+
+        if let Some(content) = document_output {
+            let doc = interpreters.document();
+            let (prev_doc, prev_plain) = existing_doc_state.unwrap_or((None, 0));
+            let non_empty = !content.trim().is_empty();
+            let target_content = non_empty.then_some(content.as_str());
+            let changed = prev_doc.as_deref() != target_content || prev_plain > 0;
+            record_interpreter_run(
+                &tx,
+                item_id,
+                InterpreterStage::Document,
+                doc.name(),
+                doc.version(),
+                now_ms,
+            )?;
+            runs_cache.set_recorded(
+                item_id,
+                InterpreterStage::Document,
+                doc.name(),
+                doc.version(),
+            );
+            if changed {
+                if prev_plain > 0 {
+                    clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Text)?;
+                }
+                if non_empty {
+                    let interp = Interpretation {
+                        interpreter_name: doc.name().to_string(),
+                        interpreter_version: doc.version().to_string(),
+                        kind: InterpretationKind::DocumentText,
+                        content,
+                    };
+                    replace_item_interpretation(
+                        &tx,
+                        item_id,
+                        &scanned.relative_path,
+                        Some(&interp),
+                        now_ms,
+                    )?;
+                } else {
+                    clear_item_interpretation_kind(&tx, item_id, InterpretationKind::DocumentText)?;
+                }
+                invalidate_item_text_embedding(&tx, item_id)?;
+                any_updated = true;
+            } else if prev_doc.is_some() {
+                tx.execute(
+                    "UPDATE interpretations SET interpreter_name=?1, interpreter_version=?2
+                     WHERE item_id=?3 AND segment_id IS NULL AND kind='document_text'",
+                    params![doc.name(), doc.version(), item_id],
+                )?;
+            }
+        }
 
         if let Some(content) = pdf_output {
             let pdf = interpreters.pdf();
@@ -574,6 +659,60 @@ impl Catalog {
         )?;
         tx.commit()?;
         Ok(changed)
+    }
+
+    fn stage_needs_document_backfill(
+        &self,
+        item_id: i64,
+        scanned: &ScannedItem,
+        interpreters: &InterpreterSuite,
+        runs_cache: &mut InterpreterRunCache,
+    ) -> Result<bool> {
+        if scanned.media_kind != ItemMediaKind::Text {
+            return Ok(false);
+        }
+        let doc = interpreters.document();
+        if runs_cache.has_current(
+            item_id,
+            InterpreterStage::Document,
+            doc.name(),
+            doc.version(),
+        ) {
+            return Ok(false);
+        }
+        if !document::eligible(scanned) {
+            if document::is_explicit_plain_text_extension(Path::new(&scanned.relative_path)) {
+                return Ok(false);
+            }
+            let has_doc_row = self.count_item_interpretations(item_id, "document_text", false)?;
+            if has_doc_row == 0 {
+                return Ok(false);
+            }
+        }
+        let existing_match: i64 = self
+            .conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM interpretations
+                 WHERE item_id = ?1
+                   AND segment_id IS NULL
+                   AND kind = 'document_text'
+                   AND interpreter_name = ?2
+                   AND interpreter_version = ?3",
+            )?
+            .query_row(params![item_id, doc.name(), doc.version()], |row| {
+                row.get(0)
+            })?;
+        let stale_plain = self.count_item_interpretations(item_id, "text", false)?;
+        if existing_match > 0 && stale_plain == 0 {
+            runs_cache.queue_marker(
+                item_id,
+                InterpreterStage::Document,
+                doc.name(),
+                doc.version(),
+            );
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     fn stage_needs_pdf_backfill(

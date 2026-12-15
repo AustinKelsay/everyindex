@@ -2,6 +2,7 @@
 
 pub mod clipstral;
 pub mod decision;
+pub mod document;
 pub(crate) mod markdown;
 pub mod ocr;
 pub mod pdf;
@@ -29,6 +30,7 @@ pub use decision::{
     DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, DecisionResult,
     OllamaClefInterpreter, validate_decision_results,
 };
+pub use document::{DocumentFormat, DocumentInterpreter};
 pub use ocr::AppleVisionOcrInterpreter;
 pub use pdf::PdftotextInterpreter;
 pub use semantic::{
@@ -67,6 +69,7 @@ use thiserror::Error;
 #[serde(rename_all = "snake_case")]
 pub enum InterpretationKind {
     Text,
+    DocumentText,
     Markdown,
     PdfText,
     Ocr,
@@ -78,6 +81,7 @@ impl InterpretationKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             InterpretationKind::Text => "text",
+            InterpretationKind::DocumentText => "document_text",
             InterpretationKind::Markdown => "markdown",
             InterpretationKind::PdfText => "pdf_text",
             InterpretationKind::Ocr => "ocr",
@@ -107,6 +111,8 @@ pub enum InterpreterError {
     Io(#[from] std::io::Error),
     #[error("pdf extraction failed for '{path}': {message}")]
     PdfExtraction { path: String, message: String },
+    #[error("document extraction failed for '{path}': {message}")]
+    DocumentExtraction { path: String, message: String },
     #[error("ocr failed for '{path}': {message}")]
     OcrFailed { path: String, message: String },
     #[error("video processing failed for '{path}': {message}")]
@@ -150,6 +156,7 @@ pub trait PdfInterpreter: Send + Sync {
 
 pub struct InterpreterSuite {
     text: PlainTextInterpreter,
+    document: DocumentInterpreter,
     ocr: Box<dyn OcrInterpreter>,
     pdf: Box<dyn PdfInterpreter>,
     visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
@@ -169,6 +176,7 @@ impl InterpreterSuite {
     pub fn new(ocr: Box<dyn OcrInterpreter>, pdf: Box<dyn PdfInterpreter>) -> Self {
         Self {
             text: PlainTextInterpreter::new(),
+            document: DocumentInterpreter::new(),
             ocr,
             pdf,
             visual: None,
@@ -176,6 +184,10 @@ impl InterpreterSuite {
             text_embedding: None,
             video_segment_window_ms: DEFAULT_VIDEO_SEGMENT_WINDOW_MS,
         }
+    }
+
+    pub fn document(&self) -> &DocumentInterpreter {
+        &self.document
     }
 
     pub fn ocr(&self) -> &dyn OcrInterpreter {
@@ -240,13 +252,23 @@ impl InterpreterSuite {
     ) -> Result<Option<Interpretation>, InterpreterError> {
         match media_kind {
             ItemMediaKind::Text => {
-                let content = self.text.extract_text(path)?;
-                Ok(Some(Interpretation {
-                    interpreter_name: self.text.name().to_string(),
-                    interpreter_version: self.text.version().to_string(),
-                    kind: InterpretationKind::Text,
-                    content,
-                }))
+                if let Some(format) = DocumentFormat::detect_for_text_item(path) {
+                    let content = self.document.extract_text(path, format)?;
+                    Ok(Some(Interpretation {
+                        interpreter_name: self.document.name().to_string(),
+                        interpreter_version: self.document.version().to_string(),
+                        kind: InterpretationKind::DocumentText,
+                        content,
+                    }))
+                } else {
+                    let content = self.text.extract_text(path)?;
+                    Ok(Some(Interpretation {
+                        interpreter_name: self.text.name().to_string(),
+                        interpreter_version: self.text.version().to_string(),
+                        kind: InterpretationKind::Text,
+                        content,
+                    }))
+                }
             }
             ItemMediaKind::Pdf => {
                 let content = self.pdf.extract_text(path)?;

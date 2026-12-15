@@ -435,7 +435,10 @@ fn classify_mime_type(mime: &str) -> Option<ItemMediaKind> {
     let lower = mime.trim().to_ascii_lowercase();
     if lower == "application/pdf" {
         Some(ItemMediaKind::Pdf)
-    } else if lower.starts_with("text/") || lower == "application/json" {
+    } else if lower.starts_with("text/")
+        || lower == "application/json"
+        || crate::interpreter::DocumentFormat::from_mime(&lower).is_some()
+    {
         Some(ItemMediaKind::Text)
     } else if lower.starts_with("image/") {
         Some(ItemMediaKind::Image)

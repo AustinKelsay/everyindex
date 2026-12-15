@@ -4,6 +4,7 @@
 use crate::connector::{
     Connector, ConnectorError, ItemMediaKind, MaterializedItem, ScanError, ScannedItem, SourceKind,
 };
+use crate::interpreter::DocumentFormat;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -21,6 +22,9 @@ impl LocalFolderConnector {
     }
 
     pub fn classify_extension(path: &Path) -> Option<ItemMediaKind> {
+        if DocumentFormat::from_path(path).is_some() {
+            return Some(ItemMediaKind::Text);
+        }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "txt" | "md" | "markdown" | "csv" | "json" | "toml" | "yaml" | "yml" | "log"
