@@ -11,8 +11,8 @@ use super::{Catalog, CatalogError, Result, row_to_source};
 use crate::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
     AppleVoiceMemosConnector, BrowserConnector, CalendarConnector, Connector, ContactsConnector,
-    IcloudDriveConnector, LocalFolderConnector, MaterializedItem, RcloneConnector, Source,
-    SourceKind,
+    IcloudDriveConnector, LocalFolderConnector, MaterializedItem, RcloneConnector,
+    RemindersConnector, Source, SourceKind,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::PathBuf;
@@ -80,6 +80,14 @@ impl Catalog {
                     return Box::new(CalendarConnector::live(provider.clone()));
                 }
                 Box::new(CalendarConnector::new(&source.root_locator))
+            }
+            SourceKind::Reminders => {
+                if source.root_locator == crate::connector::reminders::LIVE_ROOT
+                    && let Some(provider) = &self.live_reminders
+                {
+                    return Box::new(RemindersConnector::live(provider.clone()));
+                }
+                Box::new(RemindersConnector::new(&source.root_locator))
             }
             SourceKind::Contacts => {
                 if source.root_locator == crate::connector::contacts::LIVE_ROOT

@@ -101,6 +101,7 @@ pub(super) fn extract<'a>(
         ("voice", "memo" | "memos") => (AppleVoiceMemos, after_next),
         ("calendar", "event" | "events") => (Calendar, after_next),
         ("calendar" | "meeting" | "meetings", _) => (Calendar, tail),
+        ("reminders", _) => (Reminders, tail),
         ("notes", _) => (AppleNotes, tail),
         ("browser", "history") => (Browser, after_next),
         ("bookmarks", _) => (Browser, tail),
@@ -125,6 +126,9 @@ pub(super) fn extract<'a>(
             } else {
                 author.then_some((kind, tail))
             }
+        }
+        "from" if kind == Reminders => {
+            (time_place::first_time_word(tail, now_secs) == Some(0)).then_some((kind, tail))
         }
         "from" if !rest.is_empty() => Some((kind, tail)),
         _ => None,
@@ -164,6 +168,38 @@ mod tests {
             "meetings",
             "calendar events",
             "latest meeting notes",
+        ] {
+            let mut query = SearchQuery::new(text);
+            assert_eq!(extract(text, 1709251200, &mut query), None, "{text}");
+            assert!(!query.has_people());
+        }
+    }
+
+    #[test]
+    fn reminders_need_an_explicit_topic_date_or_listing() {
+        for (text, tail) in [
+            ("in my reminders about taxes", "taxes"),
+            ("reminders about dentist", "dentist"),
+            ("my reminders from yesterday", "from yesterday"),
+            ("recent reminders", ""),
+            ("latest reminders", ""),
+        ] {
+            let mut query = SearchQuery::new(text);
+            assert_eq!(
+                extract(text, 1709251200, &mut query),
+                Some((SourceKind::Reminders, tail)),
+                "{text}"
+            );
+            assert!(!query.has_people());
+        }
+        for text in [
+            "reminder email",
+            "gentle reminder",
+            "how to set a reminder",
+            "reminder",
+            "reminders",
+            "reminders from Alex",
+            "reminders about",
         ] {
             let mut query = SearchQuery::new(text);
             assert_eq!(extract(text, 1709251200, &mut query), None, "{text}");

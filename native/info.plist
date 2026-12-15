@@ -8,5 +8,9 @@
     <string>Everyindex reads events for local search when you add Apple Calendar.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Everyindex reads events for local search when you add Apple Calendar.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Everyindex reads reminders for local search when you add Apple Reminders.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>Everyindex reads reminders for local search when you add Apple Reminders.</string>
 </dict>
 </plist>

@@ -1,5 +1,5 @@
 use super::{Adapter, CliResult, Discovery, Readiness, SetupPlan, SourceKind};
-use everyindex::connector::{RcloneConnector, calendar, contacts};
+use everyindex::connector::{RcloneConnector, calendar, contacts, reminders};
 use std::{fs, path::Path};
 
 pub(super) struct Addition {
@@ -14,6 +14,9 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
     }
     if kind == SourceKind::Calendar && root == calendar::LIVE_ROOT {
         return Err("Select Apple Calendar (live macOS) separately or enter an .ics path".into());
+    }
+    if kind == SourceKind::Reminders && root == reminders::LIVE_ROOT {
+        return Err("Select Apple Reminders (live macOS) separately or enter an .ics path".into());
     }
     if kind == SourceKind::Contacts && root == contacts::LIVE_ROOT {
         return Err("Select Apple Contacts (live macOS) separately or enter a .vcf path".into());
@@ -30,6 +33,7 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
         let (extension, reason) = match kind {
             SourceKind::Contacts => ("vcf", "Expected a directory or a .vcf file for Contacts"),
             SourceKind::Calendar => ("ics", "Expected a directory or an .ics file for Calendar"),
+            SourceKind::Reminders => ("ics", "Expected a directory or an .ics file for Reminders"),
             _ => return Err("Expected a directory".into()),
         };
         if !path.is_file()
@@ -90,6 +94,13 @@ impl SetupPlan {
                         continue;
                     }
                     Ok(calendar::LIVE_ROOT.to_owned())
+                }
+                Readiness::AppleReminders(access) => {
+                    if !access.readable() {
+                        ui.show(reminders::ACCESS_HINT)?;
+                        continue;
+                    }
+                    Ok(reminders::LIVE_ROOT.to_owned())
                 }
                 Readiness::AppleContacts(access) => {
                     if !access.readable() {

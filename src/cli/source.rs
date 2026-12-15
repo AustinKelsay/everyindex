@@ -287,6 +287,9 @@ pub(super) fn add_source(
 ) -> CliResult<Source> {
     let resolved_root = match root {
         Some(r) if !r.trim().is_empty() => r.to_owned(),
+        Some(_) if source_kind == SourceKind::Reminders => {
+            return Err("An explicit Reminders root must be an .ics file or directory".into());
+        }
         Some(_) if source_kind == SourceKind::Calendar => {
             return Err("An explicit Calendar root must be an .ics file or directory".into());
         }
@@ -326,6 +329,7 @@ pub(super) fn add_source(
                 .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
                 .to_string_lossy()
                 .into_owned(),
+            SourceKind::Reminders => everyindex::connector::reminders::LIVE_ROOT.into(),
             SourceKind::Calendar => everyindex::connector::calendar::LIVE_ROOT.into(),
             SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
             SourceKind::LocalFolder => {
@@ -346,6 +350,9 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
         SourceCommands::Add { root, name, kind } => {
             let source_kind: SourceKind = (*kind).into();
             let source = add_source(catalog, source_kind, root.as_deref(), name.as_deref())?;
+            if source.kind == SourceKind::Reminders {
+                eprintln!("{}", everyindex::connector::reminders::PRIVACY_NOTE);
+            }
             if source.kind == SourceKind::Calendar {
                 eprintln!("{}", everyindex::connector::calendar::PRIVACY_NOTE);
             }
@@ -361,7 +368,10 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                     "Registered source '{}' ({}) -> {}",
                     source.name, source.kind, source.root_locator
                 );
-                if !matches!(source.kind, SourceKind::Contacts | SourceKind::Calendar) {
+                if !matches!(
+                    source.kind,
+                    SourceKind::Contacts | SourceKind::Calendar | SourceKind::Reminders
+                ) {
                     println!(
                         "Privacy boundary: Catalog and Interpreters run locally on this Mac; \
                      indexed data stays on-host unless you connect a non-private cloud Agent."

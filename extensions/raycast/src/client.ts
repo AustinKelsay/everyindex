@@ -21,6 +21,7 @@ export const sources = {
   "apple-photos": "Photos",
   browser: "Browser",
   calendar: "Calendar",
+  reminders: "Reminders",
   contacts: "Contacts",
   local: "Local",
 };

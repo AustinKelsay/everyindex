@@ -100,6 +100,10 @@ class ReplayTest(unittest.TestCase):
             {"name": "search", "arguments": args} for args in
             [dict(query="warmup", limit=20), expected, expected, dict(query="private-words", limit=20)]])
 
+    def test_reminders_aliases_share_one_safe_source_label(self):
+        for kind in ("reminders", "apple-reminders", "apple_reminders", "vtodo"):
+            self.assertEqual(run_eval.replay_metadata({"source_kind": kind})["source_kind"], "reminders")
+
     def test_calendar_aliases_share_one_safe_source_label(self):
         for kind in ("calendar", "apple-calendar", "apple_calendar", "ics"):
             self.assertEqual(run_eval.replay_metadata({"source_kind": kind})["source_kind"], "calendar")

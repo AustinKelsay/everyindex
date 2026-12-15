@@ -1,6 +1,6 @@
 # Everyindex (`eidx`)
 
-**Find it the way you remember it.** Search eleven read-only sources on one machine or across trusted Macs and Linux machines on your private Tailscale network.
+**Find it the way you remember it.** Search twelve read-only sources on one machine or across trusted Macs and Linux machines on your private Tailscale network.
 
 ```bash
 eidx search "messages with Sarah about the cabin last month"
@@ -44,7 +44,7 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 `eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Neither dry-run format runs Tailscale or includes machine names, addresses, peer registrations, Source names, roots, or credentials. Add `--json` for a script-friendly report. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
 
-On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts and Calendar, to trusted peers.
+On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
 **Upgrading to v0.4.0?** Run `eidx sync` on each machine to populate the Catalog v6 people fields and pick up Markdown metadata. Use `eidx doctor` to check permissions, tools and model availability.
 
@@ -60,7 +60,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **Eleven read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Calendar (live macOS or `.ics`) and `rclone` remotes such as Google Drive. |
+| **Twelve read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Calendar (live macOS or `.ics`), Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
@@ -224,6 +224,27 @@ Live Sync covers the past five years and next two years, including recurring occ
 Dates use event start time. Listings show the latest starts first, including future events. Use `--from` for the organizer, `--with` for organizers or attendees, and `--place` for the location. An optional Contacts Source resolves names and nicknames on each machine. Raycast offers **Calendar** in the Source dropdown.
 
 **Serving this Catalog lets trusted Tailnet peers search event details**, including titles, times, locations, notes, URLs and participants. A failed live Sync leaves previously indexed events searchable. Run `eidx source remove schedule` to clear those entries without changing the original calendar.
+
+#### Search Reminders
+
+Choose **Reminders (.ics file or directory)** on macOS or Linux, or **Apple Reminders (live macOS)** on a Mac. Both start unchecked. Calendar and Reminders are separate opt-ins. The CLI accepts `reminders`, `apple-reminders`, `apple_reminders` and `vtodo`. Raycast offers **Reminders** in its Source dropdown.
+
+```sh
+# Choose one registration for tasks
+eidx source add --kind reminders ~/Documents/tasks.ics --name tasks
+# eidx source add --kind apple-reminders --name tasks
+eidx sync --source tasks
+eidx search "in my reminders about taxes"
+eidx search "my reminders from yesterday"
+eidx search "latest reminders"
+eidx search --source-kind reminders --after 2026-01-01 --before 2027-01-01
+```
+
+For live Sync, the calling app needs **Full Access** under **System Settings → Privacy & Security → Reminders**. `eidx doctor` and `eidx setup --dry-run` check status without prompting or reading tasks. A launchd job can have different permissions. If access is unavailable, use an export containing `VTODO` entries. Use a separate root for Calendar events.
+
+Search uses the due date, falling back to completion time. Listings show the latest dates first, including future due dates. Exports skip cancelled tasks and alarms. Refresh the export and run Sync again to pick up changes. See [ADR 0019](docs/adr/0019-reminders-eventkit-vtodo.md) for date and identity rules.
+
+**Serving this Catalog lets trusted Tailnet peers search reminder titles, lists, categories, status, priorities, dates, notes and URLs.** Failed live Syncs leave previously indexed reminders searchable. Run `eidx source remove tasks` to clear them from the Catalog without changing any reminders.
 
 #### Find Mail, Messages and Calendar events by contact name or nickname
 

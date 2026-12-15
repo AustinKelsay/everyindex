@@ -23,6 +23,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0016](0016-federated-tailnet-peer-search.md) | Accepted | Opt-in, one-hop Tailnet search and bounded Peek across independent read-only Catalogs. | `src/peer/`, `src/cli/peer.rs`, `src/mcp/mod.rs` |
 | [0017](0017-vcard-directory.md) ✎ | Accepted | Explicit vCard exports and opt-in live macOS Contacts supply a searchable directory and local name resolution at query time. | `src/connector/contacts.rs`, `src/catalog/search/scope.rs` |
 | [0018](0018-calendar-eventkit-ics.md) | Accepted | Live macOS EventKit occurrences and portable iCalendar events share one read-only Calendar Source kind, date and place facts, and v6 participant roles. | `src/connector/calendar.rs`, `native/apple_eventkit.m` |
+| [0019](0019-reminders-eventkit-vtodo.md) | Accepted | Independently authorized macOS Reminders and portable iCalendar tasks share one read-only Source kind and date projection. | `src/connector/reminders.rs`, `native/apple_eventkit.m` |
 
 ✎ = has an Amendments / Current State section.
 

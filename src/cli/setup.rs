@@ -11,7 +11,7 @@ use super::{
 };
 use everyindex::{
     catalog::Catalog,
-    connector::{Source, SourceKind, calendar},
+    connector::{Source, SourceKind, calendar, reminders},
     peer::{RegistrationPlan, service},
 };
 use serde_json::json;
@@ -53,7 +53,9 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
         explicit(SourceKind::Contacts, "Contacts (.vcf export)"),
         explicit(SourceKind::Rclone, "rclone (remote:path)"),
         explicit(SourceKind::Calendar, "Calendar (.ics file or directory)"),
+        explicit(SourceKind::Reminders, "Reminders (.ics file or directory)"),
     ];
+    choices.extend(super::doctor::reminders_authorization().map(Store::apple_reminders));
     choices.extend(super::doctor::calendar_authorization().map(Store::apple_calendar));
     choices.extend(super::doctor::contacts_authorization().map(Store::apple_contacts));
     #[cfg(target_os = "macos")]
@@ -129,6 +131,13 @@ impl Discovery {
             .any(|s| matches!(s.readiness, Readiness::AppleCalendar(_)))
         {
             writeln!(text, "Apple Calendar never prompts. {} Background Sync under launchd may have different Calendar access.", calendar::ACCESS_HINT).unwrap();
+        }
+        if self
+            .choices
+            .iter()
+            .any(|s| matches!(s.readiness, Readiness::AppleReminders(_)))
+        {
+            writeln!(text, "Apple Reminders never prompts. {} Background Sync under launchd may have different Reminders access.", reminders::ACCESS_HINT).unwrap();
         }
         let installed = |yes| if yes { "installed" } else { "absent" };
         if let Some(background) = self.background_installed {
@@ -311,6 +320,12 @@ impl SetupPlan {
             .any(|(kind, _, _)| kind == SourceKind::Calendar)
         {
             ui.show(calendar::PRIVACY_NOTE)?;
+        }
+        if self
+            .sources(discovery)
+            .any(|(kind, _, _)| kind == SourceKind::Reminders)
+        {
+            ui.show(reminders::PRIVACY_NOTE)?;
         }
         if self
             .sources(discovery)

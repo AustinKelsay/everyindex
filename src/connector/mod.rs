@@ -9,10 +9,13 @@ pub mod apple_voice_memos;
 pub mod browser;
 pub mod calendar;
 pub mod contacts;
+mod eventkit;
+pub(crate) mod ical;
 pub mod icloud;
 pub mod local;
 mod native;
 mod participants;
+pub mod reminders;
 pub use participants::{Participant, ParticipantRole, Participants};
 pub(crate) use participants::{name_key, normalize_handle};
 pub mod rclone;
@@ -29,6 +32,7 @@ pub use contacts::{CONTACTS_SCHEME, ContactsConnector};
 pub use icloud::IcloudDriveConnector;
 pub use local::LocalFolderConnector;
 pub use rclone::{RCLONE_SCHEME, RcloneConnector};
+pub use reminders::{REMINDERS_SCHEME, RemindersConnector};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -46,6 +50,7 @@ pub enum SourceKind {
     AppleMessages,
     AppleMail,
     Calendar,
+    Reminders,
     Contacts,
     AppleNotes,
     AppleVoiceMemos,
@@ -62,6 +67,7 @@ impl SourceKind {
             SourceKind::AppleMessages => "apple_messages",
             SourceKind::AppleMail => "apple_mail",
             SourceKind::Calendar => "calendar",
+            SourceKind::Reminders => "reminders",
             SourceKind::Contacts => "contacts",
             SourceKind::AppleNotes => "apple_notes",
             SourceKind::AppleVoiceMemos => "apple_voice_memos",
@@ -78,6 +84,7 @@ impl SourceKind {
             "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
             "apple_messages" | "messages" | "imessage" => Some(SourceKind::AppleMessages),
             "calendar" | "apple_calendar" | "ics" => Some(SourceKind::Calendar),
+            "reminders" | "apple_reminders" | "vtodo" => Some(SourceKind::Reminders),
             "contacts" | "apple_contacts" | "vcard" => Some(SourceKind::Contacts),
             "apple_mail" | "mail" => Some(SourceKind::AppleMail),
             "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
@@ -281,6 +288,8 @@ pub enum ConnectorError {
     CommandFailed { command: String, message: String },
     #[error("Apple Calendar access is {}. {}", .0.as_str(), calendar::ACCESS_HINT)]
     CalendarAccess(calendar::Authorization),
+    #[error("Apple Reminders access is {}. {}", .0.as_str(), reminders::ACCESS_HINT)]
+    RemindersAccess(reminders::Authorization),
     #[error("Apple Contacts access is {}. {}", .0.as_str(), contacts::ACCESS_HINT)]
     ContactsAccess(contacts::Authorization),
     #[error("connector database error: {0}")]

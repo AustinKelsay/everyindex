@@ -11,7 +11,7 @@ How `src/` is carved into deep **Modules**, where each **Seam** sits, and which 
 - **Leverage**: what callers get from Depth.
 - **Locality**: what maintainers get from Depth.
 
-> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the eleven storage Adapters are each a **Connector**. Write "Connector" there.
+> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the twelve storage Adapters are each a **Connector**. Write "Connector" there.
 
 ## Layers
 
@@ -25,6 +25,7 @@ flowchart TB
         MAIL[AppleMailConnector]
         CONTACTS[ContactsConnector]
         CALENDAR[CalendarConnector]
+        REMINDERS[RemindersConnector]
         AN[AppleNotesConnector]
         AVM[AppleVoiceMemosConnector]
         BR[BrowserConnector]
@@ -100,7 +101,7 @@ flowchart TB
 ### Connector (`src/connector/`)
 
 - **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, materialize_preview, media_hints, participants }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `MaterializedItem`, `MediaHints`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method. `media_hints` defaults to none; Apple Photos reads `ZWIDTH`, `ZHEIGHT` and `ZDURATION`.
-- **Seam:** a real one, with eleven production Adapters.
+- **Seam:** a real one, with twelve production Adapters.
 
   | Adapter | Locator | Notes |
   | --- | --- | --- |
@@ -111,6 +112,7 @@ flowchart TB
   | `AppleMailConnector` | `mail://<root-hash>/msg/<relative-path>`, `/att/<relative-path>#<part>` or `/side/<relative-path>` | Walks local Mail trees or backups. Parses counted EMLX and raw EML, decodes MIME and renders headers and body. Header-only partial downloads remain searchable. A preview resolves one local file and, for embedded media, one MIME part. |
   | `ContactsConnector` | `contacts://<root-hash>/<identity-hash>` or `contacts://macos/<identity-hash>` | Reads vCard exports on macOS and Linux or the opt-in live macOS directory. Both produce the same `Card`, Inventory and `ContactIdentity` rows (ADR 0017). |
   | `CalendarConnector` | `calendar://<root-hash>/<id>` or `calendar://macos/<id>` | Reads explicit iCalendar events on macOS and Linux or live macOS occurrences through EventKit. Both share the same event projection and v6 participant roles (ADR 0018). |
+  | `RemindersConnector` | `reminders://<root-hash>/<id>` or `reminders://macos/<id>` | Reads explicit iCalendar tasks or live macOS Reminders. Both project to text and use the due date, falling back to completion time (ADR 0019). |
   | `AppleNotesConnector` | `notes://<root-hash>/note/<id>` or `notes://<root-hash>/attachment/<id>` | Reads active, unlocked notes from a Notes container or its `NoteStore.sqlite`. Decodes gzip and protobuf in Rust, falling back to the snippet or title. Uses local images and PDFs in Media and FallbackImages. Visual reranking shares one attachment inventory per Source per query. |
   | `AppleVoiceMemosConnector` | `voicememos://<root-hash>/<id>` | Matches local M4A recordings with labels, capture dates and durations from `CloudRecordings.db`. Unlisted files use their names. Deleted and evicted rows suppress fallback. Renaming a recording updates search while retaining its transcript. |
   | `BrowserConnector` | `browser://<root-hash>/<url-hash>` | Reads Ardia or other Chromium profiles (`Bookmarks`, `History`) and Safari (`Bookmarks.plist`, `History.db`). Each HTTP(S) bookmark or titled history page becomes a text Item. Saved titles and folders win over visits to the same URL. |
@@ -122,9 +124,10 @@ flowchart TB
   - For Messages, Notes, Voice Memos and Browser, `sqlite_ro.rs` takes a private temporary snapshot of each app database and its WAL. SQLite runs read-only on the snapshot and rebuilds shared memory there. A checkpoint or WAL reset during the copy causes a retry. Sync fails before marking Items stale if it cannot get a stable snapshot.
   - `native.rs` keeps one inventory per scan. The SHA-256 hint covers the same UTF-8 text that Interpreters read. Local attachments and recordings stay in place. Media hints supply capture dates for time filters. When a note becomes locked or a message disappears, Sync drops stale text and embeddings so Peek cannot return the previous body.
   - Only the exact Contacts root `macos-contacts://default` selects `LiveContacts`. `Catalog::with_live_contacts` injects a synthetic provider for tests. The production Adapter in `native/apple_contacts.m` checks authorization before enumerating unified contacts. Doctor and Setup call only the status function. The bridge requests the identifier for hashing plus names, nickname, organization, emails and phones. The Rust projection assembles name components in the same order as a vCard N field. A failed fetch or invalid snapshot stops Sync before stale marking. Source kind, schema v6 and peer requests stay unchanged.
-  - Only `macos-calendar://default` selects EventKit. `Catalog::with_live_calendar` injects the `LiveCalendar` Seam. Doctor and Setup ask only for authorization. The ARC bridge reads five years back and two ahead in slices of at most 730 days. A failed fetch aborts before reconciliation. The portable parser unfolds lines before UTF-8 decoding and indexes explicit events by UID and recurrence ID. The shared projection supplies start time, place, organizer as sender and attendees as members. Stale events lose their text, location, participants and embeddings. [ADR 0018](adr/0018-calendar-eventkit-ics.md) covers recurrence and time zones.
+  - Only `macos-calendar://default` selects live Calendar events. `Catalog::with_live_calendar` injects the `LiveCalendar` Seam. Doctor and Setup ask only for authorization. The ARC bridge reads five years back and two ahead in slices of at most 730 days. A failed fetch aborts before reconciliation. The portable parser unfolds lines before UTF-8 decoding and indexes explicit events by UID and recurrence ID. The shared projection supplies start time, place, organizer as sender and attendees as members. Stale events lose their text, location, participants and embeddings. [ADR 0018](adr/0018-calendar-eventkit-ics.md) covers recurrence and time zones.
   - Messages attachments and Mail sidecars stay under the configured root. Path traversal, symlinks and dataless files are excluded. Mail keeps media hints and typed participant metadata after scanning. It recreates rendered text and decoded attachments on demand in private temporary directories. A metadata-only change refreshes the locator summary without replacing OCR or transcripts.
-- **Tests:** `calendar_e2e.rs` (portable events, synthetic EventKit snapshots, app phrasing, Contacts, access failures and status-only macOS smoke test), `contacts_e2e.rs` (vCard and synthetic live directory privacy, access states, query-time resolution, status-only macOS smoke test), `messages_mail_connectors_e2e.rs` (synthetic chat and Mail stores, WAL isolation, MIME, date filters, incremental Sync, attachment previews and OCR retention), `native_connectors_e2e.rs` (synthetic app stores, exclusive WAL writers, CLI defaults under a temporary home, date filters, speech and visual reranking), `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
+  - `macos-reminders://default` selects the independent `LiveReminders` Seam, injectable via `Catalog::with_live_reminders`. Setup and Doctor check only authorization. The ARC bridge bounds asynchronous fetches to 15 seconds and refuses nil or unauthorized results before reconciliation. `ical.rs` shares line unfolding, time zones and component framing. Only Reminders projects `VTODO` and only Calendar projects `VEVENT`. Reminders adds no participant rows, schema changes or peer fields. See [ADR 0019](adr/0019-reminders-eventkit-vtodo.md).
+- **Tests:** `reminders_e2e.rs` and `reminders_eventkit.m` (mixed exports, app phrasing, access states, failed fetches, late completions, stale data and status-only macOS smoke test), `calendar_e2e.rs` (portable events, synthetic EventKit snapshots, app phrasing, Contacts, access failures and status-only macOS smoke test), `contacts_e2e.rs` (vCard and synthetic live directory privacy, access states, query-time resolution, status-only macOS smoke test), `messages_mail_connectors_e2e.rs` (synthetic chat and Mail stores, WAL isolation, MIME, date filters, incremental Sync, attachment previews and OCR retention), `native_connectors_e2e.rs` (synthetic app stores, exclusive WAL writers, CLI defaults under a temporary home, date filters, speech and visual reranking), `external_connectors_e2e.rs` (uses a deterministic fake `rclone`), plus manual live checks in `docs/cloud-smoke-checks.md`.
 
 ### Interpreter (`src/interpreter/`)
 

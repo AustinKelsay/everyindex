@@ -212,6 +212,13 @@ pub enum CliSourceKind {
         alias = "ics"
     )]
     Calendar,
+    #[value(
+        name = "reminders",
+        alias = "apple-reminders",
+        alias = "apple_reminders",
+        alias = "vtodo"
+    )]
+    Reminders,
     #[value(name = "apple-notes", alias = "apple_notes", alias = "notes")]
     AppleNotes,
     #[value(
@@ -236,6 +243,7 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
             CliSourceKind::AppleMessages => SourceKind::AppleMessages,
             CliSourceKind::Calendar => SourceKind::Calendar,
+            CliSourceKind::Reminders => SourceKind::Reminders,
             CliSourceKind::Contacts => SourceKind::Contacts,
             CliSourceKind::AppleMail => SourceKind::AppleMail,
             CliSourceKind::AppleNotes => SourceKind::AppleNotes,
@@ -378,7 +386,7 @@ pub struct SearchArgs {
     /// With no query, list matching Items newest first.
     #[arg(long, value_name = "PERSON")]
     pub with: Option<String>,
-    /// Search any of these Source kinds (e.g. mail, messages, calendar, notes, voicememos).
+    /// Search any of these Source kinds (e.g. mail, messages, calendar, reminders, notes, voicememos).
     /// Repeatable. With no query, lists matching Items newest first.
     #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]
     pub source_kind: Vec<CliSourceKind>,
@@ -683,6 +691,7 @@ pub enum SourceCommands {
     Add {
         /// Path or rclone remote. Omit for macOS apps and iCloud Drive defaults.
         /// Contacts uses live macOS Contacts when omitted, or a .vcf file or directory when given.
+        /// Reminders uses live macOS Reminders when omitted, or VTODOs from an .ics file or directory.
         /// Calendar uses live macOS Calendar when omitted, or an .ics file or directory when given.
         #[arg(required_if_eq("kind", "vcard"))]
         root: Option<String>,

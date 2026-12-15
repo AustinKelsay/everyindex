@@ -2,30 +2,21 @@
 mod ics;
 mod live;
 use super::{
-    ConnectorError, IcloudDriveConnector, LocalFolderConnector, Participant, ParticipantRole,
-    SourceKind,
+    ConnectorError, LocalFolderConnector, Participant, ParticipantRole, SourceKind,
+    ical::nanos,
     native::{self, Inventory, NativeSource},
 };
 #[cfg(target_os = "macos")]
 pub use live::apple_calendar_status;
 pub use live::{ACCESS_HINT, Authorization, LiveCalendar};
 use serde::Deserialize;
-use std::{
-    cell::RefCell,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{cell::RefCell, path::PathBuf, sync::Arc};
 
 pub const LIVE_ROOT: &str = "macos-calendar://default";
 pub const EXPORT_REQUIRED: &str =
     "Live Calendar requires macOS. Pass an explicit .ics file or directory.";
 pub const CALENDAR_SCHEME: &str = "calendar://";
 pub const PRIVACY_NOTE: &str = "Calendar is opt-in. Event titles, times, locations, notes, URLs and participants become searchable. Serving this Catalog shares them with trusted Tailnet peers.";
-
-pub(crate) fn is_ics(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("ics"))
-}
 
 enum Backend {
     Export(PathBuf),
@@ -144,10 +135,6 @@ struct Event {
     organizer: Option<Person>,
     #[serde(default)]
     attendees: Vec<Person>,
-}
-
-fn nanos(secs: i64) -> Option<i64> {
-    secs.checked_mul(1_000_000_000)
 }
 
 impl Event {
