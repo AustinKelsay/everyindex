@@ -203,34 +203,25 @@ impl BoundedZip {
         self.file.read_exact(&mut local_extra)?;
 
         let has_data_descriptor = (meta.flags & 0x0008) != 0;
-        if !has_data_descriptor {
-            let (local_uncomp, local_comp, _) =
-                resolve_zip64_extra(&local_extra, local_uncomp_32, local_comp_32, 0, doc_path)?;
-            if local_crc32 != meta.crc32
-                || local_comp != meta.compressed_size
-                || local_uncomp != meta.uncompressed_size
-            {
-                return Err(doc_err(
-                    doc_path,
-                    format!("local header CRC/size mismatch for '{normalized}'"),
-                ));
-            }
-        } else {
-            let zeroed = local_crc32 == 0 && local_comp_32 == 0 && local_uncomp_32 == 0;
-            if !zeroed {
-                let (local_uncomp, local_comp, _) =
-                    resolve_zip64_extra(&local_extra, local_uncomp_32, local_comp_32, 0, doc_path)?;
-                if local_crc32 != meta.crc32
-                    || local_comp != meta.compressed_size
-                    || local_uncomp != meta.uncompressed_size
-                {
-                    return Err(doc_err(
-                        doc_path,
-                        format!("local header CRC/size mismatch for '{normalized}'"),
-                    ));
-                }
-            }
+        let (local_uncomp, local_comp, _) =
+            resolve_zip64_extra(&local_extra, local_uncomp_32, local_comp_32, 0, doc_path)?;
+        let matches_cd = local_crc32 == meta.crc32
+            && local_comp == meta.compressed_size
+            && local_uncomp == meta.uncompressed_size;
+        let is_dd_placeholder =
+            has_data_descriptor && local_crc32 == 0 && local_comp == 0 && local_uncomp == 0;
+        if !matches_cd && !is_dd_placeholder {
+            return Err(doc_err(
+                doc_path,
+                format!("local header CRC/size mismatch for '{normalized}'"),
+            ));
         }
+
+        // Charge the cumulative compressed-byte budget as soon as payload reading starts so failed
+        // reads cannot bypass the budget if a caller reuses `BoundedZip`.
+        self.total_compressed_read = self
+            .total_compressed_read
+            .saturating_add(meta.compressed_size);
 
         let limited_compressed = (&mut self.file).take(meta.compressed_size);
         let mut buf = Vec::new();
@@ -318,9 +309,6 @@ impl BoundedZip {
         }
 
         self.total_read = self.total_read.saturating_add(buf.len());
-        self.total_compressed_read = self
-            .total_compressed_read
-            .saturating_add(meta.compressed_size);
         Ok(Some(buf))
     }
 }
@@ -567,7 +555,10 @@ fn try_frame_eocd_candidate(
     // If a framed footer already violates `max_entries` or `MAX_CENTRAL_DIRECTORY_BYTES`, surface
     // that limit error when no other valid footer exists in the tail.
     if entry_count_u64 > 0 {
-        if cd_size < 46 {
+        if entry_count_u64
+            .checked_mul(46)
+            .is_none_or(|min_cd| cd_size < min_cd)
+        {
             return Ok(None);
         }
         file.seek(SeekFrom::Start(cd_offset))?;
@@ -990,6 +981,23 @@ mod tests {
         assert!(zip2.read_entry_optional(&path, "a.xml").unwrap().is_some());
         let err2 = zip2.read_entry_optional(&path, "b.xml").unwrap_err();
         assert!(err2.to_string().contains("compressed size"), "{err2}");
+
+        // Failed reads still charge the cumulative compressed budget when the reader is reused.
+        let bad_crc_path = dir.path().join("bad-crc-comp.zip");
+        let mut e_bad = RawEntry::deflated(b"a.xml", &payload);
+        e_bad.crc32 ^= 0xFFFF_FFFF;
+        let e_good = RawEntry::deflated(b"b.xml", &payload);
+        std::fs::write(
+            &bad_crc_path,
+            build_raw_zip(&[e_bad, e_good], None, &[], &[]),
+        )
+        .unwrap();
+        let mut zip3 = BoundedZip::open(&bad_crc_path, limits2).unwrap();
+        assert!(zip3.read_entry_optional(&bad_crc_path, "a.xml").is_err());
+        let err3 = zip3
+            .read_entry_optional(&bad_crc_path, "b.xml")
+            .unwrap_err();
+        assert!(err3.to_string().contains("compressed size"), "{err3}");
     }
 
     #[test]
@@ -1079,6 +1087,22 @@ mod tests {
                 .unwrap(),
             b"streamed zip64"
         );
+
+        // Streamed ZIP64 local header with 0xFFFFFFFF 32-bit sentinels and (0, 0) ZIP64 extra
+        // (Python 3.14 zipfile writer style) also passes validation against the 64-bit descriptor.
+        let ok_dd_sentinel = dir.path().join("ok-dd64-sentinel.zip");
+        let mut bytes = std::fs::read(&ok_dd).unwrap();
+        bytes[18..22].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[22..26].copy_from_slice(&u32::MAX.to_le_bytes());
+        std::fs::write(&ok_dd_sentinel, bytes).unwrap();
+        let mut zip_sentinel = BoundedZip::open(&ok_dd_sentinel, default_limits()).unwrap();
+        assert_eq!(
+            zip_sentinel
+                .read_entry_optional(&ok_dd_sentinel, "a.xml")
+                .unwrap()
+                .unwrap(),
+            b"streamed zip64"
+        );
     }
 
     #[test]
@@ -1129,6 +1153,40 @@ mod tests {
         assert_eq!(
             zip.read_entry_optional(&path, "a.xml").unwrap().unwrap(),
             b"real body"
+        );
+
+        // A comment decoy whose `cd_offset` points at `PK\x01\x02` and reaches its own offset,
+        // but whose `cd_size` is smaller than `entry_count * 46`, must not trigger ambiguity.
+        let path2 = dir.path().join("comment-decoy-short-cd.zip");
+        let e2 = RawEntry::deflated(b"a.xml", b"real body 2");
+        let base_no_comment = build_raw_zip(&[e2], None, &[], &[]);
+        let real_eocd_offset = base_no_comment.len() - 22;
+        let real_cd_offset = u32::from_le_bytes(
+            base_no_comment[real_eocd_offset + 16..real_eocd_offset + 20]
+                .try_into()
+                .unwrap(),
+        );
+        let decoy_offset = base_no_comment.len() as u32;
+        let fake_cd_size = decoy_offset - real_cd_offset;
+        assert!((46..10 * 46).contains(&fake_cd_size));
+        let mut short_cd_comment = Vec::new();
+        short_cd_comment.extend_from_slice(b"PK\x05\x06");
+        short_cd_comment.extend_from_slice(&0u16.to_le_bytes());
+        short_cd_comment.extend_from_slice(&0u16.to_le_bytes());
+        short_cd_comment.extend_from_slice(&10u16.to_le_bytes());
+        short_cd_comment.extend_from_slice(&10u16.to_le_bytes());
+        short_cd_comment.extend_from_slice(&fake_cd_size.to_le_bytes());
+        short_cd_comment.extend_from_slice(&real_cd_offset.to_le_bytes());
+        short_cd_comment.extend_from_slice(&0u16.to_le_bytes());
+        let mut with_decoy = base_no_comment;
+        with_decoy[real_eocd_offset + 20..real_eocd_offset + 22]
+            .copy_from_slice(&(short_cd_comment.len() as u16).to_le_bytes());
+        with_decoy.extend_from_slice(&short_cd_comment);
+        std::fs::write(&path2, with_decoy).unwrap();
+        let mut zip2 = BoundedZip::open(&path2, default_limits()).unwrap();
+        assert_eq!(
+            zip2.read_entry_optional(&path2, "a.xml").unwrap().unwrap(),
+            b"real body 2"
         );
     }
 }
