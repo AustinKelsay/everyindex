@@ -495,6 +495,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Process a single JSON request from stdin and exit",
     )
+    parser.add_argument("--socket", help="Serve NDJSON over a private Unix socket")
+    parser.add_argument("--idle-timeout", type=int, default=300, help="Socket idle timeout in seconds")
     return parser
 
 
@@ -511,6 +513,18 @@ def main(argv: list[str] | None = None) -> int:
         revision=args.revision,
         cache_only=args.cache_only,
     )
+    if args.socket:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from warm_socket import serve
+
+        def handle(request):
+            try:
+                return handle_request(engine, request)
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+
+        serve(args.socket, args.idle_timeout, handle)
+        return 0
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:

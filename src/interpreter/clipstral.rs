@@ -154,7 +154,7 @@ impl Drop for WorkerProcess {
     }
 }
 
-/// VisualEmbeddingInterpreter delegating to a disposable local subprocess over NDJSON stdin/stdout.
+/// Local Clipstral NDJSON adapter with a private socket or a direct pipe worker.
 pub struct ClipstralSubprocessInterpreter {
     program: String,
     args: Vec<String>,
@@ -162,6 +162,8 @@ pub struct ClipstralSubprocessInterpreter {
     version: String,
     request_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
+    #[cfg(unix)]
+    bundled: bool,
 }
 
 impl ClipstralSubprocessInterpreter {
@@ -179,6 +181,8 @@ impl ClipstralSubprocessInterpreter {
             version,
             request_timeout: CLIPSTRAL_REQUEST_TIMEOUT,
             worker: Mutex::new(None),
+            #[cfg(unix)]
+            bundled: false,
         }
     }
 
@@ -190,7 +194,8 @@ impl ClipstralSubprocessInterpreter {
 
     /// Launches the disposable `helpers/clipstral/clipstral_embed.py` helper via `uv run`.
     pub fn for_uv_helper(helper_script: impl AsRef<Path>, model_id: impl Into<String>) -> Self {
-        let script = helper_script.as_ref();
+        let resolved = helper_script.as_ref().canonicalize();
+        let script = resolved.as_deref().unwrap_or(helper_script.as_ref());
         let model_id = model_id.into();
         let mut args = vec!["run".to_string()];
         if let Some(parent) = script.parent()
@@ -206,6 +211,12 @@ impl ClipstralSubprocessInterpreter {
         args.push("--model".to_string());
         args.push(model_id.clone());
         let mut interp = Self::from_command("uv", args, model_id);
+        #[cfg(unix)]
+        {
+            interp.bundled = script
+                .parent()
+                .is_some_and(|p| p.join("../warm_socket.py").is_file());
+        }
         interp.version = format!("{}@{}", interp.model_id, DEFAULT_CLIPSTRAL_PRESET);
         interp
     }
@@ -273,6 +284,22 @@ impl ClipstralSubprocessInterpreter {
             .is_none_or(|worker| worker.cache_only != cache_only)
         {
             *guard = None;
+            #[cfg(unix)]
+            {
+                let helper = super::warm_helper::Helper {
+                    kind: "clipstral",
+                    program: &self.program,
+                    args: &self.args,
+                    model: &self.version,
+                    cache_only,
+                    bundled: self.bundled,
+                };
+                if let Some(response) = helper.request(req, self.request_timeout, None) {
+                    return response.map_err(|err| InterpreterError::VisualEmbedding {
+                        message: format!("Clipstral socket request failed: {err}"),
+                    });
+                }
+            }
             *guard = Some(WorkerProcess::spawn(&self.program, &self.args, cache_only)?);
         }
 

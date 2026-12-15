@@ -184,6 +184,8 @@ def main():
     parser.add_argument("--self-check", action="store_true", help="report protocol metadata without loading weights")
     parser.add_argument("--fetch", action="store_true", help="download the pinned unified multimodal weights (1.8 GB) and exit")
     parser.add_argument("--fetch-visual", action="store_true", help="alias for --fetch (same unified multimodal weights)")
+    parser.add_argument("--socket", help="Serve NDJSON over a private Unix socket")
+    parser.add_argument("--idle-timeout", type=int, default=300, help="Socket idle timeout in seconds")
     args = parser.parse_args()
     os.umask(0o077)
     if args.fetch or args.fetch_visual:
@@ -205,9 +207,10 @@ def main():
         print(json.dumps(metadata))
         return
     reranker = None
-    for line in sys.stdin:
+
+    def handle(request):
+        nonlocal reranker
         try:
-            request = json.loads(line)
             op = request.get("op")
             if op == "ping":
                 response = metadata
@@ -235,6 +238,28 @@ def main():
                 response = {"ok": True, "scores": scores}
             else:
                 response = {"ok": False, "error": "unsupported_operation"}
+        except Exception:
+            response = {"ok": False, "error": "local_reranker_failed"}
+        return response
+
+    if args.socket:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        from warm_socket import serve
+
+        def handle_socket(request):
+            if request.get("op") == "ping":
+                return dict(metadata, model=_configured_model_path() or MODEL,
+                            model_loaded=reranker is not None)
+            if request.get("op") == "rerank_visual":
+                request["op"] = "rerank_images"
+            return handle(request)
+
+        serve(args.socket, args.idle_timeout, handle_socket)
+        return
+
+    for line in sys.stdin:
+        try:
+            response = handle(json.loads(line))
         except Exception:
             response = {"ok": False, "error": "local_reranker_failed"}
         print(json.dumps(response), flush=True)

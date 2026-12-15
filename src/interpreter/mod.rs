@@ -18,6 +18,8 @@ pub mod speech;
 pub mod text;
 pub mod video;
 pub mod visual;
+#[cfg(unix)]
+pub mod warm_helper;
 
 pub use clipstral::{
     ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET,

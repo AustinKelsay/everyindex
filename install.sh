@@ -6,6 +6,7 @@
 #
 # Installs:
 #   <prefix>/bin/eidx
+#   <prefix>/share/everyindex/helpers/warm_socket.py  (private socket transport)
 #   <prefix>/share/everyindex/helpers/clipstral/   (Clipstral helper; its uv .venv is kept)
 #   <prefix>/share/everyindex/helpers/rerank/     (optional local reranking helper)
 #   <prefix>/share/{zsh,bash-completion,fish}/...  (shell completions)
@@ -126,6 +127,9 @@ binary_tmp="$(mktemp "$prefix/bin/.eidx.XXXXXXXX")"
 install -m 0755 "$src/bin/eidx" "$binary_tmp"
 mv -f "$binary_tmp" "$prefix/bin/eidx"
 binary_tmp=""
+if [[ -f "$src/share/everyindex/helpers/warm_socket.py" ]]; then
+  install -m 0644 "$src/share/everyindex/helpers/warm_socket.py" "$prefix/share/everyindex/helpers/warm_socket.py"
+fi
 # Replace helper sources but keep an existing uv-managed .venv for fast upgrades.
 for f in "$src/share/everyindex/helpers/clipstral/"*; do
   install -m 0644 "$f" "$helper_dst/$(basename "$f")"

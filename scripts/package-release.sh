@@ -7,6 +7,7 @@
 # copy it as-is and `eidx` finds its helper at <prefix>/share/everyindex/...):
 #   eidx-<version>-<target>/
 #     bin/eidx
+#     share/everyindex/helpers/warm_socket.py
 #     share/everyindex/helpers/clipstral/{clipstral_embed.py,pyproject.toml,uv.lock,README.md}
 #     share/everyindex/helpers/rerank/{rerank.py,pyproject.toml,uv.lock,README.md}
 #     share/zsh/site-functions/_eidx
@@ -24,7 +25,7 @@ while [[ $# -gt 0 ]]; do
     --bin) bin="$2"; shift 2 ;;
     --target) target="${2:?--target requires a triple}"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
-    -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -53,6 +54,7 @@ mkdir -p "$root/bin" "$root/share/everyindex/helpers/clipstral" \
   "$root/share/fish/vendor_completions.d"
 
 install -m 0755 "$bin" "$root/bin/eidx"
+install -m 0644 "$repo/helpers/warm_socket.py" "$root/share/everyindex/helpers/warm_socket.py"
 for f in clipstral_embed.py pyproject.toml uv.lock README.md; do
   install -m 0644 "$repo/helpers/clipstral/$f" "$root/share/everyindex/helpers/clipstral/$f"
 done

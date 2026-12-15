@@ -274,7 +274,9 @@ struct WorkerProcess {
 impl WorkerProcess {
     fn spawn(program: &str, args: &[String]) -> Result<Self, InterpreterError> {
         let mut cmd = Command::new(program);
-        cmd.args(args)
+        cmd.env("HF_HUB_OFFLINE", "1")
+            .env("UV_OFFLINE", "1")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -363,7 +365,7 @@ impl Drop for WorkerProcess {
     }
 }
 
-/// RerankInterpreter delegating to a disposable local subprocess over NDJSON stdin/stdout.
+/// Local reranker NDJSON adapter with a private socket or a direct pipe worker.
 pub struct RerankSubprocessInterpreter {
     program: String,
     args: Vec<String>,
@@ -372,6 +374,8 @@ pub struct RerankSubprocessInterpreter {
     visual_request_timeout: Duration,
     startup_timeout: Duration,
     worker: Mutex<Option<WorkerProcess>>,
+    #[cfg(unix)]
+    bundled: bool,
     platform_supported: bool,
     availability: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     visual_availability: Option<Box<dyn Fn() -> bool + Send + Sync>>,
@@ -400,6 +404,8 @@ impl RerankSubprocessInterpreter {
             visual_request_timeout: VISUAL_RERANK_REQUEST_TIMEOUT,
             startup_timeout: RERANK_STARTUP_TIMEOUT,
             worker: Mutex::new(None),
+            #[cfg(unix)]
+            bundled: false,
             platform_supported: true,
             availability: None,
             visual_availability: None,
@@ -408,6 +414,23 @@ impl RerankSubprocessInterpreter {
             visual_started: AtomicBool::new(false),
             visual_startup_failed: AtomicBool::new(false),
         }
+    }
+
+    /// Parse a custom NDJSON command without invoking a shell.
+    pub fn from_command_line(command: &str) -> Result<Self, InterpreterError> {
+        let parts = super::split_command_line(command).map_err(|_| InterpreterError::Rerank {
+            message: "invalid reranker command".into(),
+        })?;
+        let (program, args) = parts
+            .split_first()
+            .ok_or_else(|| InterpreterError::Rerank {
+                message: "empty reranker command".into(),
+            })?;
+        Ok(Self::from_command(
+            program,
+            args.to_vec(),
+            DEFAULT_RERANK_MODEL,
+        ))
     }
 
     /// Declares the host platform; unsupported ones (anything but macOS on Apple Silicon)
@@ -454,17 +477,24 @@ impl RerankSubprocessInterpreter {
     /// downloads weights: without the helper script or cached weights, or off Apple Silicon,
     /// requests fail without spawning anything.
     pub fn for_uv_helper(helper_script: impl AsRef<Path>) -> Self {
-        let script = helper_script.as_ref();
+        let resolved = helper_script.as_ref().canonicalize();
+        let script = resolved.as_deref().unwrap_or(helper_script.as_ref());
         let probe_script = script.to_path_buf();
         let probe_visual_script = script.to_path_buf();
-        Self::from_command(
-            "uv",
-            uv_helper_args(script),
-            DEFAULT_RERANK_MODEL.to_string(),
-        )
-        .with_platform(std::env::consts::OS, std::env::consts::ARCH)
-        .with_availability(move || probe_script.is_file() && rerank_model_cached())
-        .with_visual_availability(move || probe_visual_script.is_file() && rerank_model_cached())
+        let mut interp = Self::from_command("uv", uv_helper_args(script), DEFAULT_RERANK_MODEL);
+        #[cfg(unix)]
+        {
+            interp.bundled = script
+                .parent()
+                .is_some_and(|p| p.join("../warm_socket.py").is_file());
+        }
+        interp = interp
+            .with_platform(std::env::consts::OS, std::env::consts::ARCH)
+            .with_availability(move || probe_script.is_file() && rerank_model_cached())
+            .with_visual_availability(move || {
+                probe_visual_script.is_file() && rerank_model_cached()
+            });
+        interp
     }
 
     /// Sends a lightweight `ping` to verify the helper speaks the protocol without loading weights.
@@ -478,6 +508,43 @@ impl RerankSubprocessInterpreter {
             });
         }
         Ok(resp.model.unwrap_or_else(|| self.model_id.clone()))
+    }
+
+    fn send(
+        &self,
+        worker: &mut Option<WorkerProcess>,
+        req: &HelperRequest<'_>,
+        timeout: Duration,
+    ) -> Result<HelperResponse, InterpreterError> {
+        let inference = !matches!(req, HelperRequest::Ping);
+        if worker.is_none() {
+            #[cfg(unix)]
+            {
+                let helper = super::warm_helper::Helper {
+                    kind: "rerank",
+                    program: &self.program,
+                    args: &self.args,
+                    model: &self.model_id,
+                    cache_only: true,
+                    bundled: self.bundled,
+                };
+                if let Some(response) =
+                    helper.request(req, timeout, inference.then_some(self.startup_timeout))
+                {
+                    return response.map_err(|err| InterpreterError::Rerank {
+                        message: format!("Reranker socket request failed: {err}"),
+                    });
+                }
+            }
+            *worker = Some(WorkerProcess::spawn(&self.program, &self.args)?);
+        }
+        let worker = worker.as_mut().expect("worker initialized above");
+        let budget = if inference && !worker.model_loaded {
+            self.startup_timeout
+        } else {
+            timeout
+        };
+        worker.send_request(req, budget)
     }
 
     fn call(&self, req: &HelperRequest<'_>) -> Result<HelperResponse, InterpreterError> {
@@ -505,41 +572,29 @@ impl RerankSubprocessInterpreter {
             });
         }
 
-        if guard.is_none() {
-            match WorkerProcess::spawn(&self.program, &self.args) {
-                Ok(worker) => *guard = Some(worker),
-                Err(err) => {
-                    self.startup_failed.store(true, Ordering::SeqCst);
-                    return Err(err);
+        let response = self
+            .send(&mut guard, req, self.request_timeout)
+            .and_then(|resp| {
+                if let HelperRequest::Rerank { documents, .. } = req {
+                    if !resp.ok
+                        || !resp.scores.as_ref().is_some_and(|scores| {
+                            scores.len() == documents.len()
+                                && scores
+                                    .iter()
+                                    .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+                        })
+                    {
+                        return Err(InterpreterError::Rerank {
+                            message: "invalid reranker scores".into(),
+                        });
+                    }
+                    if let Some(worker) = guard.as_mut() {
+                        worker.model_loaded = true;
+                    }
+                    self.started.store(true, Ordering::SeqCst);
                 }
-            }
-        }
-
-        let worker = guard.as_mut().expect("worker initialized above");
-        let timeout = if matches!(req, HelperRequest::Rerank { .. }) && !worker.model_loaded {
-            self.startup_timeout
-        } else {
-            self.request_timeout
-        };
-        let response = worker.send_request(req, timeout).and_then(|resp| {
-            if let HelperRequest::Rerank { documents, .. } = req {
-                if !resp.ok
-                    || !resp.scores.as_ref().is_some_and(|scores| {
-                        scores.len() == documents.len()
-                            && scores
-                                .iter()
-                                .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
-                    })
-                {
-                    return Err(InterpreterError::Rerank {
-                        message: "invalid reranker scores".into(),
-                    });
-                }
-                worker.model_loaded = true;
-                self.started.store(true, Ordering::SeqCst);
-            }
-            Ok(resp)
-        });
+                Ok(resp)
+            });
         match response {
             Ok(resp) => Ok(resp),
             Err(err) => {
@@ -629,38 +684,27 @@ impl RerankSubprocessInterpreter {
         if self.visual_startup_failed.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        if guard.is_none() {
-            match WorkerProcess::spawn(&self.program, &self.args) {
-                Ok(worker) => *guard = Some(worker),
-                Err(err) => {
-                    self.visual_startup_failed.store(true, Ordering::SeqCst);
-                    return Err(err);
+        let response = self
+            .send(&mut guard, &req, self.visual_request_timeout)
+            .and_then(|resp| {
+                if !resp.ok
+                    || !resp.scores.as_ref().is_some_and(|scores| {
+                        scores.len() == path_strings.len()
+                            && scores
+                                .iter()
+                                .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+                    })
+                {
+                    return Err(InterpreterError::Rerank {
+                        message: "invalid visual reranker scores".into(),
+                    });
                 }
-            }
-        }
-        let worker = guard.as_mut().expect("worker initialized above");
-        let timeout = if !worker.model_loaded {
-            self.startup_timeout
-        } else {
-            self.visual_request_timeout
-        };
-        let response = worker.send_request(&req, timeout).and_then(|resp| {
-            if !resp.ok
-                || !resp.scores.as_ref().is_some_and(|scores| {
-                    scores.len() == path_strings.len()
-                        && scores
-                            .iter()
-                            .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
-                })
-            {
-                return Err(InterpreterError::Rerank {
-                    message: "invalid visual reranker scores".into(),
-                });
-            }
-            worker.model_loaded = true;
-            self.visual_started.store(true, Ordering::SeqCst);
-            Ok(resp)
-        });
+                if let Some(worker) = guard.as_mut() {
+                    worker.model_loaded = true;
+                }
+                self.visual_started.store(true, Ordering::SeqCst);
+                Ok(resp)
+            });
         match response {
             Ok(resp) => Ok(resp.scores),
             Err(err) => {

@@ -130,7 +130,7 @@ pub(crate) fn run_mcp_with_catalog(
                 catalog.set_visual_interpreter(Some(visual));
             }
             catalog.set_text_interpreter(build_text_interpreter(cli));
-            catalog.set_reranker(super::build_reranker(cli), cli.rerank_enabled());
+            catalog.set_reranker(super::build_reranker(cli)?, cli.rerank_enabled());
             let decision_interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
 
             eprintln!("Everyindex read-only MCP server ready on stdio.");
