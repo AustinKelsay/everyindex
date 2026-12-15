@@ -754,7 +754,12 @@ fn extract_worksheet_xml(
             }
             Ok(Event::Text(e)) => {
                 if skip_phonetic_depth == 0 && (in_v || in_t) && out.len() < max_output {
-                    let cap = max_output.saturating_sub(out.len());
+                    let cap = match cell_type {
+                        CellType::SharedString | CellType::Boolean => 32,
+                        CellType::InlineStr | CellType::Str | CellType::Numeric => {
+                            max_output.saturating_sub(out.len())
+                        }
+                    };
                     push_bounded(&mut cell_buf, &e.xml_content(XmlVersion::default()), cap);
                 }
             }
@@ -764,7 +769,12 @@ fn extract_worksheet_xml(
                     && out.len() < max_output
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    let cap = max_output.saturating_sub(out.len());
+                    let cap = match cell_type {
+                        CellType::SharedString | CellType::Boolean => 32,
+                        CellType::InlineStr | CellType::Str | CellType::Numeric => {
+                            max_output.saturating_sub(out.len())
+                        }
+                    };
                     push_bounded(&mut cell_buf, &decoded, cap);
                 }
             }
