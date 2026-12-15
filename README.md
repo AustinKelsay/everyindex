@@ -67,7 +67,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 | --- | --- |
 | **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
-| **Interpreters** | Built-in Rust extractors read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` documents. Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
+| **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` documents. Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
 | **Search and Peek** | Search combines text, semantic and visual Matches. One local 1.8 GB model can rerank them on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
 | **Triage** | Clef answers yes/no, choice or score questions. Decisions stay in the Catalog. |

@@ -437,7 +437,7 @@ fn classify_mime_type(mime: &str) -> Option<ItemMediaKind> {
         Some(ItemMediaKind::Pdf)
     } else if lower.starts_with("text/")
         || lower == "application/json"
-        || crate::interpreter::DocumentFormat::from_mime(&lower).is_some()
+        || crate::connector::DocumentFormat::from_mime(&lower).is_some()
     {
         Some(ItemMediaKind::Text)
     } else if lower.starts_with("image/") {

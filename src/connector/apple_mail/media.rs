@@ -28,7 +28,7 @@ pub(super) fn decode(part: &ParsedMail<'_>) -> Option<Media> {
         .unwrap_or_else(|| "attachment".into());
     if native::media_kind(Path::new(&name)).is_none() {
         let ext = if let Some(doc_fmt) =
-            crate::interpreter::DocumentFormat::from_mime(&part.ctype.mimetype)
+            crate::connector::DocumentFormat::from_mime(&part.ctype.mimetype)
         {
             doc_fmt.extension()
         } else {

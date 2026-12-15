@@ -15,7 +15,7 @@ Understanding is split across small, swappable local **Interpreters** rather tha
 ## Amendments / Current State
 
 - Shipped **Interpreters**:
-  - Built-in pure-Rust Office and ebook extractor (`.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`; ADR 0020)
+  - Built-in pure-Rust Office and ebook Interpreter (`.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`; ADR 0020)
   - Apple Vision OCR
   - Poppler `pdftotext`
   - Clipstral MLX (default preset `8bit`)

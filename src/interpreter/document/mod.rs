@@ -3,8 +3,10 @@
 mod epub;
 mod ooxml;
 mod rtf;
+mod xml;
 
-use crate::connector::{ItemMediaKind, ScannedItem};
+pub use crate::connector::DocumentFormat;
+use crate::connector::{ItemMediaKind, ScannedItem, is_explicit_plain_text_extension};
 use crate::interpreter::InterpreterError;
 use crate::interpreter::text::{max_extracted_text_bytes, truncate_utf8_to_max_bytes};
 use std::fs::File;
@@ -33,81 +35,17 @@ pub const MAX_TOTAL_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
 /// OLE2 Compound File Binary signature (used by encrypted OOXML wrappers and legacy Office files).
 const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DocumentFormat {
-    Docx,
-    Xlsx,
-    Pptx,
-    Epub,
-    Rtf,
-}
-
-impl DocumentFormat {
-    pub fn from_extension(ext: &str) -> Option<Self> {
-        match ext.to_ascii_lowercase().as_str() {
-            "docx" => Some(Self::Docx),
-            "xlsx" => Some(Self::Xlsx),
-            "pptx" => Some(Self::Pptx),
-            "epub" => Some(Self::Epub),
-            "rtf" => Some(Self::Rtf),
-            _ => None,
-        }
+/// Detects whether a text-kind Item should be handled by [`DocumentInterpreter`].
+/// Explicit plain-text extensions never sniff magic bytes so `.txt`/`.md` files discussing
+/// RTF or ZIP syntax stay plain text.
+pub fn detect_for_text_item(path: &Path) -> Option<DocumentFormat> {
+    if let Some(fmt) = DocumentFormat::from_path(path) {
+        return Some(fmt);
     }
-
-    pub fn from_path(path: &Path) -> Option<Self> {
-        let ext = path.extension()?.to_str()?;
-        Self::from_extension(ext)
+    if is_explicit_plain_text_extension(path) {
+        return None;
     }
-
-    pub fn from_mime(mime: &str) -> Option<Self> {
-        let lower = mime.trim().to_ascii_lowercase();
-        let base = lower.split(';').next().unwrap_or(&lower).trim();
-        match base {
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
-                Some(Self::Docx)
-            }
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some(Self::Xlsx),
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
-                Some(Self::Pptx)
-            }
-            "application/epub+zip" => Some(Self::Epub),
-            "application/rtf" | "text/rtf" => Some(Self::Rtf),
-            _ => None,
-        }
-    }
-
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::Docx => "docx",
-            Self::Xlsx => "xlsx",
-            Self::Pptx => "pptx",
-            Self::Epub => "epub",
-            Self::Rtf => "rtf",
-        }
-    }
-
-    /// Detects whether a text-kind Item should be handled by [`DocumentInterpreter`].
-    /// Explicit plain-text extensions never sniff magic bytes so `.txt`/`.md` files discussing
-    /// RTF or ZIP syntax stay plain text.
-    pub fn detect_for_text_item(path: &Path) -> Option<Self> {
-        if let Some(fmt) = Self::from_path(path) {
-            return Some(fmt);
-        }
-        if is_explicit_plain_text_extension(path) {
-            return None;
-        }
-        sniff_format(path)
-    }
-}
-
-pub(crate) fn is_explicit_plain_text_extension(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "txt" | "md" | "markdown" | "csv" | "json" | "toml" | "yaml" | "yml" | "log" | "rst"
-    )
+    sniff_format(path)
 }
 
 pub(crate) fn eligible(item: &ScannedItem) -> bool {
@@ -881,13 +819,82 @@ Literal \{braces\} and \\slash\par
         // Explicit .txt starting with {\rtf1 must NOT be hijacked by DocumentFormat detection.
         let txt_path = dir.path().join("example.txt");
         std::fs::write(&txt_path, rtf).unwrap();
-        assert_eq!(DocumentFormat::detect_for_text_item(&txt_path), None);
+        assert_eq!(detect_for_text_item(&txt_path), None);
         // Extensionless file starting with {\rtf1 IS detected as RTF.
         let extless_path = dir.path().join("remote-rtf-item");
         std::fs::write(&extless_path, rtf).unwrap();
         assert_eq!(
-            DocumentFormat::detect_for_text_item(&extless_path),
+            detect_for_text_item(&extless_path),
             Some(DocumentFormat::Rtf)
         );
+    }
+
+    #[test]
+    fn rejects_zip_path_traversal_malformed_encryption_and_allows_empty_pptx() {
+        assert_eq!(normalize_zip_path("../../etc/passwd"), None);
+        assert_eq!(resolve_zip_path("OEBPS", "../../outside.xhtml"), None);
+        assert_eq!(
+            resolve_zip_path("OEBPS", "text/../ch1.xhtml").as_deref(),
+            Some("OEBPS/ch1.xhtml")
+        );
+
+        let dir = TempDir::new().unwrap();
+        let interp = DocumentInterpreter::new();
+
+        // EPUB with traversal in container.xml must fail cleanly.
+        let bad_container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="../../escape.opf"/></rootfiles>
+</container>"#;
+        let traversal_epub = write_zip(
+            &dir,
+            "traversal.epub",
+            &[("META-INF/container.xml", bad_container)],
+        );
+        let err = interp
+            .extract_text(&traversal_epub, DocumentFormat::Epub)
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid OPF path"), "{err}");
+
+        // EPUB with malformed META-INF/encryption.xml must fail closed rather than ignore DRM.
+        let ok_container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>
+</container>"#;
+        let ok_opf = br#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#;
+        let bad_enc_epub = write_zip(
+            &dir,
+            "bad-enc.epub",
+            &[
+                ("META-INF/container.xml", ok_container),
+                (
+                    "META-INF/encryption.xml",
+                    b"<encryption><broken attr=\"unclosed",
+                ),
+                ("OEBPS/content.opf", ok_opf),
+                ("OEBPS/ch1.xhtml", b"<html><body><p>Hello</p></body></html>"),
+            ],
+        );
+        let err = interp
+            .extract_text(&bad_enc_epub, DocumentFormat::Epub)
+            .unwrap_err();
+        assert!(err.to_string().contains("encryption.xml"), "{err}");
+
+        // Valid zero-slide PPTX returns empty text rather than failing Sync.
+        let zero_slide_pres = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst/></p:presentation>"#;
+        let zero_slide_pptx = write_zip(
+            &dir,
+            "empty.pptx",
+            &[("ppt/presentation.xml", zero_slide_pres)],
+        );
+        let empty = interp
+            .extract_text(&zero_slide_pptx, DocumentFormat::Pptx)
+            .unwrap();
+        assert!(empty.is_empty(), "expected empty, got: {empty:?}");
     }
 }

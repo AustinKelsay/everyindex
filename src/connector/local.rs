@@ -2,9 +2,9 @@
 //! extension, hashes content for change detection. Strictly read-only.
 
 use crate::connector::{
-    Connector, ConnectorError, ItemMediaKind, MaterializedItem, ScanError, ScannedItem, SourceKind,
+    Connector, ConnectorError, DocumentFormat, ItemMediaKind, MaterializedItem, ScanError,
+    ScannedItem, SourceKind, is_explicit_plain_text_extension,
 };
-use crate::interpreter::DocumentFormat;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -22,13 +22,11 @@ impl LocalFolderConnector {
     }
 
     pub fn classify_extension(path: &Path) -> Option<ItemMediaKind> {
-        if DocumentFormat::from_path(path).is_some() {
+        if DocumentFormat::from_path(path).is_some() || is_explicit_plain_text_extension(path) {
             return Some(ItemMediaKind::Text);
         }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
-            "txt" | "md" | "markdown" | "csv" | "json" | "toml" | "yaml" | "yml" | "log"
-            | "rst" => Some(ItemMediaKind::Text),
             "pdf" => Some(ItemMediaKind::Pdf),
             "png" | "jpg" | "jpeg" | "webp" | "heic" | "heif" | "tiff" | "tif" | "bmp" | "gif" => {
                 Some(ItemMediaKind::Image)

@@ -129,21 +129,23 @@ fn local_source_indexes_all_five_office_and_ebook_formats_filters_peeks_and_isol
             formats: vec![expected_fmt.to_string()],
             ..MediaFilter::default()
         };
-        let hits = catalog.search(&sq).unwrap();
-        assert_eq!(hits.len(), 1, "query={query}, hits={hits:?}");
-        assert_eq!(hits[0].relative_path, expected_rel);
-        assert_eq!(hits[0].interpretation_kind, "document_text");
+        let matches = catalog.search(&sq).unwrap();
+        assert_eq!(matches.len(), 1, "query={query}, matches={matches:?}");
+        assert_eq!(matches[0].relative_path, expected_rel);
+        assert_eq!(matches[0].interpretation_kind, "document_text");
 
-        let peek = catalog.peek(&PeekRequest::new(&hits[0].locator)).unwrap();
+        let peek = catalog
+            .peek(&PeekRequest::new(&matches[0].locator))
+            .unwrap();
         assert_eq!(peek.excerpts.len(), 1);
         assert_eq!(peek.excerpts[0].kind, "document_text");
         assert!(peek.excerpts[0].text.contains(query));
     }
 
     // Explicit .txt stays plain text (kind = "text").
-    let txt_hits = catalog.search(&SearchQuery::new("RawRTFExample")).unwrap();
-    assert_eq!(txt_hits.len(), 1);
-    assert_eq!(txt_hits[0].interpretation_kind, "text");
+    let txt_matches = catalog.search(&SearchQuery::new("RawRTFExample")).unwrap();
+    assert_eq!(txt_matches.len(), 1);
+    assert_eq!(txt_matches[0].interpretation_kind, "text");
 
     // Idle Sync after removing the corrupt file is a clean no-op.
     fs::remove_file(root.join("broken.docx")).unwrap();
@@ -213,9 +215,9 @@ fn document_text_feeds_semantic_embeddings_reranker_and_version_bump_backfill() 
         .with_reranker(Box::new(RecordingReranker(rerank_seen.clone())));
     let mut sq = SearchQuery::new("water turbine");
     sq.rerank = Some(true);
-    let hits = catalog.search(&sq).unwrap();
-    assert!(!hits.is_empty());
-    assert_eq!(hits[0].relative_path, "dam.docx");
+    let matches = catalog.search(&sq).unwrap();
+    assert!(!matches.is_empty());
+    assert_eq!(matches[0].relative_path, "dam.docx");
     assert!(
         rerank_seen
             .lock()
@@ -227,7 +229,7 @@ fn document_text_feeds_semantic_embeddings_reranker_and_version_bump_backfill() 
     );
 
     // Simulate an older document_text interpreter version with unchanged output ->
-    // backfill updates interpreter_runs without re-embedding!
+    // backfill updates interpreter_runs without re-embedding.
     let embeds_before = embedder.0.lock().unwrap().len();
     {
         let conn = Connection::open(&db_path).unwrap();
@@ -276,7 +278,7 @@ fn document_text_feeds_semantic_embeddings_reranker_and_version_bump_backfill() 
         )
         .unwrap();
         conn.execute(
-            "UPDATE interpretations SET kind = 'text', interpreter_name = 'plain_text', interpreter_version = '1.0', content = '{\\\\rtf1 raw}' WHERE item_id = ?1",
+            "UPDATE interpretations SET kind = 'text', interpreter_name = 'plain_text', interpreter_version = '1.0', content = '{\\rtf1 raw}' WHERE item_id = ?1",
             [item_id],
         )
         .unwrap();
@@ -288,12 +290,12 @@ fn document_text_feeds_semantic_embeddings_reranker_and_version_bump_backfill() 
         embedder.0.lock().unwrap().len() > embeds_before_legacy,
         "changed backfill output must invalidate and recompute text embeddings"
     );
-    let legacy_hits = catalog
+    let legacy_matches = catalog
         .search(&SearchQuery::new("Hydroelectric legacy memo"))
         .unwrap();
-    assert_eq!(legacy_hits.len(), 1);
+    assert_eq!(legacy_matches.len(), 1);
     let peek = catalog
-        .peek(&PeekRequest::new(&legacy_hits[0].locator))
+        .peek(&PeekRequest::new(&legacy_matches[0].locator))
         .unwrap();
     assert_eq!(peek.excerpts.len(), 1);
     assert_eq!(peek.excerpts[0].kind, "document_text");
@@ -321,43 +323,59 @@ fn icloud_evicted_office_placeholder_stays_cloud_only() {
     assert_eq!(report.indexed, 1);
     assert!(report.errors.is_empty());
 
-    let hits = catalog.search(&SearchQuery::new("quarterly.docx")).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].interpretation_kind, "locator_summary");
+    let matches = catalog.search(&SearchQuery::new("quarterly.docx")).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].interpretation_kind, "locator_summary");
 }
 
 #[test]
-fn rclone_mime_typed_extensionless_docx_and_apple_mail_attachment_index_document_text() {
+fn rclone_and_native_connectors_index_office_documents_and_preserve_metadata() {
     let tmp = TempDir::new().unwrap();
     let remote_store = tmp.path().join("remote-files");
     fs::create_dir(&remote_store).unwrap();
     let remote_docx = remote_store.join("quarterly-brief");
     write_sample_docx(&remote_docx, "Remote Drive Strategy Memo");
     let docx_size = fs::metadata(&remote_docx).unwrap().len();
+    let remote_rtf = remote_store.join("legacy-remote-note");
+    fs::write(
+        &remote_rtf,
+        br#"{\rtf1\ansi{\fonttbl{\f0 Arial;}}Remote Legacy RTF Upgrade\par}"#,
+    )
+    .unwrap();
+    let rtf_size = fs::metadata(&remote_rtf).unwrap().len();
 
     let fake_rclone = tmp.path().join("fake-rclone");
     let script = format!(
         r#"#!/bin/sh
 if [ "$1" = "lsjson" ]; then
   cat <<'JSON'
-[{{"Path":"quarterly-brief","Name":"quarterly-brief","Size":{docx_size},"MimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","ModTime":"2026-12-01T12:00:00Z","IsDir":false,"Hashes":{{"sha256":"abc123"}}}}]
+[
+  {{"Path":"quarterly-brief","Name":"quarterly-brief","Size":{docx_size},"MimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","ModTime":"2026-12-01T12:00:00Z","IsDir":false,"Hashes":{{"sha256":"abc123"}}}},
+  {{"Path":"legacy-remote-note","Name":"legacy-remote-note","Size":{rtf_size},"MimeType":"text/rtf","ModTime":"2026-12-01T12:00:00Z","IsDir":false,"Hashes":{{"sha256":"rtf456"}}}}
+]
 JSON
   exit 0
 fi
 if [ "$1" = "copyto" ]; then
-  cp "{}" "$3"
+  case "$2" in
+    *quarterly-brief) cp "{}" "$3" ;;
+    *legacy-remote-note) cp "{}" "$3" ;;
+    *) exit 1 ;;
+  esac
   exit 0
 fi
 exit 1
 "#,
-        remote_docx.display()
+        remote_docx.display(),
+        remote_rtf.display()
     );
     fs::write(&fake_rclone, script).unwrap();
     let mut perms = fs::metadata(&fake_rclone).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&fake_rclone, perms).unwrap();
 
-    let mut catalog = Catalog::open(tmp.path().join("catalog.sqlite"))
+    let db_path = tmp.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&db_path)
         .unwrap()
         .with_rclone_bin(&fake_rclone);
     catalog
@@ -366,16 +384,53 @@ exit 1
     let report = catalog
         .sync_source("gdrive", &InterpreterSuite::native())
         .unwrap();
-    assert_eq!(report.indexed, 1, "{report:?}");
+    assert_eq!(report.indexed, 2, "{report:?}");
     assert!(report.errors.is_empty(), "{report:?}");
 
-    let hits = catalog
+    let docx_matches = catalog
         .search(&SearchQuery::new("Remote Drive Strategy Memo"))
         .unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].interpretation_kind, "document_text");
+    assert_eq!(docx_matches.len(), 1);
+    assert_eq!(docx_matches[0].interpretation_kind, "document_text");
 
-    // Also verify Apple Mail indexes an embedded base64 DOCX MIME attachment.
+    // Simulate pre-v0.6.0 extensionless rclone text/rtf row (kind='text', no document stage)
+    // and verify backfill upgrades it to clean document_text.
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        let item_id: i64 = conn
+            .query_row(
+                "SELECT id FROM items WHERE relative_path = 'legacy-remote-note'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "DELETE FROM interpreter_runs WHERE item_id = ?1 AND stage = 'document'",
+            [item_id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE interpretations SET kind = 'text', interpreter_name = 'plain_text', interpreter_version = '1.0', content = '{\\rtf1 old raw markup}' WHERE item_id = ?1",
+            [item_id],
+        )
+        .unwrap();
+    }
+    let rclone_upgrade = catalog
+        .sync_source("gdrive", &InterpreterSuite::native())
+        .unwrap();
+    assert_eq!(rclone_upgrade.updated, 1, "{rclone_upgrade:?}");
+    assert!(rclone_upgrade.errors.is_empty(), "{rclone_upgrade:?}");
+    let rtf_matches = catalog
+        .search(&SearchQuery::new("Remote Legacy RTF Upgrade"))
+        .unwrap();
+    assert_eq!(rtf_matches.len(), 1);
+    let rtf_peek = catalog
+        .peek(&PeekRequest::new(&rtf_matches[0].locator))
+        .unwrap();
+    assert_eq!(rtf_peek.excerpts.len(), 1);
+    assert_eq!(rtf_peek.excerpts[0].kind, "document_text");
+
+    // Apple Mail: embedded DOCX MIME part + XLSX sidecar both preserve LocatorSummary metadata.
     let mail_root = tmp.path().join("mail");
     let mbox = mail_root.join("V10/INBOX.mbox/Messages");
     fs::create_dir_all(&mbox).unwrap();
@@ -409,18 +464,84 @@ exit 1
         .sync_source("mail", &InterpreterSuite::native())
         .unwrap();
     assert!(mail_report.errors.is_empty(), "{mail_report:?}");
-    let mail_hits = catalog
+    let mail_matches = catalog
         .search(&SearchQuery::new("Signed Board Resolution"))
         .unwrap();
-    assert_eq!(mail_hits.len(), 1, "mail_hits={mail_hits:?}");
-    assert_eq!(mail_hits[0].interpretation_kind, "document_text");
-    let sidecar_hits = catalog
+    assert_eq!(mail_matches.len(), 1, "mail_matches={mail_matches:?}");
+    assert_eq!(mail_matches[0].interpretation_kind, "document_text");
+    let mail_peek = catalog
+        .peek(&PeekRequest::new(&mail_matches[0].locator))
+        .unwrap();
+    assert!(
+        mail_peek
+            .excerpts
+            .iter()
+            .any(|e| e.kind == "locator_summary" && e.text.contains("Board Packet")),
+        "expected Mail attachment to keep locator_summary metadata: {:?}",
+        mail_peek.excerpts
+    );
+
+    let sidecar_matches = catalog
         .search(&SearchQuery::new("Sidecar Ledger Reconciliation"))
         .unwrap();
-    assert_eq!(sidecar_hits.len(), 1, "sidecar_hits={sidecar_hits:?}");
-    assert_eq!(sidecar_hits[0].interpretation_kind, "document_text");
+    assert_eq!(
+        sidecar_matches.len(),
+        1,
+        "sidecar_matches={sidecar_matches:?}"
+    );
+    assert_eq!(sidecar_matches[0].interpretation_kind, "document_text");
 
-    // Also verify Apple Notes indexes an EPUB attachment in Media/.
+    // Apple Messages: PPTX attachment indexes document_text AND keeps chat metadata.
+    let msg_root = tmp.path().join("messages");
+    let msg_att = msg_root.join("Attachments");
+    fs::create_dir_all(&msg_att).unwrap();
+    write_sample_pptx(&msg_att.join("pitch.pptx"), "Field Team Quarterly Deck");
+    let msg_db = Connection::open(msg_root.join("chat.db")).unwrap();
+    msg_db
+        .execute_batch(
+            "CREATE TABLE chat(display_name, chat_identifier);
+             CREATE TABLE handle(id);
+             CREATE TABLE chat_message_join(chat_id, message_id);
+             CREATE TABLE message(date INTEGER, text, attributedBody BLOB, handle_id, is_from_me, date_retracted, associated_message_type);
+             CREATE TABLE attachment(filename);
+             CREATE TABLE message_attachment_join(message_id, attachment_id);
+             INSERT INTO chat VALUES('Field Team', 'group42');
+             INSERT INTO handle VALUES('fern@example.org');
+             INSERT INTO message VALUES(725760060000000123, 'Deck attached', NULL, 1, 0, 0, 0);
+             INSERT INTO chat_message_join VALUES(1, 1);
+             INSERT INTO attachment VALUES('Attachments/pitch.pptx');
+             INSERT INTO message_attachment_join VALUES(1, 1);",
+        )
+        .unwrap();
+    catalog
+        .register_source(
+            SourceKind::AppleMessages,
+            msg_root.to_str().unwrap(),
+            Some("messages"),
+        )
+        .unwrap();
+    let msg_report = catalog
+        .sync_source("messages", &InterpreterSuite::native())
+        .unwrap();
+    assert!(msg_report.errors.is_empty(), "{msg_report:?}");
+    let msg_matches = catalog
+        .search(&SearchQuery::new("Field Team Quarterly Deck"))
+        .unwrap();
+    assert_eq!(msg_matches.len(), 1, "msg_matches={msg_matches:?}");
+    assert_eq!(msg_matches[0].interpretation_kind, "document_text");
+    let msg_peek = catalog
+        .peek(&PeekRequest::new(&msg_matches[0].locator))
+        .unwrap();
+    assert!(
+        msg_peek
+            .excerpts
+            .iter()
+            .any(|e| e.kind == "locator_summary" && e.text.contains("Field Team")),
+        "expected Messages attachment to keep locator_summary metadata: {:?}",
+        msg_peek.excerpts
+    );
+
+    // Apple Notes: EPUB attachment in Media/.
     let notes_root = tmp.path().join("notes");
     let notes_media = notes_root.join("Media/att-1");
     fs::create_dir_all(&notes_media).unwrap();
@@ -459,9 +580,9 @@ exit 1
         .sync_source("notes", &InterpreterSuite::native())
         .unwrap();
     assert!(notes_report.errors.is_empty(), "{notes_report:?}");
-    let notes_hits = catalog
+    let notes_matches = catalog
         .search(&SearchQuery::new("Mountain Ridge Waypoints"))
         .unwrap();
-    assert_eq!(notes_hits.len(), 1, "notes_hits={notes_hits:?}");
-    assert_eq!(notes_hits[0].interpretation_kind, "document_text");
+    assert_eq!(notes_matches.len(), 1, "notes_matches={notes_matches:?}");
+    assert_eq!(notes_matches[0].interpretation_kind, "document_text");
 }

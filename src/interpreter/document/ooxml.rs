@@ -1,10 +1,10 @@
-//! OOXML extractors (`.docx`, `.xlsx`, `.pptx`).
+//! OOXML Interpreters (`.docx`, `.xlsx`, `.pptx`).
 
+use super::xml::{decode_xml_bytes, decode_xml_ref, local_name, xml_reader};
 use super::{BoundedZip, ExtractionLimits, doc_err, parent_zip_dir, resolve_zip_path};
 use crate::interpreter::InterpreterError;
-use quick_xml::events::{BytesRef, Event};
-use quick_xml::{Reader, XmlVersion};
-use std::borrow::Cow;
+use quick_xml::XmlVersion;
+use quick_xml::events::{BytesStart, Event};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -22,10 +22,16 @@ pub(super) fn extract_docx(
     let main_bytes = zip
         .read_entry_optional(path, &main_target)?
         .ok_or_else(|| doc_err(path, format!("missing '{main_target}' in DOCX archive")))?;
-    extract_word_xml(&main_bytes, path, &mut out, limits.max_output_bytes)?;
+    extract_ooxml_text_stream(
+        &main_bytes,
+        path,
+        TextStreamMode::Word,
+        &mut out,
+        limits.max_output_bytes,
+    )?;
 
-    let names = zip.entry_names();
-    let mut aux: Vec<String> = names
+    let mut aux: Vec<String> = zip
+        .entry_names()
         .into_iter()
         .filter(|name| is_word_auxiliary_xml(name))
         .collect();
@@ -36,7 +42,13 @@ pub(super) fn extract_docx(
             break;
         }
         if let Some(bytes) = zip.read_entry_optional(path, &entry)? {
-            extract_word_xml(&bytes, path, &mut out, limits.max_output_bytes)?;
+            extract_ooxml_text_stream(
+                &bytes,
+                path,
+                TextStreamMode::Word,
+                &mut out,
+                limits.max_output_bytes,
+            )?;
         }
     }
 
@@ -122,9 +134,12 @@ pub(super) fn extract_pptx(
 
     let pres_path = resolve_root_office_document(&mut zip, path)?
         .unwrap_or_else(|| "ppt/presentation.xml".to_string());
-    let slides = resolve_pptx_slides(&mut zip, path, &pres_path)?;
-    if slides.is_empty() {
-        return Err(doc_err(path, "no slides found in PPTX archive"));
+    let (has_presentation, slides) = resolve_pptx_slides(&mut zip, path, &pres_path)?;
+    if !has_presentation && slides.is_empty() {
+        return Err(doc_err(
+            path,
+            "no presentation or slides found in PPTX archive",
+        ));
     }
 
     for (idx, slide_path) in slides.into_iter().enumerate() {
@@ -135,10 +150,10 @@ pub(super) fn extract_pptx(
             continue;
         };
         let mut slide_text = String::new();
-        extract_drawing_xml(
+        extract_ooxml_text_stream(
             &slide_bytes,
             path,
-            false,
+            TextStreamMode::PresentationSlide,
             &mut slide_text,
             limits.max_output_bytes.saturating_sub(out.len()),
         )?;
@@ -148,10 +163,10 @@ pub(super) fn extract_pptx(
             && let Some(notes_path) = resolve_slide_notes_path(&mut zip, path, &slide_path)?
             && let Some(notes_bytes) = zip.read_entry_optional(path, &notes_path)?
         {
-            extract_drawing_xml(
+            extract_ooxml_text_stream(
                 &notes_bytes,
                 path,
-                true,
+                TextStreamMode::PresentationNotes,
                 &mut notes_text,
                 limits
                     .max_output_bytes
@@ -183,98 +198,44 @@ pub(super) fn extract_pptx(
     Ok(out)
 }
 
-fn resolve_pptx_slides(
-    zip: &mut BoundedZip,
-    doc_path: &Path,
-    pres_path: &str,
-) -> Result<Vec<String>, InterpreterError> {
-    let pres_dir = parent_zip_dir(pres_path);
-    let mut resolved = Vec::new();
-    if let Some(pres_bytes) = zip.read_entry_optional(doc_path, pres_path)? {
-        let rels_path = rels_path_for(pres_path);
-        let rels = match zip.read_entry_optional(doc_path, &rels_path)? {
-            Some(bytes) => parse_relationships(&bytes, doc_path)?,
-            None => HashMap::new(),
-        };
-        let text = decode_xml_bytes(&pres_bytes);
-        let mut reader = xml_reader(&text);
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                    if local_name(e.name().as_ref()) == "sldId" =>
-                {
-                    let mut rid = None;
-                    for attr in e.attributes().flatten() {
-                        if local_name(attr.key.as_ref()) == "id" && attr.key.as_ref().contains(':')
-                        {
-                            rid = Some(
-                                attr.normalized_value(XmlVersion::default())
-                                    .unwrap_or_default()
-                                    .into_owned(),
-                            );
-                        }
-                    }
-                    if let Some(rid) = rid
-                        && let Some(rel) = rels.get(&rid)
-                        && !rel.is_external
-                        && let Some(target_path) = resolve_zip_path(pres_dir, &rel.target)
-                    {
-                        resolved.push(target_path);
-                    }
-                }
-                Ok(Event::Eof) => break,
-                Err(e) => {
-                    return Err(doc_err(
-                        doc_path,
-                        format!("invalid XML in presentation: {e}"),
-                    ));
-                }
-                _ => {}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextStreamMode {
+    Word,
+    PresentationSlide,
+    PresentationNotes,
+}
+
+impl TextStreamMode {
+    fn format_label(self) -> &'static str {
+        match self {
+            Self::Word => "DOCX",
+            Self::PresentationSlide | Self::PresentationNotes => "PPTX",
+        }
+    }
+
+    fn should_skip_start(self, name: &str, e: &BytesStart<'_>) -> bool {
+        match self {
+            Self::Word => matches!(name, "del" | "instrText" | "delInstrText"),
+            Self::PresentationSlide => false,
+            Self::PresentationNotes => {
+                name == "fld"
+                    && e.attributes().flatten().any(|attr| {
+                        local_name(attr.key.as_ref()) == "type"
+                            && attr
+                                .normalized_value(XmlVersion::default())
+                                .ok()
+                                .is_some_and(|v| v.eq_ignore_ascii_case("slidenum"))
+                    })
             }
         }
     }
-    if !resolved.is_empty() {
-        return Ok(resolved);
-    }
-
-    let mut fallback: Vec<String> = zip
-        .entry_names()
-        .into_iter()
-        .filter(|n| {
-            let lower = n.to_ascii_lowercase();
-            lower.starts_with("ppt/slides/slide") && lower.ends_with(".xml")
-        })
-        .collect();
-    fallback.sort_by_key(|name| (trailing_number(name), name.clone()));
-    Ok(fallback)
 }
 
-fn resolve_slide_notes_path(
-    zip: &mut BoundedZip,
-    doc_path: &Path,
-    slide_path: &str,
-) -> Result<Option<String>, InterpreterError> {
-    let rels_path = rels_path_for(slide_path);
-    let Some(bytes) = zip.read_entry_optional(doc_path, &rels_path)? else {
-        return Ok(None);
-    };
-    let rels = parse_relationships(&bytes, doc_path)?;
-    let slide_dir = parent_zip_dir(slide_path);
-    for rel in rels.values() {
-        if !rel.is_external
-            && rel.rel_type.ends_with("/notesSlide")
-            && let Some(target) = resolve_zip_path(slide_dir, &rel.target)
-        {
-            return Ok(Some(target));
-        }
-    }
-    Ok(None)
-}
-
-fn extract_drawing_xml(
+/// Shared paragraph, table, and text-run walker for WordprocessingML and DrawingML XML.
+fn extract_ooxml_text_stream(
     xml: &[u8],
     doc_path: &Path,
-    skip_slidenum_fields: bool,
+    mode: TextStreamMode,
     out: &mut String,
     max_output: usize,
 ) -> Result<(), InterpreterError> {
@@ -288,6 +249,10 @@ fn extract_drawing_xml(
     let mut cell_has_para = false;
     let mut para_has_content = false;
 
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+
     loop {
         if out.len() >= max_output {
             break;
@@ -298,17 +263,8 @@ fn extract_drawing_xml(
                 let name = local_name(qname.as_ref());
                 if skip_depth > 0 {
                     skip_depth += 1;
-                } else if skip_slidenum_fields && name == "fld" {
-                    let is_slidenum = e.attributes().flatten().any(|attr| {
-                        local_name(attr.key.as_ref()) == "type"
-                            && attr
-                                .normalized_value(XmlVersion::default())
-                                .ok()
-                                .is_some_and(|v| v.eq_ignore_ascii_case("slidenum"))
-                    });
-                    if is_slidenum {
-                        skip_depth = 1;
-                    }
+                } else if mode.should_skip_start(name, &e) {
+                    skip_depth = 1;
                 } else {
                     match name {
                         "tr" => {
@@ -339,9 +295,18 @@ fn extract_drawing_xml(
                 }
             }
             Ok(Event::Empty(e)) => {
-                if skip_depth == 0 && local_name(e.name().as_ref()) == "br" {
-                    out.push('\n');
-                    para_has_content = true;
+                if skip_depth == 0 {
+                    match local_name(e.name().as_ref()) {
+                        "tab" if mode == TextStreamMode::Word => {
+                            out.push('\t');
+                            para_has_content = true;
+                        }
+                        "br" | "cr" => {
+                            out.push('\n');
+                            para_has_content = true;
+                        }
+                        _ => {}
+                    }
                 }
             }
             Ok(Event::Text(e)) => {
@@ -392,12 +357,106 @@ fn extract_drawing_xml(
             }
             Ok(Event::Eof) => break,
             Err(e) => {
-                return Err(doc_err(doc_path, format!("invalid XML in PPTX: {e}")));
+                return Err(doc_err(
+                    doc_path,
+                    format!("invalid XML in {}: {e}", mode.format_label()),
+                ));
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+fn resolve_pptx_slides(
+    zip: &mut BoundedZip,
+    doc_path: &Path,
+    pres_path: &str,
+) -> Result<(bool, Vec<String>), InterpreterError> {
+    let pres_dir = parent_zip_dir(pres_path);
+    let mut resolved = Vec::new();
+    let has_presentation = if let Some(pres_bytes) = zip.read_entry_optional(doc_path, pres_path)? {
+        let rels_path = rels_path_for(pres_path);
+        let rels = match zip.read_entry_optional(doc_path, &rels_path)? {
+            Some(bytes) => parse_relationships(&bytes, doc_path)?,
+            None => HashMap::new(),
+        };
+        let text = decode_xml_bytes(&pres_bytes);
+        let mut reader = xml_reader(&text);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(e)) | Ok(Event::Empty(e))
+                    if local_name(e.name().as_ref()) == "sldId" =>
+                {
+                    let mut rid = None;
+                    for attr in e.attributes().flatten() {
+                        if local_name(attr.key.as_ref()) == "id" && attr.key.as_ref().contains(':')
+                        {
+                            rid = Some(
+                                attr.normalized_value(XmlVersion::default())
+                                    .unwrap_or_default()
+                                    .into_owned(),
+                            );
+                        }
+                    }
+                    if let Some(rid) = rid
+                        && let Some(rel) = rels.get(&rid)
+                        && !rel.is_external
+                        && let Some(target_path) = resolve_zip_path(pres_dir, &rel.target)
+                    {
+                        resolved.push(target_path);
+                    }
+                }
+                Ok(Event::Eof) => break,
+                Err(e) => {
+                    return Err(doc_err(
+                        doc_path,
+                        format!("invalid XML in presentation: {e}"),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        true
+    } else {
+        false
+    };
+    if !resolved.is_empty() {
+        return Ok((has_presentation, resolved));
+    }
+
+    let mut fallback: Vec<String> = zip
+        .entry_names()
+        .into_iter()
+        .filter(|n| {
+            let lower = n.to_ascii_lowercase();
+            lower.starts_with("ppt/slides/slide") && lower.ends_with(".xml")
+        })
+        .collect();
+    fallback.sort_by_key(|name| (trailing_number(name), name.clone()));
+    Ok((has_presentation, fallback))
+}
+
+fn resolve_slide_notes_path(
+    zip: &mut BoundedZip,
+    doc_path: &Path,
+    slide_path: &str,
+) -> Result<Option<String>, InterpreterError> {
+    let rels_path = rels_path_for(slide_path);
+    let Some(bytes) = zip.read_entry_optional(doc_path, &rels_path)? else {
+        return Ok(None);
+    };
+    let rels = parse_relationships(&bytes, doc_path)?;
+    let slide_dir = parent_zip_dir(slide_path);
+    for rel in rels.values() {
+        if !rel.is_external
+            && rel.rel_type.ends_with("/notesSlide")
+            && let Some(target) = resolve_zip_path(slide_dir, &rel.target)
+        {
+            return Ok(Some(target));
+        }
+    }
+    Ok(None)
 }
 
 fn resolve_xlsx_sheets(
@@ -802,13 +861,13 @@ fn resolve_root_office_document(
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Relationship {
-    pub rel_type: String,
-    pub target: String,
-    pub is_external: bool,
+struct Relationship {
+    rel_type: String,
+    target: String,
+    is_external: bool,
 }
 
-pub(super) fn parse_relationships(
+fn parse_relationships(
     xml: &[u8],
     doc_path: &Path,
 ) -> Result<HashMap<String, Relationship>, InterpreterError> {
@@ -863,7 +922,36 @@ pub(super) fn parse_relationships(
     Ok(map)
 }
 
-pub(super) fn append_core_properties(
+#[derive(Clone, Copy)]
+enum CorePropField {
+    Title,
+    Subject,
+    Creator,
+    Keywords,
+}
+
+impl CorePropField {
+    fn from_local_name(name: &str) -> Option<Self> {
+        match name {
+            "title" => Some(Self::Title),
+            "subject" => Some(Self::Subject),
+            "creator" => Some(Self::Creator),
+            "keywords" => Some(Self::Keywords),
+            _ => None,
+        }
+    }
+
+    fn slot(self) -> usize {
+        match self {
+            Self::Title => 0,
+            Self::Subject => 1,
+            Self::Creator => 2,
+            Self::Keywords => 3,
+        }
+    }
+}
+
+fn append_core_properties(
     zip: &mut BoundedZip,
     doc_path: &Path,
     out: &mut String,
@@ -874,36 +962,20 @@ pub(super) fn append_core_properties(
     };
     let text = decode_xml_bytes(&bytes);
     let mut reader = xml_reader(&text);
-    let mut field: Option<&'static str> = None;
-    let mut title = String::new();
-    let mut subject = String::new();
-    let mut creator = String::new();
-    let mut keywords = String::new();
+    let mut field: Option<CorePropField> = None;
+    let mut values: [String; 4] = Default::default();
 
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
-                field = match local_name(e.name().as_ref()) {
-                    "title" => Some("title"),
-                    "subject" => Some("subject"),
-                    "creator" => Some("creator"),
-                    "keywords" => Some("keywords"),
-                    _ => None,
-                };
+                field = CorePropField::from_local_name(local_name(e.name().as_ref()));
             }
             Ok(Event::End(_)) => field = None,
             Ok(Event::Text(e)) => {
                 if let Some(f) = field {
-                    let value = e.xml_content(XmlVersion::default());
-                    let target = match f {
-                        "title" => &mut title,
-                        "subject" => &mut subject,
-                        "creator" => &mut creator,
-                        "keywords" => &mut keywords,
-                        _ => continue,
-                    };
+                    let target = &mut values[f.slot()];
                     if target.len() < 4096 {
-                        target.push_str(&value);
+                        target.push_str(&e.xml_content(XmlVersion::default()));
                     }
                 }
             }
@@ -911,13 +983,7 @@ pub(super) fn append_core_properties(
                 if let Some(f) = field
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    let target = match f {
-                        "title" => &mut title,
-                        "subject" => &mut subject,
-                        "creator" => &mut creator,
-                        "keywords" => &mut keywords,
-                        _ => continue,
-                    };
+                    let target = &mut values[f.slot()];
                     if target.len() < 4096 {
                         target.push_str(&decoded);
                     }
@@ -929,7 +995,7 @@ pub(super) fn append_core_properties(
         }
     }
 
-    for value in [&title, &subject, &creator, &keywords] {
+    for value in &values {
         let trimmed = value.trim();
         if !trimmed.is_empty() && out.len() < max_output {
             if !out.is_empty() && !out.ends_with('\n') {
@@ -942,185 +1008,7 @@ pub(super) fn append_core_properties(
     Ok(())
 }
 
-fn extract_word_xml(
-    xml: &[u8],
-    doc_path: &Path,
-    out: &mut String,
-    max_output: usize,
-) -> Result<(), InterpreterError> {
-    let text = decode_xml_bytes(xml);
-    let mut reader = xml_reader(&text);
-    let mut skip_depth: usize = 0;
-    let mut in_text = false;
-    let mut in_row = false;
-    let mut cell_index_in_row: usize = 0;
-    let mut in_cell = false;
-    let mut cell_has_para = false;
-    let mut para_has_content = false;
-
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-
-    loop {
-        if out.len() >= max_output {
-            break;
-        }
-        match reader.read_event() {
-            Ok(Event::Start(e)) => {
-                let qname = e.name();
-                let name = local_name(qname.as_ref());
-                if skip_depth > 0 {
-                    skip_depth += 1;
-                } else if matches!(name, "del" | "instrText" | "delInstrText") {
-                    skip_depth = 1;
-                } else {
-                    match name {
-                        "tr" => {
-                            in_row = true;
-                            cell_index_in_row = 0;
-                        }
-                        "tc" => {
-                            if in_row && cell_index_in_row > 0 && !out.ends_with('\t') {
-                                out.push('\t');
-                            }
-                            in_cell = true;
-                            cell_has_para = false;
-                            cell_index_in_row += 1;
-                        }
-                        "p" => {
-                            if in_cell
-                                && cell_has_para
-                                && !out.ends_with(' ')
-                                && !out.ends_with('\t')
-                            {
-                                out.push(' ');
-                            }
-                            para_has_content = false;
-                        }
-                        "t" => in_text = true,
-                        _ => {}
-                    }
-                }
-            }
-            Ok(Event::Empty(e)) => {
-                if skip_depth == 0 {
-                    match local_name(e.name().as_ref()) {
-                        "tab" => {
-                            out.push('\t');
-                            para_has_content = true;
-                        }
-                        "br" | "cr" => {
-                            out.push('\n');
-                            para_has_content = true;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Ok(Event::Text(e)) => {
-                if skip_depth == 0 && in_text {
-                    let value = e.xml_content(XmlVersion::default());
-                    out.push_str(&value);
-                    if !value.is_empty() {
-                        para_has_content = true;
-                    }
-                }
-            }
-            Ok(Event::GeneralRef(e)) => {
-                if skip_depth == 0
-                    && in_text
-                    && let Some(decoded) = decode_xml_ref(&e)
-                {
-                    out.push_str(&decoded);
-                    para_has_content = true;
-                }
-            }
-            Ok(Event::End(e)) => {
-                let qname = e.name();
-                let name = local_name(qname.as_ref());
-                if skip_depth > 0 {
-                    skip_depth -= 1;
-                } else {
-                    match name {
-                        "t" => in_text = false,
-                        "p" => {
-                            if in_cell {
-                                if para_has_content {
-                                    cell_has_para = true;
-                                }
-                            } else if para_has_content && !out.ends_with('\n') {
-                                out.push('\n');
-                            }
-                        }
-                        "tc" => in_cell = false,
-                        "tr" => {
-                            in_row = false;
-                            if !out.ends_with('\n') {
-                                out.push('\n');
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => {
-                return Err(doc_err(doc_path, format!("invalid XML in DOCX: {e}")));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn decode_xml_bytes(bytes: &[u8]) -> Cow<'_, str> {
-    if let Some((enc, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
-        let (decoded, _, _) = enc.decode(&bytes[bom_len..]);
-        return decoded;
-    }
-    String::from_utf8_lossy(bytes)
-}
-
-pub(super) fn xml_reader(text: &str) -> Reader<&[u8]> {
-    let mut reader = Reader::from_str(text);
-    reader.config_mut().trim_text(false);
-    reader.config_mut().check_end_names = false;
-    reader
-}
-
-pub(super) fn local_name(full: &str) -> &str {
-    match full.rfind(':') {
-        Some(idx) => &full[idx + 1..],
-        None => full,
-    }
-}
-
-pub(super) fn decode_xml_ref(e: &BytesRef<'_>) -> Option<String> {
-    if let Ok(Some(ch)) = e.resolve_char_ref() {
-        return Some(ch.to_string());
-    }
-    match e.as_ref() {
-        "amp" => Some("&".into()),
-        "lt" => Some("<".into()),
-        "gt" => Some(">".into()),
-        "quot" => Some("\"".into()),
-        "apos" => Some("'".into()),
-        "nbsp" => Some(" ".into()),
-        "mdash" => Some("\u{2014}".into()),
-        "ndash" => Some("\u{2013}".into()),
-        "rsquo" => Some("\u{2019}".into()),
-        "lsquo" => Some("\u{2018}".into()),
-        "rdquo" => Some("\u{201D}".into()),
-        "ldquo" => Some("\u{201C}".into()),
-        "hellip" => Some("\u{2026}".into()),
-        "copy" => Some("\u{00A9}".into()),
-        _ => None,
-    }
-}
-
-#[allow(dead_code)]
-pub(super) fn rels_path_for(part_path: &str) -> String {
+fn rels_path_for(part_path: &str) -> String {
     let dir = parent_zip_dir(part_path);
     let file = part_path.rsplit('/').next().unwrap_or(part_path);
     if dir.is_empty() {

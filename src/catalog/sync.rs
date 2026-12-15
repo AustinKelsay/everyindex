@@ -241,7 +241,8 @@ impl Catalog {
                     | SourceKind::AppleMail
                     | SourceKind::AppleVoiceMemos
                     | SourceKind::AppleNotes
-            ) && scanned.media_kind != ItemMediaKind::Text;
+            ) && (scanned.media_kind != ItemMediaKind::Text
+                || document::eligible(&scanned));
             if let Some(existing) = existing
                 && existing.status == ItemStatus::Active
                 && native_media

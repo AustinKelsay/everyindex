@@ -1,6 +1,6 @@
-//! EPUB 2 / EPUB 3 ebook extractor.
+//! EPUB 2 / EPUB 3 ebook Interpreter.
 
-use super::ooxml::{decode_xml_bytes, decode_xml_ref, local_name, xml_reader};
+use super::xml::{decode_xml_bytes, decode_xml_ref, local_name, xml_reader};
 use super::{
     BoundedZip, ExtractionLimits, doc_err, normalize_zip_path, parent_zip_dir, resolve_zip_path,
 };
@@ -115,7 +115,7 @@ fn parse_opf(xml: &[u8], opf_path: &str, doc_path: &Path) -> Result<OpfPackage, 
     let mut reader = xml_reader(&text);
 
     let mut in_metadata = false;
-    let mut meta_field: Option<&'static str> = None;
+    let mut in_meta_field = false;
     let mut meta_buf = String::new();
     let mut metadata = Vec::new();
     let mut manifest: HashMap<String, (String, String)> = HashMap::new();
@@ -130,12 +130,7 @@ fn parse_opf(xml: &[u8], opf_path: &str, doc_path: &Path) -> Result<OpfPackage, 
                 match name {
                     "metadata" => in_metadata = true,
                     "title" | "creator" | "subject" | "description" if in_metadata => {
-                        meta_field = Some(match name {
-                            "title" => "title",
-                            "creator" => "creator",
-                            "subject" => "subject",
-                            _ => "description",
-                        });
+                        in_meta_field = true;
                         meta_buf.clear();
                     }
                     "item" => {
@@ -156,12 +151,12 @@ fn parse_opf(xml: &[u8], opf_path: &str, doc_path: &Path) -> Result<OpfPackage, 
                 }
             }
             Ok(Event::Text(e)) => {
-                if meta_field.is_some() && meta_buf.len() < 4096 {
+                if in_meta_field && meta_buf.len() < 4096 {
                     meta_buf.push_str(&e.xml_content(XmlVersion::default()));
                 }
             }
             Ok(Event::GeneralRef(e)) => {
-                if meta_field.is_some()
+                if in_meta_field
                     && meta_buf.len() < 4096
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
@@ -174,14 +169,13 @@ fn parse_opf(xml: &[u8], opf_path: &str, doc_path: &Path) -> Result<OpfPackage, 
                 if name == "metadata" {
                     in_metadata = false;
                 }
-                if meta_field.is_some()
-                    && matches!(name, "title" | "creator" | "subject" | "description")
+                if in_meta_field && matches!(name, "title" | "creator" | "subject" | "description")
                 {
                     let trimmed = meta_buf.trim();
                     if !trimmed.is_empty() {
                         metadata.push(trimmed.to_string());
                     }
-                    meta_field = None;
+                    in_meta_field = false;
                     meta_buf.clear();
                 }
             }
@@ -301,7 +295,12 @@ fn parse_encrypted_uris(
                 }
             }
             Ok(Event::Eof) => break,
-            Err(_) => break,
+            Err(e) => {
+                return Err(doc_err(
+                    doc_path,
+                    format!("invalid XML in META-INF/encryption.xml: {e}"),
+                ));
+            }
             _ => {}
         }
     }

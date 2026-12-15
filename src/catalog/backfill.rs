@@ -21,8 +21,8 @@ use super::{Catalog, Result, SyncItemError};
 
 use crate::connector::{Connector, ItemMediaKind, MaterializedItem, ScannedItem};
 use crate::interpreter::{
-    AlignedSegmentTranscript, DocumentFormat, Interpretation, InterpretationKind, InterpreterSuite,
-    MediaProbe, VideoSegmentSpec, document, markdown, plan_segments, probe_media,
+    AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite, MediaProbe,
+    VideoSegmentSpec, document, markdown, plan_segments, probe_media,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::Path;
@@ -167,7 +167,7 @@ impl Catalog {
 
         // Phase 4: Compute outputs for each needed stage while `materialized` is alive.
         let mut document_output: Option<String> = None;
-        if need_document && let Some(format) = DocumentFormat::detect_for_text_item(local_path) {
+        if need_document && let Some(format) = document::detect_for_text_item(local_path) {
             match interpreters.document().extract_text(local_path, format) {
                 Ok(text) => document_output = Some(text),
                 Err(err) => {
@@ -681,12 +681,27 @@ impl Catalog {
             return Ok(false);
         }
         if !document::eligible(scanned) {
-            if document::is_explicit_plain_text_extension(Path::new(&scanned.relative_path)) {
+            if crate::connector::is_explicit_plain_text_extension(Path::new(&scanned.relative_path))
+            {
                 return Ok(false);
             }
             let has_doc_row = self.count_item_interpretations(item_id, "document_text", false)?;
             if has_doc_row == 0 {
-                return Ok(false);
+                let legacy_raw_rtf: Option<String> = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT content FROM interpretations
+                         WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'text'
+                         ORDER BY id ASC LIMIT 1",
+                    )?
+                    .query_row(params![item_id], |row| row.get(0))
+                    .optional()?;
+                let looks_like_rtf = legacy_raw_rtf.as_deref().is_some_and(|c| {
+                    document::strip_utf8_bom_and_ws(c.as_bytes()).starts_with(b"{\\rtf")
+                });
+                if !looks_like_rtf {
+                    return Ok(false);
+                }
             }
         }
         let existing_match: i64 = self

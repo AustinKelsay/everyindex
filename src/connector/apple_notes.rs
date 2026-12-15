@@ -302,7 +302,7 @@ impl AppleNotesConnector {
         for file in media_files(&self.root)? {
             let Some(kind) = LocalFolderConnector::classify_extension(&file).filter(|k| {
                 matches!(k, ItemMediaKind::Image | ItemMediaKind::Pdf)
-                    || crate::interpreter::DocumentFormat::from_path(&file).is_some()
+                    || crate::connector::DocumentFormat::from_path(&file).is_some()
             }) else {
                 continue;
             };

@@ -252,7 +252,7 @@ impl InterpreterSuite {
     ) -> Result<Option<Interpretation>, InterpreterError> {
         match media_kind {
             ItemMediaKind::Text => {
-                if let Some(format) = DocumentFormat::detect_for_text_item(path) {
+                if let Some(format) = document::detect_for_text_item(path) {
                     let content = self.document.extract_text(path, format)?;
                     Ok(Some(Interpretation {
                         interpreter_name: self.document.name().to_string(),

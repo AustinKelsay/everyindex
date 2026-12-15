@@ -1,4 +1,4 @@
-//! Stateful pure-Rust RTF (Rich Text Format) text extractor.
+//! Stateful pure-Rust RTF (Rich Text Format) Interpreter.
 
 use super::{ExtractionLimits, doc_err, strip_utf8_bom_and_ws};
 use crate::interpreter::InterpreterError;
@@ -23,6 +23,118 @@ enum GroupKind {
 struct GroupState {
     kind: GroupKind,
     uc: usize,
+}
+
+struct RtfSink {
+    encoding: &'static Encoding,
+    info_out: String,
+    body_out: String,
+    hex_buf: Vec<u8>,
+    pending_high_surrogate: Option<u16>,
+}
+
+impl RtfSink {
+    fn new() -> Self {
+        Self {
+            encoding: WINDOWS_1252,
+            info_out: String::new(),
+            body_out: String::new(),
+            hex_buf: Vec::new(),
+            pending_high_surrogate: None,
+        }
+    }
+
+    fn total_len(&self) -> usize {
+        self.body_out.len() + self.info_out.len()
+    }
+
+    fn push_char(&mut self, ch: char, kind: GroupKind) {
+        match kind {
+            GroupKind::Body => self.body_out.push(ch),
+            GroupKind::InfoField => {
+                if self.info_out.len() < 4096 {
+                    self.info_out.push(ch);
+                }
+            }
+            GroupKind::Skip | GroupKind::Info => {}
+        }
+    }
+
+    fn push_str(&mut self, s: &str, kind: GroupKind) {
+        match kind {
+            GroupKind::Body => self.body_out.push_str(s),
+            GroupKind::InfoField => {
+                if self.info_out.len() < 4096 {
+                    self.info_out.push_str(s);
+                }
+            }
+            GroupKind::Skip | GroupKind::Info => {}
+        }
+    }
+
+    fn flush_hex(&mut self, kind: GroupKind) {
+        if self.hex_buf.is_empty() {
+            return;
+        }
+        let (decoded, _, _) = self.encoding.decode(&self.hex_buf);
+        let text = decoded.into_owned();
+        self.hex_buf.clear();
+        self.push_str(&text, kind);
+    }
+
+    fn flush_surrogate(&mut self, kind: GroupKind) {
+        if self.pending_high_surrogate.take().is_some() {
+            self.push_char('\u{FFFD}', kind);
+        }
+    }
+
+    fn flush_all(&mut self, kind: GroupKind) {
+        self.flush_hex(kind);
+        self.flush_surrogate(kind);
+    }
+
+    fn push_encoded_byte(&mut self, byte: u8, kind: GroupKind) {
+        if matches!(kind, GroupKind::Body | GroupKind::InfoField) {
+            self.flush_surrogate(kind);
+            self.hex_buf.push(byte);
+        }
+    }
+
+    fn emit_utf16_unit(&mut self, unit: u16, kind: GroupKind) {
+        if (0xD800..=0xDBFF).contains(&unit) {
+            if self.pending_high_surrogate.is_some() {
+                self.push_char('\u{FFFD}', kind);
+            }
+            self.pending_high_surrogate = Some(unit);
+        } else if (0xDC00..=0xDFFF).contains(&unit) {
+            if let Some(hi) = self.pending_high_surrogate.take() {
+                let cp = 0x10000 + (((u32::from(hi) - 0xD800) << 10) | (u32::from(unit) - 0xDC00));
+                let ch = char::from_u32(cp).unwrap_or('\u{FFFD}');
+                self.push_char(ch, kind);
+            } else {
+                self.push_char('\u{FFFD}', kind);
+            }
+        } else {
+            self.flush_surrogate(kind);
+            let ch = char::from_u32(u32::from(unit)).unwrap_or('\u{FFFD}');
+            self.push_char(ch, kind);
+        }
+    }
+
+    fn finish(mut self, final_kind: GroupKind) -> String {
+        self.flush_all(final_kind);
+        if self.info_out.trim().is_empty() {
+            self.body_out
+        } else if self.body_out.trim().is_empty() {
+            self.info_out
+        } else {
+            format!(
+                "{}\n\n{}",
+                self.info_out.trim(),
+                self.body_out.trim_start_matches('\n')
+            )
+        }
+    }
 }
 
 pub(super) fn extract_rtf(
@@ -54,16 +166,12 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
         kind: GroupKind::Body,
         uc: 1,
     }];
-    let mut encoding: &'static Encoding = WINDOWS_1252;
-    let mut info_out = String::new();
-    let mut body_out = String::new();
-    let mut hex_buf: Vec<u8> = Vec::new();
-    let mut pending_high_surrogate: Option<u16> = None;
+    let mut sink = RtfSink::new();
     let mut skip_fallback_chars: usize = 0;
     let mut ignorable_next = false;
 
     let mut i = 0usize;
-    while i < bytes.len() && body_out.len() + info_out.len() < max_output {
+    while i < bytes.len() && sink.total_len() < max_output {
         let cur = *stack.last().unwrap_or(&GroupState {
             kind: GroupKind::Body,
             uc: 1,
@@ -72,19 +180,7 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
 
         match b {
             b'{' => {
-                flush_hex(
-                    &mut hex_buf,
-                    encoding,
-                    cur.kind,
-                    &mut info_out,
-                    &mut body_out,
-                );
-                flush_surrogate(
-                    &mut pending_high_surrogate,
-                    cur.kind,
-                    &mut info_out,
-                    &mut body_out,
-                );
+                sink.flush_all(cur.kind);
                 skip_fallback_chars = 0;
                 ignorable_next = false;
                 if stack.len() < 1024 {
@@ -96,26 +192,14 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                 i += 1;
             }
             b'}' => {
-                flush_hex(
-                    &mut hex_buf,
-                    encoding,
-                    cur.kind,
-                    &mut info_out,
-                    &mut body_out,
-                );
-                flush_surrogate(
-                    &mut pending_high_surrogate,
-                    cur.kind,
-                    &mut info_out,
-                    &mut body_out,
-                );
+                sink.flush_all(cur.kind);
                 skip_fallback_chars = 0;
                 ignorable_next = false;
                 if cur.kind == GroupKind::InfoField
-                    && !info_out.is_empty()
-                    && !info_out.ends_with('\n')
+                    && !sink.info_out.is_empty()
+                    && !sink.info_out.ends_with('\n')
                 {
-                    info_out.push('\n');
+                    sink.info_out.push('\n');
                 }
                 if stack.len() > 1 {
                     stack.pop();
@@ -132,7 +216,6 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                 }
                 let next = bytes[i];
                 if next == b'\'' {
-                    // Hex escape: \'hh
                     i += 1;
                     if i + 1 < bytes.len()
                         && let (Some(hi), Some(lo)) =
@@ -141,26 +224,14 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                         i += 2;
                         if skip_fallback_chars > 0 {
                             skip_fallback_chars -= 1;
-                        } else if matches!(cur.kind, GroupKind::Body | GroupKind::InfoField) {
-                            flush_surrogate(
-                                &mut pending_high_surrogate,
-                                cur.kind,
-                                &mut info_out,
-                                &mut body_out,
-                            );
-                            hex_buf.push((hi << 4) | lo);
+                        } else {
+                            sink.push_encoded_byte((hi << 4) | lo, cur.kind);
                         }
                     }
                     continue;
                 }
 
-                flush_hex(
-                    &mut hex_buf,
-                    encoding,
-                    cur.kind,
-                    &mut info_out,
-                    &mut body_out,
-                );
+                sink.flush_hex(cur.kind);
 
                 if next == b'*' {
                     ignorable_next = true;
@@ -172,31 +243,20 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                 }
 
                 if !next.is_ascii_alphabetic() {
-                    // Control symbol.
-                    flush_surrogate(
-                        &mut pending_high_surrogate,
-                        cur.kind,
-                        &mut info_out,
-                        &mut body_out,
-                    );
+                    sink.flush_surrogate(cur.kind);
                     skip_fallback_chars = 0;
                     ignorable_next = false;
                     match next {
-                        b'\\' | b'{' | b'}' => {
-                            push_char(next as char, cur.kind, &mut info_out, &mut body_out);
-                        }
-                        b'~' => push_char(' ', cur.kind, &mut info_out, &mut body_out),
-                        b'_' => push_char('-', cur.kind, &mut info_out, &mut body_out),
-                        b'\r' | b'\n' => {
-                            push_char('\n', cur.kind, &mut info_out, &mut body_out);
-                        }
+                        b'\\' | b'{' | b'}' => sink.push_char(next as char, cur.kind),
+                        b'~' => sink.push_char(' ', cur.kind),
+                        b'_' => sink.push_char('-', cur.kind),
+                        b'\r' | b'\n' => sink.push_char('\n', cur.kind),
                         _ => {}
                     }
                     i += 1;
                     continue;
                 }
 
-                // Control word: ASCII letters + optional signed integer parameter + optional space delimiter.
                 let word_start = i;
                 while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
                     i += 1;
@@ -237,24 +297,13 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                     ignorable_next = false;
                     let unit = (code as i32 & 0xFFFF) as u16;
                     if matches!(cur.kind, GroupKind::Body | GroupKind::InfoField) {
-                        emit_utf16_unit(
-                            unit,
-                            &mut pending_high_surrogate,
-                            cur.kind,
-                            &mut info_out,
-                            &mut body_out,
-                        );
+                        sink.emit_utf16_unit(unit, cur.kind);
                     }
                     skip_fallback_chars = cur.uc;
                     continue;
                 }
 
-                flush_surrogate(
-                    &mut pending_high_surrogate,
-                    cur.kind,
-                    &mut info_out,
-                    &mut body_out,
-                );
+                sink.flush_surrogate(cur.kind);
                 skip_fallback_chars = 0;
 
                 if ignorable_next {
@@ -275,11 +324,11 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                         if let Some(cp) = param
                             && let Some(enc) = codepage_to_encoding(cp)
                         {
-                            encoding = enc;
+                            sink.encoding = enc;
                         }
                     }
-                    b"mac" => encoding = MACINTOSH,
-                    b"ansi" | b"pc" | b"pca" => encoding = WINDOWS_1252,
+                    b"mac" => sink.encoding = MACINTOSH,
+                    b"ansi" | b"pc" | b"pca" => sink.encoding = WINDOWS_1252,
                     b"info" => {
                         if cur.kind != GroupKind::Skip
                             && let Some(top) = stack.last_mut()
@@ -300,25 +349,25 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                         }
                     }
                     b"par" | b"line" | b"page" | b"column" | b"sect" | b"row" => {
-                        push_char('\n', cur.kind, &mut info_out, &mut body_out);
+                        sink.push_char('\n', cur.kind);
                     }
-                    b"tab" => push_char('\t', cur.kind, &mut info_out, &mut body_out),
+                    b"tab" => sink.push_char('\t', cur.kind),
                     b"cell" => {
                         if cur.kind == GroupKind::Body
-                            && !body_out.is_empty()
-                            && !body_out.ends_with('\n')
-                            && !body_out.ends_with('\t')
+                            && !sink.body_out.is_empty()
+                            && !sink.body_out.ends_with('\n')
+                            && !sink.body_out.ends_with('\t')
                         {
-                            body_out.push('\t');
+                            sink.body_out.push('\t');
                         }
                     }
-                    b"emdash" => push_char('\u{2014}', cur.kind, &mut info_out, &mut body_out),
-                    b"endash" => push_char('\u{2013}', cur.kind, &mut info_out, &mut body_out),
-                    b"lquote" => push_char('\u{2018}', cur.kind, &mut info_out, &mut body_out),
-                    b"rquote" => push_char('\u{2019}', cur.kind, &mut info_out, &mut body_out),
-                    b"ldblquote" => push_char('\u{201C}', cur.kind, &mut info_out, &mut body_out),
-                    b"rdblquote" => push_char('\u{201D}', cur.kind, &mut info_out, &mut body_out),
-                    b"bullet" => push_char('\u{2022}', cur.kind, &mut info_out, &mut body_out),
+                    b"emdash" => sink.push_char('\u{2014}', cur.kind),
+                    b"endash" => sink.push_char('\u{2013}', cur.kind),
+                    b"lquote" => sink.push_char('\u{2018}', cur.kind),
+                    b"rquote" => sink.push_char('\u{2019}', cur.kind),
+                    b"ldblquote" => sink.push_char('\u{201C}', cur.kind),
+                    b"rdblquote" => sink.push_char('\u{201D}', cur.kind),
+                    b"bullet" => sink.push_char('\u{2022}', cur.kind),
                     _ => {}
                 }
             }
@@ -331,43 +380,13 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                 }
                 if matches!(cur.kind, GroupKind::Body | GroupKind::InfoField) {
                     if b < 0x80 {
-                        flush_hex(
-                            &mut hex_buf,
-                            encoding,
-                            cur.kind,
-                            &mut info_out,
-                            &mut body_out,
-                        );
-                        flush_surrogate(
-                            &mut pending_high_surrogate,
-                            cur.kind,
-                            &mut info_out,
-                            &mut body_out,
-                        );
-                        push_char(b as char, cur.kind, &mut info_out, &mut body_out);
+                        sink.flush_all(cur.kind);
+                        sink.push_char(b as char, cur.kind);
                     } else {
-                        flush_surrogate(
-                            &mut pending_high_surrogate,
-                            cur.kind,
-                            &mut info_out,
-                            &mut body_out,
-                        );
-                        hex_buf.push(b);
+                        sink.push_encoded_byte(b, cur.kind);
                     }
                 } else {
-                    flush_hex(
-                        &mut hex_buf,
-                        encoding,
-                        cur.kind,
-                        &mut info_out,
-                        &mut body_out,
-                    );
-                    flush_surrogate(
-                        &mut pending_high_surrogate,
-                        cur.kind,
-                        &mut info_out,
-                        &mut body_out,
-                    );
+                    sink.flush_all(cur.kind);
                 }
                 i += 1;
             }
@@ -375,31 +394,7 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
     }
 
     let final_kind = stack.last().map_or(GroupKind::Body, |s| s.kind);
-    flush_hex(
-        &mut hex_buf,
-        encoding,
-        final_kind,
-        &mut info_out,
-        &mut body_out,
-    );
-    flush_surrogate(
-        &mut pending_high_surrogate,
-        final_kind,
-        &mut info_out,
-        &mut body_out,
-    );
-
-    if info_out.trim().is_empty() {
-        body_out
-    } else if body_out.trim().is_empty() {
-        info_out
-    } else {
-        format!(
-            "{}\n\n{}",
-            info_out.trim(),
-            body_out.trim_start_matches('\n')
-        )
-    }
+    sink.finish(final_kind)
 }
 
 fn is_skip_destination(word: &[u8]) -> bool {
@@ -458,82 +453,5 @@ fn hex_nibble(b: u8) -> Option<u8> {
         b'a'..=b'f' => Some(b - b'a' + 10),
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
-    }
-}
-
-fn push_char(ch: char, kind: GroupKind, info_out: &mut String, body_out: &mut String) {
-    match kind {
-        GroupKind::Body => body_out.push(ch),
-        GroupKind::InfoField => {
-            if info_out.len() < 4096 {
-                info_out.push(ch);
-            }
-        }
-        GroupKind::Skip | GroupKind::Info => {}
-    }
-}
-
-fn push_str(s: &str, kind: GroupKind, info_out: &mut String, body_out: &mut String) {
-    match kind {
-        GroupKind::Body => body_out.push_str(s),
-        GroupKind::InfoField => {
-            if info_out.len() < 4096 {
-                info_out.push_str(s);
-            }
-        }
-        GroupKind::Skip | GroupKind::Info => {}
-    }
-}
-
-fn flush_hex(
-    hex_buf: &mut Vec<u8>,
-    encoding: &'static Encoding,
-    kind: GroupKind,
-    info_out: &mut String,
-    body_out: &mut String,
-) {
-    if hex_buf.is_empty() {
-        return;
-    }
-    let (decoded, _, _) = encoding.decode(hex_buf);
-    push_str(&decoded, kind, info_out, body_out);
-    hex_buf.clear();
-}
-
-fn emit_utf16_unit(
-    unit: u16,
-    pending_high: &mut Option<u16>,
-    kind: GroupKind,
-    info_out: &mut String,
-    body_out: &mut String,
-) {
-    if (0xD800..=0xDBFF).contains(&unit) {
-        if pending_high.is_some() {
-            push_char('\u{FFFD}', kind, info_out, body_out);
-        }
-        *pending_high = Some(unit);
-    } else if (0xDC00..=0xDFFF).contains(&unit) {
-        if let Some(hi) = pending_high.take() {
-            let cp = 0x10000 + (((u32::from(hi) - 0xD800) << 10) | (u32::from(unit) - 0xDC00));
-            let ch = char::from_u32(cp).unwrap_or('\u{FFFD}');
-            push_char(ch, kind, info_out, body_out);
-        } else {
-            push_char('\u{FFFD}', kind, info_out, body_out);
-        }
-    } else {
-        flush_surrogate(pending_high, kind, info_out, body_out);
-        let ch = char::from_u32(u32::from(unit)).unwrap_or('\u{FFFD}');
-        push_char(ch, kind, info_out, body_out);
-    }
-}
-
-fn flush_surrogate(
-    pending_high: &mut Option<u16>,
-    kind: GroupKind,
-    info_out: &mut String,
-    body_out: &mut String,
-) {
-    if pending_high.take().is_some() {
-        push_char('\u{FFFD}', kind, info_out, body_out);
     }
 }
