@@ -128,7 +128,7 @@ test("nonzero eidx exit reports stderr without echoing the command line", async 
 test("aborting a search terminates the running child", async (t) => {
   const prefs = fake(
     t,
-    'require("node:fs").writeFileSync(__dirname + "/pid", String(process.pid)); setInterval(() => {}, 1000)',
+    'const fs = require("node:fs"); fs.writeFileSync(__dirname + "/pid.tmp", String(process.pid)); fs.renameSync(__dirname + "/pid.tmp", __dirname + "/pid"); setInterval(() => {}, 1000)',
   );
   const abort = new AbortController();
   const result = search(prefs, "slow", "", abort.signal);
@@ -136,6 +136,7 @@ test("aborting a search terminates the running child", async (t) => {
   const file = join(prefs.dir, "pid");
   for (let i = 0; i < 200 && !existsSync(file); i++) await pause(10);
   const pid = Number(readFileSync(file, "utf8"));
+  assert.ok(Number.isInteger(pid) && pid > 0, `expected valid child pid, got ${pid}`);
   abort.abort();
   await assert.rejects(result, { name: "AbortError" });
   for (let i = 0; i < 100; i++) {
