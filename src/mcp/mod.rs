@@ -954,16 +954,16 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "from": {
                         "type": "string",
-                        "description": "Sender name or handle. Apple Messages returns the whole UTC chat day if this person sent a message that day. Use 'me' for outgoing messages. Attachments match their own sender."
+                        "description": "Sender or Calendar organizer name or handle. Apple Messages returns the whole UTC chat day if this person sent a message that day. Use 'me' for outgoing messages. Attachments match their own sender."
                     },
                     "with": {
                         "type": "string",
-                        "description": "Sender, To/Cc recipient or chat member, including silent members. People filters alone list Items newest first."
+                        "description": "Sender, To/Cc recipient, chat member, Calendar organizer or attendee. People filters alone list Items newest first."
                     },
                     "source_kinds": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Match any of these Source kinds across registered Sources. Accepts local, icloud, photos, messages, mail, contacts (vCard exports), notes, voicememos, browser, rclone and canonical names such as apple_mail. Intersects with source, media and Decision filters."
+                        "description": "Match any of these Source kinds across registered Sources. Accepts local, icloud, photos, messages, mail, contacts, calendar (apple-calendar, apple_calendar, ics), notes, voicememos, browser, rclone and canonical names such as apple_mail. Intersects with source, media and Decision filters."
                     },
                     "decisions": {
                         "type": "array",

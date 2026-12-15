@@ -1,6 +1,6 @@
 # Everyindex (`eidx`)
 
-**Find it the way you remember it.** Search ten read-only sources on one machine or across trusted Macs and Linux machines on your private Tailscale network.
+**Find it the way you remember it.** Search eleven read-only sources on one machine or across trusted Macs and Linux machines on your private Tailscale network.
 
 ```bash
 eidx search "messages with Sarah about the cabin last month"
@@ -44,7 +44,7 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 `eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Neither dry-run format runs Tailscale or includes machine names, addresses, peer registrations, Source names, roots, or credentials. Add `--json` for a script-friendly report. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
 
-On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, to trusted peers.
+On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts and Calendar, to trusted peers.
 
 **Upgrading to v0.4.0?** Run `eidx sync` on each machine to populate the Catalog v6 people fields and pick up Markdown metadata. Use `eidx doctor` to check permissions, tools and model availability.
 
@@ -60,7 +60,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **Ten read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`) and `rclone` remotes such as Google Drive. |
+| **Eleven read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Calendar (live macOS or `.ics`) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
@@ -200,9 +200,34 @@ eidx search "messages with Sarah about the cabin last month"
 
 Without a topic, results appear newest first. MCP accepts `from` and `with` on `search`. A peer that rejects a people filter contributes no Matches and returns a warning. The opt-in Query log records the filter values you supply.
 
-#### Find Mail and Messages by contact name or nickname
+#### Search Calendar events
 
-Adding Mail or Messages alone never reads Contacts. Choose a directory in `eidx setup` or register one explicitly. Both choices start unchecked.
+Choose **Calendar (.ics file or directory)** in Setup on macOS or Linux, or **Apple Calendar (live macOS)** on a Mac. Both start unchecked. The CLI accepts `calendar`, `apple-calendar`, `apple_calendar` and `ics`.
+
+```bash
+# Register an export, or use a directory containing .ics files
+eidx source add --kind calendar ~/Documents/events.ics --name schedule
+# Alternatively, omit the path on macOS for live access
+# eidx source add --kind apple-calendar --name schedule
+
+eidx sync --source schedule
+eidx search "meetings with Sarah last week"
+eidx search "in my calendar about dentist"
+eidx search "recent meetings"
+eidx search --source-kind calendar --from Alex --place Portland
+```
+
+For live access, check `eidx doctor` or `eidx setup --dry-run`. Both check permission without reading events. Sync needs **Full Access** under **System Settings → Privacy & Security → Calendars** for the calling app. Write Only cannot read events. The CLI never prompts. If the app is absent or restricted, use an export. A launchd job can have different permissions.
+
+Live Sync covers the past five years and next two years, including recurring occurrences. Exports include each explicit event and recurrence exception. Everyindex skips cancelled events and leaves recurrence rules unexpanded in exports. Refresh the export and run Sync again to pick up changes. See [ADR 0018](docs/adr/0018-calendar-eventkit-ics.md) for time zone and recurrence details.
+
+Dates use event start time. Listings show the latest starts first, including future events. Use `--from` for the organizer, `--with` for organizers or attendees, and `--place` for the location. An optional Contacts Source resolves names and nicknames on each machine. Raycast offers **Calendar** in the Source dropdown.
+
+**Serving this Catalog lets trusted Tailnet peers search event details**, including titles, times, locations, notes, URLs and participants. A failed live Sync leaves previously indexed events searchable. Run `eidx source remove schedule` to clear those entries without changing the original calendar.
+
+#### Find Mail, Messages and Calendar events by contact name or nickname
+
+Adding Mail, Messages or Calendar alone never reads Contacts. Choose a directory in `eidx setup` or register one explicitly. Both choices start unchecked.
 
 - **Live macOS Contacts** — Run `eidx source add --kind contacts --name people` without a path. The alias `--kind apple-contacts` works too. Each Sync reads the contacts macOS makes available to the calling app.
 - **vCard export on macOS or Linux** — Run `eidx source add --kind contacts people.vcf --name people` with a file or a directory of exports. Replace the export when it changes. Linux requires a path.
@@ -217,7 +242,7 @@ eidx search "cabin" --source-kind messages --with Sarah
 
 The directory makes names, nicknames, organizations, email addresses and phone numbers searchable. Notes and photos stay out of the Catalog. **Serving this Catalog lets trusted Tailnet peers search the directory** (ADR 0016).
 
-Each machine resolves `--from` and `--with` against its own directory. If several contacts match Sarah, the search includes handles from all of them. Only the original filter goes to peers and the opt-in Query log. After a rename or deletion, run `eidx sync --source people` to refresh names without reindexing Mail or Messages. A failed Sync leaves the previous directory searchable. Use `eidx source remove people` to remove the directory and its name associations from the Catalog.
+Each machine resolves `--from` and `--with` against its own directory. If several contacts match Sarah, the search includes handles from all of them. Only the original filter goes to peers and the opt-in Query log. After a rename or deletion, run `eidx sync --source people` to refresh names without reindexing Mail, Messages or Calendar. A failed Sync leaves the previous directory searchable. Use `eidx source remove people` to remove the directory and its name associations from the Catalog.
 
 #### Semantic (dense text) search, on by default
 

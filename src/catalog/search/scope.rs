@@ -124,7 +124,7 @@ impl Catalog {
         }
         let mut sql = String::from(
             "SELECT EXISTS(SELECT 1 FROM sources
-            WHERE sources.kind IN ('apple_mail','apple_messages')
+            WHERE sources.kind IN ('apple_mail','apple_messages','calendar')
               AND NOT EXISTS (SELECT 1 FROM participant_coverage WHERE source_id=sources.id)",
         );
         let mut bound = Vec::new();

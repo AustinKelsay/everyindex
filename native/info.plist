@@ -4,5 +4,9 @@
 <dict>
     <key>NSContactsUsageDescription</key>
     <string>Everyindex indexes names, organizations, email addresses and phone numbers for local search when you add Apple Contacts.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Everyindex reads events for local search when you add Apple Calendar.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Everyindex reads events for local search when you add Apple Calendar.</string>
 </dict>
 </plist>

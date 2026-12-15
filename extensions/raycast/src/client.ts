@@ -20,6 +20,7 @@ export const sources = {
   "apple-voice-memos": "Voice Memos",
   "apple-photos": "Photos",
   browser: "Browser",
+  calendar: "Calendar",
   contacts: "Contacts",
   local: "Local",
 };

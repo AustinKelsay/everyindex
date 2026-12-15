@@ -6,6 +6,7 @@
 
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
+use everyindex::connector::calendar;
 use everyindex::connector::contacts::{ACCESS_HINT, Authorization};
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
@@ -113,6 +114,26 @@ pub(super) fn contacts_authorization() -> Option<Authorization> {
     return Some(everyindex::connector::contacts::apple_contacts_status());
     #[cfg(not(target_os = "macos"))]
     None
+}
+
+pub(super) fn calendar_authorization() -> Option<calendar::Authorization> {
+    #[cfg(target_os = "macos")]
+    return Some(calendar::apple_calendar_status());
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+fn check_apple_calendar(access: calendar::Authorization) -> DoctorCheck {
+    DoctorCheck {
+        name: "apple_calendar".into(),
+        status: if access.readable() {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warn
+        },
+        detail: access.as_str().into(),
+        hint: (!access.readable()).then(|| calendar::ACCESS_HINT.into()),
+    }
 }
 
 fn check_apple_contacts(access: Authorization) -> DoctorCheck {
@@ -387,6 +408,8 @@ pub(super) enum Readiness {
     Explicit,
     #[serde(untagged)]
     AppleContacts(Authorization),
+    #[serde(untagged)]
+    AppleCalendar(calendar::Authorization),
 }
 
 impl Readiness {
@@ -398,6 +421,7 @@ impl Readiness {
             Self::Unavailable => "unavailable",
             Self::Explicit => "enter a root",
             Self::AppleContacts(access) => access.as_str(),
+            Self::AppleCalendar(access) => access.as_str(),
         }
     }
 }
@@ -413,6 +437,15 @@ pub(super) struct Store {
 }
 
 impl Store {
+    pub(super) fn apple_calendar(access: calendar::Authorization) -> Self {
+        Self {
+            kind: SourceKind::Calendar,
+            label: "Apple Calendar (live macOS)",
+            root: None,
+            readiness: Readiness::AppleCalendar(access),
+        }
+    }
+
     pub(super) fn apple_contacts(access: Authorization) -> Self {
         Self {
             kind: SourceKind::Contacts,
@@ -651,6 +684,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         tailnet_peers(&cli.catalog_path()),
     ];
     checks.extend(native_checks());
+    checks.extend(calendar_authorization().map(check_apple_calendar));
     checks.extend(contacts_authorization().map(check_apple_contacts));
 
     let catalog_path = cli.catalog_path();
@@ -762,6 +796,43 @@ mod contacts_tests {
             let choice = serde_json::json!(Store::apple_contacts(status));
             assert_eq!(choice["kind"], "contacts");
             assert_eq!(choice["readiness"], label);
+            assert!(choice.get("root").is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use super::*;
+    use everyindex::connector::calendar::Authorization::*;
+
+    #[test]
+    fn calendar_readiness_matches_setup_without_a_store_or_root() {
+        for (access, label) in [
+            (FullAccess, "full_access"),
+            (WriteOnly, "write_only"),
+            (NotDetermined, "not_determined"),
+            (Restricted, "restricted"),
+            (Denied, "denied"),
+            (Unknown, "unknown"),
+        ] {
+            let check = serde_json::json!(check_apple_calendar(access));
+            assert_eq!(check["name"], "apple_calendar");
+            assert_eq!(check["detail"], label);
+            if access == FullAccess {
+                assert_eq!(check["status"], "ok");
+            } else {
+                assert_eq!(check["status"], "warn");
+                assert!(
+                    check["hint"]
+                        .as_str()
+                        .unwrap()
+                        .contains("System Settings -> Privacy & Security -> Calendars")
+                );
+            }
+            let choice = serde_json::json!(Store::apple_calendar(access));
+            assert_eq!(choice["readiness"], label);
+            assert_eq!(choice["kind"], "calendar");
             assert!(choice.get("root").is_none());
         }
     }

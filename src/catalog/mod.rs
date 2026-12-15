@@ -47,7 +47,9 @@ pub use types::*;
 
 use schema::initialize_schema_if_needed;
 
-use crate::connector::{ApplePhotosConnector, RcloneConnector, Source, SourceKind, contacts};
+use crate::connector::{
+    ApplePhotosConnector, RcloneConnector, Source, SourceKind, calendar, contacts,
+};
 use crate::interpreter::{TextEmbeddingInterpreter, VisualEmbeddingInterpreter};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
@@ -101,6 +103,7 @@ pub struct Catalog {
     reranker: Option<Box<dyn crate::interpreter::RerankInterpreter>>,
     rerank_enabled: bool,
     rclone_bin: Option<PathBuf>,
+    live_calendar: Option<Arc<dyn calendar::LiveCalendar>>,
     live_contacts: Option<Arc<dyn contacts::LiveContacts>>,
     photos_connectors: std::sync::Mutex<std::collections::HashMap<PathBuf, ApplePhotosConnector>>,
 }
@@ -129,6 +132,7 @@ impl Catalog {
             reranker: None,
             rerank_enabled: false,
             rclone_bin: None,
+            live_calendar: None,
             live_contacts: None,
             photos_connectors: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
@@ -184,6 +188,7 @@ impl Catalog {
             reranker: None,
             rerank_enabled: false,
             rclone_bin: None,
+            live_calendar: None,
             live_contacts: None,
             photos_connectors: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
@@ -212,6 +217,12 @@ impl Catalog {
 
     pub fn with_rclone_bin(mut self, bin: impl Into<PathBuf>) -> Self {
         self.rclone_bin = Some(bin.into());
+        self
+    }
+
+    /// Override EventKit for this Catalog only. Explicit .ics paths always use disk.
+    pub fn with_live_calendar(mut self, provider: Arc<dyn calendar::LiveCalendar>) -> Self {
+        self.live_calendar = Some(provider);
         self
     }
 
@@ -477,6 +488,18 @@ impl Catalog {
             SourceKind::AppleMessages => {
                 self.register_directory_source(kind, Path::new(root), name, "messages")
             }
+            SourceKind::Calendar if root == calendar::LIVE_ROOT => {
+                if !cfg!(target_os = "macos") && self.live_calendar.is_none() {
+                    return Err(CatalogError::InvalidSourcePath {
+                        path: root.into(),
+                        reason: calendar::EXPORT_REQUIRED.into(),
+                    });
+                }
+                self.register_root(kind, root.into(), name, "Apple Calendar")
+            }
+            SourceKind::Calendar => {
+                self.register_directory_source(kind, Path::new(root), name, "calendar")
+            }
             SourceKind::Contacts if root == contacts::LIVE_ROOT => {
                 if !cfg!(target_os = "macos") && self.live_contacts.is_none() {
                     return Err(CatalogError::InvalidSourcePath {
@@ -540,18 +563,18 @@ impl Catalog {
                 });
             }
         }
-        let contacts = kind == SourceKind::Contacts;
-        if !canonical.is_dir()
-            && !(contacts
-                && canonical.is_file()
-                && crate::connector::contacts::is_vcard(&canonical))
-        {
+        let export = match kind {
+            SourceKind::Contacts => contacts::is_vcard(&canonical),
+            SourceKind::Calendar => calendar::is_ics(&canonical),
+            _ => false,
+        };
+        if !canonical.is_dir() && !(export && canonical.is_file()) {
             return Err(CatalogError::InvalidSourcePath {
                 path: canonical.display().to_string(),
-                reason: if contacts {
-                    "expected a .vcf file or a directory of vCards"
-                } else {
-                    "path is not a directory"
+                reason: match kind {
+                    SourceKind::Contacts => "expected a .vcf file or a directory of vCards",
+                    SourceKind::Calendar => "expected an .ics file or directory",
+                    _ => "path is not a directory",
                 }
                 .into(),
             });
@@ -577,7 +600,9 @@ impl Catalog {
     ) -> Result<Source> {
         if let Some(existing) = self.find_source_by_root(&root_locator)? {
             if existing.kind != kind
-                && (kind == SourceKind::Contacts || existing.kind == SourceKind::Contacts)
+                && [kind, existing.kind]
+                    .iter()
+                    .any(|k| matches!(k, SourceKind::Contacts | SourceKind::Calendar))
             {
                 return Err(CatalogError::InvalidSourcePath {
                     path: root_locator,

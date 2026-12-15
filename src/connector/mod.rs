@@ -7,6 +7,7 @@ pub mod apple_notes;
 pub mod apple_photos;
 pub mod apple_voice_memos;
 pub mod browser;
+pub mod calendar;
 pub mod contacts;
 pub mod icloud;
 pub mod local;
@@ -23,6 +24,7 @@ pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
 pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
 pub use apple_voice_memos::{AppleVoiceMemosConnector, VOICEMEMOS_SCHEME};
 pub use browser::{BROWSER_SCHEME, BrowserConnector};
+pub use calendar::{CALENDAR_SCHEME, CalendarConnector};
 pub use contacts::{CONTACTS_SCHEME, ContactsConnector};
 pub use icloud::IcloudDriveConnector;
 pub use local::LocalFolderConnector;
@@ -43,6 +45,7 @@ pub enum SourceKind {
     ApplePhotos,
     AppleMessages,
     AppleMail,
+    Calendar,
     Contacts,
     AppleNotes,
     AppleVoiceMemos,
@@ -58,6 +61,7 @@ impl SourceKind {
             SourceKind::ApplePhotos => "apple_photos",
             SourceKind::AppleMessages => "apple_messages",
             SourceKind::AppleMail => "apple_mail",
+            SourceKind::Calendar => "calendar",
             SourceKind::Contacts => "contacts",
             SourceKind::AppleNotes => "apple_notes",
             SourceKind::AppleVoiceMemos => "apple_voice_memos",
@@ -73,6 +77,7 @@ impl SourceKind {
             "icloud" | "icloud_drive" => Some(SourceKind::IcloudDrive),
             "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
             "apple_messages" | "messages" | "imessage" => Some(SourceKind::AppleMessages),
+            "calendar" | "apple_calendar" | "ics" => Some(SourceKind::Calendar),
             "contacts" | "apple_contacts" | "vcard" => Some(SourceKind::Contacts),
             "apple_mail" | "mail" => Some(SourceKind::AppleMail),
             "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
@@ -274,6 +279,8 @@ pub enum ConnectorError {
     InvalidLocator(String),
     #[error("external connector command '{command}' failed: {message}")]
     CommandFailed { command: String, message: String },
+    #[error("Apple Calendar access is {}. {}", .0.as_str(), calendar::ACCESS_HINT)]
+    CalendarAccess(calendar::Authorization),
     #[error("Apple Contacts access is {}. {}", .0.as_str(), contacts::ACCESS_HINT)]
     ContactsAccess(contacts::Authorization),
     #[error("connector database error: {0}")]

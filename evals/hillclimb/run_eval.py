@@ -42,7 +42,7 @@ MODALITIES = ["doc", "screenshot", "photo", "av"]
 STYLES = ["question", "partial_memory", "short_keywords", "visual_description", "vague_paraphrase"]
 # Only fixed labels may reach a report, even from a previously saved Scorecard.
 SOURCE_KINDS = ("local_folder", "icloud_drive", "apple_photos", "apple_messages", "apple_mail",
-                "apple_notes", "apple_voice_memos", "contacts", "browser", "rclone", "mixed", "unknown")
+                "apple_notes", "apple_voice_memos", "contacts", "calendar", "browser", "rclone", "mixed", "unknown")
 SIGNALS = ("mark", "peek")
 
 
@@ -51,7 +51,10 @@ def replay_metadata(q):
         return {}
     fields = {"filtered": bool(replay_filters(q.get("filters")))}
     if "source_kind" in q:
-        fields["source_kind"] = q["source_kind"] if q["source_kind"] in SOURCE_KINDS else "unknown"
+        kind = q["source_kind"]
+        if kind in ("apple-calendar", "apple_calendar", "ics"):
+            kind = "calendar"
+        fields["source_kind"] = kind if kind in SOURCE_KINDS else "unknown"
     if q.get("signal") in SIGNALS:
         fields["signal"] = q["signal"]
     return fields

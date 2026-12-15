@@ -99,6 +99,8 @@ pub(super) fn extract<'a>(
         ("imessage" | "imessages" | "messages", _) => (AppleMessages, tail),
         ("text", "message" | "messages") => (AppleMessages, after_next),
         ("voice", "memo" | "memos") => (AppleVoiceMemos, after_next),
+        ("calendar", "event" | "events") => (Calendar, after_next),
+        ("calendar" | "meeting" | "meetings", _) => (Calendar, tail),
         ("notes", _) => (AppleNotes, tail),
         ("browser", "history") => (Browser, after_next),
         ("bookmarks", _) => (Browser, tail),
@@ -108,7 +110,9 @@ pub(super) fn extract<'a>(
     match cue.to_ascii_lowercase().as_str() {
         "" if recent => Some((kind, "")),
         "about" if !rest.is_empty() => Some((kind, topic(rest))),
-        "from" | "with" if matches!(kind, AppleMail | AppleMessages) && !rest.is_empty() => {
+        "from" | "with"
+            if matches!(kind, AppleMail | AppleMessages | Calendar) && !rest.is_empty() =>
+        {
             let author = cue.eq_ignore_ascii_case("from");
             if let Some((value, residual)) = person(tail, now_secs) {
                 let filter = if author {
@@ -124,5 +128,46 @@ pub(super) fn extract<'a>(
         }
         "from" if !rest.is_empty() => Some((kind, tail)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_cues_require_a_topic_person_date_or_listing() {
+        for (text, tail, guest) in [
+            ("meetings with Sarah", "", Some("Sarah")),
+            ("meetings with Sarah last week", "last week", Some("Sarah")),
+            ("meetings about roadmap", "roadmap", None),
+            ("in my calendar about dentist", "dentist", None),
+            ("recent meetings", "", None),
+            ("latest calendar events", "", None),
+            ("calendar events from yesterday", "from yesterday", None),
+        ] {
+            let mut query = SearchQuery::new(text);
+            assert_eq!(
+                extract(text, 1709251200, &mut query),
+                Some((SourceKind::Calendar, tail)),
+                "{text}"
+            );
+            assert_eq!(query.with.as_deref(), guest);
+            assert!(query.from.is_none());
+        }
+        for text in [
+            "meeting notes",
+            "calendar app",
+            "how to schedule a meeting",
+            "meeting",
+            "calendar",
+            "meetings",
+            "calendar events",
+            "latest meeting notes",
+        ] {
+            let mut query = SearchQuery::new(text);
+            assert_eq!(extract(text, 1709251200, &mut query), None, "{text}");
+            assert!(!query.has_people());
+        }
     }
 }

@@ -123,7 +123,7 @@ impl Inventory {
         text: String,
         captured_at_ns: Option<i64>,
         modified: Option<i64>,
-    ) {
+    ) -> &mut MediaHints {
         self.items.push(ScannedItem {
             locator: locator.clone(),
             relative_path,
@@ -135,14 +135,14 @@ impl Inventory {
             cloud_only: false,
             still_preview: false,
         });
-        self.hints.insert(
-            locator.clone(),
-            MediaHints {
+        self.content.insert(locator.clone(), Content::Text(text));
+        self.hints
+            .entry(locator)
+            .insert_entry(MediaHints {
                 captured_at_ns,
                 ..Default::default()
-            },
-        );
-        self.content.insert(locator, Content::Text(text));
+            })
+            .into_mut()
     }
 
     pub(super) fn local(

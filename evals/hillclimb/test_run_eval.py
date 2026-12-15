@@ -100,6 +100,11 @@ class ReplayTest(unittest.TestCase):
             {"name": "search", "arguments": args} for args in
             [dict(query="warmup", limit=20), expected, expected, dict(query="private-words", limit=20)]])
 
+    def test_calendar_aliases_share_one_safe_source_label(self):
+        for kind in ("calendar", "apple-calendar", "apple_calendar", "ics"):
+            self.assertEqual(run_eval.replay_metadata({"source_kind": kind})["source_kind"], "calendar")
+        self.assertEqual(run_eval.replay_metadata({"source_kind": "private.ics"})["source_kind"], "unknown")
+
     def test_filter_only_people_replay_omits_query_and_protects_names(self):
         filters = {"from": "Private Alex", "with": "+15550100123"}
         self.evaluate([dict(self.base, query="", filters=filters)])
