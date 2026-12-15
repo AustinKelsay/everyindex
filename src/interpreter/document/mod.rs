@@ -4,15 +4,16 @@ mod epub;
 mod ooxml;
 mod rtf;
 mod xml;
+mod zip_reader;
 
 pub use crate::connector::DocumentFormat;
 use crate::connector::{ItemMediaKind, ScannedItem, is_explicit_plain_text_extension};
 use crate::interpreter::InterpreterError;
 use crate::interpreter::text::{max_extracted_text_bytes, truncate_utf8_to_max_bytes};
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::Read;
 use std::path::Path;
-use zip::ZipArchive;
+pub(crate) use zip_reader::BoundedZip;
 
 /// Interpreter name stored in `interpretations` and `interpreter_runs`.
 pub const NAME: &str = "document_text";
@@ -31,9 +32,6 @@ pub const MAX_ENTRY_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
 
 /// Maximum total uncompressed bytes read across all entries of one archive (32 MiB).
 pub const MAX_TOTAL_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
-
-/// OLE2 Compound File Binary signature (used by encrypted OOXML wrappers and legacy Office files).
-const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// Detects whether a text-kind Item should be handled by [`DocumentInterpreter`].
 /// Explicit plain-text extensions never sniff magic bytes or MIME hints so `.txt`/`.md` files
@@ -88,7 +86,7 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
             max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
             max_output_bytes: 64 * 1024,
         };
-        let mut zip = BoundedZip::open(path, limits).ok()?;
+        let zip = BoundedZip::open(path, limits).ok()?;
         let names = zip.entry_names();
         let mut has_word = false;
         let mut has_xl = false;
@@ -115,6 +113,7 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
         if has_epub {
             return Some(DocumentFormat::Epub);
         }
+        let mut zip = zip;
         if let Ok(Some(ct_bytes)) = zip.read_entry_optional(path, "[Content_Types].xml") {
             let ct = String::from_utf8_lossy(&ct_bytes);
             if ct.contains("wordprocessingml.document.main+xml") {
@@ -254,114 +253,6 @@ pub(crate) fn normalize_output(input: String) -> String {
     out
 }
 
-/// Safe ZIP reader enforcing entry-count, per-entry, and total decompression budgets.
-pub(crate) struct BoundedZip {
-    archive: ZipArchive<File>,
-    limits: ExtractionLimits,
-    total_read: usize,
-}
-
-impl BoundedZip {
-    pub(crate) fn open(path: &Path, limits: ExtractionLimits) -> Result<Self, InterpreterError> {
-        let mut file = File::open(path)?;
-        let file_len = file.metadata()?.len();
-        if file_len > limits.max_file_bytes {
-            return Err(doc_err(
-                path,
-                format!(
-                    "file size {} bytes exceeds limit of {} bytes",
-                    file_len, limits.max_file_bytes
-                ),
-            ));
-        }
-        let mut magic = [0u8; 8];
-        let n = file.read(&mut magic)?;
-        if n >= OLE2_MAGIC.len() && magic == OLE2_MAGIC {
-            return Err(doc_err(
-                path,
-                "encrypted or legacy binary Office document cannot be read without a password",
-            ));
-        }
-        check_zip_entry_count_before_open(&mut file, file_len, path, limits.max_zip_entries)?;
-        file.seek(std::io::SeekFrom::Start(0))?;
-        let archive = ZipArchive::new(file)
-            .map_err(|e| doc_err(path, format!("invalid ZIP archive: {e}")))?;
-        if archive.len() > limits.max_zip_entries {
-            return Err(doc_err(
-                path,
-                format!(
-                    "archive entry count {} exceeds limit of {}",
-                    archive.len(),
-                    limits.max_zip_entries
-                ),
-            ));
-        }
-        Ok(Self {
-            archive,
-            limits,
-            total_read: 0,
-        })
-    }
-
-    pub(crate) fn entry_names(&mut self) -> Vec<String> {
-        let mut names = Vec::with_capacity(self.archive.len());
-        for i in 0..self.archive.len() {
-            if let Ok(entry) = self.archive.by_index_raw(i) {
-                names.push(entry.name().to_string());
-            }
-        }
-        names
-    }
-
-    pub(crate) fn read_entry_optional(
-        &mut self,
-        doc_path: &Path,
-        entry_name: &str,
-    ) -> Result<Option<Vec<u8>>, InterpreterError> {
-        let normalized = normalize_zip_path(entry_name)
-            .ok_or_else(|| doc_err(doc_path, format!("invalid archive path '{entry_name}'")))?;
-        let file = match self.archive.by_name(&normalized) {
-            Ok(f) => f,
-            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-            Err(zip::result::ZipError::UnsupportedArchive(msg))
-                if msg.to_ascii_lowercase().contains("password")
-                    || msg.to_ascii_lowercase().contains("encrypt") =>
-            {
-                return Err(doc_err(doc_path, "encrypted archive entry cannot be read"));
-            }
-            Err(e) => {
-                return Err(doc_err(
-                    doc_path,
-                    format!("failed reading archive entry '{normalized}': {e}"),
-                ));
-            }
-        };
-
-        let remaining_total = self
-            .limits
-            .max_total_decompressed_bytes
-            .saturating_sub(self.total_read);
-        let cap = self.limits.max_entry_bytes.min(remaining_total);
-        let mut buf = Vec::new();
-        file.take((cap as u64).saturating_add(1))
-            .read_to_end(&mut buf)
-            .map_err(|e| {
-                doc_err(
-                    doc_path,
-                    format!("failed decompressing '{normalized}': {e}"),
-                )
-            })?;
-        if buf.len() > cap {
-            return Err(doc_err(
-                doc_path,
-                format!("archive entry '{normalized}' exceeds decompression limit"),
-            ));
-        }
-        self.total_read = self.total_read.saturating_add(buf.len());
-        Ok(Some(buf))
-    }
-}
-
 /// Resolves a relative target inside a ZIP archive against `base_dir`, rejecting traversal
 /// above the archive root or empty paths.
 pub(crate) fn resolve_zip_path(base_dir: &str, target: &str) -> Option<String> {
@@ -408,225 +299,9 @@ pub(crate) fn parent_zip_dir(entry_path: &str) -> &str {
     }
 }
 
-/// Checks every candidate Zip32 EOCD and reachable ZIP64 EOCD across the entire file against
-/// `max_entries` before `ZipArchive::new` runs. Because `zip::ZipArchive::get_metadata` can
-/// fall back to an earlier EOCD if a later directory fails full header parsing, this scan never
-/// stops early on the first valid-looking footer: any reachable directory exceeding `max_entries`
-/// is rejected before `ZipArchive::new` can allocate metadata or deduplicate duplicate entry names.
-fn check_zip_entry_count_before_open(
-    file: &mut File,
-    file_len: u64,
-    doc_path: &Path,
-    max_entries: usize,
-) -> Result<(), InterpreterError> {
-    const EOCD_MIN_LEN: u64 = 22;
-    const CHUNK_LEN: usize = 64 * 1024;
-    if file_len < EOCD_MIN_LEN {
-        return Err(doc_err(doc_path, "invalid ZIP archive: file too short"));
-    }
-
-    let mut found_valid_footer = false;
-    let mut search_end = file_len;
-    while search_end >= EOCD_MIN_LEN {
-        let chunk_start = search_end.saturating_sub(CHUNK_LEN as u64);
-        let read_len = (search_end - chunk_start) as usize;
-        file.seek(std::io::SeekFrom::Start(chunk_start))?;
-        let mut buf = vec![0u8; read_len];
-        file.read_exact(&mut buf)?;
-
-        // Scan backward for every `PK\x05\x06` EOCD candidate whose 22-byte header fits in `file_len`.
-        let max_rel = read_len.saturating_sub(4);
-        for rel in (0..=max_rel).rev() {
-            if &buf[rel..rel + 4] != b"PK\x05\x06" {
-                continue;
-            }
-            let eocd_offset = chunk_start + rel as u64;
-            if eocd_offset + EOCD_MIN_LEN > file_len {
-                continue;
-            }
-            let mut hdr = [0u8; 22];
-            if rel + 22 <= read_len {
-                hdr.copy_from_slice(&buf[rel..rel + 22]);
-            } else {
-                file.seek(std::io::SeekFrom::Start(eocd_offset))?;
-                file.read_exact(&mut hdr)?;
-            }
-
-            let comment_len = u16::from_le_bytes([hdr[20], hdr[21]]) as u64;
-            if eocd_offset + EOCD_MIN_LEN + comment_len > file_len {
-                continue;
-            }
-            let entries_disk = u16::from_le_bytes([hdr[8], hdr[9]]) as u64;
-            let entries_total = u16::from_le_bytes([hdr[10], hdr[11]]) as u64;
-            let cd_size = u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]);
-            let cd_offset = u32::from_le_bytes([hdr[16], hdr[17], hdr[18], hdr[19]]);
-
-            // `zip` checks ZIP64 whenever entry count OR central directory offset is saturated
-            // (we also check `entries_disk` / `cd_size` saturation).
-            let may_be_zip64 = entries_total == u16::MAX as u64
-                || entries_disk == u16::MAX as u64
-                || cd_offset == u32::MAX
-                || cd_size == u32::MAX;
-
-            if may_be_zip64 && inspect_zip64_for_eocd(file, eocd_offset, max_entries, doc_path)? {
-                found_valid_footer = true;
-            }
-
-            // Also inspect the Zip32 branch (reached when no valid ZIP64 locator/EOCD applied).
-            let count = entries_disk.max(entries_total);
-            let zip32_valid = entries_total == 0
-                || (u64::from(cd_offset) < eocd_offset
-                    && has_signature_in_range(
-                        file,
-                        b"PK\x01\x02",
-                        u64::from(cd_offset),
-                        eocd_offset,
-                    )?);
-            if zip32_valid {
-                if count > max_entries as u64 {
-                    return Err(doc_err(
-                        doc_path,
-                        format!("archive entry count {count} exceeds limit of {max_entries}"),
-                    ));
-                }
-                found_valid_footer = true;
-            }
-        }
-
-        if chunk_start == 0 {
-            break;
-        }
-        // Overlap by 3 bytes so a signature straddling a chunk boundary is never missed.
-        search_end = chunk_start.saturating_add(3);
-    }
-
-    if !found_valid_footer {
-        return Err(doc_err(
-            doc_path,
-            "invalid ZIP archive: missing end of central directory",
-        ));
-    }
-    Ok(())
-}
-
-/// Checks every reachable ZIP64 EOCD record for a candidate Zip32 EOCD.
-/// Rejects immediately if any candidate ZIP64 directory reports more than `max_entries`.
-/// Returns `Ok(true)` if at least one structurally plausible ZIP64 footer was observed.
-fn inspect_zip64_for_eocd(
-    file: &mut File,
-    eocd_offset: u64,
-    max_entries: usize,
-    doc_path: &Path,
-) -> Result<bool, InterpreterError> {
-    if eocd_offset < 20 {
-        return Ok(false);
-    }
-    let loc_offset = eocd_offset - 20;
-    file.seek(std::io::SeekFrom::Start(loc_offset))?;
-    let mut loc = [0u8; 20];
-    file.read_exact(&mut loc)?;
-    if &loc[0..4] != b"PK\x06\x07" {
-        return Ok(false);
-    }
-    let z64_rel_offset = u64::from_le_bytes(loc[8..16].try_into().unwrap());
-    let num_disks = u32::from_le_bytes(loc[16..20].try_into().unwrap());
-    if num_disks > 1 || z64_rel_offset >= loc_offset {
-        return Ok(false);
-    }
-
-    let mut found = false;
-    let mut cursor = z64_rel_offset;
-    while let Some(z64_pos) = find_signature_in_range(file, b"PK\x06\x06", cursor, loc_offset)? {
-        cursor = z64_pos.saturating_add(4);
-        if z64_pos.saturating_add(56) > loc_offset {
-            break;
-        }
-        file.seek(std::io::SeekFrom::Start(z64_pos))?;
-        let mut z64 = [0u8; 56];
-        file.read_exact(&mut z64)?;
-        let z64_disk = u64::from_le_bytes(z64[24..32].try_into().unwrap());
-        let z64_total = u64::from_le_bytes(z64[32..40].try_into().unwrap());
-        let z64_cd_offset = u64::from_le_bytes(z64[48..56].try_into().unwrap());
-        let archive_offset = z64_pos.saturating_sub(z64_rel_offset);
-        let count = z64_disk.max(z64_total);
-
-        if z64_total == 0 {
-            if count > max_entries as u64 {
-                return Err(doc_err(
-                    doc_path,
-                    format!("archive entry count {count} exceeds limit of {max_entries}"),
-                ));
-            }
-            found = true;
-            continue;
-        }
-        let Some(abs_cd_offset) = z64_cd_offset.checked_add(archive_offset) else {
-            continue;
-        };
-        if abs_cd_offset >= z64_pos {
-            continue;
-        }
-        if has_signature_in_range(file, b"PK\x01\x02", abs_cd_offset, z64_pos)? {
-            if count > max_entries as u64 {
-                return Err(doc_err(
-                    doc_path,
-                    format!("archive entry count {count} exceeds limit of {max_entries}"),
-                ));
-            }
-            found = true;
-        }
-    }
-    Ok(found)
-}
-
-fn has_signature_in_range(
-    file: &mut File,
-    sig: &[u8; 4],
-    start: u64,
-    end: u64,
-) -> Result<bool, InterpreterError> {
-    Ok(find_signature_in_range(file, sig, start, end)?.is_some())
-}
-
-fn find_signature_in_range(
-    file: &mut File,
-    sig: &[u8; 4],
-    start: u64,
-    end: u64,
-) -> Result<Option<u64>, InterpreterError> {
-    if start.saturating_add(4) > end {
-        return Ok(None);
-    }
-    // Fast path: check exact `start` first (valid non-prepended ZIPs hit immediately in 4 bytes).
-    file.seek(std::io::SeekFrom::Start(start))?;
-    let mut head = [0u8; 4];
-    file.read_exact(&mut head)?;
-    if &head == sig {
-        return Ok(Some(start));
-    }
-
-    const BUF_LEN: usize = 64 * 1024;
-    let mut pos = start;
-    while pos.saturating_add(4) <= end {
-        let to_read = (end - pos).min(BUF_LEN as u64) as usize;
-        file.seek(std::io::SeekFrom::Start(pos))?;
-        let mut buf = vec![0u8; to_read];
-        file.read_exact(&mut buf)?;
-        for idx in 0..=to_read.saturating_sub(4) {
-            if &buf[idx..idx + 4] == sig {
-                return Ok(Some(pos + idx as u64));
-            }
-        }
-        if pos + to_read as u64 >= end {
-            break;
-        }
-        pos = pos + to_read as u64 - 3;
-    }
-    Ok(None)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::zip_reader::OLE2_MAGIC;
     use super::*;
     use std::io::Write;
     use tempfile::TempDir;
@@ -1311,9 +986,8 @@ Literal \{braces\} and \\slash\par
             .unwrap();
         assert_eq!(capped, "Sheet: Sheet1\nA");
 
-        // S2 (fallback footer after corrupt trailing directory): A trailing EOCD pointing to a
-        // valid-signature but corrupt CDFH fails `zip::read_central_header` and falls back to the
-        // earlier 4-entry EOCD; scanning every footer rejects it before `ZipArchive::new`.
+        // S2 (no fallback to earlier archive): A corrupt trailing directory is rejected cleanly
+        // rather than falling back to an earlier 4-entry EOCD.
         let mut with_corrupt_tail = std::fs::read(&many_entries).unwrap();
         let corrupt_cd_offset = with_corrupt_tail.len() as u32;
         with_corrupt_tail.extend_from_slice(b"PK\x01\x02");
@@ -1327,29 +1001,25 @@ Literal \{braces\} and \\slash\par
         with_corrupt_tail.extend_from_slice(&trailing_eocd);
         let corrupt_tail_path = dir.path().join("corrupt-tail.docx");
         std::fs::write(&corrupt_tail_path, with_corrupt_tail).unwrap();
-        let err = interp
-            .extract_text_with_limits(
-                &corrupt_tail_path,
-                DocumentFormat::Docx,
-                ExtractionLimits {
-                    max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
-                    max_zip_entries: 2,
-                    max_entry_bytes: MAX_ENTRY_DECOMPRESSED_BYTES,
-                    max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
-                    max_output_bytes: 1024,
-                },
-            )
-            .unwrap_err();
-        assert!(err.to_string().contains("entry count 4"), "{err}");
+        assert!(
+            interp
+                .extract_text_with_limits(
+                    &corrupt_tail_path,
+                    DocumentFormat::Docx,
+                    ExtractionLimits {
+                        max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
+                        max_zip_entries: 2,
+                        max_entry_bytes: MAX_ENTRY_DECOMPRESSED_BYTES,
+                        max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
+                        max_output_bytes: 1024,
+                    },
+                )
+                .is_err()
+        );
 
-        // S2 (ZIP64 saturated offset): Consistent ZIP64 archive (4 real 46-byte CD headers so
-        // `eocd64_offset >= 4 * 46` passes `zip`'s consistency check) with Zip32 count=1 and
-        // `cd_offset = u32::MAX` must still be rejected by preflight when `max_zip_entries = 2`.
-        let mut z64_archive = Vec::new();
-        for _ in 0..4 {
-            z64_archive.extend_from_slice(b"PK\x01\x02");
-            z64_archive.extend_from_slice(&[0u8; 42]);
-        }
+        // S2 (ZIP64 pre-allocation entry count): ZIP64 directory with 4 entries is rejected
+        // BEFORE central-directory allocation even without any valid central-directory header.
+        let mut z64_archive = vec![0u8; 4 * 46];
         let z64_eocd_offset = z64_archive.len() as u64;
         let mut z64_eocd = [0u8; 56];
         z64_eocd[0..4].copy_from_slice(b"PK\x06\x06");
@@ -1386,6 +1056,101 @@ Literal \{braces\} and \\slash\par
             )
             .unwrap_err();
         assert!(err.to_string().contains("entry count 4"), "{err}");
+
+        // S12: Valid 1-entry ZIP64 archive with 0xFFFF count sentinels in Zip32 EOCD succeeds.
+        let z64_ok_path = write_zip(
+            &dir,
+            "z64-sentinel.docx",
+            &[(
+                "word/document.xml",
+                br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Calendar notes</w:t></w:r></w:p></w:body></w:document>"#,
+            )],
+        );
+        let base_bytes = std::fs::read(&z64_ok_path).unwrap();
+        let orig_eocd_pos = base_bytes.len() - 22;
+        assert_eq!(&base_bytes[orig_eocd_pos..orig_eocd_pos + 4], b"PK\x05\x06");
+        let cd_size = u32::from_le_bytes(
+            base_bytes[orig_eocd_pos + 12..orig_eocd_pos + 16]
+                .try_into()
+                .unwrap(),
+        ) as u64;
+        let cd_offset = u32::from_le_bytes(
+            base_bytes[orig_eocd_pos + 16..orig_eocd_pos + 20]
+                .try_into()
+                .unwrap(),
+        ) as u64;
+        let mut sentinel_bytes = base_bytes[..orig_eocd_pos].to_vec();
+        let z64_eocd_pos = sentinel_bytes.len() as u64;
+        let mut z64_eocd_ok = [0u8; 56];
+        z64_eocd_ok[0..4].copy_from_slice(b"PK\x06\x06");
+        z64_eocd_ok[4..12].copy_from_slice(&44u64.to_le_bytes());
+        z64_eocd_ok[24..32].copy_from_slice(&1u64.to_le_bytes());
+        z64_eocd_ok[32..40].copy_from_slice(&1u64.to_le_bytes());
+        z64_eocd_ok[40..48].copy_from_slice(&cd_size.to_le_bytes());
+        z64_eocd_ok[48..56].copy_from_slice(&cd_offset.to_le_bytes());
+        sentinel_bytes.extend_from_slice(&z64_eocd_ok);
+        let mut z64_loc_ok = [0u8; 20];
+        z64_loc_ok[0..4].copy_from_slice(b"PK\x06\x07");
+        z64_loc_ok[8..16].copy_from_slice(&z64_eocd_pos.to_le_bytes());
+        z64_loc_ok[16..20].copy_from_slice(&1u32.to_le_bytes());
+        sentinel_bytes.extend_from_slice(&z64_loc_ok);
+        let mut z32_eocd_ok = [0u8; 22];
+        z32_eocd_ok[0..4].copy_from_slice(b"PK\x05\x06");
+        z32_eocd_ok[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+        z32_eocd_ok[10..12].copy_from_slice(&u16::MAX.to_le_bytes());
+        z32_eocd_ok[12..16].copy_from_slice(&(cd_size as u32).to_le_bytes());
+        z32_eocd_ok[16..20].copy_from_slice(&(cd_offset as u32).to_le_bytes());
+        sentinel_bytes.extend_from_slice(&z32_eocd_ok);
+        std::fs::write(&z64_ok_path, sentinel_bytes).unwrap();
+        assert_eq!(
+            interp
+                .extract_text(&z64_ok_path, DocumentFormat::Docx)
+                .unwrap(),
+            "Calendar notes"
+        );
+
+        // S13: Outer 2-entry DOCX containing a stored 5-entry embedded ZIP succeeds at max_zip_entries=2.
+        let inner_zip_path = write_zip(
+            &dir,
+            "inner.zip",
+            &[
+                ("1.txt", b"a"),
+                ("2.txt", b"b"),
+                ("3.txt", b"c"),
+                ("4.txt", b"d"),
+                ("5.txt", b"e"),
+            ],
+        );
+        let inner_bytes = std::fs::read(&inner_zip_path).unwrap();
+        let outer_docx = dir.path().join("outer-with-stored-zip.docx");
+        {
+            let file = File::create(&outer_docx).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            writer.start_file("word/document.xml", stored).unwrap();
+            writer
+                .write_all(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Outer text</w:t></w:r></w:p></w:body></w:document>"#)
+                .unwrap();
+            writer
+                .start_file("word/embeddings/reports.zip", stored)
+                .unwrap();
+            writer.write_all(&inner_bytes).unwrap();
+            writer.finish().unwrap();
+        }
+        let outer_text = interp
+            .extract_text_with_limits(
+                &outer_docx,
+                DocumentFormat::Docx,
+                ExtractionLimits {
+                    max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
+                    max_zip_entries: 2,
+                    max_entry_bytes: MAX_ENTRY_DECOMPRESSED_BYTES,
+                    max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
+                    max_output_bytes: 1024,
+                },
+            )
+            .unwrap();
+        assert_eq!(outer_text, "Outer text");
 
         // S11: Zero-padded shared-string index longer than 32 bytes parses cleanly.
         let padded_sst = r#"<sst><si><t>First</t></si><si><t>Second</t></si></sst>"#;

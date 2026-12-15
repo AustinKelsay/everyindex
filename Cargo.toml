@@ -58,6 +58,7 @@ required-features = ["eval"]
 base64 = "0.22"
 clap = { version = "4.5", features = ["derive", "env"] }
 clap_complete = "4.5"
+crc32fast = "1"
 encoding_rs = "0.8"
 flate2 = "1"
 getrandom = "0.4"
@@ -82,6 +83,8 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 ureq = { version = "3.5", features = ["json"] }
 url = "2"
 walkdir = "2.5"
+
+[dev-dependencies]
 zip = { version = "4.6", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
