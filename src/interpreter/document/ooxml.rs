@@ -754,13 +754,19 @@ fn extract_worksheet_xml(
             }
             Ok(Event::Text(e)) => {
                 if skip_phonetic_depth == 0 && (in_v || in_t) && out.len() < max_output {
-                    let cap = match cell_type {
-                        CellType::SharedString | CellType::Boolean => 32,
+                    let value = e.xml_content(XmlVersion::default());
+                    match cell_type {
+                        // Shared-string index and boolean tokens are bounded by the worksheet
+                        // entry decompression cap; do not truncate them before parsing.
+                        CellType::SharedString | CellType::Boolean => cell_buf.push_str(&value),
                         CellType::InlineStr | CellType::Str | CellType::Numeric => {
-                            max_output.saturating_sub(out.len())
+                            push_bounded(
+                                &mut cell_buf,
+                                &value,
+                                max_output.saturating_sub(out.len()),
+                            );
                         }
-                    };
-                    push_bounded(&mut cell_buf, &e.xml_content(XmlVersion::default()), cap);
+                    }
                 }
             }
             Ok(Event::GeneralRef(e)) => {
@@ -769,13 +775,16 @@ fn extract_worksheet_xml(
                     && out.len() < max_output
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    let cap = match cell_type {
-                        CellType::SharedString | CellType::Boolean => 32,
+                    match cell_type {
+                        CellType::SharedString | CellType::Boolean => cell_buf.push_str(&decoded),
                         CellType::InlineStr | CellType::Str | CellType::Numeric => {
-                            max_output.saturating_sub(out.len())
+                            push_bounded(
+                                &mut cell_buf,
+                                &decoded,
+                                max_output.saturating_sub(out.len()),
+                            );
                         }
-                    };
-                    push_bounded(&mut cell_buf, &decoded, cap);
+                    }
                 }
             }
             Ok(Event::End(e)) => {
