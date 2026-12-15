@@ -1,6 +1,9 @@
 //! EPUB 2 / EPUB 3 ebook Interpreter.
 
-use super::xml::{decode_xml_bytes, decode_xml_ref, local_name, xml_reader};
+use super::xml::{
+    decode_xml_bytes, decode_xml_ref, html_reader, local_name, push_bounded, push_char_bounded,
+    xml_reader,
+};
 use super::{
     BoundedZip, ExtractionLimits, doc_err, normalize_zip_path, parent_zip_dir, resolve_zip_path,
 };
@@ -42,10 +45,10 @@ pub(super) fn extract_epub(
             break;
         }
         if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
+            push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         }
-        out.push_str(meta_line);
-        out.push('\n');
+        push_bounded(&mut out, meta_line, limits.max_output_bytes);
+        push_char_bounded(&mut out, '\n', limits.max_output_bytes);
     }
 
     for chapter_path in &package.chapters {
@@ -56,7 +59,7 @@ pub(super) fn extract_epub(
             continue;
         };
         if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
+            push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         }
         extract_xhtml(&bytes, path, &mut out, limits.max_output_bytes)?;
     }
@@ -314,7 +317,7 @@ fn extract_xhtml(
     max_output: usize,
 ) -> Result<(), InterpreterError> {
     let text = decode_xml_bytes(bytes);
-    let mut reader = xml_reader(&text);
+    let mut reader = html_reader(&text);
     let mut skip_depth: usize = 0;
 
     loop {
@@ -330,13 +333,13 @@ fn extract_xhtml(
                 } else if matches!(name.as_str(), "head" | "script" | "style" | "noscript") {
                     skip_depth = 1;
                 } else if is_xhtml_block_tag(&name) {
-                    push_newline_if_needed(out);
+                    push_newline_if_needed(out, max_output);
                 } else if matches!(name.as_str(), "td" | "th")
                     && !out.is_empty()
                     && !out.ends_with('\n')
                     && !out.ends_with('\t')
                 {
-                    out.push('\t');
+                    push_char_bounded(out, '\t', max_output);
                 }
             }
             Ok(Event::Empty(e)) => {
@@ -344,26 +347,26 @@ fn extract_xhtml(
                     let qname = e.name();
                     let name = local_name(qname.as_ref()).to_ascii_lowercase();
                     if matches!(name.as_str(), "br" | "hr") || is_xhtml_block_tag(&name) {
-                        push_newline_if_needed(out);
+                        push_newline_if_needed(out, max_output);
                     }
                 }
             }
             Ok(Event::Text(e)) => {
                 if skip_depth == 0 {
                     let value = e.xml_content(XmlVersion::default());
-                    push_collapsed_xhtml_text(&value, out);
+                    push_collapsed_xhtml_text(&value, out, max_output);
                 }
             }
             Ok(Event::CData(e)) => {
                 if skip_depth == 0 {
-                    push_collapsed_xhtml_text(e.as_ref(), out);
+                    push_collapsed_xhtml_text(e.as_ref(), out, max_output);
                 }
             }
             Ok(Event::GeneralRef(e)) => {
                 if skip_depth == 0
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    push_collapsed_xhtml_text(&decoded, out);
+                    push_collapsed_xhtml_text(&decoded, out, max_output);
                 }
             }
             Ok(Event::End(e)) => {
@@ -372,7 +375,7 @@ fn extract_xhtml(
                 if skip_depth > 0 {
                     skip_depth -= 1;
                 } else if is_xhtml_block_tag(&name) {
-                    push_newline_if_needed(out);
+                    push_newline_if_needed(out, max_output);
                 }
             }
             Ok(Event::Eof) => break,
@@ -417,20 +420,23 @@ fn is_xhtml_block_tag(name: &str) -> bool {
     )
 }
 
-fn push_newline_if_needed(out: &mut String) {
+fn push_newline_if_needed(out: &mut String, max_output: usize) {
     if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+        push_char_bounded(out, '\n', max_output);
     }
 }
 
-fn push_collapsed_xhtml_text(text: &str, out: &mut String) {
+fn push_collapsed_xhtml_text(text: &str, out: &mut String, max_output: usize) {
     for ch in text.chars() {
+        if out.len() >= max_output {
+            break;
+        }
         if ch.is_whitespace() {
             if !out.is_empty() && !out.ends_with([' ', '\n', '\t']) {
-                out.push(' ');
+                push_char_bounded(out, ' ', max_output);
             }
         } else {
-            out.push(ch);
+            push_char_bounded(out, ch, max_output);
         }
     }
 }

@@ -31,28 +31,39 @@ struct RtfSink {
     body_out: String,
     hex_buf: Vec<u8>,
     pending_high_surrogate: Option<u16>,
+    max_output: usize,
 }
 
 impl RtfSink {
-    fn new() -> Self {
+    fn new(max_output: usize) -> Self {
         Self {
             encoding: WINDOWS_1252,
             info_out: String::new(),
             body_out: String::new(),
             hex_buf: Vec::new(),
             pending_high_surrogate: None,
+            max_output,
         }
     }
 
-    fn total_len(&self) -> usize {
-        self.body_out.len() + self.info_out.len()
+    fn at_limit(&self) -> bool {
+        self.body_out.len() + self.info_out.len() >= self.max_output
     }
 
     fn push_char(&mut self, ch: char, kind: GroupKind) {
+        if self.at_limit() {
+            return;
+        }
         match kind {
-            GroupKind::Body => self.body_out.push(ch),
+            GroupKind::Body => {
+                if self.body_out.len() + self.info_out.len() + ch.len_utf8() <= self.max_output {
+                    self.body_out.push(ch);
+                }
+            }
             GroupKind::InfoField => {
-                if self.info_out.len() < 4096 {
+                if self.info_out.len() < 4096
+                    && self.body_out.len() + self.info_out.len() + ch.len_utf8() <= self.max_output
+                {
                     self.info_out.push(ch);
                 }
             }
@@ -61,14 +72,11 @@ impl RtfSink {
     }
 
     fn push_str(&mut self, s: &str, kind: GroupKind) {
-        match kind {
-            GroupKind::Body => self.body_out.push_str(s),
-            GroupKind::InfoField => {
-                if self.info_out.len() < 4096 {
-                    self.info_out.push_str(s);
-                }
+        for ch in s.chars() {
+            if self.at_limit() {
+                break;
             }
-            GroupKind::Skip | GroupKind::Info => {}
+            self.push_char(ch, kind);
         }
     }
 
@@ -94,7 +102,7 @@ impl RtfSink {
     }
 
     fn push_encoded_byte(&mut self, byte: u8, kind: GroupKind) {
-        if matches!(kind, GroupKind::Body | GroupKind::InfoField) {
+        if matches!(kind, GroupKind::Body | GroupKind::InfoField) && !self.at_limit() {
             self.flush_surrogate(kind);
             self.hex_buf.push(byte);
         }
@@ -158,20 +166,23 @@ pub(super) fn extract_rtf(
         return Err(doc_err(path, "invalid RTF header (expected '{\\rtf')"));
     }
 
-    Ok(parse_rtf_bytes(trimmed, limits.max_output_bytes))
+    parse_rtf_bytes(trimmed, path, limits.max_output_bytes)
 }
 
-fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
-    let mut stack: Vec<GroupState> = vec![GroupState {
-        kind: GroupKind::Body,
-        uc: 1,
-    }];
-    let mut sink = RtfSink::new();
+fn parse_rtf_bytes(
+    bytes: &[u8],
+    path: &Path,
+    max_output: usize,
+) -> Result<String, InterpreterError> {
+    let mut stack: Vec<GroupState> = Vec::new();
+    let mut brace_depth: usize = 0;
+    let mut saw_root = false;
+    let mut sink = RtfSink::new(max_output);
     let mut skip_fallback_chars: usize = 0;
     let mut ignorable_next = false;
 
     let mut i = 0usize;
-    while i < bytes.len() && sink.total_len() < max_output {
+    while i < bytes.len() {
         let cur = *stack.last().unwrap_or(&GroupState {
             kind: GroupKind::Body,
             uc: 1,
@@ -183,28 +194,44 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                 sink.flush_all(cur.kind);
                 skip_fallback_chars = 0;
                 ignorable_next = false;
-                if stack.len() < 1024 {
-                    stack.push(GroupState {
-                        kind: cur.kind,
-                        uc: cur.uc,
-                    });
+                saw_root = true;
+                brace_depth = brace_depth
+                    .checked_add(1)
+                    .ok_or_else(|| doc_err(path, "RTF group nesting overflow"))?;
+                if brace_depth > 1024 {
+                    return Err(doc_err(path, "RTF group nesting exceeds limit"));
                 }
+                stack.push(GroupState {
+                    kind: cur.kind,
+                    uc: cur.uc,
+                });
                 i += 1;
             }
             b'}' => {
                 sink.flush_all(cur.kind);
                 skip_fallback_chars = 0;
                 ignorable_next = false;
+                if brace_depth == 0 {
+                    return Err(doc_err(path, "unbalanced '}' in RTF"));
+                }
                 if cur.kind == GroupKind::InfoField
                     && !sink.info_out.is_empty()
                     && !sink.info_out.ends_with('\n')
                 {
-                    sink.info_out.push('\n');
+                    sink.push_char('\n', GroupKind::InfoField);
                 }
-                if stack.len() > 1 {
-                    stack.pop();
-                }
+                brace_depth -= 1;
+                stack.pop();
                 i += 1;
+                if saw_root && brace_depth == 0 {
+                    // Valid end of root RTF group; ignore trailing whitespace/NUL padding.
+                    if bytes[i..]
+                        .iter()
+                        .all(|&c| matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0))
+                    {
+                        break;
+                    }
+                }
             }
             b'\r' | b'\n' => {
                 i += 1;
@@ -212,15 +239,15 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
             b'\\' => {
                 i += 1;
                 if i >= bytes.len() {
-                    break;
+                    return Err(doc_err(path, "truncated escape sequence at end of RTF"));
                 }
                 let next = bytes[i];
                 if next == b'\'' {
                     i += 1;
-                    if i + 1 < bytes.len()
-                        && let (Some(hi), Some(lo)) =
-                            (hex_nibble(bytes[i]), hex_nibble(bytes[i + 1]))
-                    {
+                    if i + 1 >= bytes.len() {
+                        return Err(doc_err(path, "truncated hex escape at end of RTF"));
+                    }
+                    if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i]), hex_nibble(bytes[i + 1])) {
                         i += 2;
                         if skip_fallback_chars > 0 {
                             skip_fallback_chars -= 1;
@@ -243,9 +270,15 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                 }
 
                 if !next.is_ascii_alphabetic() {
-                    sink.flush_surrogate(cur.kind);
-                    skip_fallback_chars = 0;
                     ignorable_next = false;
+                    // Fallback replacement characters after \uN may be control symbols like \~, \_, \-.
+                    // Consume them BEFORE flushing a pending UTF-16 high surrogate so surrogate pairs survive.
+                    if skip_fallback_chars > 0 {
+                        skip_fallback_chars -= 1;
+                        i += 1;
+                        continue;
+                    }
+                    sink.flush_surrogate(cur.kind);
                     match next {
                         b'\\' | b'{' | b'}' => sink.push_char(next as char, cur.kind),
                         b'~' => sink.push_char(' ', cur.kind),
@@ -286,7 +319,10 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
 
                 if word == b"bin" {
                     let skip_len = param.unwrap_or(0).max(0) as usize;
-                    i = i.saturating_add(skip_len).min(bytes.len());
+                    if skip_len > bytes.len().saturating_sub(i) {
+                        return Err(doc_err(path, "truncated \\bin payload in RTF"));
+                    }
+                    i += skip_len;
                     ignorable_next = false;
                     continue;
                 }
@@ -358,7 +394,7 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
                             && !sink.body_out.ends_with('\n')
                             && !sink.body_out.ends_with('\t')
                         {
-                            sink.body_out.push('\t');
+                            sink.push_char('\t', GroupKind::Body);
                         }
                     }
                     b"emdash" => sink.push_char('\u{2014}', cur.kind),
@@ -393,8 +429,11 @@ fn parse_rtf_bytes(bytes: &[u8], max_output: usize) -> String {
         }
     }
 
-    let final_kind = stack.last().map_or(GroupKind::Body, |s| s.kind);
-    sink.finish(final_kind)
+    if !saw_root || brace_depth != 0 {
+        return Err(doc_err(path, "truncated RTF: unclosed group"));
+    }
+
+    Ok(sink.finish(GroupKind::Body))
 }
 
 fn is_skip_destination(word: &[u8]) -> bool {

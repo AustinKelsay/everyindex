@@ -283,11 +283,18 @@ impl Connector for RcloneConnector {
             if rel_path.is_empty() || rel_path.split('/').any(|part| part == ".obsidian") {
                 continue;
             }
-            let media_kind = LocalFolderConnector::classify_extension(Path::new(&rel_path))
+            let rel_path_obj = Path::new(&rel_path);
+            let media_kind = LocalFolderConnector::classify_extension(rel_path_obj)
                 .or_else(|| classify_mime_type(&entry.mime_type));
             let Some(media_kind) = media_kind else {
                 continue;
             };
+            let document_format = crate::connector::DocumentFormat::from_path(rel_path_obj)
+                .or_else(|| {
+                    (!crate::connector::is_explicit_plain_text_extension(rel_path_obj))
+                        .then(|| crate::connector::DocumentFormat::from_mime(&entry.mime_type))
+                        .flatten()
+                });
 
             let full_remote_path = if base_subpath.is_empty() {
                 rel_path.clone()
@@ -314,6 +321,7 @@ impl Connector for RcloneConnector {
                 metadata_note: None,
                 content_hash_hint,
                 still_preview: false,
+                document_format,
             });
         }
 

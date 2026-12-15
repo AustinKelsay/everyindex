@@ -272,6 +272,9 @@ pub struct ScannedItem {
     /// `materialize` returns that image, Interpreters treat it as an Image, and the Item keeps
     /// its own `media_kind`.
     pub still_preview: bool,
+    /// Optional rich document format identified by Connector metadata (such as `rclone` MIME type)
+    /// when `relative_path` carries no explicit extension.
+    pub document_format: Option<DocumentFormat>,
 }
 
 impl ScannedItem {

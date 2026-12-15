@@ -774,7 +774,11 @@ fn compute_item_outputs(
     interpreters: &InterpreterSuite,
     errors: &mut Vec<SyncItemError>,
 ) -> Option<ComputedItemOutputs> {
-    let interpretation = match interpreters.interpret(local_path, scanned.media_kind) {
+    let interpretation = match interpreters.interpret_with_document_format(
+        local_path,
+        scanned.media_kind,
+        scanned.document_format,
+    ) {
         Ok(interp) => interp,
         Err(err) => {
             errors.push(SyncItemError {

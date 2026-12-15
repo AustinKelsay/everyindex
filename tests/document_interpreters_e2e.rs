@@ -334,8 +334,17 @@ fn rclone_and_native_connectors_index_office_documents_and_preserve_metadata() {
     let remote_store = tmp.path().join("remote-files");
     fs::create_dir(&remote_store).unwrap();
     let remote_docx = remote_store.join("quarterly-brief");
-    write_sample_docx(&remote_docx, "Remote Drive Strategy Memo");
+    // Nonstandard DOCX main part path resolved via _rels/.rels + rclone MIME subtype (S4).
+    let custom_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="parts/main.xml"/></Relationships>"#;
+    let custom_doc = br#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Remote Drive Strategy Memo</w:t></w:r></w:p></w:body></w:document>"#;
+    write_zip_file(
+        &remote_docx,
+        &[("_rels/.rels", custom_rels), ("parts/main.xml", custom_doc)],
+    );
     let docx_size = fs::metadata(&remote_docx).unwrap().len();
+    let remote_empty = remote_store.join("empty-remote-docx");
+    write_sample_docx(&remote_empty, "");
+    let empty_size = fs::metadata(&remote_empty).unwrap().len();
     let remote_rtf = remote_store.join("legacy-remote-note");
     fs::write(
         &remote_rtf,
@@ -351,6 +360,7 @@ if [ "$1" = "lsjson" ]; then
   cat <<'JSON'
 [
   {{"Path":"quarterly-brief","Name":"quarterly-brief","Size":{docx_size},"MimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","ModTime":"2026-12-01T12:00:00Z","IsDir":false,"Hashes":{{"sha256":"abc123"}}}},
+  {{"Path":"empty-remote-docx","Name":"empty-remote-docx","Size":{empty_size},"MimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","ModTime":"2026-12-01T12:00:00Z","IsDir":false,"Hashes":{{"sha256":"empty789"}}}},
   {{"Path":"legacy-remote-note","Name":"legacy-remote-note","Size":{rtf_size},"MimeType":"text/rtf","ModTime":"2026-12-01T12:00:00Z","IsDir":false,"Hashes":{{"sha256":"rtf456"}}}}
 ]
 JSON
@@ -359,6 +369,7 @@ fi
 if [ "$1" = "copyto" ]; then
   case "$2" in
     *quarterly-brief) cp "{}" "$3" ;;
+    *empty-remote-docx) cp "{}" "$3" ;;
     *legacy-remote-note) cp "{}" "$3" ;;
     *) exit 1 ;;
   esac
@@ -367,6 +378,7 @@ fi
 exit 1
 "#,
         remote_docx.display(),
+        remote_empty.display(),
         remote_rtf.display()
     );
     fs::write(&fake_rclone, script).unwrap();
@@ -384,7 +396,7 @@ exit 1
     let report = catalog
         .sync_source("gdrive", &InterpreterSuite::native())
         .unwrap();
-    assert_eq!(report.indexed, 2, "{report:?}");
+    assert_eq!(report.indexed, 3, "{report:?}");
     assert!(report.errors.is_empty(), "{report:?}");
 
     let docx_matches = catalog
@@ -392,6 +404,35 @@ exit 1
         .unwrap();
     assert_eq!(docx_matches.len(), 1);
     assert_eq!(docx_matches[0].interpretation_kind, "document_text");
+
+    // Verify a textless extensionless rclone document still upgrades across repeated version bumps (S5).
+    for _ in 0..2 {
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE interpreter_runs SET interpreter_version = '0'
+                 WHERE stage = 'document'
+                   AND item_id = (SELECT id FROM items WHERE relative_path = 'empty-remote-docx')",
+                [],
+            )
+            .unwrap();
+        }
+        let bump = catalog
+            .sync_source("gdrive", &InterpreterSuite::native())
+            .unwrap();
+        assert!(bump.errors.is_empty(), "{bump:?}");
+        let ver: String = Connection::open(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT interpreter_version FROM interpreter_runs
+                 WHERE stage = 'document'
+                   AND item_id = (SELECT id FROM items WHERE relative_path = 'empty-remote-docx')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ver, "1");
+    }
 
     // Simulate pre-v0.6.0 extensionless rclone text/rtf row (kind='text', no document stage)
     // and verify backfill upgrades it to clean document_text.

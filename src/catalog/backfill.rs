@@ -167,7 +167,10 @@ impl Catalog {
 
         // Phase 4: Compute outputs for each needed stage while `materialized` is alive.
         let mut document_output: Option<String> = None;
-        if need_document && let Some(format) = document::detect_for_text_item(local_path) {
+        if need_document
+            && let Some(format) =
+                document::resolve_format_for_text_item(local_path, scanned.document_format)
+        {
             match interpreters.document().extract_text(local_path, format) {
                 Ok(text) => document_output = Some(text),
                 Err(err) => {
@@ -442,7 +445,6 @@ impl Catalog {
                 } else {
                     clear_item_interpretation_kind(&tx, item_id, InterpretationKind::DocumentText)?;
                 }
-                invalidate_item_text_embedding(&tx, item_id)?;
                 any_updated = true;
             } else if prev_doc.is_some() {
                 tx.execute(
@@ -680,7 +682,8 @@ impl Catalog {
         ) {
             return Ok(false);
         }
-        if !document::eligible(scanned) {
+        if !document::eligible(scanned) && !runs_cache.has_any(item_id, InterpreterStage::Document)
+        {
             if crate::connector::is_explicit_plain_text_extension(Path::new(&scanned.relative_path))
             {
                 return Ok(false);

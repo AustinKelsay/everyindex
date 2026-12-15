@@ -137,6 +137,7 @@ impl Connector for LocalFolderConnector {
                 metadata_note: None,
                 content_hash_hint: None,
                 still_preview: false,
+                document_format: None,
             });
         }
 

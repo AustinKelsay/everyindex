@@ -93,6 +93,7 @@ impl Message {
                 cloud_only: false,
                 metadata_note: Some(self.headers.clone()),
                 still_preview: false,
+                document_format: None,
             });
         }
     }
@@ -152,6 +153,7 @@ impl Message {
                 cloud_only: false,
                 metadata_note: Some(self.headers.clone()),
                 still_preview: false,
+                document_format: None,
             });
         }
         Ok(())

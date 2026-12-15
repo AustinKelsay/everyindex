@@ -1,6 +1,8 @@
 //! OOXML Interpreters (`.docx`, `.xlsx`, `.pptx`).
 
-use super::xml::{decode_xml_bytes, decode_xml_ref, local_name, xml_reader};
+use super::xml::{
+    decode_xml_bytes, decode_xml_ref, local_name, push_bounded, push_char_bounded, xml_reader,
+};
 use super::{BoundedZip, ExtractionLimits, doc_err, parent_zip_dir, resolve_zip_path};
 use crate::interpreter::InterpreterError;
 use quick_xml::XmlVersion;
@@ -88,11 +90,11 @@ pub(super) fn extract_xlsx(
             continue;
         };
         if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
+            push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         }
-        out.push_str("Sheet: ");
-        out.push_str(&sheet_name);
-        out.push('\n');
+        push_bounded(&mut out, "Sheet: ", limits.max_output_bytes);
+        push_bounded(&mut out, &sheet_name, limits.max_output_bytes);
+        push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         extract_worksheet_xml(
             &bytes,
             &shared_strings,
@@ -149,17 +151,21 @@ pub(super) fn extract_pptx(
         let Some(slide_bytes) = zip.read_entry_optional(path, &slide_path)? else {
             continue;
         };
+        let remaining = limits.max_output_bytes.saturating_sub(out.len());
         let mut slide_text = String::new();
         extract_ooxml_text_stream(
             &slide_bytes,
             path,
             TextStreamMode::PresentationSlide,
             &mut slide_text,
-            limits.max_output_bytes.saturating_sub(out.len()),
+            remaining,
         )?;
 
         let mut notes_text = String::new();
-        if out.len() + slide_text.len() < limits.max_output_bytes
+        let remaining_after_slide = limits
+            .max_output_bytes
+            .saturating_sub(out.len().saturating_add(slide_text.len()));
+        if remaining_after_slide > 0
             && let Some(notes_path) = resolve_slide_notes_path(&mut zip, path, &slide_path)?
             && let Some(notes_bytes) = zip.read_entry_optional(path, &notes_path)?
         {
@@ -168,9 +174,7 @@ pub(super) fn extract_pptx(
                 path,
                 TextStreamMode::PresentationNotes,
                 &mut notes_text,
-                limits
-                    .max_output_bytes
-                    .saturating_sub(out.len() + slide_text.len()),
+                remaining_after_slide,
             )?;
         }
 
@@ -181,17 +185,29 @@ pub(super) fn extract_pptx(
         }
 
         if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
+            push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         }
-        out.push_str(&format!("Slide {}\n", idx + 1));
+        push_bounded(
+            &mut out,
+            &format!("Slide {}\n", idx + 1),
+            limits.max_output_bytes,
+        );
         if has_slide {
-            out.push_str(slide_text.trim_matches('\n'));
-            out.push('\n');
+            push_bounded(
+                &mut out,
+                slide_text.trim_matches('\n'),
+                limits.max_output_bytes,
+            );
+            push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         }
         if has_notes {
-            out.push_str("Notes:\n");
-            out.push_str(notes_text.trim_matches('\n'));
-            out.push('\n');
+            push_bounded(&mut out, "Notes:\n", limits.max_output_bytes);
+            push_bounded(
+                &mut out,
+                notes_text.trim_matches('\n'),
+                limits.max_output_bytes,
+            );
+            push_char_bounded(&mut out, '\n', limits.max_output_bytes);
         }
     }
 
@@ -241,6 +257,7 @@ fn extract_ooxml_text_stream(
 ) -> Result<(), InterpreterError> {
     let text = decode_xml_bytes(xml);
     let mut reader = xml_reader(&text);
+    let mut open_elements: usize = 0;
     let mut skip_depth: usize = 0;
     let mut in_text = false;
     let mut in_row = false;
@@ -250,15 +267,13 @@ fn extract_ooxml_text_stream(
     let mut para_has_content = false;
 
     if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+        push_char_bounded(out, '\n', max_output);
     }
 
     loop {
-        if out.len() >= max_output {
-            break;
-        }
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                open_elements += 1;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if skip_depth > 0 {
@@ -273,7 +288,7 @@ fn extract_ooxml_text_stream(
                         }
                         "tc" => {
                             if in_row && cell_index_in_row > 0 && !out.ends_with('\t') {
-                                out.push('\t');
+                                push_char_bounded(out, '\t', max_output);
                             }
                             in_cell = true;
                             cell_has_para = false;
@@ -285,7 +300,7 @@ fn extract_ooxml_text_stream(
                                 && !out.ends_with(' ')
                                 && !out.ends_with('\t')
                             {
-                                out.push(' ');
+                                push_char_bounded(out, ' ', max_output);
                             }
                             para_has_content = false;
                         }
@@ -298,11 +313,11 @@ fn extract_ooxml_text_stream(
                 if skip_depth == 0 {
                     match local_name(e.name().as_ref()) {
                         "tab" if mode == TextStreamMode::Word => {
-                            out.push('\t');
+                            push_char_bounded(out, '\t', max_output);
                             para_has_content = true;
                         }
                         "br" | "cr" => {
-                            out.push('\n');
+                            push_char_bounded(out, '\n', max_output);
                             para_has_content = true;
                         }
                         _ => {}
@@ -310,9 +325,9 @@ fn extract_ooxml_text_stream(
                 }
             }
             Ok(Event::Text(e)) => {
-                if skip_depth == 0 && in_text {
+                if skip_depth == 0 && in_text && out.len() < max_output {
                     let value = e.xml_content(XmlVersion::default());
-                    out.push_str(&value);
+                    push_bounded(out, &value, max_output);
                     if !value.is_empty() {
                         para_has_content = true;
                     }
@@ -321,13 +336,15 @@ fn extract_ooxml_text_stream(
             Ok(Event::GeneralRef(e)) => {
                 if skip_depth == 0
                     && in_text
+                    && out.len() < max_output
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    out.push_str(&decoded);
+                    push_bounded(out, &decoded, max_output);
                     para_has_content = true;
                 }
             }
             Ok(Event::End(e)) => {
+                open_elements = open_elements.saturating_sub(1);
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if skip_depth > 0 {
@@ -341,14 +358,14 @@ fn extract_ooxml_text_stream(
                                     cell_has_para = true;
                                 }
                             } else if para_has_content && !out.ends_with('\n') {
-                                out.push('\n');
+                                push_char_bounded(out, '\n', max_output);
                             }
                         }
                         "tc" => in_cell = false,
                         "tr" => {
                             in_row = false;
                             if !out.ends_with('\n') {
-                                out.push('\n');
+                                push_char_bounded(out, '\n', max_output);
                             }
                         }
                         _ => {}
@@ -364,6 +381,15 @@ fn extract_ooxml_text_stream(
             }
             _ => {}
         }
+    }
+    if open_elements != 0 {
+        return Err(doc_err(
+            doc_path,
+            format!(
+                "truncated XML in {}: unexpected end of file",
+                mode.format_label()
+            ),
+        ));
     }
     Ok(())
 }
@@ -383,30 +409,21 @@ fn resolve_pptx_slides(
         };
         let text = decode_xml_bytes(&pres_bytes);
         let mut reader = xml_reader(&text);
+        let mut open_elements: usize = 0;
         loop {
             match reader.read_event() {
-                Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                    if local_name(e.name().as_ref()) == "sldId" =>
-                {
-                    let mut rid = None;
-                    for attr in e.attributes().flatten() {
-                        if local_name(attr.key.as_ref()) == "id" && attr.key.as_ref().contains(':')
-                        {
-                            rid = Some(
-                                attr.normalized_value(XmlVersion::default())
-                                    .unwrap_or_default()
-                                    .into_owned(),
-                            );
-                        }
-                    }
-                    if let Some(rid) = rid
-                        && let Some(rel) = rels.get(&rid)
-                        && !rel.is_external
-                        && let Some(target_path) = resolve_zip_path(pres_dir, &rel.target)
-                    {
-                        resolved.push(target_path);
+                Ok(Event::Start(e)) => {
+                    open_elements += 1;
+                    if local_name(e.name().as_ref()) == "sldId" {
+                        collect_slide_rel(&e, &rels, pres_dir, &mut resolved);
                     }
                 }
+                Ok(Event::Empty(e)) => {
+                    if local_name(e.name().as_ref()) == "sldId" {
+                        collect_slide_rel(&e, &rels, pres_dir, &mut resolved);
+                    }
+                }
+                Ok(Event::End(_)) => open_elements = open_elements.saturating_sub(1),
                 Ok(Event::Eof) => break,
                 Err(e) => {
                     return Err(doc_err(
@@ -416,6 +433,12 @@ fn resolve_pptx_slides(
                 }
                 _ => {}
             }
+        }
+        if open_elements != 0 {
+            return Err(doc_err(
+                doc_path,
+                "truncated XML in presentation: unexpected end of file",
+            ));
         }
         true
     } else {
@@ -435,6 +458,31 @@ fn resolve_pptx_slides(
         .collect();
     fallback.sort_by_key(|name| (trailing_number(name), name.clone()));
     Ok((has_presentation, fallback))
+}
+
+fn collect_slide_rel(
+    e: &BytesStart<'_>,
+    rels: &HashMap<String, Relationship>,
+    pres_dir: &str,
+    resolved: &mut Vec<String>,
+) {
+    let mut rid = None;
+    for attr in e.attributes().flatten() {
+        if local_name(attr.key.as_ref()) == "id" && attr.key.as_ref().contains(':') {
+            rid = Some(
+                attr.normalized_value(XmlVersion::default())
+                    .unwrap_or_default()
+                    .into_owned(),
+            );
+        }
+    }
+    if let Some(rid) = rid
+        && let Some(rel) = rels.get(&rid)
+        && !rel.is_external
+        && let Some(target_path) = resolve_zip_path(pres_dir, &rel.target)
+    {
+        resolved.push(target_path);
+    }
 }
 
 fn resolve_slide_notes_path(
@@ -474,45 +522,33 @@ fn resolve_xlsx_sheets(
         };
         let text = decode_xml_bytes(&wb_bytes);
         let mut reader = xml_reader(&text);
+        let mut open_elements: usize = 0;
         loop {
             match reader.read_event() {
-                Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                    if local_name(e.name().as_ref()) == "sheet" =>
-                {
-                    let mut name = String::new();
-                    let mut rid = None;
-                    for attr in e.attributes().flatten() {
-                        let val = attr
-                            .normalized_value(XmlVersion::default())
-                            .unwrap_or_default()
-                            .into_owned();
-                        match local_name(attr.key.as_ref()) {
-                            "name" => name = val,
-                            "id" if attr.key.as_ref().contains(':') || rid.is_none() => {
-                                rid = Some(val);
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(rid) = rid
-                        && let Some(rel) = rels.get(&rid)
-                        && !rel.is_external
-                        && let Some(target_path) = resolve_zip_path(workbook_dir, &rel.target)
-                    {
-                        let label = if name.trim().is_empty() {
-                            target_path.clone()
-                        } else {
-                            name
-                        };
-                        resolved.push((label, target_path));
+                Ok(Event::Start(e)) => {
+                    open_elements += 1;
+                    if local_name(e.name().as_ref()) == "sheet" {
+                        collect_sheet_rel(&e, &rels, workbook_dir, &mut resolved);
                     }
                 }
+                Ok(Event::Empty(e)) => {
+                    if local_name(e.name().as_ref()) == "sheet" {
+                        collect_sheet_rel(&e, &rels, workbook_dir, &mut resolved);
+                    }
+                }
+                Ok(Event::End(_)) => open_elements = open_elements.saturating_sub(1),
                 Ok(Event::Eof) => break,
                 Err(e) => {
                     return Err(doc_err(doc_path, format!("invalid XML in workbook: {e}")));
                 }
                 _ => {}
             }
+        }
+        if open_elements != 0 {
+            return Err(doc_err(
+                doc_path,
+                "truncated XML in workbook: unexpected end of file",
+            ));
         }
     }
     if !resolved.is_empty() {
@@ -535,10 +571,46 @@ fn resolve_xlsx_sheets(
         .collect())
 }
 
+fn collect_sheet_rel(
+    e: &BytesStart<'_>,
+    rels: &HashMap<String, Relationship>,
+    workbook_dir: &str,
+    resolved: &mut Vec<(String, String)>,
+) {
+    let mut name = String::new();
+    let mut rid = None;
+    for attr in e.attributes().flatten() {
+        let val = attr
+            .normalized_value(XmlVersion::default())
+            .unwrap_or_default()
+            .into_owned();
+        match local_name(attr.key.as_ref()) {
+            "name" => name = val,
+            "id" if attr.key.as_ref().contains(':') || rid.is_none() => {
+                rid = Some(val);
+            }
+            _ => {}
+        }
+    }
+    if let Some(rid) = rid
+        && let Some(rel) = rels.get(&rid)
+        && !rel.is_external
+        && let Some(target_path) = resolve_zip_path(workbook_dir, &rel.target)
+    {
+        let label = if name.trim().is_empty() {
+            target_path.clone()
+        } else {
+            name
+        };
+        resolved.push((label, target_path));
+    }
+}
+
 fn parse_shared_strings(xml: &[u8], doc_path: &Path) -> Result<Vec<String>, InterpreterError> {
     let text = decode_xml_bytes(xml);
     let mut reader = xml_reader(&text);
     let mut strings = Vec::new();
+    let mut open_elements: usize = 0;
     let mut in_si = false;
     let mut in_t = false;
     let mut skip_phonetic_depth: usize = 0;
@@ -547,6 +619,7 @@ fn parse_shared_strings(xml: &[u8], doc_path: &Path) -> Result<Vec<String>, Inte
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                open_elements += 1;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if skip_phonetic_depth > 0 {
@@ -558,6 +631,12 @@ fn parse_shared_strings(xml: &[u8], doc_path: &Path) -> Result<Vec<String>, Inte
                     current.clear();
                 } else if in_si && name == "t" {
                     in_t = true;
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                // Preserve shared-string index alignment for self-closing empty `<si/>` entries.
+                if skip_phonetic_depth == 0 && local_name(e.name().as_ref()) == "si" {
+                    strings.push(String::new());
                 }
             }
             Ok(Event::Text(e)) => {
@@ -575,6 +654,7 @@ fn parse_shared_strings(xml: &[u8], doc_path: &Path) -> Result<Vec<String>, Inte
                 }
             }
             Ok(Event::End(e)) => {
+                open_elements = open_elements.saturating_sub(1);
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if skip_phonetic_depth > 0 {
@@ -595,6 +675,12 @@ fn parse_shared_strings(xml: &[u8], doc_path: &Path) -> Result<Vec<String>, Inte
             }
             _ => {}
         }
+    }
+    if open_elements != 0 {
+        return Err(doc_err(
+            doc_path,
+            "truncated XML in sharedStrings.xml: unexpected end of file",
+        ));
     }
     Ok(strings)
 }
@@ -617,7 +703,8 @@ fn extract_worksheet_xml(
 
     let text = decode_xml_bytes(xml);
     let mut reader = xml_reader(&text);
-    let mut row_cells: Vec<String> = Vec::new();
+    let mut open_elements: usize = 0;
+    let mut row_has_cell = false;
     let mut cell_type = CellType::Numeric;
     let mut cell_buf = String::new();
     let mut in_cell = false;
@@ -627,11 +714,9 @@ fn extract_worksheet_xml(
     let mut skip_phonetic_depth: usize = 0;
 
     loop {
-        if out.len() >= max_output {
-            break;
-        }
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                open_elements += 1;
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if skip_phonetic_depth > 0 {
@@ -640,7 +725,7 @@ fn extract_worksheet_xml(
                     skip_phonetic_depth = 1;
                 } else {
                     match name {
-                        "row" => row_cells.clear(),
+                        "row" => row_has_cell = false,
                         "c" => {
                             in_cell = true;
                             cell_buf.clear();
@@ -668,19 +753,23 @@ fn extract_worksheet_xml(
                 }
             }
             Ok(Event::Text(e)) => {
-                if skip_phonetic_depth == 0 && (in_v || in_t) {
-                    cell_buf.push_str(&e.xml_content(XmlVersion::default()));
+                if skip_phonetic_depth == 0 && (in_v || in_t) && out.len() < max_output {
+                    let cap = max_output.saturating_sub(out.len());
+                    push_bounded(&mut cell_buf, &e.xml_content(XmlVersion::default()), cap);
                 }
             }
             Ok(Event::GeneralRef(e)) => {
                 if skip_phonetic_depth == 0
                     && (in_v || in_t)
+                    && out.len() < max_output
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    cell_buf.push_str(&decoded);
+                    let cap = max_output.saturating_sub(out.len());
+                    push_bounded(&mut cell_buf, &decoded, cap);
                 }
             }
             Ok(Event::End(e)) => {
+                open_elements = open_elements.saturating_sub(1);
                 let qname = e.name();
                 let name = local_name(qname.as_ref());
                 if skip_phonetic_depth > 0 {
@@ -695,32 +784,37 @@ fn extract_worksheet_xml(
                             in_v = false;
                             in_is = false;
                             in_t = false;
-                            let resolved = match cell_type {
-                                CellType::SharedString => cell_buf
-                                    .trim()
-                                    .parse::<usize>()
-                                    .ok()
-                                    .and_then(|idx| shared_strings.get(idx))
-                                    .cloned()
-                                    .unwrap_or_default(),
-                                CellType::Boolean => match cell_buf.trim() {
-                                    "1" => "TRUE".to_string(),
-                                    "0" => "FALSE".to_string(),
-                                    other => other.to_string(),
-                                },
-                                CellType::InlineStr | CellType::Str | CellType::Numeric => {
-                                    std::mem::take(&mut cell_buf)
+                            if out.len() < max_output {
+                                let resolved: &str = match cell_type {
+                                    CellType::SharedString => cell_buf
+                                        .trim()
+                                        .parse::<usize>()
+                                        .ok()
+                                        .and_then(|idx| shared_strings.get(idx))
+                                        .map(String::as_str)
+                                        .unwrap_or(""),
+                                    CellType::Boolean => match cell_buf.trim() {
+                                        "1" => "TRUE",
+                                        "0" => "FALSE",
+                                        other => other,
+                                    },
+                                    CellType::InlineStr | CellType::Str | CellType::Numeric => {
+                                        cell_buf.as_str()
+                                    }
+                                };
+                                if !resolved.trim().is_empty() {
+                                    if row_has_cell {
+                                        push_char_bounded(out, '\t', max_output);
+                                    }
+                                    push_cleaned_cell_bounded(out, resolved, max_output);
+                                    row_has_cell = true;
                                 }
-                            };
-                            let cleaned = resolved.replace(['\r', '\n', '\t'], " ");
-                            if !cleaned.trim().is_empty() {
-                                row_cells.push(cleaned);
                             }
+                            cell_buf.clear();
                         }
-                        "row" if !row_cells.is_empty() => {
-                            out.push_str(&row_cells.join("\t"));
-                            out.push('\n');
-                            row_cells.clear();
+                        "row" if row_has_cell => {
+                            push_char_bounded(out, '\n', max_output);
+                            row_has_cell = false;
                         }
                         _ => {}
                     }
@@ -733,7 +827,26 @@ fn extract_worksheet_xml(
             _ => {}
         }
     }
+    if open_elements != 0 {
+        return Err(doc_err(
+            doc_path,
+            "truncated XML in worksheet: unexpected end of file",
+        ));
+    }
     Ok(())
+}
+
+fn push_cleaned_cell_bounded(out: &mut String, cell: &str, max_output: usize) {
+    for ch in cell.chars() {
+        let emitted = if matches!(ch, '\r' | '\n' | '\t') {
+            ' '
+        } else {
+            ch
+        };
+        if !push_char_bounded(out, emitted, max_output) {
+            break;
+        }
+    }
 }
 
 fn extract_xlsx_comments(
@@ -744,15 +857,14 @@ fn extract_xlsx_comments(
 ) -> Result<(), InterpreterError> {
     let text = decode_xml_bytes(xml);
     let mut reader = xml_reader(&text);
+    let mut open_elements: usize = 0;
     let mut in_text = false;
     let mut in_t = false;
     let mut buf = String::new();
     loop {
-        if out.len() >= max_output {
-            break;
-        }
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                open_elements += 1;
                 let qname = e.name();
                 match local_name(qname.as_ref()) {
                     "text" => {
@@ -764,31 +876,35 @@ fn extract_xlsx_comments(
                 }
             }
             Ok(Event::Text(e)) => {
-                if in_text && in_t {
-                    buf.push_str(&e.xml_content(XmlVersion::default()));
+                if in_text && in_t && out.len() < max_output {
+                    let cap = max_output.saturating_sub(out.len());
+                    push_bounded(&mut buf, &e.xml_content(XmlVersion::default()), cap);
                 }
             }
             Ok(Event::GeneralRef(e)) => {
                 if in_text
                     && in_t
+                    && out.len() < max_output
                     && let Some(decoded) = decode_xml_ref(&e)
                 {
-                    buf.push_str(&decoded);
+                    let cap = max_output.saturating_sub(out.len());
+                    push_bounded(&mut buf, &decoded, cap);
                 }
             }
             Ok(Event::End(e)) => {
+                open_elements = open_elements.saturating_sub(1);
                 let qname = e.name();
                 match local_name(qname.as_ref()) {
                     "t" => in_t = false,
                     "text" if in_text => {
                         in_text = false;
                         let trimmed = buf.trim();
-                        if !trimmed.is_empty() {
+                        if !trimmed.is_empty() && out.len() < max_output {
                             if !out.is_empty() && !out.ends_with('\n') {
-                                out.push('\n');
+                                push_char_bounded(out, '\n', max_output);
                             }
-                            out.push_str(trimmed);
-                            out.push('\n');
+                            push_bounded(out, trimmed, max_output);
+                            push_char_bounded(out, '\n', max_output);
                         }
                     }
                     _ => {}
@@ -803,6 +919,12 @@ fn extract_xlsx_comments(
             }
             _ => {}
         }
+    }
+    if open_elements != 0 {
+        return Err(doc_err(
+            doc_path,
+            "truncated XML in XLSX comments: unexpected end of file",
+        ));
     }
     Ok(())
 }
@@ -874,41 +996,21 @@ fn parse_relationships(
     let text = decode_xml_bytes(xml);
     let mut reader = xml_reader(&text);
     let mut map = HashMap::new();
+    let mut open_elements: usize = 0;
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if local_name(e.name().as_ref()) == "Relationship" =>
-            {
-                let mut id = None;
-                let mut rel_type = String::new();
-                let mut target = None;
-                let mut is_external = false;
-                for attr in e.attributes().flatten() {
-                    let val = attr
-                        .normalized_value(XmlVersion::default())
-                        .unwrap_or_default()
-                        .into_owned();
-                    match local_name(attr.key.as_ref()) {
-                        "Id" => id = Some(val),
-                        "Type" => rel_type = val,
-                        "Target" => target = Some(val),
-                        "TargetMode" if val.eq_ignore_ascii_case("External") => {
-                            is_external = true;
-                        }
-                        _ => {}
-                    }
-                }
-                if let (Some(id), Some(target)) = (id, target) {
-                    map.insert(
-                        id,
-                        Relationship {
-                            rel_type,
-                            target,
-                            is_external,
-                        },
-                    );
+            Ok(Event::Start(e)) => {
+                open_elements += 1;
+                if local_name(e.name().as_ref()) == "Relationship" {
+                    insert_relationship(&e, &mut map);
                 }
             }
+            Ok(Event::Empty(e)) => {
+                if local_name(e.name().as_ref()) == "Relationship" {
+                    insert_relationship(&e, &mut map);
+                }
+            }
+            Ok(Event::End(_)) => open_elements = open_elements.saturating_sub(1),
             Ok(Event::Eof) => break,
             Err(e) => {
                 return Err(doc_err(
@@ -919,7 +1021,45 @@ fn parse_relationships(
             _ => {}
         }
     }
+    if open_elements != 0 {
+        return Err(doc_err(
+            doc_path,
+            "truncated XML in relationships: unexpected end of file",
+        ));
+    }
     Ok(map)
+}
+
+fn insert_relationship(e: &BytesStart<'_>, map: &mut HashMap<String, Relationship>) {
+    let mut id = None;
+    let mut rel_type = String::new();
+    let mut target = None;
+    let mut is_external = false;
+    for attr in e.attributes().flatten() {
+        let val = attr
+            .normalized_value(XmlVersion::default())
+            .unwrap_or_default()
+            .into_owned();
+        match local_name(attr.key.as_ref()) {
+            "Id" => id = Some(val),
+            "Type" => rel_type = val,
+            "Target" => target = Some(val),
+            "TargetMode" if val.eq_ignore_ascii_case("External") => {
+                is_external = true;
+            }
+            _ => {}
+        }
+    }
+    if let (Some(id), Some(target)) = (id, target) {
+        map.insert(
+            id,
+            Relationship {
+                rel_type,
+                target,
+                is_external,
+            },
+        );
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -999,10 +1139,10 @@ fn append_core_properties(
         let trimmed = value.trim();
         if !trimmed.is_empty() && out.len() < max_output {
             if !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
+                push_char_bounded(out, '\n', max_output);
             }
-            out.push_str(trimmed);
-            out.push('\n');
+            push_bounded(out, trimmed, max_output);
+            push_char_bounded(out, '\n', max_output);
         }
     }
     Ok(())

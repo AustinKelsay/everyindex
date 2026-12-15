@@ -140,6 +140,7 @@ impl Inventory {
             metadata_note: None,
             cloud_only: false,
             still_preview: false,
+            document_format: None,
         });
         self.content.insert(locator.clone(), Content::Text(text));
         self.hints
@@ -181,6 +182,7 @@ impl Inventory {
             metadata_note,
             cloud_only: false,
             still_preview: false,
+            document_format: None,
         });
         self.hints.insert(locator.clone(), hints);
         self.content.insert(locator, Content::Local(path));

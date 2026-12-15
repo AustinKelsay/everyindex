@@ -250,9 +250,19 @@ impl InterpreterSuite {
         path: &Path,
         media_kind: ItemMediaKind,
     ) -> Result<Option<Interpretation>, InterpreterError> {
+        self.interpret_with_document_format(path, media_kind, None)
+    }
+
+    pub fn interpret_with_document_format(
+        &self,
+        path: &Path,
+        media_kind: ItemMediaKind,
+        document_format: Option<DocumentFormat>,
+    ) -> Result<Option<Interpretation>, InterpreterError> {
         match media_kind {
             ItemMediaKind::Text => {
-                if let Some(format) = document::detect_for_text_item(path) {
+                if let Some(format) = document::resolve_format_for_text_item(path, document_format)
+                {
                     let content = self.document.extract_text(path, format)?;
                     Ok(Some(Interpretation {
                         interpreter_name: self.document.name().to_string(),

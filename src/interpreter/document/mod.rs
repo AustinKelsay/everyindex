@@ -36,25 +36,42 @@ pub const MAX_TOTAL_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
 const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// Detects whether a text-kind Item should be handled by [`DocumentInterpreter`].
-/// Explicit plain-text extensions never sniff magic bytes so `.txt`/`.md` files discussing
-/// RTF or ZIP syntax stay plain text.
-pub fn detect_for_text_item(path: &Path) -> Option<DocumentFormat> {
+/// Explicit plain-text extensions never sniff magic bytes or MIME hints so `.txt`/`.md` files
+/// discussing RTF or ZIP syntax stay plain text.
+pub fn resolve_format_for_text_item(
+    path: &Path,
+    hint: Option<DocumentFormat>,
+) -> Option<DocumentFormat> {
     if let Some(fmt) = DocumentFormat::from_path(path) {
         return Some(fmt);
     }
     if is_explicit_plain_text_extension(path) {
         return None;
     }
+    if let Some(fmt) = hint {
+        return Some(fmt);
+    }
     sniff_format(path)
 }
 
+pub fn detect_for_text_item(path: &Path) -> Option<DocumentFormat> {
+    resolve_format_for_text_item(path, None)
+}
+
 pub(crate) fn eligible(item: &ScannedItem) -> bool {
-    !item.cloud_only
-        && item.media_kind == ItemMediaKind::Text
-        && DocumentFormat::from_path(Path::new(&item.relative_path)).is_some()
+    if item.cloud_only || item.media_kind != ItemMediaKind::Text {
+        return false;
+    }
+    let rel = Path::new(&item.relative_path);
+    DocumentFormat::from_path(rel).is_some()
+        || (!is_explicit_plain_text_extension(rel) && item.document_format.is_some())
 }
 
 fn sniff_format(path: &Path) -> Option<DocumentFormat> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_DOCUMENT_FILE_BYTES {
+        return None;
+    }
     let mut file = File::open(path).ok()?;
     let mut prefix = [0u8; 64];
     let n = file.read(&mut prefix).ok()?;
@@ -64,21 +81,26 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
         return Some(DocumentFormat::Rtf);
     }
     if slice.len() >= 4 && &slice[..4] == b"PK\x03\x04" {
-        let mut archive = ZipArchive::new(file).ok()?;
-        let count = archive.len().min(MAX_ZIP_ENTRIES);
+        let limits = ExtractionLimits {
+            max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
+            max_zip_entries: MAX_ZIP_ENTRIES,
+            max_entry_bytes: MAX_ENTRY_DECOMPRESSED_BYTES,
+            max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
+            max_output_bytes: 64 * 1024,
+        };
+        let mut zip = BoundedZip::open(path, limits).ok()?;
+        let names = zip.entry_names();
         let mut has_word = false;
         let mut has_xl = false;
         let mut has_ppt = false;
         let mut has_epub = false;
-        for i in 0..count {
-            if let Ok(entry) = archive.by_index_raw(i) {
-                match entry.name() {
-                    "word/document.xml" => has_word = true,
-                    "xl/workbook.xml" => has_xl = true,
-                    "ppt/presentation.xml" => has_ppt = true,
-                    "META-INF/container.xml" => has_epub = true,
-                    _ => {}
-                }
+        for name in &names {
+            match name.as_str() {
+                "word/document.xml" => has_word = true,
+                "xl/workbook.xml" => has_xl = true,
+                "ppt/presentation.xml" => has_ppt = true,
+                "META-INF/container.xml" => has_epub = true,
+                _ => {}
             }
         }
         if has_word {
@@ -92,6 +114,18 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
         }
         if has_epub {
             return Some(DocumentFormat::Epub);
+        }
+        if let Ok(Some(ct_bytes)) = zip.read_entry_optional(path, "[Content_Types].xml") {
+            let ct = String::from_utf8_lossy(&ct_bytes);
+            if ct.contains("wordprocessingml.document.main+xml") {
+                return Some(DocumentFormat::Docx);
+            }
+            if ct.contains("spreadsheetml.sheet.main+xml") {
+                return Some(DocumentFormat::Xlsx);
+            }
+            if ct.contains("presentationml.presentation.main+xml") {
+                return Some(DocumentFormat::Pptx);
+            }
         }
     }
     None
@@ -230,6 +264,16 @@ pub(crate) struct BoundedZip {
 impl BoundedZip {
     pub(crate) fn open(path: &Path, limits: ExtractionLimits) -> Result<Self, InterpreterError> {
         let mut file = File::open(path)?;
+        let file_len = file.metadata()?.len();
+        if file_len > limits.max_file_bytes {
+            return Err(doc_err(
+                path,
+                format!(
+                    "file size {} bytes exceeds limit of {} bytes",
+                    file_len, limits.max_file_bytes
+                ),
+            ));
+        }
         let mut magic = [0u8; 8];
         let n = file.read(&mut magic)?;
         if n >= OLE2_MAGIC.len() && magic == OLE2_MAGIC {
@@ -238,6 +282,7 @@ impl BoundedZip {
                 "encrypted or legacy binary Office document cannot be read without a password",
             ));
         }
+        check_zip_entry_count_before_open(&mut file, file_len, path, limits.max_zip_entries)?;
         file.seek(std::io::SeekFrom::Start(0))?;
         let archive = ZipArchive::new(file)
             .map_err(|e| doc_err(path, format!("invalid ZIP archive: {e}")))?;
@@ -361,6 +406,79 @@ pub(crate) fn parent_zip_dir(entry_path: &str) -> &str {
         Some(idx) => &entry_path[..idx],
         None => "",
     }
+}
+
+/// Inspects the ZIP End of Central Directory (and ZIP64 EOCD when present) before `ZipArchive::new`
+/// allocates central-directory metadata or deduplicates duplicate entry names.
+fn check_zip_entry_count_before_open(
+    file: &mut File,
+    file_len: u64,
+    doc_path: &Path,
+    max_entries: usize,
+) -> Result<(), InterpreterError> {
+    const EOCD_MIN_LEN: usize = 22;
+    const MAX_TAIL: u64 = 65_557 + EOCD_MIN_LEN as u64;
+    if file_len < EOCD_MIN_LEN as u64 {
+        return Err(doc_err(doc_path, "invalid ZIP archive: file too short"));
+    }
+    let tail_len = file_len.min(MAX_TAIL) as usize;
+    let tail_start = file_len - tail_len as u64;
+    file.seek(std::io::SeekFrom::Start(tail_start))?;
+    let mut tail = vec![0u8; tail_len];
+    file.read_exact(&mut tail)?;
+
+    let mut eocd_pos = None;
+    for pos in (0..=tail_len - EOCD_MIN_LEN).rev() {
+        if &tail[pos..pos + 4] == b"PK\x05\x06" {
+            let comment_len = u16::from_le_bytes([tail[pos + 20], tail[pos + 21]]) as usize;
+            if pos + EOCD_MIN_LEN + comment_len == tail_len {
+                eocd_pos = Some(pos);
+                break;
+            }
+        }
+    }
+    let Some(pos) = eocd_pos else {
+        return Err(doc_err(
+            doc_path,
+            "invalid ZIP archive: missing end of central directory",
+        ));
+    };
+
+    let entries_disk = u16::from_le_bytes([tail[pos + 8], tail[pos + 9]]) as u64;
+    let entries_total = u16::from_le_bytes([tail[pos + 10], tail[pos + 11]]) as u64;
+    let mut count = entries_disk.max(entries_total);
+
+    if count == u16::MAX as u64 && pos >= 20 && &tail[pos - 20..pos - 16] == b"PK\x06\x07" {
+        let loc = pos - 20;
+        let z64_offset = u64::from_le_bytes([
+            tail[loc + 8],
+            tail[loc + 9],
+            tail[loc + 10],
+            tail[loc + 11],
+            tail[loc + 12],
+            tail[loc + 13],
+            tail[loc + 14],
+            tail[loc + 15],
+        ]);
+        if z64_offset.saturating_add(56) <= file_len {
+            file.seek(std::io::SeekFrom::Start(z64_offset))?;
+            let mut z64 = [0u8; 56];
+            file.read_exact(&mut z64)?;
+            if &z64[0..4] == b"PK\x06\x06" {
+                let z64_disk = u64::from_le_bytes(z64[24..32].try_into().unwrap());
+                let z64_total = u64::from_le_bytes(z64[32..40].try_into().unwrap());
+                count = z64_disk.max(z64_total);
+            }
+        }
+    }
+
+    if count > max_entries as u64 {
+        return Err(doc_err(
+            doc_path,
+            format!("archive entry count {count} exceeds limit of {max_entries}"),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -896,5 +1014,127 @@ Literal \{braces\} and \\slash\par
             .extract_text(&zero_slide_pptx, DocumentFormat::Pptx)
             .unwrap();
         assert!(empty.is_empty(), "expected empty, got: {empty:?}");
+    }
+
+    #[test]
+    fn enforces_xlsx_output_cap_zip_entry_limit_truncation_html_entities_rtf_fallback_and_empty_si()
+    {
+        let dir = TempDir::new().unwrap();
+        let interp = DocumentInterpreter::new();
+
+        // S1: XLSX shared-string expansion stops cleanly at max_output_bytes.
+        let big_str = "X".repeat(200);
+        let sst = format!(
+            r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si/><si><t>{big_str}</t></si></sst>"#
+        );
+        let row_cells: String = (0..50).map(|_| r#"<c t="s"><v>1</v></c>"#).collect();
+        let sheet = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{row_cells}</row></sheetData></worksheet>"#
+        );
+        let xlsx_cap = write_zip(
+            &dir,
+            "cap.xlsx",
+            &[
+                ("xl/sharedStrings.xml", sst.as_bytes()),
+                ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ],
+        );
+        let bounded = interp
+            .extract_text_with_limits(
+                &xlsx_cap,
+                DocumentFormat::Xlsx,
+                ExtractionLimits {
+                    max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
+                    max_zip_entries: MAX_ZIP_ENTRIES,
+                    max_entry_bytes: MAX_ENTRY_DECOMPRESSED_BYTES,
+                    max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
+                    max_output_bytes: 256,
+                },
+            )
+            .unwrap();
+        assert!(bounded.len() <= 256, "len={}", bounded.len());
+        // S8: self-closing <si/> preserved index 1 for `big_str`.
+        assert!(bounded.contains("XXXX"), "got: {bounded:?}");
+
+        // S2: Pre-flight EOCD entry count limit rejects archives before ZipArchive::new.
+        let many_entries = write_zip(
+            &dir,
+            "many.docx",
+            &[
+                ("a.xml", b"<a/>"),
+                ("b.xml", b"<b/>"),
+                ("c.xml", b"<c/>"),
+                ("word/document.xml", b"<w:document/>"),
+            ],
+        );
+        let err = interp
+            .extract_text_with_limits(
+                &many_entries,
+                DocumentFormat::Docx,
+                ExtractionLimits {
+                    max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
+                    max_zip_entries: 2,
+                    max_entry_bytes: MAX_ENTRY_DECOMPRESSED_BYTES,
+                    max_total_decompressed_bytes: MAX_TOTAL_DECOMPRESSED_BYTES,
+                    max_output_bytes: 1024,
+                },
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("entry count"), "{err}");
+
+        // S3: Truncated DOCX XML and truncated RTF both fail cleanly.
+        let trunc_docx = write_zip(
+            &dir,
+            "trunc.docx",
+            &[(
+                "word/document.xml",
+                br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>cut off"#,
+            )],
+        );
+        let err = interp
+            .extract_text(&trunc_docx, DocumentFormat::Docx)
+            .unwrap_err();
+        assert!(err.to_string().contains("truncated XML"), "{err}");
+
+        let trunc_rtf = dir.path().join("trunc.rtf");
+        std::fs::write(&trunc_rtf, br"{\rtf1\ansi unclosed group").unwrap();
+        let err = interp
+            .extract_text(&trunc_rtf, DocumentFormat::Rtf)
+            .unwrap_err();
+        assert!(err.to_string().contains("truncated RTF"), "{err}");
+
+        // S6: EPUB resolves standard HTML5 named entities (&eacute;, &euml;).
+        let container = br#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        let opf = br#"<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#;
+        let xhtml = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Un caf&eacute; &amp; No&euml;l.</p></body></html>"#;
+        let ent_epub = write_zip(
+            &dir,
+            "entities.epub",
+            &[
+                ("META-INF/container.xml", container),
+                ("book.opf", opf),
+                ("c.xhtml", xhtml),
+            ],
+        );
+        assert_eq!(
+            interp
+                .extract_text(&ent_epub, DocumentFormat::Epub)
+                .unwrap(),
+            "Un caf\u{00e9} & No\u{00eb}l."
+        );
+
+        // S7: RTF consumes control-symbol fallbacks (\~) without flushing surrogate state.
+        let fallback_rtf = dir.path().join("fallback.rtf");
+        std::fs::write(
+            &fallback_rtf,
+            br"{\rtf1\ansi\uc1 A\u945\~B\u-10179\~\u-8576\~C}",
+        )
+        .unwrap();
+        assert_eq!(
+            interp
+                .extract_text(&fallback_rtf, DocumentFormat::Rtf)
+                .unwrap(),
+            "A\u{03b1}B\u{1f680}C"
+        );
     }
 }
