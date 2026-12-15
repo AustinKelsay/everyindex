@@ -207,7 +207,15 @@ fn server_requires_auth_and_only_serves_bounded_read_only_requests() {
             })
         );
     }
-    let server = serve(&dir);
+    let server = PeerServer::start(
+        dir.path().join("catalog.sqlite"),
+        "127.0.0.1:0".parse().unwrap(),
+        "node-auth-shutdown".into(),
+        Some("super-secret".into()),
+        false,
+        false,
+    )
+    .unwrap();
     let addr = server.local_addr();
     for (method, path, headers, code) in [
         ("GET", "/v1/health", "", "401"),
@@ -255,7 +263,23 @@ fn server_requires_auth_and_only_serves_bounded_read_only_requests() {
     assert!(!denied.contains("private.txt"));
     assert!(!denied.starts_with("HTTP/1.1 200"));
     server.shutdown();
-    assert!(TcpStream::connect(addr).is_err());
+    // Parallel tests on macOS can immediately reuse an ephemeral port after close.
+    // Confirm the port is either closed or no longer served by this PeerServer.
+    if let Ok(mut stream) = TcpStream::connect(addr) {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+        let _ = stream.write_all(
+            format!(
+                "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n{AUTH}Connection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        assert!(
+            !resp.contains("\"node_name\":\"node-auth-shutdown\""),
+            "shutdown server still answered: {resp}"
+        );
+    }
 }
 
 fn register(dir: &TempDir, server: &PeerServer) {
