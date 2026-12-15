@@ -1,16 +1,21 @@
 # Everyindex (`eidx`)
 
-**Find it the way you remember it.** Search twelve read-only sources on one machine or across trusted Macs and Linux machines on your private Tailscale network.
+**Find it the way you remember it.** Search **12 read-only sources** on one machine or across trusted Macs and Linux machines on your private Tailscale network.
 
 ```bash
-eidx search "messages with Sarah about the cabin last month"
+eidx search "meetings with Sarah last week"
+eidx search "in my reminders about taxes"
 ```
 
-In **v0.4.0**, that sentence selects Messages, looks up Sarah’s phone number in the Contacts directory you chose to index, and limits the search to last month. Try the same query from [Raycast](#quick-search-in-raycast) or an [AI Agent](#read-only-mcp-server).
+In **v0.5.0**, the first search finds Sarah’s invitation even if it lists only her email address. [Apple Calendar](#search-calendar-events) supplies the event, and the Contacts directory you choose connects that address to her name. The second search looks in [Apple Reminders](#search-reminders). Try either phrase in [Raycast](#quick-search-in-raycast) or with an [AI Agent](#read-only-mcp-server).
 
-[![Everyindex v0.4.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+On a Mac, connect Calendar and Reminders through EventKit and live Contacts through Contacts.framework. On macOS or Linux, use `.ics` and `.vcf` exports. Each Source is a separate opt-in.
 
-[76-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
+[Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
+
+[![Everyindex v0.5.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+
+[78-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
 
 ## Quick Start
 
@@ -46,7 +51,7 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading to v0.4.0?** Run `eidx sync` on each machine to populate the Catalog v6 people fields and pick up Markdown metadata. Use `eidx doctor` to check permissions, tools and model availability.
+**Upgrading from v0.4.0?** Version 0.5.0 keeps Catalog v6 and requires no schema migration. Check permissions with `eidx doctor`, add the Sources you want, then run `eidx sync` on each machine.
 
 ### Quick search in Raycast
 
@@ -60,7 +65,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **Twelve read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Calendar (live macOS or `.ics`), Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
+| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
@@ -110,10 +115,15 @@ eidx source add --kind browser --name web                 # ardia, safari
 eidx source add --kind apple-messages --name messages     # messages, imessage
 eidx source add --kind apple-mail --name mail             # mail
 
-# Optional on macOS or Linux. Use a vCard export or a directory of exports.
+# Portable exports on macOS or Linux. Choose a separate root for each Source.
 eidx source add --kind contacts ~/Documents/people.vcf --name people
-# Or on a Mac with Contacts access, omit the path for live updates at Sync.
+eidx source add --kind calendar ~/Documents/events.ics --name schedule
+eidx source add --kind reminders ~/Documents/tasks.ics --name tasks
+
+# For live access on macOS, replace the corresponding export command above.
 # eidx source add --kind contacts --name people
+# eidx source add --kind apple-calendar --name schedule
+# eidx source add --kind apple-reminders --name tasks
 
 # Optional libraries and cloud Sources
 eidx source add --kind icloud-drive --name icloud-docs
@@ -250,8 +260,8 @@ Search uses the due date, falling back to completion time. Listings show the lat
 
 Adding Mail, Messages or Calendar alone never reads Contacts. Choose a directory in `eidx setup` or register one explicitly. Both choices start unchecked.
 
-- **Live macOS Contacts** — Run `eidx source add --kind contacts --name people` without a path. The alias `--kind apple-contacts` works too. Each Sync reads the contacts macOS makes available to the calling app.
-- **vCard export on macOS or Linux** — Run `eidx source add --kind contacts people.vcf --name people` with a file or a directory of exports. Replace the export when it changes. Linux requires a path.
+- For **live macOS Contacts**, run `eidx source add --kind contacts --name people` without a path. The alias `--kind apple-contacts` works too. Each Sync reads the contacts macOS makes available to the calling app.
+- For a **vCard export on macOS or Linux**, run `eidx source add --kind contacts people.vcf --name people` with a file or a directory of exports. Replace the export when it changes. Linux requires a path.
 
 Run `eidx doctor` or `eidx setup --dry-run` to check live access without reading any contacts. For `authorized` or `limited` access, Sync indexes the permitted cards. Otherwise, check **System Settings → Privacy & Security → Contacts** for the app running `eidx`. The CLI never requests permission. If the app is absent or restricted, use an export. Contacts permission is separate from Full Disk Access and can differ for a background launchd job.
 
@@ -324,7 +334,11 @@ counts as missing until `eidx fetch-rerank-model` (or the next Sync) completes i
 
 #### Warm local helpers
 
-On Apple Silicon, the bundled Clipstral and reranking helpers start on demand.
+On Apple Silicon, the bundled Clipstral and Qwen3-VL-Reranker helpers start on demand.
+Reusing a loaded model over an owner-only Unix socket made warm searches **34× to 46× faster**
+than starting a fresh helper per search in the v0.5.0 benchmarks. Visual search took **17.8 ms**
+and reranked search took **34.0 ms**. The first search still needs to load the model.
+
 CLI, Raycast and MCP searches can reuse the same loaded model. Each helper
 handles one request at a time and releases its memory after **five idle minutes**.
 Sync can download Clipstral weights, so it uses a separate process from offline
@@ -516,7 +530,9 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Visual Walkthrough & Media
 
-The [11 chapters](./guide/GUIDE.md#walkthrough-video) include Raycast and Contacts at **0:05**, Tailnet search at **0:20**, ten Sources and Markdown at **0:28**, and guided setup at **1:10**. Open the HTML guide locally for playback after rendering.
+The [78-second film](./guide/GUIDE.md#walkthrough-video) has **12 chapters**. Jump to Sarah’s meeting in Raycast at **0:05**, Tailnet discovery at **0:20**, all 12 Sources and Markdown vaults at **0:28**, warm MLX search at **0:57** or guided setup at **1:12**. Open the HTML guide locally for playback after rendering.
+
+The **25-page guide** includes 18 annotated examples. Go straight to [Calendar and Reminders](./guide/GUIDE.md#7-where-did-we-meet-last-week), [warm helpers](./guide/GUIDE.md#10-keep-local-models-ready) or [peer discovery](./guide/GUIDE.md#12-discover-your-tailnet-in-one-step).
 
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |
@@ -533,7 +549,7 @@ The [11 chapters](./guide/GUIDE.md#walkthrough-video) include Raycast and Contac
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0016)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0019)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

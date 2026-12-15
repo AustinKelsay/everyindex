@@ -2,35 +2,36 @@
   "fps": 30,
   "width": 1920,
   "height": 1080,
-  "duration": 76,
-  "title": "Everyindex v0.4.0 | Find it the way you remember it.",
+  "duration": 78,
+  "title": "Everyindex v0.5.0 | Find it the way you remember it.",
   "scenes": [
     { "id": "lost", "kind": "card", "start": 0, "end": 5 },
     { "id": "people", "kind": "beat", "start": 5, "end": 15,
-      "query": "messages with Sarah about the cabin last month", "typeAt": 0.25, "interval": 0.075, "snap": 4, "reply": 5.5 },
+      "query": "meetings with Sarah last week", "typeAt": 0.25, "interval": 0.115, "snap": 4, "reply": 5.5 },
     { "id": "reveal", "kind": "card", "start": 15, "end": 20 },
     { "id": "peers", "kind": "beat", "start": 20, "end": 28,
       "query": "cabin", "typeAt": 0.25, "interval": 0.15, "snap": 1.5, "cards": [2, 2.25, 2.5] },
-    { "id": "sources", "kind": "card", "start": 28, "end": 36, "cards": [0.25, 0.75, 1.25] },
+    { "id": "sources", "kind": "card", "start": 28, "end": 36, "cards": [0.25, 0.75, 1.25, 1.75] },
     { "id": "video", "kind": "beat", "start": 36, "end": 45,
       "query": "ledger 7742", "typeAt": 0.5, "interval": 0.12, "snap": 5, "samples": [2.5, 3.5, 5] },
     { "id": "photo", "kind": "beat", "start": 45, "end": 53,
       "query": "coastal lighthouse, Oregon", "typeAt": 0.4, "interval": 0.085, "snap": 3 },
     { "id": "model", "kind": "card", "start": 53, "end": 57 },
-    { "id": "size", "kind": "card", "start": 57, "end": 60 },
-    { "id": "tools", "kind": "beat", "start": 60, "end": 66, "cards": [0.5, 1.25, 2] },
-    { "id": "privacy", "kind": "card", "start": 66, "end": 70 },
-    { "id": "closing", "kind": "card", "start": 70, "end": 76 }
+    { "id": "size", "kind": "card", "start": 57, "end": 62 },
+    { "id": "tools", "kind": "beat", "start": 62, "end": 68, "cards": [0.5, 1.25, 2] },
+    { "id": "privacy", "kind": "card", "start": 68, "end": 72 },
+    { "id": "closing", "kind": "card", "start": 72, "end": 78 }
   ],
   "chapters": [
-    { "startId": "lost", "title": "Where did Sarah send it?", "label": "Intro" },
-    { "startId": "people", "title": "Find a message by name in Raycast", "label": "Contacts" },
+    { "startId": "lost", "title": "Where did we meet?", "label": "Intro" },
+    { "startId": "people", "title": "Find a meeting with Sarah in Raycast", "label": "Contacts" },
     { "startId": "reveal", "title": "One private search", "label": "Everyindex" },
-    { "startId": "peers", "title": "Search three machines over Tailscale", "label": "Tailnet" },
-    { "startId": "sources", "title": "Ten read-only sources and Markdown vaults", "label": "Sources" },
+    { "startId": "peers", "title": "Discover Tailnet peers in one command", "label": "Tailnet" },
+    { "startId": "sources", "title": "12 read-only sources and Markdown vaults", "label": "Sources" },
     { "startId": "video", "title": "Jump to a slide in a recording", "label": "Video" },
     { "startId": "photo", "title": "Find a photo offline", "label": "Photos" },
     { "startId": "model", "title": "One local model for words and images", "label": "Ranking" },
+    { "startId": "size", "title": "Warm local MLX search on Apple Silicon", "label": "Speed" },
     { "startId": "tools", "title": "Three tools for AI agents", "label": "Agents" },
     { "startId": "privacy", "title": "Read-only by design", "label": "Privacy" },
     { "startId": "closing", "title": "Install and run guided setup", "label": "Get started" }
@@ -38,7 +39,7 @@
   "poster": 18.4,
   "contactSheet": {
     "grid": [4, 3],
-    "times": [3.7, 13.5, 18.4, 25.9, 34, 43.7, 51.4, 56, 59.5, 64.7, 68.8, 74.4]
+    "times": [3.7, 13.5, 18.4, 25.9, 34, 43.7, 51.4, 56, 60, 66.7, 70.8, 76.4]
   },
-  "qaTransitions": [0, 1.2, 4.8, 5.3, 8.5, 9.6, 10.8, 15.2, 20.8, 22.3, 24, 28.7, 36.8, 40.2, 41.8, 45.5, 48.3, 53.5, 57.3, 60.8, 66.4, 70.5, 75.96]
+  "qaTransitions": [0, 1.2, 4.8, 5.3, 8.5, 9.6, 10.8, 15.2, 20.8, 22.3, 24, 28.7, 36.8, 40.2, 41.8, 45.5, 48.3, 53.5, 57.3, 57.8, 58.3, 62.8, 68.4, 72.5, 77.96]
 }

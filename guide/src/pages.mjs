@@ -22,7 +22,7 @@ export function buildMarkdown(spec) {
   if (v.chapters.length) {
     L.push('## Walkthrough video', '');
     if (v.poster) L.push(`[![Walkthrough video poster](${v.poster})](${v.poster})`, '');
-    L.push(`The walkthrough MP4 (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) is kept out of git and generated locally: run \`${v.renderCmd}\` from the repo root, then open [\`index.html\`](index.html) to play it with chapter buttons.${v.sheet ? ` Without rendering, browse the tracked [video contact sheet](${v.sheet}) or the [poster](${v.poster}).` : ''}`, '');
+    L.push(`The ${Math.round(v.duration)}-second walkthrough MP4 (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) is kept out of git and generated locally: run \`${v.renderCmd}\` from the repo root, then open [\`index.html\`](index.html) to play it with chapter buttons.${v.sheet ? ` Without rendering, browse the tracked [video contact sheet](${v.sheet}) or the [poster](${v.poster}).` : ''}`, '');
     L.push('| Time | Chapter |', '| --- | --- |');
     for (const c of v.chapters) L.push(`| ${c.label} | ${c.name} |`);
     L.push('');
@@ -120,7 +120,7 @@ export function buildHtml(spec) {
     <section class="part" id="video">
       <div class="part-kicker">Walkthrough &nbsp; / &nbsp; 1080p</div>
       <h2>The ${Math.round(v.duration)}-second tour</h2>
-      <p class="lead">Find Sarah’s message in Raycast, then look for the booking and PDF across a MacBook, a Mac mini and a Linux machine.</p>
+      <p class="lead">Find a meeting in Raycast, discover your Tailnet and see how fast a warm local search can be.</p>
       <div class="video-card">
         <div class="tour">
           <div class="player">
@@ -162,7 +162,7 @@ export function buildHtml(spec) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Everyindex · Visual Guide</title>
+<title>Everyindex · ${esc(spec.shortTitle)}</title>
 <link rel="icon" href="${mark}">
 <script>
   const themeKey = 'everyindex.guide.theme';
@@ -374,7 +374,7 @@ export function buildPdfHtml(spec, { guideDir }) {
         <aside class="copy">
           <div class="cp-kicker">Walkthrough video</div>
           <h2>The ${Math.round(v.duration)}-second tour</h2>
-          <div class="cp-body"><p>From a name in Contacts to a message on another Mac.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
+          <div class="cp-body"><p>Find Sarah’s meeting in Raycast and discover Tailnet peers.</p><p>Render it locally with <code>${esc(v.renderCmd)}</code>, then open <code>guide/index.html</code> to play it with these chapters.</p></div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>
         </aside>
       </div>`, 'video'));
@@ -424,7 +424,7 @@ export function buildPdfHtml(spec, { guideDir }) {
   </section>`);
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Everyindex · Visual Guide</title>
+<html lang="en"><head><meta charset="utf-8"><title>Everyindex · ${esc(spec.shortTitle)}</title>
 <style>
 ${phosphorCss}
 ${fs.readFileSync(new URL('./print.css', import.meta.url), 'utf8')}
