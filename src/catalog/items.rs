@@ -72,7 +72,14 @@ impl Catalog {
             SourceKind::AppleMessages => {
                 Box::new(AppleMessagesConnector::new(&source.root_locator))
             }
-            SourceKind::Contacts => Box::new(ContactsConnector::new(&source.root_locator)),
+            SourceKind::Contacts => {
+                if source.root_locator == crate::connector::contacts::LIVE_ROOT
+                    && let Some(provider) = &self.live_contacts
+                {
+                    return Box::new(ContactsConnector::live(provider.clone()));
+                }
+                Box::new(ContactsConnector::new(&source.root_locator))
+            }
             SourceKind::AppleMail => Box::new(AppleMailConnector::new(&source.root_locator)),
             SourceKind::AppleNotes => Box::new(AppleNotesConnector::new(&source.root_locator)),
             SourceKind::AppleVoiceMemos => {

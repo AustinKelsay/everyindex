@@ -1,5 +1,10 @@
-//! Only synthetic exports. Contacts must always be explicitly registered.
+//! Only synthetic contact data. Contacts must always be explicitly registered.
 mod common;
+
+use everyindex::connector::{
+    Connector, ConnectorError, ContactsConnector, ParticipantRole,
+    contacts::{Authorization, LiveContacts},
+};
 
 use everyindex::interpreter::{InterpreterError, TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter};
 use serde_json::Value;
@@ -141,7 +146,7 @@ fn contacts_cli_indexes_only_the_public_directory_fields() {
 
 #[test]
 fn contacts_directory_recovers_at_card_boundaries_and_uses_stable_identifiers() {
-    use everyindex::connector::{Connector, ContactsConnector, ParticipantRole, SourceKind};
+    use everyindex::connector::SourceKind;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("exports");
     fs::create_dir(&dir).unwrap();
@@ -188,11 +193,6 @@ fn contacts_directory_recovers_at_card_boundaries_and_uses_stable_identifiers() 
     assert!(source.scan().unwrap().iter().any(|i| i.locator == *locator));
     let home = tmp.path();
     assert!(
-        !cli(home, &["source", "add", "--kind", "contacts"])
-            .status
-            .success()
-    );
-    assert!(
         !cli(
             home,
             &[
@@ -233,32 +233,8 @@ fn contacts_resolve_chat_days_attachments_and_mail_only_at_query_time() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    let chat = home.join("chat");
-    let mail = home.join("mail");
+    let (chat, mail) = conversations(home);
     let path = home.join("contacts.vcf");
-    fs::create_dir(&chat).unwrap();
-    fs::create_dir(&mail).unwrap();
-    fs::write(chat.join("cabin.pdf"), b"synthetic").unwrap();
-    rusqlite::Connection::open(chat.join("chat.db")).unwrap().execute_batch(
-        "CREATE TABLE chat(chat_identifier);
-         CREATE TABLE handle(id);
-         CREATE TABLE chat_message_join(chat_id,message_id);
-         CREATE TABLE message(date INTEGER, text, handle_id, is_from_me);
-         CREATE TABLE attachment(filename);
-         CREATE TABLE message_attachment_join(message_id,attachment_id);
-         INSERT INTO chat VALUES('+15550100123');
-         INSERT INTO handle VALUES('+15550100123');
-         INSERT INTO message VALUES(unixepoch('now','start of month','-1 day')-978307200,'cabin',1,0);
-         INSERT INTO chat_message_join VALUES(1,1);
-         INSERT INTO attachment VALUES('cabin.pdf');
-         INSERT INTO message_attachment_join VALUES(1,1);"
-    ).unwrap();
-    fs::write(
-        mail.join("one.eml"),
-        "From: first@example.test\nTo: second@example.test\n\ncabin",
-    )
-    .unwrap();
-    fs::write(mail.join("two.eml"), "From: second@example.test\n\ncabin").unwrap();
     let first = "BEGIN:VCARD\nUID:one\nFN:Sarah Connor\nN:Connor;Sára;;;\nNICKNAME:Sal,Sunny Day\nEMAIL:First@Example.Test\nTEL:+1 (555) 010-0123\nEND:VCARD\n";
     let second = "BEGIN:VCARD\nUID:two\nFN:Sarah Lee\nEMAIL:second@example.test\nEND:VCARD\n";
     fs::write(&path, format!("{first}{second}")).unwrap();
@@ -405,4 +381,294 @@ fn contacts_resolve_chat_days_attachments_and_mail_only_at_query_time() {
     assert!(catalog.search(&with("Clara")).unwrap().is_empty());
     assert_eq!(catalog.search(&with("+15550100123")).unwrap().len(), 2);
     assert_eq!(catalog.stats().unwrap().schema_version, 6);
+}
+
+#[test]
+fn live_registration_is_platform_specific_and_never_scans() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    for args in [
+        &["source", "add", "--kind", "contacts"][..],
+        &["source", "add", "--kind", "apple-contacts"],
+        &[
+            "source",
+            "add",
+            "--kind",
+            "contacts",
+            "macos-contacts://default",
+        ],
+    ] {
+        let out = cli(home, args);
+        let notice = String::from_utf8_lossy(&out.stderr);
+        if cfg!(target_os = "macos") {
+            assert!(out.status.success(), "{notice}");
+            let source: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(source["kind"], "contacts");
+            assert_eq!(source["root_locator"], "macos-contacts://default");
+            assert_eq!(source["last_synced_at_ms"], Value::Null);
+            assert!(notice.contains("Tailnet") && notice.contains("searchable"));
+        } else {
+            assert!(!out.status.success());
+            assert!(
+                notice.contains("macOS") && notice.contains(".vcf file or directory"),
+                "{notice}"
+            );
+        }
+    }
+    assert_eq!(
+        run(home, &["source", "list"]).as_array().unwrap().len(),
+        usize::from(cfg!(target_os = "macos"))
+    );
+    assert!(
+        !cli(home, &["source", "add", "--kind", "vcard"])
+            .status
+            .success()
+    );
+    for kind in ["contacts", "vcard"] {
+        assert!(
+            !cli(home, &["source", "add", "--kind", kind, " "])
+                .status
+                .success()
+        );
+    }
+    let directory = home.join("people");
+    fs::create_dir(&directory).unwrap();
+    run(
+        home,
+        &[
+            "source",
+            "add",
+            "--kind",
+            "contacts",
+            directory.to_str().unwrap(),
+        ],
+    );
+    let conflict = cli(
+        home,
+        &["source", "add", directory.join(".").to_str().unwrap()],
+    );
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("already registered as contacts"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_contacts_status_links_and_returns_a_known_state_without_fetching() {
+    use everyindex::connector::contacts::apple_contacts_status;
+    assert_ne!(apple_contacts_status(), Authorization::Unknown);
+}
+
+struct SyntheticBook {
+    status: Authorization,
+    json: Mutex<String>,
+}
+
+impl SyntheticBook {
+    fn new(status: Authorization, json: &str) -> Arc<Self> {
+        Arc::new(Self {
+            status,
+            json: Mutex::new(json.into()),
+        })
+    }
+}
+
+impl LiveContacts for SyntheticBook {
+    fn authorization(&self) -> Authorization {
+        self.status
+    }
+
+    fn fetch_json(&self) -> Result<Vec<u8>, ConnectorError> {
+        assert!(
+            self.status.readable(),
+            "must never enumerate without access"
+        );
+        Ok(self.json.lock().unwrap().as_bytes().to_vec())
+    }
+}
+
+#[test]
+fn live_scan_projects_only_directory_fields_and_refuses_unauthorized_reads() {
+    use Authorization::*;
+    for status in [NotDetermined, Restricted, Denied, Unknown] {
+        let connector = ContactsConnector::live(SyntheticBook::new(status, "[]"));
+        let error = connector.scan().unwrap_err().to_string();
+        assert!(
+            error.contains(status.as_str())
+                && error.contains("System Settings -> Privacy & Security -> Contacts"),
+            "{error}"
+        );
+    }
+    for status in [Limited, Authorized] {
+        let book = SyntheticBook::new(
+            status,
+            r#"[
+            {"identifier":"do-not-index","prefix":" Dr. ","given":"Zoë","middle":"May",
+             "family":"García","suffix":"Jr.","nickname":"Z, Zee","organization":"A;B",
+             "emails":["First@example.test","second@example.test","BAD","a@@b","first@example.test"],
+             "phones":["+1 (555) 010-1234","555.4321","abc"],
+             "note":"private","photo":"private","imageData":"private","postalAddresses":["private"]},
+            {"identifier":"org","organization":"Solo"},
+            {"identifier":"empty","emails":["bad"],"phones":["bad"]}
+        ]"#,
+        );
+        let connector = ContactsConnector::live(book.clone());
+        let items = connector.scan().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.locator.starts_with("contacts://macos/")
+                    && !i.locator.contains("do-not-index"))
+        );
+        *book.json.lock().unwrap() = "malformed".into();
+        let people = connector.participants().unwrap();
+        let (locator, rows) = people.iter().find(|(_, rows)| !rows.is_empty()).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter()
+                .all(|p| p.role == ParticipantRole::ContactIdentity
+                    && p.display_name.as_deref() == Some("Dr. Zoë May García Jr.")
+                    && p.aliases == ["Z, Zee"])
+        );
+        let text = fs::read_to_string(connector.materialize(locator).unwrap().path()).unwrap();
+        assert_eq!(
+            text,
+            "Dr. Zoë May García Jr.\nZ, Zee\nA;B\n+15550101234\n5554321\nfirst@example.test\nsecond@example.test"
+        );
+        assert!(connector.scan().is_err());
+    }
+}
+
+fn conversations(home: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let chat = home.join("chat");
+    let mail = home.join("mail");
+    fs::create_dir(&chat).unwrap();
+    fs::create_dir(&mail).unwrap();
+    fs::write(chat.join("cabin.pdf"), b"synthetic").unwrap();
+    rusqlite::Connection::open(chat.join("chat.db")).unwrap().execute_batch(
+        "CREATE TABLE chat(chat_identifier);
+         CREATE TABLE handle(id);
+         CREATE TABLE chat_message_join(chat_id,message_id);
+         CREATE TABLE message(date INTEGER, text, handle_id, is_from_me);
+         CREATE TABLE attachment(filename);
+         CREATE TABLE message_attachment_join(message_id,attachment_id);
+         INSERT INTO chat VALUES('+15550100123');
+         INSERT INTO handle VALUES('+15550100123');
+         INSERT INTO message VALUES(unixepoch('now','start of month','-1 day')-978307200,'cabin',1,0);
+         INSERT INTO chat_message_join VALUES(1,1);
+         INSERT INTO attachment VALUES('cabin.pdf');
+         INSERT INTO message_attachment_join VALUES(1,1);"
+    ).unwrap();
+    fs::write(
+        mail.join("one.eml"),
+        "From: first@example.test\nTo: second@example.test\n\ncabin",
+    )
+    .unwrap();
+    fs::write(mail.join("two.eml"), "From: second@example.test\n\ncabin").unwrap();
+    (chat, mail)
+}
+
+#[test]
+fn live_sync_alone_resolves_renames_and_deletions_across_mail_and_messages() {
+    use everyindex::{
+        catalog::Catalog,
+        connector::{SourceKind, contacts::LIVE_ROOT},
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let (chat, mail) = conversations(home);
+    let json = r#"[
+        {"identifier":"hiddenone","given":"Sarah","family":"Connor","nickname":"Sal",
+         "phones":["+1 (555) 010-0123"],"emails":["FIRST@EXAMPLE.TEST"]},
+        {"identifier":"hiddentwo","given":"Sarah","family":"Lee","emails":["second@example.test"]}
+    ]"#;
+    let book = SyntheticBook::new(Authorization::Limited, json);
+    let mut catalog = Catalog::open(home.join("catalog.sqlite"))
+        .unwrap()
+        .with_live_contacts(book.clone());
+    let suite = everyindex::interpreter::InterpreterSuite::new(
+        Box::new(common::NoopOcr),
+        Box::new(CabinPdf),
+    );
+    for (kind, root, name) in [
+        (SourceKind::AppleMessages, chat.to_str().unwrap(), "chat"),
+        (SourceKind::AppleMail, mail.to_str().unwrap(), "mail"),
+        (SourceKind::Contacts, LIVE_ROOT, "people"),
+    ] {
+        catalog.register_source(kind, root, Some(name)).unwrap();
+    }
+    catalog.sync_all_sources(&suite).unwrap();
+    let cards = |name| run(home, &["search", name, "--source-kind", "contacts"]);
+    let count = |kind, flag, name| {
+        run(home, &["search", "--source-kind", kind, flag, name])
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(cards("Sarah").as_array().unwrap().len(), 2);
+    let original = cards("Connor");
+    assert!(!original.to_string().contains("hiddenone"));
+    assert!(
+        original[0]["locator"]
+            .as_str()
+            .unwrap()
+            .starts_with("contacts://macos/")
+    );
+    for flag in ["--with", "--from"] {
+        assert_eq!(count("messages", flag, "Sarah"), 2);
+        assert_eq!(count("mail", flag, "Sarah"), 2);
+        assert_eq!(count("mail", flag, "Sal"), 1);
+    }
+    *book.json.lock().unwrap() = "broken".into();
+    assert!(catalog.sync_source("people", &suite).is_err());
+    assert_eq!(count("mail", "--from", "Sarah"), 2);
+    *book.json.lock().unwrap() = json.replace("Sarah", "Clara");
+    catalog.sync_source("people", &suite).unwrap();
+    assert_eq!(cards("Connor")[0]["locator"], original[0]["locator"]);
+    assert_eq!(cards("Sarah"), serde_json::json!([]));
+    for kind in ["messages", "mail"] {
+        assert_eq!(count(kind, "--with", "Sarah"), 0);
+        assert_eq!(count(kind, "--from", "Clara"), 2);
+    }
+    *book.json.lock().unwrap() = "[]".into();
+    catalog.sync_source("people", &suite).unwrap();
+    assert_eq!(cards("Clara"), serde_json::json!([]));
+    assert_eq!(count("messages", "--with", "Clara"), 0);
+    assert_eq!(count("mail", "--from", "Clara"), 0);
+    assert_eq!(count("mail", "--from", "first@example.test"), 1);
+    assert_eq!(catalog.stats().unwrap().schema_version, 6);
+}
+
+#[test]
+fn doctor_and_dry_run_agree_on_contacts_without_opening_a_catalog() {
+    let home = tempfile::tempdir().unwrap();
+    let setup = run(home.path(), &["setup", "--dry-run"]);
+    let doctor = run(
+        home.path(),
+        &["--ollama-url", "http://127.0.0.1:1", "doctor"],
+    );
+    let choices = setup["choices"].as_array().unwrap();
+    assert!(
+        choices
+            .iter()
+            .any(|c| c["label"] == "Contacts (.vcf export)" && c["readiness"] == "explicit")
+    );
+    let live = choices
+        .iter()
+        .find(|c| c["label"] == "Apple Contacts (live macOS)");
+    let check = doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "apple_contacts");
+    if cfg!(target_os = "macos") {
+        let choice = live.unwrap();
+        assert_eq!(choice["kind"], "contacts");
+        assert_eq!(choice["selected"], false);
+        assert_eq!(choice["readiness"], check.unwrap()["detail"]);
+        assert!(choice.get("root").is_none());
+    } else {
+        assert!(live.is_none() && check.is_none());
+    }
+    assert!(!home.path().join("catalog.sqlite").exists());
 }

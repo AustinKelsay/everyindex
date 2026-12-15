@@ -673,7 +673,9 @@ pub enum McpCommands {
 pub enum SourceCommands {
     /// Register a folder, vCard export, macOS app, iCloud Drive, or rclone remote as a read-only Source
     Add {
-        /// Root path (.vcf file or directory for Contacts) or rclone remote spec. Omit for macOS app and iCloud Drive defaults.
+        /// Path or rclone remote. Omit for macOS apps and iCloud Drive defaults.
+        /// Contacts uses live macOS Contacts when omitted, or a .vcf file or directory when given.
+        #[arg(required_if_eq("kind", "vcard"))]
         root: Option<String>,
         /// Optional friendly name for this Source
         #[arg(long)]

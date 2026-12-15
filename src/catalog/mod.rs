@@ -47,11 +47,11 @@ pub use types::*;
 
 use schema::initialize_schema_if_needed;
 
-use crate::connector::{ApplePhotosConnector, RcloneConnector, Source, SourceKind};
+use crate::connector::{ApplePhotosConnector, RcloneConnector, Source, SourceKind, contacts};
 use crate::interpreter::{TextEmbeddingInterpreter, VisualEmbeddingInterpreter};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::{Arc, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static REGISTER_SQLITE_VEC: Once = Once::new();
@@ -101,6 +101,7 @@ pub struct Catalog {
     reranker: Option<Box<dyn crate::interpreter::RerankInterpreter>>,
     rerank_enabled: bool,
     rclone_bin: Option<PathBuf>,
+    live_contacts: Option<Arc<dyn contacts::LiveContacts>>,
     photos_connectors: std::sync::Mutex<std::collections::HashMap<PathBuf, ApplePhotosConnector>>,
 }
 
@@ -128,6 +129,7 @@ impl Catalog {
             reranker: None,
             rerank_enabled: false,
             rclone_bin: None,
+            live_contacts: None,
             photos_connectors: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
@@ -182,6 +184,7 @@ impl Catalog {
             reranker: None,
             rerank_enabled: false,
             rclone_bin: None,
+            live_contacts: None,
             photos_connectors: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
@@ -209,6 +212,12 @@ impl Catalog {
 
     pub fn with_rclone_bin(mut self, bin: impl Into<PathBuf>) -> Self {
         self.rclone_bin = Some(bin.into());
+        self
+    }
+
+    /// Supply a live directory for this Catalog only. Explicit vCard roots always use disk.
+    pub fn with_live_contacts(mut self, provider: Arc<dyn contacts::LiveContacts>) -> Self {
+        self.live_contacts = Some(provider);
         self
     }
 
@@ -468,6 +477,15 @@ impl Catalog {
             SourceKind::AppleMessages => {
                 self.register_directory_source(kind, Path::new(root), name, "messages")
             }
+            SourceKind::Contacts if root == contacts::LIVE_ROOT => {
+                if !cfg!(target_os = "macos") && self.live_contacts.is_none() {
+                    return Err(CatalogError::InvalidSourcePath {
+                        path: root.into(),
+                        reason: contacts::EXPORT_REQUIRED.into(),
+                    });
+                }
+                self.register_root(kind, root.into(), name, "Apple Contacts")
+            }
             SourceKind::Contacts => {
                 self.register_directory_source(kind, Path::new(root), name, "contacts")
             }
@@ -538,10 +556,29 @@ impl Catalog {
                 .into(),
             });
         }
-        let root_locator = canonical.to_string_lossy().into_owned();
+        let default_name = canonical
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .filter(|n| !n.is_empty() && n != "com~apple~CloudDocs");
+        self.register_root(
+            kind,
+            canonical.to_string_lossy().into_owned(),
+            name,
+            default_name.as_deref().unwrap_or(fallback_name),
+        )
+    }
 
+    fn register_root(
+        &self,
+        kind: SourceKind,
+        root_locator: String,
+        name: Option<&str>,
+        default_name: &str,
+    ) -> Result<Source> {
         if let Some(existing) = self.find_source_by_root(&root_locator)? {
-            if existing.kind != kind && (contacts || existing.kind == SourceKind::Contacts) {
+            if existing.kind != kind
+                && (kind == SourceKind::Contacts || existing.kind == SourceKind::Contacts)
+            {
                 return Err(CatalogError::InvalidSourcePath {
                     path: root_locator,
                     reason: format!("already registered as {}", existing.kind),
@@ -552,11 +589,7 @@ impl Catalog {
 
         let derived_name = match name {
             Some(explicit) if !explicit.trim().is_empty() => explicit.trim().to_string(),
-            _ => canonical
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|n| !n.is_empty() && n != "com~apple~CloudDocs")
-                .unwrap_or_else(|| fallback_name.to_string()),
+            _ => default_name.to_owned(),
         };
         if let Some(conflict) = self.find_source_by_name(&derived_name)? {
             return Err(CatalogError::DuplicateSourceName {
