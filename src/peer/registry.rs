@@ -6,7 +6,7 @@ use std::{
 };
 use url::{Host, Url};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 pub(super) struct Peer {
     pub name: String,
     pub url: String,
@@ -30,6 +30,16 @@ pub struct PeerInfo {
 }
 
 impl Peer {
+    pub(super) fn info(&self) -> PeerInfo {
+        PeerInfo {
+            name: self.name.clone(),
+            url: self.url.clone(),
+            enabled: self.enabled,
+            token_env: self.token_env.clone(),
+            token_stored: self.token.is_some(),
+        }
+    }
+
     fn validate(&mut self) -> io::Result<()> {
         if !valid_name(&self.name) {
             return Err(io::Error::other(
@@ -98,17 +108,16 @@ impl Registry {
     }
 
     pub fn list(&self) -> io::Result<Vec<PeerInfo>> {
-        Ok(self
-            .load()?
-            .into_iter()
-            .map(|p| PeerInfo {
-                name: p.name,
-                url: p.url,
-                enabled: p.enabled,
-                token_env: p.token_env,
-                token_stored: p.token.is_some(),
-            })
-            .collect())
+        Ok(self.load()?.iter().map(Peer::info).collect())
+    }
+
+    /// Snapshot registrations without acquiring a write lock or creating files.
+    pub fn plan(self) -> io::Result<RegistrationPlan> {
+        Ok(RegistrationPlan {
+            existing: self.load()?,
+            registry: self,
+            additions: Vec::new(),
+        })
     }
 
     pub fn add(
@@ -175,5 +184,84 @@ impl Registry {
         tmp.as_file().sync_all()?;
         tmp.persist(&self.0)?;
         Ok(())
+    }
+}
+
+/// Stage environment-only additions. The snapshot and any stored tokens stay private.
+pub struct RegistrationPlan {
+    registry: Registry,
+    existing: Vec<Peer>,
+    additions: Vec<Peer>,
+}
+
+impl RegistrationPlan {
+    pub fn existing(&self) -> Vec<PeerInfo> {
+        self.existing.iter().map(Peer::info).collect()
+    }
+
+    pub fn add(
+        &mut self,
+        name: String,
+        url: String,
+        token_env: String,
+        candidates: &[super::discover::Candidate],
+    ) -> io::Result<()> {
+        // A generated peer.token can look like an environment variable identifier.
+        if token_env.starts_with(|c: char| c.is_ascii_digit())
+            || (token_env.len() == 64 && token_env.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(io::Error::other(
+                "Enter the environment variable name only, never the token.",
+            ));
+        }
+        let mut peer = Peer {
+            name,
+            url,
+            token_env: Some(token_env),
+            token: None,
+            enabled: true,
+            allow_non_tailnet: false,
+        };
+        peer.validate()?;
+        let machine = candidates.iter().find(|row| row.matches_url(&peer.url));
+        for other in self.existing.iter().chain(&self.additions) {
+            if other.url == peer.url || machine.is_some_and(|row| row.matches_url(&other.url)) {
+                return Err(io::Error::other(format!(
+                    "Already included as {}. Keeping this peer.",
+                    other.name
+                )));
+            }
+            if other.name == peer.name {
+                return Err(io::Error::other(
+                    "Name conflict. Choose a different peer name.",
+                ));
+            }
+        }
+        self.additions.push(peer);
+        Ok(())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.additions.is_empty()
+    }
+
+    pub fn preview(&self) -> io::Result<String> {
+        Ok(serde_json::to_string_pretty(&self.additions)?)
+    }
+
+    /// All additions share one locked comparison and one atomic replacement.
+    pub fn apply(self) -> io::Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        self.registry.update(|peers| {
+            if *peers != self.existing {
+                return Err(io::Error::other(
+                    "Registered peers changed during setup. Review them again.",
+                ));
+            }
+            peers.extend(self.additions);
+            Ok(())
+        })
     }
 }

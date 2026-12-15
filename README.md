@@ -42,7 +42,7 @@ eidx status
 
 Choose your Sources and select Sync in the wizard, then try a phrase from a file or message. All choices start unchecked. Review the plan before confirming. Enter `:q` at any prompt to cancel. Rerun setup to keep existing registrations and resume after a failed step.
 
-`eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Add `--json` for a script-friendly report that omits Source names, roots, and credentials. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
+`eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Neither dry-run format runs Tailscale or includes machine names, addresses, peer registrations, Source names, roots, or credentials. Add `--json` for a script-friendly report. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
 
 On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, to trusted peers.
 
@@ -132,7 +132,7 @@ eidx --visual \
 
 iCloud Drive skips evicted files and Apple Photos uses local previews. The browser aliases select the same Connector. It looks for the default Ardia profile first, then Safari. Pass the profile directory as the positional root to pick one explicitly.
 
-**Another computer?** Sync its own Sources there, then [register it as a Tailnet peer](#search-across-your-tailnet) with `eidx peer add`. The peer keeps its own Catalog, so you can skip adding its folders on this machine.
+**Another computer?** Sync its own Sources there, then [register it as a Tailnet peer](#search-across-your-tailnet) with `eidx setup` or `eidx peer discover` followed by `eidx peer add`. The peer keeps its own Catalog, so you can skip adding its folders on this machine.
 
 Check what is indexed and keep the Catalog lean:
 
@@ -352,7 +352,11 @@ Query local and remote Catalogs in parallel over Tailscale. Semantic text, visua
 
 Your machine embeds the query once. Each peer searches its own Catalog with SQLite and sqlite-vec, skipping missing or incompatible embeddings. Serving searches requires neither MLX nor Ollama. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results.
 
-After a local Sync, connect Tailscale and install the peer on the machine you want to search. The command prints the path to a new private token file. Transfer its contents securely to the laptop, set `DESK_TOKEN` there, and replace the example IP with the desk machine’s Tailscale address.
+After a local Sync, connect Tailscale and install the peer on the machine you want to search. The command prints the path to a new private token file. Transfer its contents securely to the laptop and set a dedicated environment variable there, such as `DESK_TOKEN`.
+
+**To connect interactively**, run `eidx setup` on the laptop and choose to connect to other Tailnet machines. Serving the laptop’s own Catalog is a separate choice. Select each online machine by number or enter `m` for a manual URL, including when the Tailscale CLI is unavailable. Supply only the environment variable **name**. Press Enter to finish picking machines and review the exact additions to `peers.json` before confirming. Existing peers, including disabled ones, are kept.
+
+**To connect from the CLI**, run `eidx peer discover --online-only` on the laptop. Use the printed `peer add` command for the machine you trust. You can keep the suggested variable name (for example, `EIDX_PEER_DESK_TOKEN`) or choose your own. The following example uses the desk machine’s Tailscale IP.
 
 ```bash
 # On the desk machine, after a local Sync
@@ -361,6 +365,7 @@ eidx peer service install --name desk --generate-token
 eidx peer service status
 
 # On the laptop
+eidx peer discover --online-only
 eidx peer add desk http://100.90.80.70:7742 --token-env DESK_TOKEN
 eidx peer list
 eidx peer status --json
@@ -375,6 +380,10 @@ eidx peek 'peer://desk//demo/workshop.mov#0-15000' --keyframe --transcript
 eidx search "workshop" --local-only
 # To disconnect later: eidx peer remove desk
 ```
+
+`eidx peer discover` reads local `tailscale status --json` and `peers.json` without contacting peers or opening a Catalog. Its output includes private machine names and addresses. Use `--json` for structured results, `--online-only` to hide offline machines, and `--port 8000` to change the suggested port from 7742. Suggestions prefer MagicDNS when available, then Tailscale IPv4 or bracketed IPv6. Set `EIDX_TAILSCALE_BIN` to select a specific local executable.
+
+**Only `eidx peer discover --check` contacts discovered machines.** It requests `GET /v1/health` on the suggested port for each online machine, including unregistered ones. An enabled registration’s explicit token or token variable is used only for its exact origin. Other probes are anonymous. An `unauthorized` response can mean a healthy service requires a token. Confirm access after registration with `eidx peer status`. Discovery never registers a machine or sends a search.
 
 The service starts at login via macOS `launchd` or Linux `systemd --user`. It serves the existing Catalog. Use Sync or Watch separately to keep it fresh. For a headless Linux box that should serve before login, enable lingering with `loginctl enable-linger "$USER"` if permitted. Use `eidx peer service print` to preview, `install --no-load` to write only, or `eidx peer service uninstall` to stop and remove it. Uninstall leaves the Catalog and token intact.
 

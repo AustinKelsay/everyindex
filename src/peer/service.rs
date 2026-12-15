@@ -30,13 +30,28 @@ pub fn launch_agent(label: &str, catalog: &Path, program_arguments: Vec<String>)
     }
 }
 
+/// Doctor, serving and discovery must all consult the same local installation.
+pub(super) fn tailscale(
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, SubprocessError> {
+    let run = |bin: &Path| run_command_with_timeout(Command::new(bin).args(args), timeout);
+    if let Some(bin) = std::env::var_os("EIDX_TAILSCALE_BIN") {
+        return run(Path::new(&bin));
+    }
+    let result = run(Path::new("tailscale"));
+    #[cfg(target_os = "macos")]
+    if matches!(&result, Err(SubprocessError::Io(e)) if e.kind() == io::ErrorKind::NotFound) {
+        return run(Path::new(
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        ));
+    }
+    result
+}
+
 /// Distinguish an unavailable CLI from a disconnected node. Never relay CLI output.
 pub fn tailscale_ipv4() -> io::Result<Option<Ipv4Addr>> {
-    let output = run_command_with_timeout(
-        Command::new("tailscale").args(["ip", "-4"]),
-        Duration::from_secs(2),
-    )
-    .map_err(|error| match error {
+    let output = tailscale(&["ip", "-4"], Duration::from_secs(2)).map_err(|error| match error {
         SubprocessError::Io(e) => e,
         SubprocessError::TimedOut(_) => io::ErrorKind::TimedOut.into(),
     })?;

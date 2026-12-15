@@ -230,3 +230,45 @@ fn damaged_catalog_is_reported_without_disclosing_its_path_or_repairing_it() {
     }
     assert_eq!(fs::read_to_string(db).unwrap(), "private-content");
 }
+
+#[cfg(unix)]
+#[test]
+fn neither_dry_run_format_invokes_tailscale_or_reports_peers() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let home = dir.path();
+    let binary = home.join("tailscale");
+    fs::write(&binary,r#"#!/bin/sh
+echo called > "$HOME/called"
+echo '{"BackendState":"Running","Peer":{"key":{"HostName":"confidential","DNSName":"hidden.demo.ts.net.","TailscaleIPs":["100.71.1.2","fd7a:115c:a1e0::9"],"Online":true}}}'
+"#).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(home.join("private-data")).unwrap();
+    let registry = home.join("private-data/peers.json");
+    let saved = r#"[{"name":"sensitive","url":"http://hidden.demo.ts.net:7742","enabled":true,"token_env":"SECRET_KEY"}]"#;
+    fs::write(&registry, saved).unwrap();
+    for args in [
+        vec!["setup", "--dry-run"],
+        vec!["setup", "--dry-run", "--json"],
+    ] {
+        let out = eidx(home)
+            .env("EIDX_TAILSCALE_BIN", &binary)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        for secret in [
+            "confidential",
+            "demo.ts.net",
+            "100.71.1.2",
+            "fd7a:",
+            "sensitive",
+            "SECRET_KEY",
+        ] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        assert!(!home.join("called").exists());
+        assert_eq!(fs::read_to_string(&registry).unwrap(), saved);
+    }
+}

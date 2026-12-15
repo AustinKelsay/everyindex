@@ -1,4 +1,5 @@
 //! Guided setup. Discovery and planning never acquire a writable Catalog.
+mod peers;
 mod services;
 mod sources;
 #[cfg(test)]
@@ -11,7 +12,7 @@ use super::{
 use everyindex::{
     catalog::Catalog,
     connector::{Source, SourceKind},
-    peer::service,
+    peer::{RegistrationPlan, service},
 };
 use serde_json::json;
 use services::PlannedJob;
@@ -219,6 +220,7 @@ struct SetupPlan {
     additions: Vec<Addition>,
     sync: bool,
     jobs: Vec<PlannedJob>,
+    peers: Option<RegistrationPlan>,
     mcp: bool,
 }
 
@@ -244,8 +246,16 @@ impl SetupPlan {
         ))? {
             plan.jobs.push(PlannedJob::peer(cli)?);
         }
+        if ui.confirm("Connect to other Tailnet machines for search?")? {
+            plan.peers = peers::choose(cli, ui)?;
+        }
         plan.mcp = ui.confirm("Print MCP config and the Privacy boundary notice?")?;
-        if plan.additions.is_empty() && !plan.sync && plan.jobs.is_empty() && !plan.mcp {
+        if plan.additions.is_empty()
+            && !plan.sync
+            && plan.jobs.is_empty()
+            && plan.peers.is_none()
+            && !plan.mcp
+        {
             ui.show("No changes planned.")?;
             return Ok(plan);
         }
@@ -272,6 +282,14 @@ impl SetupPlan {
         }
         for job in &self.jobs {
             job.preview(ui)?;
+        }
+        if let Some(peers) = &self.peers {
+            ui.show("Search sends queries, filters and optional embeddings to these peers. Set each token variable securely before searching.")?;
+            ui.show(&format!(
+                "Add to {:?}\n{}",
+                cli.catalog_path().with_file_name("peers.json"),
+                peers.preview()?
+            ))?;
         }
         if self
             .sources(discovery)
@@ -343,6 +361,10 @@ impl SetupPlan {
             {
                 return Err("Registered Sources changed during setup. Review them again.".into());
             }
+        }
+        if let Some(peers) = self.peers {
+            peers.apply()?;
+            ui.show("Tailnet peers registered.")?;
         }
         if !self.additions.is_empty()
             || self.sync
