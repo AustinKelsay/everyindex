@@ -1,5 +1,5 @@
 use super::{Adapter, CliResult, Discovery, Readiness, SetupPlan, SourceKind};
-use everyindex::connector::RcloneConnector;
+use everyindex::connector::{RcloneConnector, contacts};
 use std::{fs, path::Path};
 
 pub(super) struct Addition {
@@ -11,6 +11,9 @@ pub(super) struct Addition {
 fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
     if kind == SourceKind::Rclone {
         return Ok(RcloneConnector::normalize_root(root)?);
+    }
+    if kind == SourceKind::Contacts && root == contacts::LIVE_ROOT {
+        return Err("Select Apple Contacts (live macOS) separately or enter a .vcf path".into());
     }
     let path = if let Some(rest) = root.strip_prefix("~/") {
         Path::new(&std::env::var_os("HOME").ok_or("HOME is unset")?).join(rest)
@@ -72,14 +75,29 @@ impl SetupPlan {
                 continue;
             };
             let kind = store.kind;
-            let raw = match store.readiness {
-                Readiness::Explicit => ui.ask(&format!("{} root: ", store.label))?,
-                Readiness::Readable => store
-                    .root
-                    .as_deref()
-                    .and_then(Path::to_str)
-                    .ok_or("Missing UTF-8 store root")?
-                    .to_owned(),
+            let root = match store.readiness {
+                Readiness::AppleContacts(access) => {
+                    if !access.readable() {
+                        ui.show(contacts::ACCESS_HINT)?;
+                        continue;
+                    }
+                    Ok(contacts::LIVE_ROOT.to_owned())
+                }
+                Readiness::Explicit => {
+                    let raw = ui.ask(&format!("{} root: ", store.label))?;
+                    if raw.is_empty() {
+                        continue;
+                    }
+                    canonical_root(kind, &raw)
+                }
+                Readiness::Readable => canonical_root(
+                    kind,
+                    store
+                        .root
+                        .as_deref()
+                        .and_then(Path::to_str)
+                        .ok_or("Missing UTF-8 store root")?,
+                ),
                 _ => {
                     ui.show(&format!(
                         "{} is {}. Check local access and rerun setup.",
@@ -89,10 +107,7 @@ impl SetupPlan {
                     continue;
                 }
             };
-            if raw.is_empty() {
-                continue;
-            }
-            let root = match canonical_root(kind, &raw) {
+            let root = match root {
                 Ok(root) => root,
                 Err(err) => {
                     ui.show(&format!("Cannot use this root. {err}"))?;
@@ -111,7 +126,7 @@ impl SetupPlan {
             }
             let default = if kind == SourceKind::Rclone {
                 RcloneConnector::default_source_name(&root)
-            } else if store.readiness == Readiness::Readable {
+            } else if store.readiness != Readiness::Explicit {
                 store.label.to_owned()
             } else {
                 Path::new(&root)

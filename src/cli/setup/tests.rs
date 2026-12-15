@@ -555,3 +555,37 @@ fn manual_peer_registration_checks_conflicts_and_preserves_credentials() {
     );
     assert_eq!(registry.list().unwrap().len(), 2);
 }
+
+#[test]
+fn apple_contacts_is_opt_in_and_only_selectable_with_access() {
+    use everyindex::connector::contacts::{Authorization::*, LIVE_ROOT};
+    for status in [Authorized, Limited, NotDetermined, Denied, Restricted] {
+        let discovery = Discovery {
+            catalog_exists: false,
+            existing: vec![],
+            choices: vec![Store::apple_contacts(status)],
+            peer_installed: false,
+            background_installed: None,
+        };
+        let summary = discovery.summary(false);
+        assert!(
+            summary.contains("[ ] Apple Contacts (live macOS)")
+                && summary.contains(status.as_str())
+        );
+        assert!(!summary.contains(LIVE_ROOT));
+        let mut script = Script::new(&["1", "", ""]);
+        let mut plan = SetupPlan::default();
+        plan.choose_sources(&discovery, &mut script).unwrap();
+        if matches!(status, Authorized | Limited) {
+            assert_eq!(plan.additions.len(), 1);
+            assert_eq!(plan.additions[0].root, LIVE_ROOT);
+        } else {
+            assert!(plan.additions.is_empty());
+            assert!(
+                script
+                    .transcript
+                    .contains("System Settings -> Privacy & Security -> Contacts")
+            );
+        }
+    }
+}

@@ -287,6 +287,9 @@ pub(super) fn add_source(
 ) -> CliResult<Source> {
     let resolved_root = match root {
         Some(r) if !r.trim().is_empty() => r.to_owned(),
+        Some(_) if source_kind == SourceKind::Contacts => {
+            return Err("An explicit Contacts root must be a .vcf file or directory".into());
+        }
         _ => match source_kind {
             SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
                 .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
@@ -320,9 +323,7 @@ pub(super) fn add_source(
                 .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
                 .to_string_lossy()
                 .into_owned(),
-            SourceKind::Contacts => {
-                return Err("Contacts requires an explicit .vcf file or directory".into());
-            }
+            SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
             SourceKind::LocalFolder => {
                 return Err("local source requires a folder <ROOT> path".into());
             }
@@ -343,7 +344,7 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
             let source = add_source(catalog, source_kind, root.as_deref(), name.as_deref())?;
             if source.kind == SourceKind::Contacts {
                 eprintln!(
-                    "Contacts is opt-in. Your exported directory is searchable and resolves names in Mail and Messages. Serving this Catalog exposes all searchable Sources, including Contacts, to trusted Tailnet peers."
+                    "Contacts is opt-in. Your directory is searchable and resolves names in Mail and Messages. Serving this Catalog exposes all searchable Sources, including Contacts, to trusted Tailnet peers."
                 );
             }
             if cli.json {

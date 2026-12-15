@@ -6,7 +6,7 @@
 eidx search "messages with Sarah about the cabin last month"
 ```
 
-In **v0.4.0**, that sentence selects Messages, looks up Sarah’s phone number in the Contacts export you chose to index, and limits the search to last month. Try the same query from [Raycast](#quick-search-in-raycast) or an [AI Agent](#read-only-mcp-server).
+In **v0.4.0**, that sentence selects Messages, looks up Sarah’s phone number in the Contacts directory you chose to index, and limits the search to last month. Try the same query from [Raycast](#quick-search-in-raycast) or an [AI Agent](#read-only-mcp-server).
 
 [![Everyindex v0.4.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
 
@@ -60,7 +60,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **Ten read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (`.vcf`) and `rclone` remotes such as Google Drive. |
+| **Ten read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
@@ -112,6 +112,8 @@ eidx source add --kind apple-mail --name mail             # mail
 
 # Optional on macOS or Linux. Use a vCard export or a directory of exports.
 eidx source add --kind contacts ~/Documents/people.vcf --name people
+# Or on a Mac with Contacts access, omit the path for live updates at Sync.
+# eidx source add --kind contacts --name people
 
 # Optional libraries and cloud Sources
 eidx source add --kind icloud-drive --name icloud-docs
@@ -198,12 +200,16 @@ eidx search "messages with Sarah about the cabin last month"
 
 Without a topic, results appear newest first. MCP accepts `from` and `with` on `search`. A peer that rejects a people filter contributes no Matches and returns a warning. The opt-in Query log records the filter values you supply.
 
-#### Use a vCard directory for names and nicknames
+#### Find Mail and Messages by contact name or nickname
 
-On macOS or Linux, explicitly register a `.vcf` export or a directory of exports. Adding Mail or Messages alone never reads Contacts.
+Adding Mail or Messages alone never reads Contacts. Choose a directory in `eidx setup` or register one explicitly. Both choices start unchecked.
+
+- **Live macOS Contacts** — Run `eidx source add --kind contacts --name people` without a path. The alias `--kind apple-contacts` works too. Each Sync reads the contacts macOS makes available to the calling app.
+- **vCard export on macOS or Linux** — Run `eidx source add --kind contacts people.vcf --name people` with a file or a directory of exports. Replace the export when it changes. Linux requires a path.
+
+Run `eidx doctor` or `eidx setup --dry-run` to check live access without reading any contacts. For `authorized` or `limited` access, Sync indexes the permitted cards. Otherwise, check **System Settings → Privacy & Security → Contacts** for the app running `eidx`. The CLI never requests permission. If the app is absent or restricted, use an export. Contacts permission is separate from Full Disk Access and can differ for a background launchd job.
 
 ```bash
-eidx source add --kind contacts people.vcf --name people
 eidx sync --source people
 eidx search "Sarah" --source-kind contacts
 eidx search "cabin" --source-kind messages --with Sarah
@@ -211,7 +217,7 @@ eidx search "cabin" --source-kind messages --with Sarah
 
 The directory makes names, nicknames, organizations, email addresses and phone numbers searchable. Notes and photos stay out of the Catalog. **Serving this Catalog lets trusted Tailnet peers search the directory** (ADR 0016).
 
-Each machine resolves `--from` and `--with` against its own directory. If several contacts match Sarah, the search includes handles from all of them. Only the original filter goes to peers and the opt-in Query log. After replacing the export, run `eidx sync --source people` to refresh the names without reindexing Mail or Messages. Use `eidx source remove people` to remove the directory and its name associations from the Catalog.
+Each machine resolves `--from` and `--with` against its own directory. If several contacts match Sarah, the search includes handles from all of them. Only the original filter goes to peers and the opt-in Query log. After a rename or deletion, run `eidx sync --source people` to refresh names without reindexing Mail or Messages. A failed Sync leaves the previous directory searchable. Use `eidx source remove people` to remove the directory and its name associations from the Catalog.
 
 #### Semantic (dense text) search, on by default
 

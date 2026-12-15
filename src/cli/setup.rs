@@ -48,14 +48,14 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
         root: None,
         readiness: Readiness::Explicit,
     };
-    let choices = vec![
+    let mut choices = vec![
         explicit(SourceKind::LocalFolder, "Local folder"),
-        explicit(SourceKind::Contacts, "Contacts (.vcf file or directory)"),
+        explicit(SourceKind::Contacts, "Contacts (.vcf export)"),
         explicit(SourceKind::Rclone, "rclone (remote:path)"),
     ];
+    choices.extend(super::doctor::contacts_authorization().map(Store::apple_contacts));
     #[cfg(target_os = "macos")]
-    let choices = {
-        let mut choices = choices;
+    {
         choices.push(Store::inspect(
             SourceKind::IcloudDrive,
             "iCloud Drive",
@@ -68,8 +68,7 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
                 .into_iter()
                 .flat_map(|(_, stores)| stores),
         );
-        choices
-    };
+    }
     Ok(Discovery {
         catalog_exists,
         existing,
@@ -114,6 +113,13 @@ impl Discovery {
                 store.readiness.description()
             )
             .unwrap();
+        }
+        if self
+            .choices
+            .iter()
+            .any(|s| matches!(s.readiness, Readiness::AppleContacts(_)))
+        {
+            writeln!(text, "Apple Contacts never prompts. {} Background Sync under launchd may have different Contacts access.", everyindex::connector::contacts::ACCESS_HINT).unwrap();
         }
         let installed = |yes| if yes { "installed" } else { "absent" };
         if let Some(background) = self.background_installed {

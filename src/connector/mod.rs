@@ -274,6 +274,8 @@ pub enum ConnectorError {
     InvalidLocator(String),
     #[error("external connector command '{command}' failed: {message}")]
     CommandFailed { command: String, message: String },
+    #[error("Apple Contacts access is {}. {}", .0.as_str(), contacts::ACCESS_HINT)]
+    ContactsAccess(contacts::Authorization),
     #[error("connector database error: {0}")]
     Database(String),
 }

@@ -6,6 +6,7 @@
 
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
 use everyindex::catalog::{Catalog, CatalogStats};
+use everyindex::connector::contacts::{ACCESS_HINT, Authorization};
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
     AppleVoiceMemosConnector, BrowserConnector, SourceKind,
@@ -104,6 +105,26 @@ fn check_apple_vision() -> DoctorCheck {
                 .to_string(),
             hint: None,
         }
+    }
+}
+
+pub(super) fn contacts_authorization() -> Option<Authorization> {
+    #[cfg(target_os = "macos")]
+    return Some(everyindex::connector::contacts::apple_contacts_status());
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+fn check_apple_contacts(access: Authorization) -> DoctorCheck {
+    DoctorCheck {
+        name: "apple_contacts".into(),
+        status: if access.readable() {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warn
+        },
+        detail: access.as_str().into(),
+        hint: (access != Authorization::Authorized).then(|| ACCESS_HINT.into()),
     }
 }
 
@@ -364,6 +385,8 @@ pub(super) enum Readiness {
     Denied,
     Unavailable,
     Explicit,
+    #[serde(untagged)]
+    AppleContacts(Authorization),
 }
 
 impl Readiness {
@@ -374,6 +397,7 @@ impl Readiness {
             Self::Denied => "permission denied",
             Self::Unavailable => "unavailable",
             Self::Explicit => "enter a root",
+            Self::AppleContacts(access) => access.as_str(),
         }
     }
 }
@@ -389,6 +413,15 @@ pub(super) struct Store {
 }
 
 impl Store {
+    pub(super) fn apple_contacts(access: Authorization) -> Self {
+        Self {
+            kind: SourceKind::Contacts,
+            label: "Apple Contacts (live macOS)",
+            root: None,
+            readiness: Readiness::AppleContacts(access),
+        }
+    }
+
     pub(super) fn inspect(
         kind: SourceKind,
         label: &'static str,
@@ -618,6 +651,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         tailnet_peers(&cli.catalog_path()),
     ];
     checks.extend(native_checks());
+    checks.extend(contacts_authorization().map(check_apple_contacts));
 
     let catalog_path = cli.catalog_path();
     let catalog_exists = catalog_path.is_file();
@@ -696,4 +730,39 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod contacts_tests {
+    use super::*;
+    use everyindex::connector::contacts::Authorization::*;
+
+    #[test]
+    fn contacts_readiness_matches_setup_and_does_not_expose_a_root() {
+        for (status, label, level) in [
+            (Authorized, "authorized", "ok"),
+            (Limited, "limited", "ok"),
+            (NotDetermined, "not_determined", "warn"),
+            (Denied, "denied", "warn"),
+            (Restricted, "restricted", "warn"),
+            (Unknown, "unknown", "warn"),
+        ] {
+            let check = serde_json::json!(check_apple_contacts(status));
+            assert_eq!(check["name"], "apple_contacts");
+            assert_eq!(check["status"], level);
+            assert_eq!(check["detail"], label);
+            if level == "warn" {
+                assert!(
+                    check["hint"]
+                        .as_str()
+                        .unwrap()
+                        .contains("System Settings -> Privacy & Security -> Contacts")
+                );
+            }
+            let choice = serde_json::json!(Store::apple_contacts(status));
+            assert_eq!(choice["kind"], "contacts");
+            assert_eq!(choice["readiness"], label);
+            assert!(choice.get("root").is_none());
+        }
+    }
 }

@@ -1,4 +1,4 @@
-//! Explicit, read-only vCard exports. Only the directory projection is materialized.
+//! Opt-in vCard exports and live macOS Contacts. Only the directory projection is materialized.
 use super::{
     ConnectorError, IcloudDriveConnector, LocalFolderConnector, Participant, ParticipantRole,
     SourceKind,
@@ -10,19 +10,52 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
+pub const LIVE_ROOT: &str = "macos-contacts://default";
+pub const EXPORT_REQUIRED: &str =
+    "Live Contacts requires macOS. On other platforms, pass an explicit .vcf file or directory.";
 pub const CONTACTS_SCHEME: &str = "contacts://";
 
+mod live;
+#[cfg(target_os = "macos")]
+pub use live::apple_contacts_status;
+pub use live::{ACCESS_HINT, Authorization, LiveContacts};
+
+enum Backend {
+    Export(PathBuf),
+    Live(Arc<dyn LiveContacts>),
+    #[cfg(not(target_os = "macos"))]
+    Unsupported,
+}
+
 pub struct ContactsConnector {
-    root: PathBuf,
+    backend: Backend,
     cache: RefCell<Option<Inventory>>,
 }
 
 impl ContactsConnector {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        if root.as_os_str() == LIVE_ROOT {
+            #[cfg(target_os = "macos")]
+            return Self::live(Arc::new(live::AppleContacts));
+            #[cfg(not(target_os = "macos"))]
+            return Self {
+                backend: Backend::Unsupported,
+                cache: Default::default(),
+            };
+        }
         Self {
-            root: root.into(),
+            backend: Backend::Export(root),
+            cache: Default::default(),
+        }
+    }
+
+    pub fn live(provider: Arc<dyn LiveContacts>) -> Self {
+        Self {
+            backend: Backend::Live(provider),
             cache: Default::default(),
         }
     }
@@ -41,13 +74,21 @@ impl NativeSource for ContactsConnector {
     }
 
     fn load(&self) -> Result<Inventory, ConnectorError> {
-        let meta = fs::symlink_metadata(&self.root)?;
-        if !(meta.is_dir() || meta.is_file() && is_vcard(&self.root)) {
-            return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
+        let root = match &self.backend {
+            Backend::Live(provider) => return live::load(provider.as_ref()),
+            Backend::Export(root) => root,
+            #[cfg(not(target_os = "macos"))]
+            Backend::Unsupported => {
+                return Err(ConnectorError::InvalidRoot(EXPORT_REQUIRED.into()));
+            }
+        };
+        let meta = fs::symlink_metadata(root)?;
+        if !(meta.is_dir() || meta.is_file() && is_vcard(root)) {
+            return Err(ConnectorError::InvalidRoot(root.display().to_string()));
         }
-        let prefix = format!("{CONTACTS_SCHEME}{}", native::root_id(&self.root)?);
+        let prefix = format!("{CONTACTS_SCHEME}{}", native::root_id(root)?);
         let mut inventory = Inventory::default();
-        for entry in walkdir::WalkDir::new(&self.root)
+        for entry in walkdir::WalkDir::new(root)
             .follow_root_links(false)
             .sort_by_file_name()
         {
@@ -112,7 +153,7 @@ impl Card {
     }
 
     fn property(&mut self, name: &str, raw: &str) {
-        let mut parts = fields(
+        let parts = fields(
             raw,
             match name {
                 "N" | "ORG" => Some(';'),
@@ -120,6 +161,10 @@ impl Card {
                 _ => None,
             },
         );
+        self.values(name, parts);
+    }
+
+    fn values(&mut self, name: &str, mut parts: Vec<String>) {
         match name {
             "N" => {
                 // Family, given, additional, prefix, suffix.
