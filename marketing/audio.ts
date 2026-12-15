@@ -165,14 +165,15 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
       chime(s.start+s.snap!+.125, 987.77, .15, .042, .61);
     }
     if (s.reply != null) {
-      // The incoming message answers the two high notes of the Contacts match.
+      // The Calendar result answers the two high notes of the Contacts match.
       chime(s.start+s.reply, 523.25, -.2, .072, .65);
       chime(s.start+s.reply+.125, 783.99, .2, .061, .86);
     }
     s.samples?.forEach((dt,i) => tap(s.start+dt, 400+160*i, (i-1)*.38, .07));
     s.cards?.forEach((dt,i) => {
-      tap(s.start+dt, 380, (i-1)*.36, .048);
-      chime(s.start+dt, [392,493.88,659.25][i], (i-1)*.36, .048, .45);
+      const pan = (i - (s.cards!.length - 1) / 2) * .36;
+      tap(s.start+dt, 380, pan, .048);
+      chime(s.start+dt, [392,493.88,659.25,783.99][i], pan, .048, .45);
     });
   }
   // The same three-note signature opens the wordmark and resolves the film.
@@ -184,7 +185,11 @@ export function synthesizeSoundtrack(outWav: string): { samples: number; seconds
   chime(2.1, 493.88, 0, .046, .58);
   // The three remote hits answer the search from left to right.
   [523.25, 659.25, 783.99].forEach((f,i) => chime(at("peers")+3.5+i*.25, f, (i-1)*.56, .056, .64));
-  chime(at("size"), 523.25, 0, .058, .95);
+  // Land on the discovery command, then pan across the two warm timings.
+  chime(at("peers")+4.5, 1046.5, 0, .042, .74);
+  chime(at("size"), 523.25, -.35, .058, .95);
+  chime(at("size")+.5, 659.25, .35, .058, .85);
+  chime(at("size")+1, 783.99, 0, .053, .95);
   chime(at("privacy")+.25, 587.33, 0, .056, 1);
   chime(at("closing")+.85, 783.99, 0, .055, 1.9);
 

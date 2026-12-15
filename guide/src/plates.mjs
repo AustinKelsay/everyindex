@@ -339,13 +339,18 @@ export function plateSpecs(session, captureDir) {
   const setup = JSON.parse(S.setup_json.out);
   const hit = JSON.parse(S.raycast.out).matches[0];
   const f = session.facts;
+  // Keep illustrated cards readable. The full locators and generated filenames
+  // remain available in the captured session.
+  const eventLines = S.calendar_peek.out.split(' ---\n').at(-1).split('\n');
+  const meeting = hit.snippet.split(' - Calendar/')[0].replace(/^text · txt · /, '');
+  const [taskTitle, taskNote] = S.reminders_search.out.split(' - ').at(-1).split(' Status: open ');
   return [
     {
       id: '11-setup',
-      alt: 'The dry run lists ten Source kinds, including two browser choices. The JSON plan starts with all changes disabled.',
+      alt: 'The dry run lists 12 Source kinds, including live and export choices for Calendar, Reminders and Contacts. The JSON plan starts with all changes disabled.',
       html: page(`
         <div class="col" style="flex: 1.6;">${term('First launch · isolated home', [
-          block(S.setup, { roots: { match: /enter a root/ }, empty: { match: /^No changes/ } }),
+          block(S.setup, { roots: { match: /\(live macOS\)/ }, empty: { match: /^No changes/ } }),
         ], { style: 'flex: 1;', max: 21 })}</div>
         <div class="col" style="flex: 1;">${win('eidx setup --dry-run --json · plan', `
           <div class="kf-rows fit sync-rows" data-max="21">
@@ -367,6 +372,66 @@ export function plateSpecs(session, captureDir) {
         ], { style: 'flex: 1;', max: 21 })}</div>`),
     },
     {
+      id: '16-calendar-reminders',
+      alt: 'An attendee email connects Sarah to Cabin plans at Red Bridge Café. A separate VTODO export returns File quarterly taxes.',
+      html: page(`
+        <div class="col" style="flex: 1;">${term('Calendar · events.ics · VEVENT', [
+          block(S.calendar_add), block(S.calendar_sync),
+          block({ ...S.calendar_search, out: '' }, { name: { cmd: true } }),
+        ], { style: 'flex: 1;', max: 21 })}
+        ${win('Peek · invitation excerpt', `
+          <div class="excerpt fit"><div data-spot="event">
+            <h2>${esc(eventLines[0])}</h2>${eventLines.slice(1).map(line => `<p>${esc(line)}</p>`).join('')}
+          </div></div>`, { style: 'flex: .85;' })}</div>
+        <div class="col" style="flex: 1;">${term('Reminders · tasks.ics · VTODO', [
+          block(S.reminders_add), block(S.reminders_sync),
+          block({ ...S.reminders_search, out: '' }, { topic: { cmd: true } }),
+        ], { style: 'flex: 1;', max: 21 })}
+        ${win('Search · task excerpt', `
+          <div class="excerpt fit"><div data-spot="task">
+            <h2>${esc(taskTitle)}</h2>
+            <p>Status: open</p><p>${esc(taskNote)}</p>
+          </div></div>`, { style: 'flex: .85;' })}</div>`, `
+          .excerpt { flex: 1; display: grid; align-items: center; padding: 34px; font-size: 24px; color: var(--body); }
+          .excerpt div { padding: 16px 22px; }
+          .excerpt h2 { font-size: 1.5em; color: var(--ink); letter-spacing: -.035em; margin-bottom: 14px; }
+          .excerpt p { line-height: 1.48; }
+        `),
+    },
+    {
+      id: '17-warm-helpers',
+      alt: 'Apple Silicon benchmarks show 17.8 ms for visual search and 34.0 ms for reranked search. Status shows both helpers ready, then none after stop.',
+      html: page(`
+        <div class="col" style="flex: .83;">${win('Apple Silicon · warm search benchmarks', `
+          <div class="metrics fit">
+            <div><b>17.8 <small>ms</small></b><p>Visual search · Clipstral</p></div>
+            <div><b>34.0 <small>ms</small></b><p>Reranked · Qwen3-VL</p></div>
+            <strong>34× to 46× faster</strong>
+          </div>`, { style: 'flex: 1;' })}</div>
+        <div class="col" style="flex: 1.17;">${term('Local helpers · isolated session', [
+          block(S.helper_status, { ready: { match: /ready=true/ } }),
+          block(S.helper_stop, { stop: { cmd: true, match: 'all' } }),
+          block(S.helper_idle, { idle: { match: 'all' } }),
+        ], { style: 'flex: 1;', max: 23 })}</div>`, `
+          .term-body { display: flex; flex-direction: column; justify-content: center; }
+          .blk + .blk { margin-top: 1.5em; }
+          .metrics { flex: 1; display: grid; align-content: center; gap: 58px; padding: 50px; font-size: 28px; }
+          .metrics b { font-size: 4em; color: var(--accent); letter-spacing: -.06em; line-height: 1.08; }
+          .metrics small { font-size: .55em; }
+          .metrics p { margin-top: 12px; color: var(--body); }
+          .metrics strong { border-top: 1px solid var(--edge); padding-top: 34px; }
+        `),
+    },
+    {
+      id: '18-peer-discovery',
+      alt: 'Local discovery shows desk online and studio offline. The online-only view suggests a registration command for desk with a token variable name.',
+      html: page(`
+        <div class="col" style="flex: 1;">${term('Laptop · simulated Tailnet · local status only', [
+          block(S.discover, { machines: { match: /^(desk|studio)/ } }),
+          block(S.online, { filter: { cmd: true }, add: { match: /^eidx peer add/ } }),
+        ], { style: 'flex: 1;', max: 26 })}</div>`, '.blk + .blk { margin-top: 1.6em; }'),
+    },
+    {
       id: '13-markdown',
       alt: 'An alias and a wiki-link both find trip.md. Peek shows the original note and the title, alias, tags, heading and link extracted by Sync.',
       html: page(`
@@ -386,8 +451,8 @@ export function plateSpecs(session, captureDir) {
           <div class="quick fit">
             <div class="question" data-spot="query">${esc(S.raycast.display.split('"')[1])}</div>
             <div class="answer" data-spot="result">
-              <div><b>${esc(hit.source_name)}</b><span>${esc(hit.peer)}</span></div>
-              <p>${esc(hit.snippet)}</p>
+              <div><b>Calendar · ${esc(hit.source_name)}</b><span>${esc(hit.peer)}</span></div>
+              <p>${esc(meeting)}</p>
             </div>
             <div class="keys"><span><kbd>↵</kbd> Inspect</span><span><kbd>⌘C</kbd> Copy Locator</span></div>
           </div>`, { style: 'flex: 1;' })}</div>
@@ -395,7 +460,7 @@ export function plateSpecs(session, captureDir) {
           block(S.mail_search, { topic: { cmd: true } }), block(S.recent_search),
           block(S.memo_search, { date: { cmd: true } }),
         ], { style: 'flex: 1;', max: 20 })}</div>`, `
-          .quick { display: grid; align-content: center; gap: 36px; padding: 40px; font-size: 30px; }
+          .quick { flex: 1; display: grid; align-content: center; gap: 36px; padding: 40px; font-size: 30px; }
           .question { font-size: 1.2em; font-weight: 600; letter-spacing: -.035em; padding: 18px; }
           .answer { padding: 24px; line-height: 1.32; overflow-wrap: anywhere; }
           .answer div, .keys { display: flex; align-items: center; justify-content: space-between; font-size: .8em; }

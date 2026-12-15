@@ -140,6 +140,24 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
     'BEGIN:VCARD', 'VERSION:3.0', 'UID:demo', 'FN:Sarah Chen', 'NICKNAME:Sal',
     'EMAIL:trips@example.org', 'TEL:+1 (555) 010-0123', 'END:VCARD', '',
   ].join('\r\n'));
+  // Thursday in the preceding ISO week, independent of the host timezone.
+  const thursday = new Date();
+  thursday.setUTCDate(thursday.getUTCDate() - (thursday.getUTCDay() + 6) % 7 - 4);
+  const date = thursday.toISOString().slice(0, 10).replaceAll('-', '');
+  function calendarFile(name, lines) {
+    fs.writeFileSync(path.join(root, name), [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', ...lines, 'END:VCALENDAR', '',
+    ].join('\r\n'));
+  }
+  calendarFile('events.ics', [
+    'BEGIN:VEVENT', 'UID:cabin', `DTSTART:${date}T100000Z`, 'SUMMARY:Cabin plans',
+    'LOCATION:Red Bridge Café', 'ORGANIZER:mailto:host@example.org',
+    'ATTENDEE:mailto:trips@example.org', 'END:VEVENT',
+  ]);
+  calendarFile('tasks.ics', [
+    'BEGIN:VTODO', 'UID:taxes', 'SUMMARY:File quarterly taxes',
+    'DESCRIPTION:Check the receipts folder.', 'STATUS:NEEDS-ACTION', 'END:VTODO',
+  ]);
   fs.mkdirSync(path.join(root, 'Vault'));
   fs.writeFileSync(path.join(root, 'Vault/trip.md'), [
     '---', 'title: Cabin weekend', 'aliases: [Pine Hideaway]', 'tags: [cabin, travel]',
@@ -182,9 +200,25 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
   const ask = `eidx search "${question}"`;
   const beforeContacts = run('before_contacts', ask, { env: quick, hidden: true });
   if (beforeContacts.includes('red bridge')) throw new Error('[capture] unexpected name before Contacts');
+  const meeting = 'meetings with Sarah last week';
+  const findMeeting = `eidx search "${meeting}"`;
+  run('calendar_add', 'eidx source add --kind calendar ~/Demo/Apps/events.ics --name events', { env: quick });
+  expectStep('calendar_sync', 'eidx sync --source events', 'indexed=1');
+  expectStep('place_search', 'eidx search --source-kind calendar --place "Red Bridge"', 'calendar://');
+  if (run('before_directory', findMeeting, { env: quick, hidden: true }).includes('calendar://')) {
+    throw new Error('[capture] attendee resolved without Contacts');
+  }
+  run('reminders_add', 'eidx source add --kind reminders ~/Demo/Apps/tasks.ics --name tasks', { env: quick });
+  expectStep('reminders_sync', 'eidx sync --source tasks', 'indexed=1');
+  expectStep('reminders_search', 'eidx search "in my reminders about taxes"', 'File quarterly taxes Status: open');
   run('contacts_add', 'eidx source add --kind contacts ~/Demo/Apps/people.vcf --name people', { env: quick });
   expectStep('contacts_sync', 'eidx sync --source people', 'indexed=1');
   expectStep('contacts_search', 'eidx search Sarah --source-kind contacts', 'Sarah Chen');
+  // Date listings show media facts. Peek at that exact Match for the title.
+  expectStep('calendar_search', findMeeting, 'Red Bridge Café');
+  const event = steps.calendar_search.out.match(/calendar:\/\/\S+/)?.[0];
+  if (!event) throw new Error('[capture] missing Calendar locator');
+  expectStep('calendar_peek', `eidx peek '${event}' --max-chars 280`, 'Cabin plans');
   expectStep('people_search', ask, 'red bridge');
   expectStep('with_search', 'eidx search cabin --source-kind messages --with Sarah', 'red bridge');
   expectStep('from_search', 'eidx search --source-kind mail --from Sal', 'Cabin reservation');
@@ -226,9 +260,9 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
     run('peer_list', 'eidx peer list', { env: laptop });
     run('peer_status', 'eidx peer status', { env: laptop });
     const raycast = { ...laptop, ...settings };
-    expectStep('raycast', `eidx --json search -- "${question}"`, 'red bridge', raycast);
+    expectStep('raycast', `eidx --json search -- "${meeting}"`, 'Red Bridge Café', raycast);
     const hit = JSON.parse(steps.raycast.out).matches[0];
-    if (hit.peer !== 'desk' || !hit.locator.startsWith('peer://desk/')) throw new Error('[capture] missing remote message');
+    if (hit.peer !== 'desk' || !hit.locator.startsWith('peer://desk/calendar://')) throw new Error('[capture] missing remote event');
     expectStep('peer_recent', 'eidx search "recent emails"', 'peer://desk/', raycast);
     run('peer_search', query + ' --limit 3', { env: laptop });
     const locator = steps.peer_search.out.match(/peer:\/\/desk\/notes:\/\/\S+/)?.[0];
@@ -274,10 +308,13 @@ export async function runCapture({ repo, outDir }) {
 
   const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'eidx-guide-')));
   const H = path.join(T, 'home');
+  // Keep Unix socket paths short. Never inspect or stop the Owner's helpers.
+  const helperDir = fs.mkdtempSync('/tmp/eidx-guide-');
 
   const scrub = (s) => {
     let t = String(s);
     for (const [from, to] of [
+      [helperDir, '~/Demo/helpers'],
       [H, '~'],
       [H.replace(/^\/private/, ''), '~'],
       [T, '~/Demo'],
@@ -290,7 +327,7 @@ export async function runCapture({ repo, outDir }) {
       .replaceAll('~/.local/share/everyindex/peers.json', '~/Demo/peers.json');
     // The CLI uses an em-dash as a list separator and in the Privacy boundary notice;
     // plates use an ASCII hyphen.
-    t = t.replace(/—/g, '-');
+    t = t.replace(/\u2014/g, '-');
     return t;
   };
 
@@ -312,10 +349,25 @@ export async function runCapture({ repo, outDir }) {
     if (hasWhisper) fs.symlinkSync(whisperReal, path.join(dataDir, 'models', WHISPER_NAME));
 
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('EIDX_') && !k.startsWith('OE_') && !k.startsWith('UV_')));
-    // A minimal PATH (Homebrew tools, uv, whisper-cli, ffmpeg, ollama, jq): the generated
-    // LaunchAgent plist records PATH, so it must never echo this machine's shell PATH.
+    // Even doctor and setup see only this synthetic Tailnet. Reject all probes.
+    const tailscale = path.join(H, '.local/bin/tailscale');
+    const status = {
+      BackendState: 'Running', Self: { ID: 'laptop', TailscaleIPs: ['100.64.0.1'] },
+      Peer: {
+        desk: { HostName: 'desk', OS: 'macOS', Online: true, TailscaleIPs: ['100.64.0.2'] },
+        studio: { HostName: 'studio', OS: 'linux', Online: false, TailscaleIPs: ['100.64.0.3'] },
+      },
+    };
+    fs.writeFileSync(tailscale, `#!/bin/sh
+[ "$*" = "status --json" ] || exit 1
+printf '%s' '${JSON.stringify(status)}'
+`, { mode: 0o700 });
     Object.assign(env, uvEnv, {
+      EIDX_TAILSCALE_BIN: tailscale,
+      EIDX_HELPER_DIR: helperDir,
+      EIDX_WARM_HELPER: '0',
       HOME: H,
+      // The generated LaunchAgent records PATH. Keep host-specific entries out.
       PATH: [path.join(H, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
     });
 
@@ -348,8 +400,15 @@ export async function runCapture({ repo, outDir }) {
     run('setup_json', 'eidx setup --dry-run --json');
     const preview = JSON.parse(steps.setup_json.out);
     if (!preview.dry_run || preview.catalog_exists || preview.choices.some(c => c.selected)
-        || new Set(preview.choices.map(c => c.kind)).size !== 10 || fs.existsSync(path.join(dataDir, 'catalog.sqlite'))) {
-      throw new Error('[capture] expected ten Source kinds, all unchecked, and no Catalog');
+        || new Set(preview.choices.map(c => c.kind)).size !== 12 || fs.existsSync(path.join(dataDir, 'catalog.sqlite'))) {
+      throw new Error('[capture] expected twelve Source kinds, all unchecked, and no Catalog');
+    }
+
+    run('discover', 'eidx peer discover');
+    run('online', 'eidx peer discover --online-only');
+    if (!steps.discover.out.includes('studio') || steps.online.out.includes('studio')
+        || !steps.online.out.includes('eidx peer add desk http://100.64.0.2:7742')) {
+      throw new Error('[capture] unexpected discovery results');
     }
 
     // 2. Sources + sync. Every Source is read in place.
@@ -372,8 +431,17 @@ export async function runCapture({ repo, outDir }) {
     run('status', 'eidx status');
 
     // 3. Hybrid search (human output for the plate, JSON for locators).
-    run('search_text', 'eidx --visual search "canary 503" --limit 4');
-    run('search_visual', 'eidx --visual search "red and white striped lighthouse over dark ocean waves" --limit 2');
+    const warm = { ...env, EIDX_WARM_HELPER: '1' };
+    run('search_text', 'eidx --visual search "canary 503" --limit 4', { env: warm });
+    run('search_visual', 'eidx --visual search "red and white striped lighthouse over dark ocean waves" --limit 2', { env: warm });
+    run('helper_status', 'eidx helper status', { env: warm });
+    run('helper_stop', 'eidx helper stop', { env: warm });
+    run('helper_idle', 'eidx helper status', { env: warm });
+    const ready = steps.helper_status.out.split('\n').filter(line => line.includes('ready=true'));
+    if (!['clipstral', 'rerank'].every(kind => ready.some(line => line.startsWith(kind + ' ')))
+        || steps.helper_idle.out !== 'No warm helpers running.') {
+      throw new Error(`[capture] unexpected helper lifecycle: ${steps.helper_status.out} / ${steps.helper_idle.out}`);
+    }
     run('search_speech', 'eidx --visual search "reimbursement ledger approved" --limit 2');
     run('search_image', 'eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2');
     const speech = json('search_speech_json', 'eidx --visual --json search "reimbursement ledger approved" --limit 2');
@@ -516,6 +584,11 @@ EOF`, { shell: true });
     fs.writeFileSync(path.join(outDir, 'session.json'), text + '\n');
     return session;
   } finally {
+    const cleanup = spawnSync(EIDX, ['helper', 'stop'], {
+      env: { HOME: H, EIDX_HELPER_DIR: helperDir }, encoding: 'utf8',
+    });
     fs.rmSync(T, { recursive: true, force: true });
+    if (cleanup.status !== 0) throw new Error(`[capture] helper cleanup failed: ${cleanup.stderr}`);
+    fs.rmSync(helperDir, { recursive: true, force: true });
   }
 }

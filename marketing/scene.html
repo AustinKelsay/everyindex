@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Everyindex v0.4.0 | Find it the way you remember it.</title>
+<title>Everyindex v0.5.0 | Find it the way you remember it.</title>
 <link rel="stylesheet" href="assets/phosphor.css">
 <style>
 html, body, #stage, section { width:1920px; height:1080px; overflow:hidden }
@@ -53,20 +53,20 @@ em { color:var(--accent); font-style:normal }
 #reveal .lockup img { width:174px; filter:drop-shadow(0 0 66px #baff4733) }
 #reveal h2 { top:495px; font-size:74px; font-weight:500; letter-spacing:-.044em }
 #reveal .badge { top:632px; font-size:49px }
-#people .query { width:1600px; font-size:61px; gap:28px; padding:0 40px }
+#people .query { width:1420px; font-size:74px; gap:28px; padding:0 40px }
 #people .badge { top:455px; font-size:48px }
 #people .reply { top:574px; width:1460px; padding:48px 64px; text-align:left }
 .sender { justify-content:flex-start; font-size:48px; font-weight:600 }
-.sender .icon { color:#62db90; width:66px; height:66px }
+.sender .icon { color:#ff8175; width:66px; height:66px }
 .sender span { margin-left:auto; font-size:42px; color:#cdd3d2; font-weight:400 }
 .reply p { font-size:72px; margin-top:38px; font-weight:500; letter-spacing:-.047em }
-#sources h2 { top:102px; font-size:110px }
-.apps { top:303px; width:1650px; display:grid; gap:26px }
+#sources h2 { top:76px; font-size:110px }
+.apps { top:256px; width:1720px; display:grid; gap:22px }
 .apps .row { gap:24px }
 .apps span { display:flex; flex-direction:column; justify-content:center; align-items:center;
-  width:310px; height:220px; gap:21px; font-size:43px; font-weight:600; letter-spacing:-.045em }
-.apps .icon { width:92px; height:92px; color:var(--color); stroke-width:1.65 }
-.apps .vault { font-size:52px; margin-top:45px; font-weight:500 }
+  width:402px; height:177px; gap:15px; font-size:43px; font-weight:600; letter-spacing:-.045em }
+.apps .icon { width:74px; height:74px; color:var(--color); stroke-width:1.65 }
+.apps .vault { font-size:48px; margin-top:30px; font-weight:500 }
 .vault em { font-family:var(--mono); font-size:46px }
 #peers .query { width:900px; top:253px; height:135px }
 .routes { position:absolute; top:375px; left:0; width:1920px; height:142px; z-index:-1 }
@@ -76,7 +76,7 @@ em { color:var(--accent); font-style:normal }
 .machine > .icon { width:102px; height:102px; color:var(--accent); stroke-width:1.35 }
 .machine h3 { font-size:64px; margin:8px 0 19px }
 .machine p { color:#def4cc; font-size:47px; gap:14px }
-#peers .badge { top:889px; font-size:53px }
+#peers .badge { top:880px; font:600 58px var(--mono) }
 #peers .badge .icon { width:54px; height:54px }
 /* Keep moving edges on separate layers for consistent subpixel rendering across seeks. */
 .query, .feed, .film, .track { will-change:transform }
@@ -138,7 +138,10 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
 #size { color:#0c100a; background:var(--accent) }
 #size::before { opacity:.2 }
 #size p { top:142px; font-size:65px; letter-spacing:-.05em; font-weight:500 }
-#size h2 { top:300px; font-size:370px; line-height:1.05; letter-spacing:-.035em }
+#size h2 { top:304px; display:flex; justify-content:center; font-size:252px; line-height:1.05; letter-spacing:-.06em }
+#size h2 b { width:740px }
+#size h2 b + b { border-left:3px solid #0c100a55 }
+#size h2 small { display:block; font-size:64px; letter-spacing:-.045em; font-weight:500; margin-top:22px }
 #size h2 span { font-size:.58em; letter-spacing:-.04em }
 #size .badge { top:754px; width:max-content; background:#0c100a; border-radius:100px; font-size:58px; padding:24px 50px; letter-spacing:-.045em }
 #tools h2 { top:123px; font-size:95px }
@@ -164,8 +167,8 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
 <body>
 <main id="stage">
 <section id="lost">
-  <h2 class="center">Sarah sent<br><em>directions.</em></h2>
-  <p class="center" data-in="2.1">Where’s the cabin?</p>
+  <h2 class="center">That meeting<br><em>with Sarah.</em></h2>
+  <p class="center" data-in="2.1">Where did we meet?</p>
   <div class="glass tile">
     <div class="art chart"><svg viewBox="0 0 330 198"><path d="M0 50H330M0 99H330M0 148H330M82 0V198M165 0V198M248 0V198" stroke="#fff3"/>
       <path d="M0 177L53 124L80 137L136 75L193 115L243 58L274 76L330 24" stroke="#fff" stroke-width="7" fill="none"/><circle cx="243" cy="58" r="11" fill="#c0ff47"/></svg></div>
@@ -185,35 +188,39 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
   </div>
 </section>
 <section id="people" class="demo">
-  <h2 class="center">Ask in <em>Raycast.</em></h2>
+  <h2 class="center">Quick search in <em>Raycast.</em></h2>
   <div class="query glass center"></div>
-  <div class="badge center"><i data-icon="person"></i>Sarah Chen · Matched via Contacts</div>
+  <div class="badge center"><i data-icon="person"></i>Sarah Chen · macOS Contacts</div>
   <div class="glass reply center">
-    <div class="sender row"><i data-icon="message"></i>iMessage <span>Mac mini · Last month</span></div>
-    <p>The cabin is just past the <em>red bridge.</em></p>
+    <div class="sender row"><i data-icon="calendar"></i>Apple Calendar <span>Thursday · 10 AM</span></div>
+    <p>Cabin plans at <em>Red Bridge Café</em></p>
   </div>
 </section>
 <section id="reveal">
   <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex</div>
   <h2 class="center" data-in=".7">Find it the way you remember it.</h2>
-  <div class="center badge" data-in="2.35"><i data-icon="lock"></i>v0.4.0 · Private and read-only</div>
+  <div class="center badge" data-in="2.35"><i data-icon="lock"></i>v0.5.0 · Private and read-only</div>
   <svg class="ribbon" viewBox="0 0 1920 360" fill="none"></svg>
 </section>
 <section id="sources">
-  <h2 class="center"><em>Ten sources.</em> All read-only.</h2>
+  <h2 class="center"><em>12 sources.</em> All read-only.</h2>
   <div class="apps center">
     <div class="row">
-      <span class="glass" style="--color:#ffb178"><i data-icon="person"></i>Contacts</span>
+      <span class="glass" style="--color:#ff8175"><i data-icon="calendar"></i>Calendar</span>
+      <span class="glass" style="--color:#a394ff"><i data-icon="triage"></i>Reminders</span>
+      <span class="glass" style="--color:#ffb178"><i data-icon="person"></i>macOS Contacts</span>
       <span class="glass" style="--color:#62db90"><i data-icon="message"></i>Messages</span>
+    </div>
+    <div class="row">
       <span class="glass" style="--color:#70bcff"><i data-icon="mail"></i>Mail</span>
       <span class="glass" style="--color:#ffd760"><i data-icon="note"></i>Notes</span>
       <span class="glass" style="--color:#ff8175"><i data-icon="wave"></i>Voice Memos</span>
+      <span class="glass" style="--color:#caa3ff"><i data-icon="photo"></i>Photos</span>
     </div>
     <div class="row">
+      <span class="glass" style="--color:#79dded"><i data-icon="globe"></i>Browser</span>
       <span class="glass" style="--color:#71cbff"><i data-icon="folder"></i>Folders</span>
       <span class="glass" style="--color:#93aeff"><i data-icon="cloud"></i>iCloud Drive</span>
-      <span class="glass" style="--color:#caa3ff"><i data-icon="photo"></i>Photos</span>
-      <span class="glass" style="--color:#79dded"><i data-icon="globe"></i>Browser</span>
       <span class="glass" style="--color:#c0ff47"><i data-icon="drive"></i>rclone</span>
     </div>
     <div class="row vault">Markdown &amp; Obsidian vaults <em>#cabin</em> <em>[[Red Bridge]]</em></div>
@@ -258,7 +265,7 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
   </div>
 </section>
 <section id="peers" class="demo">
-  <h2 class="center">One search. <em>Three machines.</em></h2>
+  <h2 class="center">Discover your <em>Tailnet.</em></h2>
   <div class="query glass center"></div>
   <svg class="routes" viewBox="0 0 1920 142">
     <path pathLength="100" d="M790 0v29q0 33-33 33H457q-33 0-33 33v45"/>
@@ -270,7 +277,7 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
     <div class="glass machine"><i data-icon="mini"></i><h3>Mac mini</h3><p class="row"><i data-icon="message"></i>Directions</p></div>
     <div class="glass machine"><i data-icon="server"></i><h3>Linux</h3><p class="row"><i data-icon="doc"></i>Cabin.pdf</p></div>
   </div>
-  <div class="badge center" data-in="4.5"><i data-icon="lock"></i>Private Tailscale network. No cloud index.</div>
+  <div class="badge center" data-in="4.5"><i data-icon="terminal"></i>eidx peer discover</div>
 </section>
 <section id="model">
   <svg class="circuit" viewBox="0 0 1920 500" fill="none"></svg>
@@ -280,12 +287,12 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
   <div class="glass feed d" data-in=".4"><i data-icon="video"></i></div>
   <div class="center chip"><img src="assets/everyindex.svg" alt=""></div>
   <h2 class="center">One local model ranks matches.</h2>
-  <p class="center" data-in="1.3"><em>Words and images together.</em></p>
+  <p class="center" data-in="1.3"><em>Words and images together. Just 1.8 GB.</em></p>
 </section>
 <section id="size">
-  <p class="center">The whole ranking model.</p>
-  <h2 class="center">1.8<span> GB</span></h2>
-  <div class="badge center" data-in=".65">Runs on Apple Silicon</div>
+  <p class="center">Warm MLX search on Apple Silicon</p>
+  <h2 class="center"><b>18<span> ms</span><small>Visual</small></b><b data-in=".5">34<span> ms</span><small>Reranked</small></b></h2>
+  <div class="badge center" data-in="1">34× to 46× faster</div>
 </section>
 <section id="tools">
   <h2 class="center">Your AI agent gets <em>three tools.</em></h2>
@@ -302,7 +309,7 @@ figcaption { font-size:36px; padding:15px 0; color:#ddd }
   <p class="center" data-in=".55">Everyindex can’t move, edit or delete files.</p>
 </section>
 <section id="closing">
-  <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex<small>v0.4.0</small></div>
+  <div class="center lockup"><img src="assets/everyindex.svg" alt="">Everyindex<small>v0.5.0</small></div>
   <h2 class="center">Guided setup. <em>You choose.</em></h2>
   <p class="center" data-in=".4">macOS · brew install eidx &nbsp; / &nbsp; Linux · install.sh</p>
   <div class="row command center" data-in=".85"><i data-icon="terminal"></i>eidx setup</div>

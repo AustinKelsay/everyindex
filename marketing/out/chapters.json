@@ -1,11 +1,11 @@
 [
   {
-    "title": "Where did Sarah send it?",
+    "title": "Where did we meet?",
     "startSec": 0,
     "label": "Intro"
   },
   {
-    "title": "Find a message by name in Raycast",
+    "title": "Find a meeting with Sarah in Raycast",
     "startSec": 5,
     "label": "Contacts"
   },
@@ -15,12 +15,12 @@
     "label": "Everyindex"
   },
   {
-    "title": "Search three machines over Tailscale",
+    "title": "Discover Tailnet peers in one command",
     "startSec": 20,
     "label": "Tailnet"
   },
   {
-    "title": "Ten read-only sources and Markdown vaults",
+    "title": "12 read-only sources and Markdown vaults",
     "startSec": 28,
     "label": "Sources"
   },
@@ -40,18 +40,23 @@
     "label": "Ranking"
   },
   {
+    "title": "Warm local MLX search on Apple Silicon",
+    "startSec": 57,
+    "label": "Speed"
+  },
+  {
     "title": "Three tools for AI agents",
-    "startSec": 60,
+    "startSec": 62,
     "label": "Agents"
   },
   {
     "title": "Read-only by design",
-    "startSec": 66,
+    "startSec": 68,
     "label": "Privacy"
   },
   {
     "title": "Install and run guided setup",
-    "startSec": 70,
+    "startSec": 72,
     "label": "Get started"
   }
 ]
