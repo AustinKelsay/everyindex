@@ -1,6 +1,7 @@
 pub(super) mod service;
 use super::{Cli, CliResult};
 use clap::Subcommand;
+use everyindex::peer::discover::{Candidate, token_variable};
 use everyindex::peer::{PeerServer, Registry, is_tailnet_or_loopback};
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
@@ -10,6 +11,16 @@ use std::{
 
 #[derive(Debug, Subcommand)]
 pub enum PeerCommands {
+    /// List Tailnet machines from local Tailscale status (no probes by default)
+    Discover {
+        #[arg(long)]
+        online_only: bool,
+        /// Probe online machines with GET /v1/health
+        #[arg(long)]
+        check: bool,
+        #[arg(long, default_value_t = 7742, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+    },
     /// Run a persistent read-only peer at login (launchd or systemd --user)
     Service {
         #[command(subcommand)]
@@ -58,6 +69,19 @@ pub enum PeerCommands {
 pub fn run(cli: &Cli, cmd: &PeerCommands) -> CliResult {
     let registry = Registry::beside(&cli.catalog_path());
     match cmd {
+        PeerCommands::Discover {
+            online_only,
+            port,
+            check,
+        } => {
+            let mut peers = registry.discover(*port, *check)?;
+            peers.retain(|p| !online_only || p.online);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&peers)?);
+                return Ok(());
+            }
+            print_candidates(&peers, *check);
+        }
         PeerCommands::Service { command } => return service::run(cli, command),
         PeerCommands::Serve {
             bind,
@@ -157,6 +181,61 @@ pub fn run(cli: &Cli, cmd: &PeerCommands) -> CliResult {
         }
     }
     Ok(())
+}
+
+fn print_candidates(peers: &[Candidate], check: bool) {
+    let mut table =
+        vec![["HOST", "OS", "TAILSCALE", "REGISTERED", "URL", "EVERYINDEX"].map(String::from)];
+    for p in peers {
+        let mut registration = p.registered_as.as_deref().unwrap_or("-").to_owned();
+        if p.enabled == Some(false) {
+            registration.push_str(" (disabled)");
+        }
+        let health = match &p.check {
+            Some(h) if h.everyindex_ready => format!(
+                "ready {} (read-only)",
+                h.version.as_deref().unwrap_or_default().escape_debug()
+            ),
+            Some(h) => h.error.unwrap_or("not ready").into(),
+            None => "-".into(),
+        };
+        table.push([
+            p.host_name.escape_debug().to_string(),
+            p.os.escape_debug().to_string(),
+            if p.online { "online" } else { "offline" }.into(),
+            registration,
+            p.url.clone(),
+            health,
+        ]);
+    }
+    let widths = table[0].each_ref().map(|s| s.len());
+    let widths = table.iter().fold(widths, |w, row| {
+        std::array::from_fn(|i| w[i].max(row[i].chars().count()))
+    });
+    let last = if check { 5 } else { 4 };
+    for row in table {
+        for (cell, width) in row.iter().zip(widths).take(last) {
+            print!("{cell:<width$}  ");
+        }
+        println!("{}", row[last]);
+    }
+    let mut new = peers
+        .iter()
+        .filter(|p| p.online && p.registered_as.is_none())
+        .peekable();
+    if new.peek().is_some() {
+        println!("\nTo register a trusted machine, use its token environment variable name.");
+    }
+    for p in new {
+        let name = &p.suggested_name;
+        // Shells such as zsh treat unquoted IPv6 brackets as a glob.
+        let quote = if p.url.contains('[') { "'" } else { "" };
+        println!(
+            "eidx peer add {name} {quote}{}{quote} --token-env {}",
+            p.url,
+            token_variable(name)
+        );
+    }
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);

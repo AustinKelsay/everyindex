@@ -1,6 +1,7 @@
 //! One-hop, read-only search and Peek across Owner-configured machines (ADR 0016).
 
 mod client;
+pub mod discover;
 mod protocol;
 mod registry;
 mod server;
@@ -9,7 +10,7 @@ pub mod service;
 pub(crate) use client::enabled;
 pub use client::{FederatedSearch, PeerStatus, PeerWarning, peek, search};
 pub use protocol::{Health, Status};
-pub use registry::{PeerInfo, Registry};
+pub use registry::{PeerInfo, RegistrationPlan, Registry};
 pub use server::PeerServer;
 
 use std::net::IpAddr;

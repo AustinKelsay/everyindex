@@ -51,6 +51,7 @@ fn isolated(name: &str) -> bool {
         .env_clear()
         .env("HOME", home.path())
         .env("PATH", home.path())
+        .env("EIDX_TAILSCALE_BIN", home.path().join("tailscale"))
         .env("SETUP_TEST", name)
         .args([
             "--exact",
@@ -79,7 +80,7 @@ fn cancel_and_eof_at_every_prompt_leave_no_state() {
     if cfg!(target_os = "macos") {
         answers.push("yes");
     }
-    answers.extend(["yes", "yes", "no"]);
+    answers.extend(["yes", "", "yes", "no"]);
     for end in 0..=answers.len() {
         let mut script = Script::new(&answers[..end]);
         wizard(&cli, &mut script).unwrap();
@@ -164,7 +165,7 @@ fn confirmed_sync_indexes_only_chosen_sources_and_prints_config() {
     if cfg!(target_os = "macos") {
         answers.push("");
     }
-    answers.extend(["", "y", "yes"]);
+    answers.extend(["", "", "y", "yes"]);
     let mut script = Script::new(&answers);
     wizard(&cli, &mut script).unwrap();
     let text = script.transcript;
@@ -250,8 +251,8 @@ fn services_resume_after_partial_failure_and_rerun_without_rewriting() {
         first.push("y");
         again.push("y");
     }
-    first.extend(["y", "y", "yes"]);
-    again.extend(["y", "y", "yes"]);
+    first.extend(["y", "", "y", "yes"]);
+    again.extend(["y", "", "y", "yes"]);
     let fail = home.join("fail");
     fs::write(&fail, "").unwrap();
     let mut script = Script::new(&first);
@@ -330,7 +331,7 @@ fn peer_preflight_preserves_existing_credentials_and_requires_confirmation() {
     assert!(!cli.catalog_path().exists() && !service::installed());
     fs::write(&token, "existing-credential").unwrap();
     for answer in ["no", "yes"] {
-        let mut script = Script::new(&["", "y", "", answer]);
+        let mut script = Script::new(&["", "y", "", "", answer]);
         wizard(&cli, &mut script).unwrap();
         assert!(script.transcript.contains("Reuse valid peer token"));
         assert!(!script.transcript.contains("existing-credential"));
@@ -346,7 +347,7 @@ fn mcp_only_prints_a_snippet_without_creating_any_files() {
         return;
     }
     let tmp = tempdir().unwrap();
-    let mut script = Script::new(&["", "", "y", "y"]);
+    let mut script = Script::new(&["", "", "", "y", "y"]);
     wizard(&options(tmp.path()), &mut script).unwrap();
     assert!(script.transcript.contains("mcpServers"));
     assert_eq!(tmp.path().read_dir().unwrap().count(), 0);
@@ -372,7 +373,7 @@ fn sync_side_effects_are_visible_before_confirmation() {
     if cfg!(target_os = "macos") {
         answers.push("");
     }
-    answers.extend(["", "", "no"]);
+    answers.extend(["", "", "", "no"]);
     let mut script = Script::new(&answers);
     wizard(&cli, &mut script).unwrap();
     let (review, _) = script.transcript.split_once("Apply").unwrap();
@@ -395,7 +396,7 @@ fn accepting_the_defaults_keeps_even_readable_stores_unselected() {
     let messages = home.join("Library/Messages");
     fs::create_dir_all(&messages).unwrap();
     fs::write(messages.join("chat.db"), "synthetic").unwrap();
-    let mut script = Script::new(&["", "", ""]);
+    let mut script = Script::new(&["", "", "", ""]);
     let cli = options(&home);
     wizard(&cli, &mut script).unwrap();
     assert!(
@@ -406,4 +407,151 @@ fn accepting_the_defaults_keeps_even_readable_stores_unselected() {
     assert!(!script.transcript.contains("Apply"));
     assert!(!cli.catalog_path().exists());
     assert!(!service::installed());
+}
+
+#[test]
+#[cfg(unix)]
+fn connect_peers_previews_exact_additions_and_reruns_without_duplicates() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if isolated("connect_peers_previews_exact_additions_and_reruns_without_duplicates") {
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let cli = options(&home);
+    let fake = home.join("tailscale");
+    fs::write(
+        &fake,
+        r#"#!/bin/sh
+echo '{"BackendState":"Running","Peer":{
+"one":{"HostName":"Desk","DNSName":"desk.demo.ts.net.","Online":true,"TailscaleIPs":["100.64.1.8"]},
+"two":{"HostName":"Laptop","Online":true,"TailscaleIPs":["fd7a:115c:a1e0::2"]},
+"three":{"HostName":"sleeping","Online":false,"TailscaleIPs":["100.64.2.8"]}
+}}'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let answers = [
+        "", "n", "y", "1", "", "DESK_KEY", "2", "travel", "", "", "n", "y",
+    ];
+    for end in 0..answers.len() {
+        for stop in [None, Some(":q")] {
+            let mut script = Script::new(&answers[..end]);
+            if let Some(stop) = stop {
+                script.answers.push_back(stop.into());
+            }
+            wizard(&cli, &mut script).unwrap();
+            assert!(
+                script.transcript.contains("Cancelled"),
+                "{}",
+                script.transcript
+            );
+            assert!(!home.join("data").exists());
+        }
+    }
+    let mut declined = Script::new(&answers[..answers.len() - 1]);
+    declined.answers.push_back("n".into());
+    wizard(&cli, &mut declined).unwrap();
+    assert!(!home.join("data").exists());
+    let mut script = Script::new(&answers);
+    wizard(&cli, &mut script).unwrap();
+    let file = cli.catalog_path().with_file_name("peers.json");
+    let saved = fs::read_to_string(&file).unwrap();
+    let preview = script.transcript.split_once("Apply").unwrap().0;
+    assert!(
+        preview.contains(&saved) && !preview.contains("sleeping"),
+        "{preview}"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&saved).unwrap(),
+        json!([
+            {"name":"desk","url":"http://desk.demo.ts.net:7742","token_env":"DESK_KEY","enabled":true},
+            {"name":"travel","url":"http://[fd7a:115c:a1e0::2]:7742","token_env":"EIDX_PEER_TRAVEL_TOKEN","enabled":true}
+        ])
+    );
+    assert!(!cli.catalog_path().exists());
+    let inode = file.metadata().unwrap().ino();
+    let mut rerun = Script::new(&[
+        "",
+        "n",
+        "y",
+        "m",
+        "http://100.64.1.8:7742",
+        "alias",
+        "ALIAS_KEY",
+        "",
+        "n",
+    ]);
+    wizard(&cli, &mut rerun).unwrap();
+    assert!(
+        rerun.transcript.contains("Already included")
+            && rerun.transcript.contains("No changes planned"),
+        "{}",
+        rerun.transcript
+    );
+    assert!(
+        rerun.transcript.contains("travel")
+            && rerun.transcript.contains("No new online Tailnet machines")
+    );
+    assert_eq!(file.metadata().unwrap().ino(), inode);
+    assert_eq!(fs::read_to_string(file).unwrap(), saved);
+}
+
+#[test]
+fn manual_peer_registration_checks_conflicts_and_preserves_credentials() {
+    if isolated("manual_peer_registration_checks_conflicts_and_preserves_credentials") {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let cli = options(tmp.path());
+    let registry = everyindex::peer::Registry::beside(&cli.catalog_path());
+    registry
+        .add(
+            "kept",
+            "http://100.64.0.1:7742",
+            Some("existing-secret".into()),
+            None,
+            false,
+        )
+        .unwrap();
+    let mut script = Script::new(&[
+        "",
+        "n",
+        "y",
+        "m",
+        "http://192.168.1.1",
+        "outside",
+        "KEY",
+        "m",
+        "http://100.64.0.2:7742",
+        "kept",
+        "KEY",
+        "m",
+        "http://100.64.0.2:7742",
+        "added",
+        "KEY=pasted-secret",
+        "m",
+        "http://100.64.0.2:7742",
+        "added",
+        "ADDED_KEY",
+        "",
+        "n",
+        "y",
+    ]);
+    wizard(&cli, &mut script).unwrap();
+    let text = script.transcript;
+    assert!(
+        text.contains("Cannot run Tailscale")
+            && text.contains("Name conflict")
+            && text.contains("environment"),
+        "{text}"
+    );
+    assert!(!text.contains("secret"));
+    let saved = fs::read_to_string(cli.catalog_path().with_file_name("peers.json")).unwrap();
+    assert!(
+        saved.contains("existing-secret")
+            && !saved.contains("pasted-secret")
+            && saved.contains("ADDED_KEY")
+    );
+    assert_eq!(registry.list().unwrap().len(), 2);
 }

@@ -6,6 +6,7 @@ fn report(home: &Path) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_eidx"))
         .env("HOME", home)
         .env("PATH", home)
+        .env("EIDX_TAILSCALE_BIN", home.join("tailscale"))
         .arg("--catalog")
         .arg(home.join("confidential.sqlite"))
         .args(["--ollama-url", "http://127.0.0.1:1", "doctor", "--json"])

@@ -23,7 +23,9 @@ use ureq::{
 
 /// Check the addresses actually passed to the connector, without a second DNS lookup.
 #[derive(Debug)]
-struct TailnetResolver;
+struct TailnetResolver {
+    allow_loopback: bool,
+}
 
 impl Resolver for TailnetResolver {
     fn resolve(
@@ -33,7 +35,10 @@ impl Resolver for TailnetResolver {
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let addrs = DefaultResolver::default().resolve(uri, config, timeout)?;
-        if addrs.iter().all(|a| safe_ip(a.ip())) {
+        if addrs
+            .iter()
+            .all(|a| safe_ip(a.ip()) && (self.allow_loopback || !a.ip().is_loopback()))
+        {
             Ok(addrs)
         } else {
             Err(ureq::Error::HostNotFound)
@@ -88,56 +93,102 @@ fn timeout() -> Duration {
 }
 
 impl Peer {
-    fn request<T: DeserializeOwned>(&self, path: &str, body: Option<Vec<u8>>) -> Remote<T> {
-        // Never give a process-wide proxy or a redirect the Owner's token or query.
-        let config = Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_global(Some(timeout()))
-            .build();
-        let agent = if self.allow_non_tailnet {
-            Agent::new_with_config(config)
-        } else {
-            Agent::with_parts(config, DefaultConnector::default(), TailnetResolver)
-        };
-        let token = match (&self.token_env, &self.token) {
+    fn token(&self) -> Remote<Option<String>> {
+        Ok(match (&self.token_env, &self.token) {
             (Some(key), _) => Some(env::var(key).map_err(|_| "token variable unavailable")?),
             (_, Some(token)) => Some(token.clone()),
             _ => env::var("EIDX_PEER_TOKEN").ok(),
-        };
-        let mut req = Request::builder().uri(format!("{}{path}", self.url));
-        if let Some(token) = token {
-            check_token(&token)?;
-            req = req.header("Authorization", format!("Bearer {token}"));
-        }
-        let invalid = "invalid peer request";
-        let mut response = match body {
-            Some(data) => agent.run(
-                req.method("POST")
-                    .header("Content-Type", "application/json")
-                    .body(data)
-                    .map_err(|_| invalid)?,
-            ),
-            None => agent.run(req.method("GET").body(()).map_err(|_| invalid)?),
-        }
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(401 | 403) => "unauthorized",
-            ureq::Error::StatusCode(400) => BAD_REQUEST,
-            ureq::Error::StatusCode(_) => "peer rejected request",
-            ureq::Error::Timeout(_) => "timed out",
-            _ => "unreachable",
-        })?;
-        if !response.status().is_success() {
-            return Err("unexpected HTTP status");
-        }
-        response
-            .body_mut()
-            .with_config()
-            .limit(super::protocol::MAX_RESPONSE as u64)
-            .read_json()
-            .map_err(|_| INVALID_RESPONSE)
+        })
     }
 
+    fn request<T: DeserializeOwned>(&self, path: &str, body: Option<Vec<u8>>) -> Remote<T> {
+        send(
+            &self.url,
+            path,
+            body,
+            self.token()?,
+            timeout(),
+            (!self.allow_non_tailnet).then_some(TailnetResolver {
+                allow_loopback: true,
+            }),
+        )
+    }
+}
+
+pub(super) fn discovery_health(url: &str, registered: &[Peer]) -> Remote<Health> {
+    // Never give a discovered origin the ambient bearer token or credentials for an alias.
+    // Registry origins omit the default HTTP port.
+    let origin = url.strip_suffix(":80").unwrap_or(url);
+    let token = registered
+        .iter()
+        .find(|p| p.enabled && p.url == origin && (p.token_env.is_some() || p.token.is_some()))
+        .map(Peer::token)
+        .transpose()?
+        .flatten();
+    send(
+        url,
+        "/v1/health",
+        None,
+        token,
+        Duration::from_millis(1500),
+        Some(TailnetResolver {
+            allow_loopback: super::discover::allow_loopback(),
+        }),
+    )
+}
+
+fn send<T: DeserializeOwned>(
+    url: &str,
+    path: &str,
+    body: Option<Vec<u8>>,
+    token: Option<String>,
+    timeout: Duration,
+    resolver: Option<TailnetResolver>,
+) -> Remote<T> {
+    // Never give a process-wide proxy or a redirect the Owner's token or query.
+    let config = Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(timeout))
+        .build();
+    let agent = match resolver {
+        Some(resolver) => Agent::with_parts(config, DefaultConnector::default(), resolver),
+        None => Agent::new_with_config(config),
+    };
+    let mut req = Request::builder().uri(format!("{url}{path}"));
+    if let Some(token) = token {
+        check_token(&token)?;
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+    let invalid = "invalid peer request";
+    let mut response = match body {
+        Some(data) => agent.run(
+            req.method("POST")
+                .header("Content-Type", "application/json")
+                .body(data)
+                .map_err(|_| invalid)?,
+        ),
+        None => agent.run(req.method("GET").body(()).map_err(|_| invalid)?),
+    }
+    .map_err(|e| match e {
+        ureq::Error::StatusCode(401 | 403) => "unauthorized",
+        ureq::Error::StatusCode(400) => BAD_REQUEST,
+        ureq::Error::StatusCode(_) => "peer rejected request",
+        ureq::Error::Timeout(_) => "timed out",
+        _ => "unreachable",
+    })?;
+    if !response.status().is_success() {
+        return Err("unexpected HTTP status");
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(super::protocol::MAX_RESPONSE as u64)
+        .read_json()
+        .map_err(|_| INVALID_RESPONSE)
+}
+
+impl Peer {
     fn send_search<T: DeserializeOwned>(&self, request: &Search) -> Remote<T> {
         self.request(
             "/v1/search",
