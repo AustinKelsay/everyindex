@@ -6,7 +6,7 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -351,19 +351,19 @@ fn directory_file_bytes(dir: &Path) -> io::Result<u64> {
     Ok(total)
 }
 
-/// Writes `bytes` to a persistent worker's stdin before `deadline` without blocking forever
+/// Writes `bytes` to a worker pipe or socket before `deadline` without blocking forever
 /// on an unresponsive child whose pipe buffer is full.
 pub(crate) fn write_all_with_deadline(
-    stdin: &mut ChildStdin,
+    #[cfg(unix)] stdin: &mut (impl Write + std::os::fd::AsRawFd),
+    #[cfg(not(unix))] stdin: &mut impl Write,
     bytes: &[u8],
     deadline: Instant,
     total_timeout: Duration,
 ) -> Result<(), SubprocessError> {
     #[cfg(unix)]
     {
-        use std::os::unix::io::AsRawFd;
         let fd = stdin.as_raw_fd();
-        // SAFETY: Valid open pipe fd from `ChildStdin`.
+        // SAFETY: The writer owns a valid open descriptor.
         let flags = unsafe { fcntl(fd, F_GETFL) };
         if flags < 0 {
             return Err(SubprocessError::Io(io::Error::last_os_error()));
@@ -382,7 +382,6 @@ pub(crate) fn write_all_with_deadline(
 
         #[cfg(unix)]
         {
-            use std::os::unix::io::AsRawFd;
             let remaining_ms = (deadline - now).as_millis().clamp(1, 250) as i32;
             let mut pfd = PollFd {
                 fd: stdin.as_raw_fd(),
@@ -419,12 +418,13 @@ pub(crate) fn write_all_with_deadline(
     Ok(())
 }
 
-/// Reads a single `\n`-terminated UTF-8 line from a persistent worker's stdout before `deadline`.
+/// Reads a single `\n`-terminated UTF-8 line from a worker pipe or socket before `deadline`.
 ///
 /// Any extra bytes read past `\n` remain in `pending` for subsequent calls.
 /// Returns `Ok(None)` on clean EOF with no buffered data.
 pub(crate) fn read_line_with_deadline(
-    stdout: &mut ChildStdout,
+    #[cfg(unix)] stdout: &mut (impl Read + std::os::fd::AsRawFd),
+    #[cfg(not(unix))] stdout: &mut impl Read,
     pending: &mut Vec<u8>,
     deadline: Instant,
     total_timeout: Duration,
@@ -442,7 +442,6 @@ pub(crate) fn read_line_with_deadline(
 
         #[cfg(unix)]
         {
-            use std::os::unix::io::AsRawFd;
             let remaining_ms = (deadline - now).as_millis().clamp(1, 250) as i32;
             let mut pfd = PollFd {
                 fd: stdout.as_raw_fd(),
@@ -473,6 +472,7 @@ pub(crate) fn read_line_with_deadline(
                 return Ok(Some(String::from_utf8_lossy(&line_bytes).into_owned()));
             }
             Ok(n) => pending.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => return Err(SubprocessError::Io(err)),
         }

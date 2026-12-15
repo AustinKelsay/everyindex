@@ -247,6 +247,11 @@ pub enum CliDecisionKind {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Inspect or stop local MLX helpers without opening the Catalog
+    Helper {
+        #[command(subcommand)]
+        command: HelperCommands,
+    },
     /// Choose Sources and optional services, then review changes before applying
     Setup {
         /// Report local readiness and unchecked choices without prompts or changes
@@ -600,6 +605,56 @@ pub struct MarkArgs {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum HelperCommands {
+    /// List running warm helpers without starting any
+    Status,
+    /// Shut down all warm helpers in the current helper directory
+    Stop,
+}
+
+#[cfg(unix)]
+fn run_helper(command: &HelperCommands, json: bool) -> CliResult {
+    use everyindex::interpreter::warm_helper;
+    match command {
+        HelperCommands::Status => {
+            let rows = warm_helper::status()?;
+            if json {
+                println!("{}", serde_json::to_string(&rows)?);
+            } else if rows.is_empty() {
+                println!("No warm helpers running.");
+            } else {
+                for row in rows {
+                    println!(
+                        "{}  pid={}  model={}  idle_timeout={}s  ready={}  {}",
+                        row.kind,
+                        row.pid.map_or_else(|| "?".into(), |n| n.to_string()),
+                        row.model.as_deref().unwrap_or("?"),
+                        row.idle_timeout
+                            .map_or_else(|| "?".into(), |n| n.to_string()),
+                        row.ready,
+                        row.socket.display()
+                    );
+                }
+            }
+        }
+        HelperCommands::Stop => {
+            let count = warm_helper::stop()?;
+            if json {
+                println!("{}", serde_json::json!({"stopped":count}));
+            } else {
+                println!("Stopped {count} warm helper(s).");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn run_helper(_: &HelperCommands, _: bool) -> CliResult {
+    Err("Warm helpers require Unix sockets".into())
+}
+
+#[derive(Debug, Subcommand)]
 pub enum QueryLogCommands {
     /// Delete the query log beside the Catalog (the Catalog and Source files are never touched)
     Clear,
@@ -664,12 +719,19 @@ pub(crate) fn resolve_rerank_helper_script() -> PathBuf {
     resolve_helper_script("rerank", "rerank.py")
 }
 
-pub(crate) fn build_reranker(cli: &Cli) -> Box<dyn everyindex::interpreter::RerankInterpreter> {
-    Box::new(
+pub(crate) fn build_reranker(
+    cli: &Cli,
+) -> CliResult<Box<dyn everyindex::interpreter::RerankInterpreter>> {
+    if let Ok(cmd) = std::env::var("EIDX_RERANK_CMD") {
+        return Ok(Box::new(
+            everyindex::interpreter::RerankSubprocessInterpreter::from_command_line(&cmd)?,
+        ));
+    }
+    Ok(Box::new(
         everyindex::interpreter::RerankSubprocessInterpreter::for_uv_helper(
             cli.rerank_helper_path(),
         ),
-    )
+    ))
 }
 
 /// Fetches the reranker weights when reranking is on, this machine can run the helper, and
@@ -682,6 +744,7 @@ pub(crate) fn prefetch_rerank_model(cli: &Cli) {
     };
     let helper = cli.rerank_helper_path();
     if !cli.rerank_enabled()
+        || std::env::var_os("EIDX_RERANK_CMD").is_some()
         || !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH)
         || !helper.is_file()
         || rerank_model_cached()
@@ -932,6 +995,7 @@ pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
 pub fn run(cli: Cli) -> CliResult {
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
+        Commands::Helper { command } => return run_helper(command, cli.json),
         Commands::Peer { command } => return peer::run(&cli, command),
         Commands::Setup { dry_run } => return setup::run(&cli, *dry_run),
         Commands::Doctor => return doctor::run_doctor(&cli),
@@ -1028,6 +1092,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
         Commands::Setup { .. }
+        | Commands::Helper { .. }
         | Commands::Doctor
         | Commands::Peer { .. }
         | Commands::QueryLog { .. }

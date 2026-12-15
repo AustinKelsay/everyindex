@@ -81,6 +81,7 @@ walkdir = "2.5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+socket2 = "0.6"
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1.2"

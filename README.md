@@ -262,13 +262,40 @@ MCP search accepts `"rerank": true` or `false` per request, overriding the serve
 `eidx mcp setup` carries `--no-rerank` only when you turned it off. If the helper fails before
 its first successful model request, reranking stays off for the rest of that process, so restart
 the MCP server to retry. This includes a slow cold first load that hits the 120-second startup
-deadline. The first reranked search in a process also loads the model while holding the worker lock,
-so it (and any concurrent search) can take a few seconds.
+deadline. The first search after the helper starts loads the weights, so it and any concurrent
+search can take a few seconds.
 The Sync download has a 10-minute deadline, and a failure shows up as one `note:` line with the
 helper's last stderr lines in the LaunchAgent log. The LaunchAgent copies `HF_HOME`,
 `HF_HUB_CACHE` and `EIDX_RERANK_MODEL_PATH` from the shell that ran `eidx launchd install`, so it
 downloads into the cache your searches check; reinstall it after changing them. A partial download
 counts as missing until `eidx fetch-rerank-model` (or the next Sync) completes it.
+
+#### Warm local helpers
+
+On Apple Silicon, the bundled Clipstral and reranking helpers start on demand.
+CLI, Raycast and MCP searches can reuse the same loaded model. Each helper
+handles one request at a time and releases its memory after **five idle minutes**.
+Sync can download Clipstral weights, so it uses a separate process from offline
+search. Different models and presets also use separate processes.
+
+```sh
+eidx helper status          # show kind, PID, model, idle timeout and readiness
+eidx helper status --json
+eidx helper stop            # stop all warm helpers in the current runtime directory
+```
+
+These commands work without a Catalog and never start a model. Set
+`EIDX_WARM_HELPER=0` to use a direct subprocess for each CLI invocation. Custom
+NDJSON commands (`EIDX_CLIPSTRAL_CMD` and `EIDX_RERANK_CMD`) use direct pipes
+by default. Set `EIDX_WARM_HELPER=1` or provide `EIDX_HELPER_DIR` to opt them
+into the socket protocol. A custom command must support `--socket PATH`.
+The helpers also accept `--idle-timeout SECONDS` in socket mode.
+
+Sockets are private to your account. They live in `$XDG_RUNTIME_DIR/eidx` when
+that path is short enough, otherwise in `/tmp/eidx-<uid>`. For a separate set
+of helpers, set `EIDX_HELPER_DIR` to a short absolute path. The directory must
+be owned by you, have mode `0700`, and be a real directory. If missing, it is
+created on first use. If warm startup is unavailable, searches can still use pipes.
 
 #### Opt-in query log
 
@@ -367,7 +394,7 @@ Keep the local **Catalog** automatically fresh as new screenshots, PDFs, or reco
 
 ```bash
 # Foreground, event-driven: FSEvents syncs only the changed Source ~2 s after a change,
-# with a full fallback pass every 5 min (covers Mac apps, Apple Photos and rclone). Clipstral stays warm.
+# with a full fallback pass every 5 min (covers Mac apps, Apple Photos and rclone). Clipstral starts on demand.
 eidx --visual watch
 
 # Or the old fixed-interval loop
