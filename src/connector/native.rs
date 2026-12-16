@@ -91,7 +91,9 @@ pub(super) fn local_entry(root: &Path, relative: &Path) -> std::io::Result<Optio
 }
 
 pub(super) fn media_kind(path: &Path) -> Option<ItemMediaKind> {
-    LocalFolderConnector::classify_extension(path).filter(|kind| *kind != ItemMediaKind::Text)
+    LocalFolderConnector::classify_extension(path).filter(|kind| {
+        *kind != ItemMediaKind::Text || super::DocumentFormat::from_path(path).is_some()
+    })
 }
 
 enum Content {
@@ -138,6 +140,7 @@ impl Inventory {
             metadata_note: None,
             cloud_only: false,
             still_preview: false,
+            document_format: None,
         });
         self.content.insert(locator.clone(), Content::Text(text));
         self.hints
@@ -179,6 +182,7 @@ impl Inventory {
             metadata_note,
             cloud_only: false,
             still_preview: false,
+            document_format: None,
         });
         self.hints.insert(locator.clone(), hints);
         self.content.insert(locator, Content::Local(path));

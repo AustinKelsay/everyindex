@@ -257,6 +257,7 @@ impl Connector for AppleMailConnector {
                 cloud_only: rendered.is_none(),
                 metadata_note: rendered.is_none().then(|| message.headers.clone()),
                 still_preview: false,
+                document_format: None,
             });
             message.attachments(&mut items, &mail, &prefix, rel);
             message.sidecars(&mut items, &self.root, &prefix, relative)?;

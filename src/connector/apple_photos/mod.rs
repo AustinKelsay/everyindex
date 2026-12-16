@@ -593,6 +593,7 @@ impl Connector for ApplePhotosConnector {
                     metadata_note: Some(metadata_note),
                     content_hash_hint: None,
                     still_preview,
+                    document_format: None,
                 });
             } else {
                 let size_bytes = item.original_file_size.unwrap_or(0);
@@ -615,6 +616,7 @@ impl Connector for ApplePhotosConnector {
                     metadata_note: Some(metadata_note),
                     content_hash_hint: Some(hash_hint),
                     still_preview: false,
+                    document_format: None,
                 });
             }
         }

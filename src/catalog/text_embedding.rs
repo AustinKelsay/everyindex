@@ -212,7 +212,7 @@ impl Catalog {
              FROM interpretations x
              LEFT JOIN segments s ON s.id = x.segment_id
              WHERE x.item_id = ?1
-               AND x.kind IN ('pdf_text', 'text', 'markdown', 'ocr', 'transcript')
+               AND x.kind IN ('pdf_text', 'document_text', 'text', 'markdown', 'ocr', 'transcript')
              ORDER BY (x.kind='markdown') DESC, COALESCE(s.start_ms, 0) ASC, x.id ASC",
         )?;
         let parts = stmt

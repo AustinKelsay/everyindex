@@ -148,6 +148,73 @@ impl fmt::Display for ItemMediaKind {
     }
 }
 
+/// Rich structured Office and ebook formats classified under [`ItemMediaKind::Text`] (ADR 0020).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DocumentFormat {
+    Docx,
+    Xlsx,
+    Pptx,
+    Epub,
+    Rtf,
+}
+
+impl DocumentFormat {
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        match ext.to_ascii_lowercase().as_str() {
+            "docx" => Some(Self::Docx),
+            "xlsx" => Some(Self::Xlsx),
+            "pptx" => Some(Self::Pptx),
+            "epub" => Some(Self::Epub),
+            "rtf" => Some(Self::Rtf),
+            _ => None,
+        }
+    }
+
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?;
+        Self::from_extension(ext)
+    }
+
+    pub fn from_mime(mime: &str) -> Option<Self> {
+        let lower = mime.trim().to_ascii_lowercase();
+        let base = lower.split(';').next().unwrap_or(&lower).trim();
+        match base {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
+                Some(Self::Docx)
+            }
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some(Self::Xlsx),
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
+                Some(Self::Pptx)
+            }
+            "application/epub+zip" => Some(Self::Epub),
+            "application/rtf" | "text/rtf" => Some(Self::Rtf),
+            _ => None,
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Docx => "docx",
+            Self::Xlsx => "xlsx",
+            Self::Pptx => "pptx",
+            Self::Epub => "epub",
+            Self::Rtf => "rtf",
+        }
+    }
+}
+
+/// Returns `true` when `path` carries an explicit plain-text extension that must always be read
+/// literally rather than sniffed as a rich document container.
+pub fn is_explicit_plain_text_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt" | "md" | "markdown" | "csv" | "json" | "toml" | "yaml" | "yml" | "log" | "rst"
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemStatus {
@@ -205,6 +272,9 @@ pub struct ScannedItem {
     /// `materialize` returns that image, Interpreters treat it as an Image, and the Item keeps
     /// its own `media_kind`.
     pub still_preview: bool,
+    /// Optional rich document format identified by Connector metadata (such as `rclone` MIME type)
+    /// when `relative_path` carries no explicit extension.
+    pub document_format: Option<DocumentFormat>,
 }
 
 impl ScannedItem {

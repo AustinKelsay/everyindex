@@ -175,7 +175,7 @@ impl Catalog {
             .conn
             .prepare_cached(
                 "SELECT content FROM interpretations
-                 WHERE item_id = ?1 AND kind IN ('pdf_text', 'text', 'markdown', 'ocr', 'transcript')
+                 WHERE item_id = ?1 AND kind IN ('pdf_text', 'document_text', 'text', 'markdown', 'ocr', 'transcript')
                    AND TRIM(content) <> ''
                  ORDER BY id ASC LIMIT 1",
             )?
