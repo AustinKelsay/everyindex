@@ -405,21 +405,15 @@ fn family_base_dirs<'a>(
     }
 }
 
-/// Resolves Snap's `current` symlink inside `home/snap/<snap_name>` strictly to a single
-/// all-ASCII-digit revision directory name (never accepting paths, `..`, or non-numeric targets).
+/// Resolves Snap's `current` symlink inside `home/snap/<snap_name>` strictly to a bare
+/// all-ASCII-digit revision directory name (never accepting separators, `.`, `..`, or
+/// non-numeric targets).
 fn active_snap_revision(home: &Path, snap_name: &str) -> Option<String> {
     let snap_dir = walk_no_symlink_dir(home, Path::new(&format!("snap/{snap_name}")))
         .ok()
         .flatten()?;
     let target = fs::read_link(snap_dir.join("current")).ok()?;
-    let mut comps = target.components();
-    let Component::Normal(rev) = comps.next()? else {
-        return None;
-    };
-    if comps.next().is_some() {
-        return None;
-    }
-    let rev = rev.to_str()?;
+    let rev = target.to_str()?;
     if rev.is_empty() || !rev.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -1694,12 +1688,15 @@ mod tests {
             .collect();
         assert_eq!(brave_roots, vec![rev_profile]);
 
-        fs::remove_file(brave_snap.join("current")).unwrap();
-        symlink("../escape", brave_snap.join("current")).unwrap();
-        assert!(
-            discover_profiles_in(brave_home.path(), None, false)
-                .into_iter()
-                .all(|p| p.family != BrowserFamily::Brave)
-        );
+        for bad_target in ["../escape", "123/", "123/.", "123//."] {
+            fs::remove_file(brave_snap.join("current")).unwrap();
+            symlink(bad_target, brave_snap.join("current")).unwrap();
+            assert!(
+                discover_profiles_in(brave_home.path(), None, false)
+                    .into_iter()
+                    .all(|p| p.family != BrowserFamily::Brave),
+                "must reject non-bare current target '{bad_target}'"
+            );
+        }
     }
 }
