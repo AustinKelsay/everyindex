@@ -9,7 +9,7 @@ use everyindex::catalog::{Catalog, CatalogStats};
 use everyindex::connector::contacts::{ACCESS_HINT, Authorization};
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
-    AppleVoiceMemosConnector, BrowserConnector, SourceKind,
+    AppleVoiceMemosConnector, BrowserConnector, BrowserFamily, SourceKind,
 };
 use everyindex::connector::{calendar, reminders};
 use everyindex::peer::{Registry, service};
@@ -508,45 +508,98 @@ impl Store {
     }
 }
 
+fn probe_browser(root: &Path, files: &[&str]) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(root)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    std::fs::read_dir(root)?;
+    let mut found_regular = false;
+    for file in files {
+        let path = root.join(file);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+                std::fs::File::open(&path)?;
+                found_regular = true;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if found_regular {
+        Ok(())
+    } else {
+        Err(io::Error::from(io::ErrorKind::NotFound))
+    }
+}
+
+impl Store {
+    fn inspect_browser(
+        label: impl Into<std::borrow::Cow<'static, str>>,
+        root: PathBuf,
+        files: &[&str],
+    ) -> Self {
+        let readiness = match probe_browser(&root, files) {
+            Ok(()) => Readiness::Readable,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Readiness::Missing,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Readiness::Denied,
+            Err(_) => Readiness::Unavailable,
+        };
+        Self {
+            kind: SourceKind::Browser,
+            label: label.into(),
+            root: Some(root),
+            readiness,
+        }
+    }
+}
+
 pub(super) fn browser_stores() -> Vec<Store> {
+    let discovered = BrowserConnector::discover_profiles();
     let mut stores = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let has_home = std::env::var_os("HOME").is_some_and(|h| !h.is_empty());
+
+    let push_profile =
+        |stores: &mut Vec<Store>, profile: &everyindex::connector::DiscoveredBrowserProfile| {
+            stores.push(Store::inspect_browser(
+                profile.diagnostic_label(),
+                profile.root.clone(),
+                profile.probe_files(),
+            ));
+        };
 
     if cfg!(target_os = "macos") {
-        let (ardia, safari) = BrowserConnector::default_profiles().unzip();
-        for path in [&ardia, &safari].into_iter().flatten() {
-            seen.insert(std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()));
+        let missing_state = if has_home {
+            Readiness::Missing
+        } else {
+            Readiness::Unavailable
+        };
+        for fixed in [BrowserFamily::Ardia, BrowserFamily::Safari] {
+            let mut matched = false;
+            for profile in discovered.iter().filter(|p| p.family == fixed) {
+                matched = true;
+                push_profile(&mut stores, profile);
+            }
+            if !matched {
+                stores.push(Store {
+                    kind: SourceKind::Browser,
+                    label: std::borrow::Cow::Borrowed(fixed.label()),
+                    root: None,
+                    readiness: missing_state,
+                });
+            }
         }
-        stores.push(Store::inspect(
-            SourceKind::Browser,
-            "Ardia/Chromium",
-            ardia,
-            &["History", "Bookmarks"],
-            false,
-        ));
-        stores.push(Store::inspect(
-            SourceKind::Browser,
-            "Safari",
-            safari,
-            &["History.db", "Bookmarks.plist"],
-            false,
-        ));
-    }
-
-    for profile in BrowserConnector::discover_profiles() {
-        let key = std::fs::canonicalize(&profile.root).unwrap_or_else(|_| profile.root.clone());
-        if !seen.insert(key) {
-            continue;
+        for profile in discovered
+            .iter()
+            .filter(|p| !matches!(p.family, BrowserFamily::Ardia | BrowserFamily::Safari))
+        {
+            push_profile(&mut stores, profile);
         }
-        let label = profile.diagnostic_label();
-        let files = profile.probe_files();
-        stores.push(Store::inspect(
-            SourceKind::Browser,
-            label,
-            Some(profile.root),
-            files,
-            false,
-        ));
+    } else {
+        for profile in &discovered {
+            push_profile(&mut stores, profile);
+        }
     }
     stores
 }
