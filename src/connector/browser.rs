@@ -168,8 +168,8 @@ impl BrowserConnector {
         let Some(home) = home_dir() else {
             return Vec::new();
         };
-        let xdg_config = xdg_config_dir(&home);
-        discover_profiles_in(&home, &xdg_config, cfg!(target_os = "macos"))
+        let xdg_config = explicit_xdg_config_dir();
+        discover_profiles_in(&home, xdg_config.as_deref(), cfg!(target_os = "macos"))
     }
 
     /// Resolves the primary usable discovered profile for a specific browser family.
@@ -196,12 +196,11 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn xdg_config_dir(home: &Path) -> PathBuf {
+fn explicit_xdg_config_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home.join(".config"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,12 +239,17 @@ fn walk_no_symlink_dir(anchor: &Path, relative: &Path) -> Result<Option<PathBuf>
     Ok(saw_normal.then_some(current))
 }
 
+fn has_dot_segment(raw: &str) -> bool {
+    raw.split(['/', '\\']).any(|seg| seg == "." || seg == "..")
+}
+
 /// Resolves an arbitrary path that must stay under `anchor` with no `.`, `..`, or symlinked
 /// component below `anchor`.
 fn validate_path_under_anchor(anchor: &Path, path: &Path) -> Option<PathBuf> {
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    if path.to_str().is_some_and(has_dot_segment)
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
         return None;
     }
@@ -262,7 +266,7 @@ fn validate_path_under_anchor(anchor: &Path, path: &Path) -> Option<PathBuf> {
 
 fn discover_profiles_in(
     home: &Path,
-    xdg_config: &Path,
+    xdg_config: Option<&Path>,
     is_macos: bool,
 ) -> Vec<DiscoveredBrowserProfile> {
     let mut discovered = Vec::new();
@@ -271,7 +275,7 @@ fn discover_profiles_in(
         let mut usable = Vec::new();
         let mut denied = Vec::new();
         for (anchor, rel) in family_base_dirs(family, home, xdg_config, is_macos) {
-            let roots = match walk_no_symlink_dir(anchor, Path::new(rel)) {
+            let roots = match walk_no_symlink_dir(anchor, Path::new(rel.as_ref())) {
                 Ok(Some(base)) => match family {
                     BrowserFamily::Safari => scan_safari_profile(&base),
                     BrowserFamily::Firefox | BrowserFamily::Zen => scan_gecko_profiles(&base, home),
@@ -285,7 +289,7 @@ fn discover_profiles_in(
                     | BrowserFamily::Chromium => scan_chromium_profiles(&base),
                 },
                 Err(ErrorKind::PermissionDenied) => vec![CandidateRoot {
-                    path: anchor.join(rel),
+                    path: anchor.join(rel.as_ref()),
                     access_denied: true,
                 }],
                 Ok(None) | Err(_) => Vec::new(),
@@ -316,71 +320,73 @@ fn discover_profiles_in(
 fn family_base_dirs<'a>(
     family: BrowserFamily,
     home: &'a Path,
-    xdg_config: &'a Path,
+    xdg_config: Option<&'a Path>,
     is_macos: bool,
-) -> Vec<(&'a Path, &'static str)> {
+) -> Vec<(&'a Path, Cow<'static, str>)> {
+    let home_rel = |rel: &'static str| (home, Cow::Borrowed(rel));
+    // When XDG_CONFIG_HOME is unset, walk `.config/<rel>` below `home` so a symlinked
+    // `$HOME/.config` is validated and rejected instead of treated as a trusted anchor.
+    let cfg_rel = |rel: &'static str| match xdg_config {
+        Some(xdg) => (xdg, Cow::Borrowed(rel)),
+        None => (home, Cow::Owned(format!(".config/{rel}"))),
+    };
     if is_macos {
         match family {
-            BrowserFamily::Ardia => vec![(home, "Library/Application Support/Ardia")],
-            BrowserFamily::Safari => vec![(home, "Library/Safari")],
-            BrowserFamily::Arc => vec![(home, "Library/Application Support/Arc/User Data")],
-            BrowserFamily::Dia => vec![(home, "Library/Application Support/Dia/User Data")],
-            BrowserFamily::Chrome => vec![(home, "Library/Application Support/Google/Chrome")],
+            BrowserFamily::Ardia => vec![home_rel("Library/Application Support/Ardia")],
+            BrowserFamily::Safari => vec![home_rel("Library/Safari")],
+            BrowserFamily::Arc => vec![home_rel("Library/Application Support/Arc/User Data")],
+            BrowserFamily::Dia => vec![home_rel("Library/Application Support/Dia/User Data")],
+            BrowserFamily::Chrome => vec![home_rel("Library/Application Support/Google/Chrome")],
             BrowserFamily::Brave => {
-                vec![(
-                    home,
+                vec![home_rel(
                     "Library/Application Support/BraveSoftware/Brave-Browser",
                 )]
             }
-            BrowserFamily::Edge => vec![(home, "Library/Application Support/Microsoft Edge")],
-            BrowserFamily::Vivaldi => vec![(home, "Library/Application Support/Vivaldi")],
-            BrowserFamily::Chromium => vec![(home, "Library/Application Support/Chromium")],
-            BrowserFamily::Firefox => vec![(home, "Library/Application Support/Firefox")],
+            BrowserFamily::Edge => vec![home_rel("Library/Application Support/Microsoft Edge")],
+            BrowserFamily::Vivaldi => vec![home_rel("Library/Application Support/Vivaldi")],
+            BrowserFamily::Chromium => vec![home_rel("Library/Application Support/Chromium")],
+            BrowserFamily::Firefox => vec![home_rel("Library/Application Support/Firefox")],
             BrowserFamily::Zen => vec![
-                (home, "Library/Application Support/zen"),
-                (home, "Library/Application Support/Zen"),
+                home_rel("Library/Application Support/zen"),
+                home_rel("Library/Application Support/Zen"),
             ],
         }
     } else {
         match family {
-            BrowserFamily::Ardia => vec![(xdg_config, "ardia"), (xdg_config, "Ardia")],
+            BrowserFamily::Ardia => vec![cfg_rel("ardia"), cfg_rel("Ardia")],
             BrowserFamily::Safari | BrowserFamily::Arc | BrowserFamily::Dia => Vec::new(),
             BrowserFamily::Chrome => vec![
-                (xdg_config, "google-chrome"),
-                (home, ".var/app/com.google.Chrome/config/google-chrome"),
+                cfg_rel("google-chrome"),
+                home_rel(".var/app/com.google.Chrome/config/google-chrome"),
             ],
             BrowserFamily::Brave => vec![
-                (xdg_config, "BraveSoftware/Brave-Browser"),
-                (
-                    home,
-                    "snap/brave/current/.config/BraveSoftware/Brave-Browser",
-                ),
-                (
-                    home,
-                    ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
-                ),
+                cfg_rel("BraveSoftware/Brave-Browser"),
+                home_rel("snap/brave/common/.config/BraveSoftware/Brave-Browser"),
+                home_rel("snap/brave/common/BraveSoftware/Brave-Browser"),
+                home_rel(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
             ],
             BrowserFamily::Edge => vec![
-                (xdg_config, "microsoft-edge"),
-                (home, ".var/app/com.microsoft.Edge/config/microsoft-edge"),
+                cfg_rel("microsoft-edge"),
+                home_rel(".var/app/com.microsoft.Edge/config/microsoft-edge"),
             ],
-            BrowserFamily::Vivaldi => vec![(xdg_config, "vivaldi")],
+            BrowserFamily::Vivaldi => vec![cfg_rel("vivaldi")],
             BrowserFamily::Chromium => vec![
-                (xdg_config, "chromium"),
-                (home, "snap/chromium/common/chromium"),
-                (home, ".var/app/org.chromium.Chromium/config/chromium"),
+                cfg_rel("chromium"),
+                home_rel("snap/chromium/common/chromium"),
+                home_rel(".var/app/org.chromium.Chromium/config/chromium"),
             ],
             BrowserFamily::Firefox => vec![
-                (home, ".mozilla/firefox"),
-                (xdg_config, "mozilla/firefox"),
-                (home, "snap/firefox/common/.mozilla/firefox"),
-                (home, ".var/app/org.mozilla.firefox/.mozilla/firefox"),
-                (home, ".var/app/org.mozilla.firefox/config/mozilla/firefox"),
+                home_rel(".mozilla/firefox"),
+                cfg_rel("mozilla/firefox"),
+                home_rel("snap/firefox/common/.mozilla/firefox"),
+                home_rel(".var/app/org.mozilla.firefox/.mozilla/firefox"),
+                home_rel(".var/app/org.mozilla.firefox/config/mozilla/firefox"),
             ],
             BrowserFamily::Zen => vec![
-                (home, ".zen"),
-                (xdg_config, "zen"),
-                (home, ".var/app/app.zen_browser.zen/.zen"),
+                home_rel(".zen"),
+                cfg_rel("zen"),
+                home_rel(".var/app/app.zen_browser.zen/.zen"),
+                home_rel(".var/app/app.zen_browser.zen/config/zen"),
             ],
         }
     }
@@ -393,9 +399,14 @@ fn is_real_dir(path: &Path) -> bool {
 fn inspect_profile_stores(dir: &Path, files: &[&str]) -> StorePresence {
     let mut saw_denied = false;
     for name in files {
-        match fs::symlink_metadata(dir.join(name)) {
+        let path = dir.join(name);
+        match fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
-                return StorePresence::Usable;
+                match fs::File::open(&path) {
+                    Ok(_) => return StorePresence::Usable,
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied => saw_denied = true,
+                    Err(_) => {}
+                }
             }
             Ok(_) => {}
             Err(e) if e.kind() == ErrorKind::PermissionDenied => {
@@ -523,13 +534,14 @@ fn read_bounded_ini(path: &Path) -> Option<String> {
     Some(buf)
 }
 
-/// Parses Mozilla `profiles.ini` or `installs.ini`.
-/// When `allow_bare_install_sections` is true (for `installs.ini`), any non-`General`/non-`Profile*`
-/// section (such as `[4F96D1932A9F858E]` or `[Install4F96D1932A9F858E]`) supplies install defaults.
+/// Parses Mozilla `profiles.ini` or `installs.ini`, returning `(install_hash, default_path)`
+/// pairs and `[Profile*]` entries. When `allow_bare_install_sections` is true (for `installs.ini`),
+/// any non-`General`/non-`Profile*` section (such as `[4F96D1932A9F858E]` or
+/// `[Install4F96D1932A9F858E]`) supplies install defaults keyed by normalized install hash.
 fn parse_gecko_ini(
     contents: &str,
     allow_bare_install_sections: bool,
-) -> (Vec<String>, Vec<IniProfile>) {
+) -> (Vec<(String, String)>, Vec<IniProfile>) {
     let mut install_defaults = Vec::new();
     let mut profiles = Vec::new();
     let mut section = String::new();
@@ -565,14 +577,19 @@ fn parse_gecko_ini(
         };
         let key = key.trim();
         let value = value.trim();
-        let is_install_section = section.starts_with("Install")
-            || (allow_bare_install_sections
-                && !section.is_empty()
-                && !section.eq_ignore_ascii_case("General")
-                && !section.starts_with("Profile"));
-        if is_install_section {
+        let install_hash = section
+            .strip_prefix("Install")
+            .filter(|h| !h.is_empty())
+            .or_else(|| {
+                (allow_bare_install_sections
+                    && !section.is_empty()
+                    && !section.eq_ignore_ascii_case("General")
+                    && !section.starts_with("Profile"))
+                .then_some(section.as_str())
+            });
+        if let Some(hash) = install_hash {
             if key.eq_ignore_ascii_case("Default") && !value.is_empty() {
-                install_defaults.push(value.to_owned());
+                install_defaults.push((hash.to_ascii_lowercase(), value.to_owned()));
             }
         } else if let Some(prof) = current.as_mut() {
             if key.eq_ignore_ascii_case("Path") && !value.is_empty() {
@@ -594,6 +611,9 @@ fn resolve_gecko_profile_path(
     raw: &str,
     is_relative: bool,
 ) -> Option<PathBuf> {
+    if has_dot_segment(raw) {
+        return None;
+    }
     let candidate = Path::new(raw);
     if is_relative {
         walk_no_symlink_dir(base_dir, candidate).ok().flatten()
@@ -632,11 +652,11 @@ fn gecko_candidate(path: PathBuf) -> Option<CandidateRoot> {
 }
 
 fn scan_gecko_profiles(base_dir: &Path, home: &Path) -> Vec<CandidateRoot> {
-    let mut profiles_ini_install_defaults = Vec::new();
+    let mut profiles_ini_installs = Vec::new();
     let mut ini_profiles = Vec::new();
     if let Some(text) = read_bounded_ini(&base_dir.join("profiles.ini")) {
         let (defaults, profiles) = parse_gecko_ini(&text, false);
-        profiles_ini_install_defaults = defaults;
+        profiles_ini_installs = defaults;
         ini_profiles = profiles;
     }
 
@@ -646,12 +666,23 @@ fn scan_gecko_profiles(base_dir: &Path, home: &Path) -> Vec<CandidateRoot> {
         installs_ini_defaults = defaults;
     }
 
-    // `profiles.ini` [Install*] takes precedence; `installs.ini` supplies missing install defaults.
+    // `profiles.ini` [Install<hash>] takes precedence per install hash; `installs.ini` supplies
+    // fallback entries only for install hashes absent from `profiles.ini`.
+    let mut seen_installs = HashSet::new();
+    let mut effective_install_defaults = Vec::new();
+    for (hash, raw) in profiles_ini_installs {
+        if seen_installs.insert(hash) {
+            effective_install_defaults.push(raw);
+        }
+    }
+    for (hash, raw) in installs_ini_defaults {
+        if seen_installs.insert(hash) {
+            effective_install_defaults.push(raw);
+        }
+    }
+
     let mut priority = Vec::new();
-    for raw in profiles_ini_install_defaults
-        .into_iter()
-        .chain(installs_ini_defaults)
-    {
+    for raw in effective_install_defaults {
         if let Some(path) = resolve_gecko_profile_path(base_dir, home, &raw, true)
             .or_else(|| resolve_gecko_profile_path(base_dir, home, &raw, false))
             && let Some(cand) = gecko_candidate(path)
@@ -1339,7 +1370,6 @@ mod tests {
     fn discovers_macos_multi_browser_and_multi_profile_with_redacted_labels() {
         let dir = TempDir::new().unwrap();
         let home = dir.path();
-        let xdg = home.join(".config");
         let app_support = home.join("Library/Application Support");
 
         for rel in [
@@ -1382,7 +1412,7 @@ mod tests {
         )
         .unwrap();
 
-        let profiles = discover_profiles_in(home, &xdg, true);
+        let profiles = discover_profiles_in(home, None, true);
         let summary: Vec<(BrowserFamily, String)> = profiles
             .iter()
             .map(|p| (p.family, p.diagnostic_label().into_owned()))
@@ -1442,6 +1472,7 @@ mod tests {
             xdg.join("google-chrome/Default/History"),
             xdg.join("google-chrome/Profile 1/Bookmarks"),
             xdg.join("BraveSoftware/Brave-Browser/Default/History"),
+            home.join("snap/brave/common/.config/BraveSoftware/Brave-Browser/Default/Bookmarks"),
             xdg.join("chromium/Default/History"),
             home.join("snap/chromium/common/chromium/Default/Bookmarks"),
             xdg.join("microsoft-edge/Default/History"),
@@ -1452,17 +1483,19 @@ mod tests {
                 ".var/app/org.mozilla.firefox/.mozilla/firefox/flatpak.default/places.sqlite",
             ),
             home.join(".zen/xyz.default/places.sqlite"),
+            home.join(".var/app/app.zen_browser.zen/config/zen/flatpak-zen.default/places.sqlite"),
         ] {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "").unwrap();
         }
-        let profiles = discover_profiles_in(home, &xdg, false);
+        let profiles = discover_profiles_in(home, Some(&xdg), false);
         let families: Vec<BrowserFamily> = profiles.iter().map(|p| p.family).collect();
         assert_eq!(
             families,
             vec![
                 BrowserFamily::Chrome,
                 BrowserFamily::Chrome,
+                BrowserFamily::Brave,
                 BrowserFamily::Brave,
                 BrowserFamily::Edge,
                 BrowserFamily::Vivaldi,
@@ -1472,17 +1505,48 @@ mod tests {
                 BrowserFamily::Firefox,
                 BrowserFamily::Firefox,
                 BrowserFamily::Zen,
+                BrowserFamily::Zen,
             ]
         );
+    }
+
+    #[test]
+    fn gecko_installs_ini_only_fills_missing_install_hashes() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path();
+        let ff = home.join("Library/Application Support/Firefox");
+        let current = ff.join("Profiles/current.default");
+        let stale_elsewhere = home.join("stale_old_profile");
+        for p in [&current, &stale_elsewhere] {
+            fs::create_dir_all(p).unwrap();
+            fs::write(p.join("places.sqlite"), "").unwrap();
+        }
+        fs::write(
+            ff.join("profiles.ini"),
+            "[Install4F96D1932A9F858E]\nDefault=Profiles/current.default\nLocked=1\n\n\
+             [Profile0]\nName=current\nIsRelative=1\nPath=Profiles/current.default\n",
+        )
+        .unwrap();
+        // Conflicting stale entry for the SAME install hash pointing outside Profiles/.
+        fs::write(
+            ff.join("installs.ini"),
+            format!(
+                "[4F96D1932A9F858E]\nDefault={}\nLocked=1\n",
+                stale_elsewhere.display()
+            ),
+        )
+        .unwrap();
+        let profiles = discover_profiles_in(home, None, true);
+        assert_eq!(profiles.len(), 1, "{profiles:?}");
+        assert!(profiles[0].root.ends_with("current.default"));
     }
 
     #[cfg(unix)]
     #[test]
     fn rejects_symlinked_ancestors_and_parent_traversal_in_browser_discovery() {
-        use std::os::unix::fs::symlink;
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = TempDir::new().unwrap();
         let home = dir.path();
-        let xdg = home.join(".config");
         let app = home.join("Library/Application Support");
         fs::create_dir_all(&app).unwrap();
 
@@ -1492,7 +1556,7 @@ mod tests {
         fs::write(real_google.join("Bookmarks"), "{}").unwrap();
         symlink(home.join("elsewhere/Google"), app.join("Google")).unwrap();
 
-        // Gecko absolute path with symlinked parent and absolute path with `..`.
+        // Gecko absolute path with symlinked parent, `..`, and embedded `.`.
         let outside = home.join("elsewhere/profile");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("places.sqlite"), "").unwrap();
@@ -1507,13 +1571,43 @@ mod tests {
             ff.join("profiles.ini"),
             format!(
                 "[Profile0]\nIsRelative=0\nPath={}\nDefault=1\n\
-                 [Profile1]\nIsRelative=0\nPath={}/../nearby\n",
+                 [Profile1]\nIsRelative=0\nPath={}/../nearby\n\
+                 [Profile2]\nIsRelative=0\nPath={}/./nearby\n",
                 home.join("redirected/profile").display(),
-                ff.display()
+                ff.display(),
+                app.display()
             ),
         )
         .unwrap();
 
-        assert!(discover_profiles_in(home, &xdg, true).is_empty());
+        assert!(discover_profiles_in(home, None, true).is_empty());
+
+        // Linux implicit `$HOME/.config` symlinked must also be rejected when XDG_CONFIG_HOME is unset.
+        let real_cfg = home.join("elsewhere/xdg");
+        fs::create_dir_all(real_cfg.join("google-chrome/Default")).unwrap();
+        fs::write(real_cfg.join("google-chrome/Default/Bookmarks"), "{}").unwrap();
+        symlink(&real_cfg, home.join(".config")).unwrap();
+        assert!(discover_profiles_in(home, None, false).is_empty());
+
+        // Unreadable Ardia store is marked access_denied so readable Safari is selected instead.
+        let ardia_hist = app.join("Ardia/Default/History");
+        fs::create_dir_all(ardia_hist.parent().unwrap()).unwrap();
+        fs::write(&ardia_hist, "").unwrap();
+        fs::set_permissions(&ardia_hist, fs::Permissions::from_mode(0o000)).unwrap();
+        let safari_bm = home.join("Library/Safari/Bookmarks.plist");
+        fs::create_dir_all(safari_bm.parent().unwrap()).unwrap();
+        fs::write(&safari_bm, "").unwrap();
+        if fs::File::open(&ardia_hist).is_err() {
+            let found = discover_profiles_in(home, None, true);
+            assert!(
+                found
+                    .iter()
+                    .any(|p| p.family == BrowserFamily::Ardia && p.access_denied),
+                "{found:?}"
+            );
+            let first_usable = found.iter().find(|p| !p.access_denied).unwrap();
+            assert_eq!(first_usable.family, BrowserFamily::Safari);
+        }
+        fs::set_permissions(&ardia_hist, fs::Permissions::from_mode(0o600)).unwrap();
     }
 }
