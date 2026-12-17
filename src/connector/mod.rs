@@ -26,7 +26,7 @@ pub use apple_messages::{AppleMessagesConnector, MESSAGES_SCHEME};
 pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
 pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
 pub use apple_voice_memos::{AppleVoiceMemosConnector, VOICEMEMOS_SCHEME};
-pub use browser::{BROWSER_SCHEME, BrowserConnector};
+pub use browser::{BROWSER_SCHEME, BrowserConnector, BrowserFamily, DiscoveredBrowserProfile};
 pub use calendar::{CALENDAR_SCHEME, CalendarConnector};
 pub use contacts::{CONTACTS_SCHEME, ContactsConnector};
 pub use icloud::IcloudDriveConnector;
@@ -89,7 +89,10 @@ impl SourceKind {
             "apple_mail" | "mail" => Some(SourceKind::AppleMail),
             "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
             "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),
-            "browser" | "safari" | "ardia" => Some(SourceKind::Browser),
+            "browser" | "safari" | "ardia" | "arc" | "dia" | "chrome" | "google_chrome"
+            | "brave" | "edge" | "microsoft_edge" | "vivaldi" | "chromium" | "firefox" | "zen" => {
+                Some(SourceKind::Browser)
+            }
             "rclone" => Some(SourceKind::Rclone),
             _ => None,
         }

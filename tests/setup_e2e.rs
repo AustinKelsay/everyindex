@@ -96,7 +96,7 @@ fn dry_run_is_offline_redacted_and_read_only_with_or_without_a_catalog() {
         );
         assert_eq!(blank["peer_manager"], "launchd");
     } else {
-        assert_eq!(choices.len(), 3);
+        assert_eq!(choices.len(), 5);
         assert_eq!(blank["peer_manager"], "systemd --user");
         assert!(blank["plan"].get("background_sync").is_none());
     }
@@ -270,5 +270,58 @@ echo '{"BackendState":"Running","Peer":{"key":{"HostName":"confidential","DNSNam
         }
         assert!(!home.join("called").exists());
         assert_eq!(fs::read_to_string(&registry).unwrap(), saved);
+    }
+}
+
+#[test]
+fn dry_run_discovers_multi_profile_browsers_with_redacted_labels() {
+    use serde_json::Value;
+
+    let tmp = tempdir().unwrap();
+    let home = tmp.path();
+    let files = if cfg!(target_os = "macos") {
+        vec![
+            home.join("Library/Application Support/Google/Chrome/Default/History"),
+            home.join("Library/Application Support/Google/Chrome/Profile 3/Bookmarks"),
+            home.join(
+                "Library/Application Support/Firefox/Profiles/secret42.default-release/places.sqlite",
+            ),
+            home.join("Library/Application Support/zen/Profiles/hidden99.default/places.sqlite"),
+        ]
+    } else {
+        vec![
+            home.join(".config/google-chrome/Default/History"),
+            home.join(".config/google-chrome/Profile 3/Bookmarks"),
+            home.join(".mozilla/firefox/secret42.default-release/places.sqlite"),
+            home.join(".zen/hidden99.default/places.sqlite"),
+        ]
+    };
+    for file in files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "synthetic").unwrap();
+    }
+
+    let out = eidx(home)
+        .args(["setup", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    for secret in ["secret42", "hidden99", "Profile 3", home.to_str().unwrap()] {
+        assert!(!text.contains(secret), "leaked {secret}: {text}");
+    }
+    let json: Value = serde_json::from_str(&text).unwrap();
+    let choices = json["choices"].as_array().unwrap();
+    for label in ["Chrome", "Chrome (profile 2)", "Firefox", "Zen"] {
+        assert!(
+            choices.iter().any(|c| c["kind"] == "browser"
+                && c["label"] == label
+                && c["readiness"] == "readable"),
+            "missing browser choice '{label}': {choices:?}"
+        );
     }
 }

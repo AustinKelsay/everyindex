@@ -7,7 +7,8 @@ use super::{
 use everyindex::catalog::Catalog;
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
-    AppleVoiceMemosConnector, BrowserConnector, IcloudDriveConnector, Source, SourceKind,
+    AppleVoiceMemosConnector, BrowserConnector, BrowserFamily, IcloudDriveConnector, Source,
+    SourceKind,
 };
 use everyindex::interpreter::InterpreterSuite;
 use everyindex::interpreter::{
@@ -285,6 +286,16 @@ pub(super) fn add_source(
     root: Option<&str>,
     name: Option<&str>,
 ) -> CliResult<Source> {
+    add_source_with_browser(catalog, source_kind, None, root, name)
+}
+
+fn add_source_with_browser(
+    catalog: &Catalog,
+    source_kind: SourceKind,
+    browser_family: Option<BrowserFamily>,
+    root: Option<&str>,
+    name: Option<&str>,
+) -> CliResult<Source> {
     let resolved_root = match root {
         Some(r) if !r.trim().is_empty() => r.to_owned(),
         Some(_) if source_kind == SourceKind::Reminders => {
@@ -325,10 +336,21 @@ pub(super) fn add_source(
                 )?
                 .to_string_lossy()
                 .into_owned(),
-            SourceKind::Browser => BrowserConnector::default_root()
-                .ok_or("could not resolve default macOS browser profile, pass <ROOT> explicitly")?
-                .to_string_lossy()
-                .into_owned(),
+            SourceKind::Browser => match browser_family {
+                Some(family) => BrowserConnector::default_root_for(family)
+                    .ok_or_else(|| {
+                        format!(
+                            "could not resolve default {} profile, pass <ROOT> explicitly",
+                            family.label()
+                        )
+                    })?
+                    .to_string_lossy()
+                    .into_owned(),
+                None => BrowserConnector::default_root()
+                    .ok_or("could not resolve default browser profile, pass <ROOT> explicitly")?
+                    .to_string_lossy()
+                    .into_owned(),
+            },
             SourceKind::Reminders => everyindex::connector::reminders::LIVE_ROOT.into(),
             SourceKind::Calendar => everyindex::connector::calendar::LIVE_ROOT.into(),
             SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
@@ -342,14 +364,27 @@ pub(super) fn add_source(
             }
         },
     };
-    Ok(catalog.register_source(source_kind, &resolved_root, name)?)
+    let effective_name = name.or_else(|| {
+        if root.is_none() {
+            browser_family.map(BrowserFamily::slug)
+        } else {
+            None
+        }
+    });
+    Ok(catalog.register_source(source_kind, &resolved_root, effective_name)?)
 }
 
 pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceCommands) -> CliResult {
     match command {
         SourceCommands::Add { root, name, kind } => {
             let source_kind: SourceKind = (*kind).into();
-            let source = add_source(catalog, source_kind, root.as_deref(), name.as_deref())?;
+            let source = add_source_with_browser(
+                catalog,
+                source_kind,
+                kind.browser_family(),
+                root.as_deref(),
+                name.as_deref(),
+            )?;
             if source.kind == SourceKind::Reminders {
                 eprintln!("{}", everyindex::connector::reminders::PRIVACY_NOTE);
             }

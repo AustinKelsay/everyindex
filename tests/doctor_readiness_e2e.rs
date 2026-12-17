@@ -50,7 +50,6 @@ fn readiness_is_local_redacted_and_read_only() {
     for name in [
         "apple_notes_fda",
         "apple_voice_memos",
-        "browser_profiles",
         "apple_messages_fda",
         "apple_mail_fda",
     ] {
@@ -66,6 +65,13 @@ fn readiness_is_local_redacted_and_read_only() {
                 })
         );
     }
+    assert_eq!(blank["browser_profiles"]["status"], "ok");
+    assert!(
+        blank["browser_profiles"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("not present")
+    );
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     socket.set_nonblocking(true).unwrap();
     let registry = json!([
@@ -153,4 +159,44 @@ fn native_stores_are_checked_independently_without_reading_their_contents() {
     }
     fs::set_permissions(&safari, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(report(home)["browser_profiles"]["status"], "ok");
+}
+
+#[test]
+fn doctor_discovers_multi_profile_chrome_firefox_and_zen_with_redacted_labels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let files = if cfg!(target_os = "macos") {
+        vec![
+            home.join("Library/Application Support/Google/Chrome/Default/History"),
+            home.join("Library/Application Support/Google/Chrome/Profile 2/Bookmarks"),
+            home.join("Library/Application Support/Firefox/Profiles/private-name.default-release/places.sqlite"),
+            home.join("Library/Application Support/zen/Profiles/confidential.default/places.sqlite"),
+        ]
+    } else {
+        vec![
+            home.join(".config/google-chrome/Default/History"),
+            home.join(".config/google-chrome/Profile 2/Bookmarks"),
+            home.join(".mozilla/firefox/private-name.default-release/places.sqlite"),
+            home.join(".zen/confidential.default/places.sqlite"),
+        ]
+    };
+    for file in files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "synthetic").unwrap();
+    }
+    let checks = report(home);
+    let browser = &checks["browser_profiles"];
+    assert_eq!(browser["status"], "ok");
+    let detail = browser["detail"].as_str().unwrap();
+    for expected in [
+        "Chrome readable",
+        "Chrome (profile 2) readable",
+        "Firefox readable",
+        "Zen readable",
+    ] {
+        assert!(
+            detail.contains(expected),
+            "missing '{expected}' in {detail}"
+        );
+    }
 }

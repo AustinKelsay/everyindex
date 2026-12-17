@@ -591,3 +591,224 @@ fn visual_rerank_borrows_only_notes_images() {
     );
     assert!(called.load(Ordering::Relaxed));
 }
+
+#[test]
+fn firefox_and_zen_places_sync_search_update_and_stale_removal() {
+    use everyindex::connector::BrowserConnector;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let db = Connection::open(root.join("places.sqlite")).unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA locking_mode=EXCLUSIVE;
+         CREATE TABLE moz_places(
+             id INTEGER PRIMARY KEY,
+             url LONGVARCHAR,
+             title LONGVARCHAR,
+             visit_count INTEGER DEFAULT 0,
+             hidden INTEGER DEFAULT 0,
+             last_visit_date INTEGER
+         );
+         CREATE TABLE moz_bookmarks(
+             id INTEGER PRIMARY KEY,
+             type INTEGER,
+             fk INTEGER,
+             parent INTEGER,
+             title LONGVARCHAR,
+             dateAdded INTEGER,
+             lastModified INTEGER,
+             guid TEXT
+         );
+         INSERT INTO moz_places VALUES
+             (1, 'https://docs.example.org/rust-book#ch1', 'Old Title', 5, 0, 1704067200000000),
+             (2, 'https://zen.example.org/guide', 'Zen Keyboard Guide', 3, 0, 1704067200000000),
+             (3, 'https://hidden.example.org/bounce', 'Bounce', 1, 1, 1704153600000000),
+             (4, 'https://unvisited.example.org/only', 'Unvisited', 0, 0, NULL);
+         INSERT INTO moz_bookmarks VALUES
+             (1, 2, NULL, 0, '', NULL, NULL, 'root________'),
+             (2, 2, NULL, 1, 'Bookmarks Menu', NULL, NULL, 'menu________'),
+             (3, 2, NULL, 2, 'Engineering', NULL, NULL, 'eng_folder__'),
+             (4, 2, NULL, 1, 'tags', NULL, NULL, 'tags________'),
+             (5, 2, NULL, 4, 'rust', NULL, NULL, 'tag_rust____'),
+             (6, 1, 1, 3, 'Rust Book Handbook', 1704067200000000, NULL, 'bm_rust_____'),
+             (7, 1, 1, 5, NULL, 1704067200000000, NULL, 'bm_tag_copy_');
+         BEGIN EXCLUSIVE;",
+    )
+    .unwrap();
+
+    let before = snapshot(root);
+    let browser = BrowserConnector::new(root);
+    let items = browser.scan().unwrap();
+    assert_eq!(items.len(), 2);
+    let bm = items
+        .iter()
+        .find(|i| {
+            i.relative_path
+                .ends_with("Engineering/Rust Book Handbook.txt")
+        })
+        .unwrap();
+    let hist = items
+        .iter()
+        .find(|i| i.relative_path.ends_with("Zen Keyboard Guide.txt"))
+        .unwrap();
+
+    let mut catalog = Catalog::open(":memory:").unwrap();
+    catalog
+        .register_source(SourceKind::Browser, root.to_str().unwrap(), Some("firefox"))
+        .unwrap();
+    let suite = InterpreterSuite::native();
+    assert_eq!(catalog.sync_source("firefox", &suite).unwrap().indexed, 2);
+    check_search(&catalog, "Rust Book Handbook", &bm.locator);
+    check_search(&catalog, "Zen Keyboard Guide", &hist.locator);
+    assert_eq!(catalog.sync_source("firefox", &suite).unwrap().skipped, 2);
+    assert_eq!(snapshot(root), before);
+
+    db.execute_batch(
+        "UPDATE moz_places SET title='Zen Shortcuts Reference' WHERE id=2;
+         DELETE FROM moz_bookmarks WHERE id=6;
+         DELETE FROM moz_places WHERE id=1;
+         COMMIT;",
+    )
+    .unwrap();
+    let report = catalog.sync_source("firefox", &suite).unwrap();
+    assert_eq!((report.updated, report.marked_stale), (1, 1));
+    check_search(&catalog, "Shortcuts Reference", &hist.locator);
+}
+
+#[test]
+fn cli_browser_aliases_target_each_installed_browser_without_name_collisions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+
+    let write_chromium = |dir: &Path, title: &str, url: &str| {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("Bookmarks"),
+            serde_json::json!({
+                "roots": {
+                    "bookmark_bar": {
+                        "name": "Bookmarks",
+                        "children": [{"name": title, "url": url, "date_added": "13348540800000000"}]
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let write_gecko = |dir: &Path, title: &str, url: &str| {
+        fs::create_dir_all(dir).unwrap();
+        let db = Connection::open(dir.join("places.sqlite")).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TABLE moz_places(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, hidden INTEGER, last_visit_date INTEGER);
+             CREATE TABLE moz_bookmarks(id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, parent INTEGER, title TEXT, dateAdded INTEGER, lastModified INTEGER, guid TEXT);
+             INSERT INTO moz_places VALUES (1, '{url}', '{title}', 2, 0, 1704067200000000);"
+        ))
+        .unwrap();
+    };
+
+    let (chrome_dir, brave_dir, edge_dir, vivaldi_dir, firefox_dir, zen_dir) =
+        if cfg!(target_os = "macos") {
+            let app = home.join("Library/Application Support");
+            (
+                app.join("Google/Chrome/Default"),
+                app.join("BraveSoftware/Brave-Browser/Default"),
+                app.join("Microsoft Edge/Default"),
+                app.join("Vivaldi/Default"),
+                app.join("Firefox/Profiles/ff1.default-release"),
+                app.join("zen/Profiles/zen1.default"),
+            )
+        } else {
+            let cfg = home.join(".config");
+            (
+                cfg.join("google-chrome/Default"),
+                cfg.join("BraveSoftware/Brave-Browser/Default"),
+                cfg.join("microsoft-edge/Default"),
+                cfg.join("vivaldi/Default"),
+                home.join(".mozilla/firefox/ff1.default-release"),
+                home.join(".zen/zen1.default"),
+            )
+        };
+
+    write_chromium(
+        &chrome_dir,
+        "Chrome Quasar",
+        "https://chrome.example/quasar",
+    );
+    write_chromium(&brave_dir, "Brave Nebula", "https://brave.example/nebula");
+    write_chromium(&edge_dir, "Edge Pulsar", "https://edge.example/pulsar");
+    write_chromium(
+        &vivaldi_dir,
+        "Vivaldi Comet",
+        "https://vivaldi.example/comet",
+    );
+    write_gecko(
+        &firefox_dir,
+        "Firefox Aurora",
+        "https://firefox.example/aurora",
+    );
+    write_gecko(&zen_dir, "Zen Solstice", "https://zen.example/solstice");
+
+    let mut expected: Vec<(&str, std::path::PathBuf, &str)> = vec![
+        ("chrome", chrome_dir, "Chrome Quasar"),
+        ("brave", brave_dir, "Brave Nebula"),
+        ("edge", edge_dir, "Edge Pulsar"),
+        ("vivaldi", vivaldi_dir, "Vivaldi Comet"),
+        ("firefox", firefox_dir, "Firefox Aurora"),
+        ("zen", zen_dir, "Zen Solstice"),
+    ];
+
+    if cfg!(target_os = "macos") {
+        let app = home.join("Library/Application Support");
+        let arc_dir = app.join("Arc/User Data/Default");
+        let dia_dir = app.join("Dia/User Data/Default");
+        write_chromium(&arc_dir, "Arc Horizon", "https://arc.example/horizon");
+        write_chromium(&dia_dir, "Dia Meridian", "https://dia.example/meridian");
+        expected.push(("arc", arc_dir, "Arc Horizon"));
+        expected.push(("dia", dia_dir, "Dia Meridian"));
+    }
+
+    let run = |args: &[&str]| {
+        let out = common::eidx_bin()
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .arg("--catalog")
+            .arg(home.join("catalog.sqlite"))
+            .arg("--no-semantic")
+            .arg("--no-rerank")
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+
+    for (alias, dir, _) in &expected {
+        let src = run(&["source", "add", "--kind", alias]);
+        assert_eq!(src["kind"], "browser");
+        assert_eq!(src["name"], *alias);
+        assert_eq!(
+            src["root_locator"],
+            dir.canonicalize().unwrap().to_str().unwrap()
+        );
+    }
+
+    run(&["sync"]);
+
+    for (alias, _, query) in &expected {
+        let hits = run(&["search", query, "--source-kind", alias]);
+        let arr = hits.as_array().unwrap();
+        assert_eq!(
+            arr.len(),
+            1,
+            "expected 1 hit for {alias} query {query}: {hits}"
+        );
+        assert_eq!(arr[0]["source_name"], *alias);
+    }
+}

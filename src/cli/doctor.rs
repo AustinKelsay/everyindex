@@ -452,7 +452,7 @@ impl Readiness {
 #[derive(Serialize)]
 pub(super) struct Store {
     pub kind: SourceKind,
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
     #[serde(skip)]
     pub root: Option<PathBuf>,
     pub readiness: Readiness,
@@ -462,7 +462,7 @@ impl Store {
     pub(super) fn apple_calendar(access: calendar::Authorization) -> Self {
         Self {
             kind: SourceKind::Calendar,
-            label: "Apple Calendar (live macOS)",
+            label: std::borrow::Cow::Borrowed("Apple Calendar (live macOS)"),
             root: None,
             readiness: Readiness::AppleCalendar(access),
         }
@@ -471,7 +471,7 @@ impl Store {
     pub(super) fn apple_reminders(access: reminders::Authorization) -> Self {
         Self {
             kind: SourceKind::Reminders,
-            label: "Apple Reminders (live macOS)",
+            label: std::borrow::Cow::Borrowed("Apple Reminders (live macOS)"),
             root: None,
             readiness: Readiness::AppleReminders(access),
         }
@@ -480,7 +480,7 @@ impl Store {
     pub(super) fn apple_contacts(access: Authorization) -> Self {
         Self {
             kind: SourceKind::Contacts,
-            label: "Apple Contacts (live macOS)",
+            label: std::borrow::Cow::Borrowed("Apple Contacts (live macOS)"),
             root: None,
             readiness: Readiness::AppleContacts(access),
         }
@@ -488,7 +488,7 @@ impl Store {
 
     pub(super) fn inspect(
         kind: SourceKind,
-        label: &'static str,
+        label: impl Into<std::borrow::Cow<'static, str>>,
         root: Option<PathBuf>,
         files: &[&str],
         required: bool,
@@ -501,11 +501,54 @@ impl Store {
         };
         Self {
             kind,
-            label,
+            label: label.into(),
             root,
             readiness,
         }
     }
+}
+
+pub(super) fn browser_stores() -> Vec<Store> {
+    let mut stores = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    if cfg!(target_os = "macos") {
+        let (ardia, safari) = BrowserConnector::default_profiles().unzip();
+        for path in [&ardia, &safari].into_iter().flatten() {
+            seen.insert(std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()));
+        }
+        stores.push(Store::inspect(
+            SourceKind::Browser,
+            "Ardia/Chromium",
+            ardia,
+            &["History", "Bookmarks"],
+            false,
+        ));
+        stores.push(Store::inspect(
+            SourceKind::Browser,
+            "Safari",
+            safari,
+            &["History.db", "Bookmarks.plist"],
+            false,
+        ));
+    }
+
+    for profile in BrowserConnector::discover_profiles() {
+        let key = std::fs::canonicalize(&profile.root).unwrap_or_else(|_| profile.root.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let label = profile.diagnostic_label();
+        let files = profile.probe_files();
+        stores.push(Store::inspect(
+            SourceKind::Browser,
+            label,
+            Some(profile.root),
+            files,
+            false,
+        ));
+    }
+    stores
 }
 
 pub(super) fn native_stores() -> [(&'static str, Vec<Store>); 6] {
@@ -550,25 +593,7 @@ pub(super) fn native_stores() -> [(&'static str, Vec<Store>); 6] {
                 false,
             )]
         }),
-        group("browser_profiles", || {
-            let (ardia, safari) = BrowserConnector::default_profiles().unzip();
-            vec![
-                Store::inspect(
-                    SourceKind::Browser,
-                    "Ardia/Chromium",
-                    ardia,
-                    &["History", "Bookmarks"],
-                    false,
-                ),
-                Store::inspect(
-                    SourceKind::Browser,
-                    "Safari",
-                    safari,
-                    &["History.db", "Bookmarks.plist"],
-                    false,
-                ),
-            ]
-        }),
+        ("browser_profiles", browser_stores()),
         group("apple_messages_fda", || {
             vec![Store::inspect(
                 SourceKind::AppleMessages,
@@ -600,7 +625,11 @@ fn native_checks() -> [DoctorCheck; 6] {
             None
         };
         let detail = if stores.is_empty() {
-            "skipped (non-macOS)".into()
+            if name == "browser_profiles" {
+                "not present".into()
+            } else {
+                "skipped (non-macOS)".into()
+            }
         } else {
             stores.iter()
                 .map(|s| format!("{} {}", s.label, s.readiness.description()))

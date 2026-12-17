@@ -42,9 +42,9 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
     } else {
         vec![]
     };
-    let explicit = |kind, label| Store {
+    let explicit = |kind, label: &'static str| Store {
         kind,
-        label,
+        label: std::borrow::Cow::Borrowed(label),
         root: None,
         readiness: Readiness::Explicit,
     };
@@ -72,6 +72,10 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
                 .into_iter()
                 .flat_map(|(_, stores)| stores),
         );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        choices.extend(super::doctor::browser_stores());
     }
     Ok(Discovery {
         catalog_exists,

@@ -229,10 +229,62 @@ pub enum CliSourceKind {
         alias = "voicememos"
     )]
     AppleVoiceMemos,
-    #[value(name = "browser", alias = "safari", alias = "ardia")]
+    #[value(name = "browser")]
     Browser,
+    #[value(name = "safari", hide = true)]
+    Safari,
+    #[value(name = "ardia", hide = true)]
+    Ardia,
+    #[value(name = "arc", hide = true)]
+    Arc,
+    #[value(name = "dia", hide = true)]
+    Dia,
+    #[value(
+        name = "chrome",
+        alias = "google-chrome",
+        alias = "google_chrome",
+        hide = true
+    )]
+    Chrome,
+    #[value(name = "brave", hide = true)]
+    Brave,
+    #[value(
+        name = "edge",
+        alias = "microsoft-edge",
+        alias = "microsoft_edge",
+        hide = true
+    )]
+    Edge,
+    #[value(name = "vivaldi", hide = true)]
+    Vivaldi,
+    #[value(name = "chromium", hide = true)]
+    Chromium,
+    #[value(name = "firefox", hide = true)]
+    Firefox,
+    #[value(name = "zen", hide = true)]
+    Zen,
     #[value(name = "rclone")]
     Rclone,
+}
+
+impl CliSourceKind {
+    pub(crate) fn browser_family(self) -> Option<everyindex::connector::BrowserFamily> {
+        use everyindex::connector::BrowserFamily;
+        match self {
+            Self::Safari => Some(BrowserFamily::Safari),
+            Self::Ardia => Some(BrowserFamily::Ardia),
+            Self::Arc => Some(BrowserFamily::Arc),
+            Self::Dia => Some(BrowserFamily::Dia),
+            Self::Chrome => Some(BrowserFamily::Chrome),
+            Self::Brave => Some(BrowserFamily::Brave),
+            Self::Edge => Some(BrowserFamily::Edge),
+            Self::Vivaldi => Some(BrowserFamily::Vivaldi),
+            Self::Chromium => Some(BrowserFamily::Chromium),
+            Self::Firefox => Some(BrowserFamily::Firefox),
+            Self::Zen => Some(BrowserFamily::Zen),
+            _ => None,
+        }
+    }
 }
 
 impl From<CliSourceKind> for SourceKind {
@@ -248,7 +300,18 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::AppleMail => SourceKind::AppleMail,
             CliSourceKind::AppleNotes => SourceKind::AppleNotes,
             CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
-            CliSourceKind::Browser => SourceKind::Browser,
+            CliSourceKind::Browser
+            | CliSourceKind::Safari
+            | CliSourceKind::Ardia
+            | CliSourceKind::Arc
+            | CliSourceKind::Dia
+            | CliSourceKind::Chrome
+            | CliSourceKind::Brave
+            | CliSourceKind::Edge
+            | CliSourceKind::Vivaldi
+            | CliSourceKind::Chromium
+            | CliSourceKind::Firefox
+            | CliSourceKind::Zen => SourceKind::Browser,
             CliSourceKind::Rclone => SourceKind::Rclone,
         }
     }
@@ -1135,12 +1198,17 @@ mod tests {
         for variant in CliSourceKind::value_variants() {
             let expected = SourceKind::from(*variant);
             let value = variant.to_possible_value().unwrap();
-            for name in value.get_name_and_aliases().chain([expected.as_str()]) {
+            for name in value.get_name_and_aliases() {
                 assert_eq!(CliSourceKind::from_str(name, true).unwrap(), *variant);
                 let kind: SourceKind = serde_json::from_value(serde_json::json!(name)).unwrap();
                 assert_eq!(kind, expected);
                 assert_eq!(serde_json::to_value(kind).unwrap(), expected.as_str());
             }
+            let wire_cli = CliSourceKind::from_str(expected.as_str(), true).unwrap();
+            assert_eq!(SourceKind::from(wire_cli), expected);
+            let wire_kind: SourceKind =
+                serde_json::from_value(serde_json::json!(expected.as_str())).unwrap();
+            assert_eq!(wire_kind, expected);
         }
     }
 }
