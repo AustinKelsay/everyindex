@@ -359,12 +359,25 @@ fn family_base_dirs<'a>(
                 cfg_rel("google-chrome"),
                 home_rel(".var/app/com.google.Chrome/config/google-chrome"),
             ],
-            BrowserFamily::Brave => vec![
-                cfg_rel("BraveSoftware/Brave-Browser"),
-                home_rel("snap/brave/common/.config/BraveSoftware/Brave-Browser"),
-                home_rel("snap/brave/common/BraveSoftware/Brave-Browser"),
-                home_rel(".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
-            ],
+            BrowserFamily::Brave => {
+                let mut dirs = vec![
+                    cfg_rel("BraveSoftware/Brave-Browser"),
+                    home_rel("snap/brave/common/.config/BraveSoftware/Brave-Browser"),
+                    home_rel("snap/brave/common/BraveSoftware/Brave-Browser"),
+                ];
+                if let Some(rev) = active_snap_revision(home, "brave") {
+                    dirs.push((
+                        home,
+                        Cow::Owned(format!(
+                            "snap/brave/{rev}/.config/BraveSoftware/Brave-Browser"
+                        )),
+                    ));
+                }
+                dirs.push(home_rel(
+                    ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",
+                ));
+                dirs
+            }
             BrowserFamily::Edge => vec![
                 cfg_rel("microsoft-edge"),
                 home_rel(".var/app/com.microsoft.Edge/config/microsoft-edge"),
@@ -392,31 +405,54 @@ fn family_base_dirs<'a>(
     }
 }
 
+/// Resolves Snap's `current` symlink inside `home/snap/<snap_name>` strictly to a single
+/// all-ASCII-digit revision directory name (never accepting paths, `..`, or non-numeric targets).
+fn active_snap_revision(home: &Path, snap_name: &str) -> Option<String> {
+    let snap_dir = walk_no_symlink_dir(home, Path::new(&format!("snap/{snap_name}")))
+        .ok()
+        .flatten()?;
+    let target = fs::read_link(snap_dir.join("current")).ok()?;
+    let mut comps = target.components();
+    let Component::Normal(rev) = comps.next()? else {
+        return None;
+    };
+    if comps.next().is_some() {
+        return None;
+    }
+    let rev = rev.to_str()?;
+    if rev.is_empty() || !rev.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(rev.to_owned())
+}
+
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
 }
 
 fn inspect_profile_stores(dir: &Path, files: &[&str]) -> StorePresence {
-    let mut saw_denied = false;
+    let mut saw_usable = false;
     for name in files {
         let path = dir.join(name);
         match fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
                 match fs::File::open(&path) {
-                    Ok(_) => return StorePresence::Usable,
-                    Err(e) if e.kind() == ErrorKind::PermissionDenied => saw_denied = true,
+                    Ok(_) => saw_usable = true,
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                        return StorePresence::Denied;
+                    }
                     Err(_) => {}
                 }
             }
             Ok(_) => {}
             Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-                saw_denied = true;
+                return StorePresence::Denied;
             }
             Err(_) => {}
         }
     }
-    if saw_denied {
-        StorePresence::Denied
+    if saw_usable {
+        StorePresence::Usable
     } else {
         StorePresence::None
     }
@@ -534,14 +570,13 @@ fn read_bounded_ini(path: &Path) -> Option<String> {
     Some(buf)
 }
 
-/// Parses Mozilla `profiles.ini` or `installs.ini`, returning `(install_hash, default_path)`
-/// pairs and `[Profile*]` entries. When `allow_bare_install_sections` is true (for `installs.ini`),
-/// any non-`General`/non-`Profile*` section (such as `[4F96D1932A9F858E]` or
-/// `[Install4F96D1932A9F858E]`) supplies install defaults keyed by normalized install hash.
+/// Parses Mozilla `profiles.ini` or `installs.ini`, returning `(install_hash, Option<default_path>)`
+/// pairs and `[Profile*]` entries. Empty `Default=` entries are preserved as `None` so a cleared
+/// install default in `profiles.ini` suppresses a stale backup entry in `installs.ini`.
 fn parse_gecko_ini(
     contents: &str,
     allow_bare_install_sections: bool,
-) -> (Vec<(String, String)>, Vec<IniProfile>) {
+) -> (Vec<(String, Option<String>)>, Vec<IniProfile>) {
     let mut install_defaults = Vec::new();
     let mut profiles = Vec::new();
     let mut section = String::new();
@@ -588,8 +623,9 @@ fn parse_gecko_ini(
                 .then_some(section.as_str())
             });
         if let Some(hash) = install_hash {
-            if key.eq_ignore_ascii_case("Default") && !value.is_empty() {
-                install_defaults.push((hash.to_ascii_lowercase(), value.to_owned()));
+            if key.eq_ignore_ascii_case("Default") {
+                let default_path = (!value.is_empty()).then(|| value.to_owned());
+                install_defaults.push((hash.to_ascii_lowercase(), default_path));
             }
         } else if let Some(prof) = current.as_mut() {
             if key.eq_ignore_ascii_case("Path") && !value.is_empty() {
@@ -666,17 +702,21 @@ fn scan_gecko_profiles(base_dir: &Path, home: &Path) -> Vec<CandidateRoot> {
         installs_ini_defaults = defaults;
     }
 
-    // `profiles.ini` [Install<hash>] takes precedence per install hash; `installs.ini` supplies
-    // fallback entries only for install hashes absent from `profiles.ini`.
+    // `profiles.ini` [Install<hash>] takes precedence per install hash (even when cleared with
+    // `Default=`); `installs.ini` supplies fallback entries only for hashes absent from `profiles.ini`.
     let mut seen_installs = HashSet::new();
     let mut effective_install_defaults = Vec::new();
-    for (hash, raw) in profiles_ini_installs {
-        if seen_installs.insert(hash) {
+    for (hash, maybe_raw) in profiles_ini_installs {
+        if seen_installs.insert(hash)
+            && let Some(raw) = maybe_raw
+        {
             effective_install_defaults.push(raw);
         }
     }
-    for (hash, raw) in installs_ini_defaults {
-        if seen_installs.insert(hash) {
+    for (hash, maybe_raw) in installs_ini_defaults {
+        if seen_installs.insert(hash)
+            && let Some(raw) = maybe_raw
+        {
             effective_install_defaults.push(raw);
         }
     }
@@ -1539,6 +1579,32 @@ mod tests {
         let profiles = discover_profiles_in(home, None, true);
         assert_eq!(profiles.len(), 1, "{profiles:?}");
         assert!(profiles[0].root.ends_with("current.default"));
+
+        // Cleared `Default=` in profiles.ini suppresses stale installs.ini entry for that hash
+        // while still allowing a distinct install hash from installs.ini.
+        let other = home.join("other_install_profile");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("places.sqlite"), "").unwrap();
+        fs::write(
+            ff.join("profiles.ini"),
+            "[General]\nVersion=2\n[Install4F96D1932A9F858E]\nDefault=\nLocked=1\n",
+        )
+        .unwrap();
+        fs::write(
+            ff.join("installs.ini"),
+            format!(
+                "[4F96D1932A9F858E]\nDefault={}\n[0123456789ABCDEF]\nDefault={}\n",
+                stale_elsewhere.display(),
+                other.display()
+            ),
+        )
+        .unwrap();
+        let cleared_roots: Vec<PathBuf> = scan_gecko_profiles(&ff, home)
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
+        assert_eq!(cleared_roots[0], other);
+        assert!(!cleared_roots.contains(&stale_elsewhere));
     }
 
     #[cfg(unix)]
@@ -1589,10 +1655,13 @@ mod tests {
         symlink(&real_cfg, home.join(".config")).unwrap();
         assert!(discover_profiles_in(home, None, false).is_empty());
 
-        // Unreadable Ardia store is marked access_denied so readable Safari is selected instead.
+        // Unreadable History alongside readable Bookmarks still marks Ardia access_denied so
+        // readable Safari is selected instead.
         let ardia_hist = app.join("Ardia/Default/History");
+        let ardia_bm = app.join("Ardia/Default/Bookmarks");
         fs::create_dir_all(ardia_hist.parent().unwrap()).unwrap();
         fs::write(&ardia_hist, "").unwrap();
+        fs::write(&ardia_bm, r#"{"roots":{}}"#).unwrap();
         fs::set_permissions(&ardia_hist, fs::Permissions::from_mode(0o000)).unwrap();
         let safari_bm = home.join("Library/Safari/Bookmarks.plist");
         fs::create_dir_all(safari_bm.parent().unwrap()).unwrap();
@@ -1609,5 +1678,28 @@ mod tests {
             assert_eq!(first_usable.family, BrowserFamily::Safari);
         }
         fs::set_permissions(&ardia_hist, fs::Permissions::from_mode(0o600)).unwrap();
+
+        // Brave Snap active numbered revision via `snap/brave/current` -> `123` is discovered,
+        // while a non-numeric or escaping `current` symlink target is ignored.
+        let brave_home = TempDir::new().unwrap();
+        let brave_snap = brave_home.path().join("snap/brave");
+        let rev_profile = brave_snap.join("123/.config/BraveSoftware/Brave-Browser/Default");
+        fs::create_dir_all(&rev_profile).unwrap();
+        fs::write(rev_profile.join("Bookmarks"), r#"{"roots":{}}"#).unwrap();
+        symlink("123", brave_snap.join("current")).unwrap();
+        let brave_roots: Vec<PathBuf> = discover_profiles_in(brave_home.path(), None, false)
+            .into_iter()
+            .filter(|p| p.family == BrowserFamily::Brave)
+            .map(|p| p.root)
+            .collect();
+        assert_eq!(brave_roots, vec![rev_profile]);
+
+        fs::remove_file(brave_snap.join("current")).unwrap();
+        symlink("../escape", brave_snap.join("current")).unwrap();
+        assert!(
+            discover_profiles_in(brave_home.path(), None, false)
+                .into_iter()
+                .all(|p| p.family != BrowserFamily::Brave)
+        );
     }
 }
