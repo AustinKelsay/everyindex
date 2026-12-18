@@ -55,6 +55,16 @@ function makeSources(root) {
               url: "https://docs.example.org/obsidian-handbook",
               date_added: "13348540800000000",
             },
+            {
+              name: "wide ".repeat(250),
+              children: [
+                {
+                  name: "Ulexite Reference",
+                  url: "https://docs.example.org/ulexite-long",
+                  date_added: "13348540800000000",
+                },
+              ],
+            },
           ],
         },
       },
@@ -218,10 +228,8 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
     const detail = await measure(t, "local Peek", () => peek(prefs, letter));
     assert.equal(detail.locator, letter.locator);
     assert.ok(detail.excerpts.some((e) => e.truncated && e.text.length === 1000 && e.text.includes("Amethyst")));
-    assert.deepEqual(deepLink(letter, detail), {
-      title: "Open in Mail",
-      url: "message://%3Cworkshop-42%40example.org%3E",
-    });
+    // Mail rendered excerpts never generate a message:// deep link without header provenance.
+    assert.equal(deepLink(letter, detail), undefined);
     const bySender = await search(prefs, "from:fern@example.org Amethyst");
     assert.equal(bySender.matches.length, 1);
     assert.equal(bySender.matches[0].locator, letter.locator);
@@ -233,6 +241,16 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
       url: "https://docs.example.org/obsidian-handbook",
       copyUrl: "https://docs.example.org/obsidian-handbook",
     });
+    // Truncated Browser Peek (long folder name exceeds 1,000 chars) must not emit a deep link.
+    const longWeb = await search(prefs, "Ulexite Reference", "browser");
+    assert.equal(longWeb.matches.length, 1);
+    const longDetail = await peek(prefs, longWeb.matches[0]);
+    assert.ok(longDetail.excerpts.some((e) => e.truncated));
+    assert.equal(deepLink(longWeb.matches[0], longDetail), undefined);
+    // Leading-dot inline format filter matches real local text files on the peer.
+    const dotFormat = await search(prefs, "format:.txt Obsidian");
+    assert.equal(dotFormat.matches.length, 1);
+    assert.equal(dotFormat.matches[0].locator, bookmark.locator);
     const attachment = await search(prefs, "azurite", "apple-messages");
     assert.equal(attachment.matches.length, 1);
     const [image] = attachment.matches;

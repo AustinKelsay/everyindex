@@ -110,8 +110,17 @@ async function run(
   };
   if (!enableVisual) {
     delete env.EIDX_VISUAL;
-    delete env.EIDX_CLIPSTRAL_CMD;
-    delete env.EIDX_CLIPSTRAL_HELPER;
+    for (const key of Object.keys(env)) {
+      if (key === "EIDX_CLIPSTRAL" || key.startsWith("EIDX_CLIPSTRAL_")) {
+        delete env[key];
+      }
+    }
+  }
+  if (!enableRerank) {
+    delete env.EIDX_RERANK_CMD;
+    delete env.EIDX_RERANK_HELPER;
+    delete env.EIDX_RERANK_MODEL_PATH;
+    delete env.EIDX_VISUAL_RERANK_MODEL_PATH;
   }
   try {
     return await execute(binary, args, {

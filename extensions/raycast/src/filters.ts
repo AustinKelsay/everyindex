@@ -1,5 +1,6 @@
 const MEDIA_KINDS = new Set(["image", "video", "audio", "pdf", "text"]);
-const FORMAT_PATTERN = /^[a-z0-9]+$/i;
+const FILTER_KEYS = new Set(["from", "with", "after", "before", "format", "kind"]);
+const FORMAT_PATTERN = /^\.?([a-z0-9]+)$/i;
 
 export interface ParsedQuery {
   text: string;
@@ -12,97 +13,110 @@ export interface ParsedQuery {
   summary: string[];
 }
 
-function tokenize(input: string): string[] {
-  const tokens: string[] = [];
+interface Token {
+  raw: string;
+  key?: string;
+  value?: string;
+}
+
+function scanTokens(input: string): Token[] {
+  const tokens: Token[] = [];
   let i = 0;
+
   while (i < input.length) {
     while (i < input.length && /\s/.test(input[i])) i++;
     if (i >= input.length) break;
+
     const start = i;
-    let firstColon = -1;
-    let quote: string | null = null;
-    while (i < input.length) {
-      const ch = input[i];
-      if (quote) {
-        if (ch === quote) quote = null;
-        i++;
-      } else if (/\s/.test(ch)) {
-        break;
-      } else if (
-        (ch === '"' || ch === "'") &&
-        (i === start || (firstColon > start && i === firstColon + 1))
-      ) {
-        quote = ch;
-        i++;
-      } else {
-        if (ch === ":" && firstColon === -1) firstColon = i;
-        i++;
+    let end = i;
+    while (end < input.length && !/\s/.test(input[end])) end++;
+    const word = input.slice(start, end);
+    const colon = word.indexOf(":");
+
+    if (colon > 0) {
+      const key = word.slice(0, colon).toLowerCase();
+      if (FILTER_KEYS.has(key)) {
+        const valueStart = start + colon + 1;
+        const first = input[valueStart];
+        if (first === '"' || first === "'") {
+          // Match a closing quote only when it ends the token (whitespace or EOF),
+          // so internal apostrophes like from:'O'Brien, Pat' stay inside the value.
+          let close = -1;
+          for (let j = valueStart + 1; j < input.length; j++) {
+            if (input[j] === first && (j + 1 === input.length || /\s/.test(input[j + 1]))) {
+              close = j;
+              break;
+            }
+          }
+          if (close > valueStart) {
+            const inner = input.slice(valueStart + 1, close).trim();
+            const raw = input.slice(start, close + 1);
+            i = close + 1;
+            tokens.push(inner.length > 0 ? { raw, key, value: inner } : { raw });
+            continue;
+          }
+          // Unclosed or malformed quoted filter token: keep the single word verbatim.
+          tokens.push({ raw: word });
+          i = end;
+          continue;
+        }
+        const value = word.slice(colon + 1).trim();
+        tokens.push(value.length > 0 ? { raw: word, key, value } : { raw: word });
+        i = end;
+        continue;
       }
     }
-    tokens.push(input.slice(start, i));
-  }
-  return tokens;
-}
 
-function unquote(raw: string): string | undefined {
-  if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))) {
-    const inner = raw.slice(1, -1).trim();
-    return inner.length > 0 ? inner : undefined;
+    tokens.push({ raw: word });
+    i = end;
   }
-  if (raw.startsWith('"') || raw.startsWith("'")) return undefined;
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+
+  return tokens;
 }
 
 export function parseQueryFilters(raw: string): ParsedQuery {
   const result: ParsedQuery = { text: "", formats: [], kinds: [], summary: [] };
   const remaining: string[] = [];
 
-  for (const token of tokenize(raw)) {
-    const colon = token.indexOf(":");
-    if (colon <= 0) {
-      remaining.push(token);
-      continue;
-    }
-    const key = token.slice(0, colon).toLowerCase();
-    const rawValue = token.slice(colon + 1);
-    const value = unquote(rawValue);
-    if (!value) {
-      remaining.push(token);
+  for (const token of scanTokens(raw)) {
+    if (!token.key || !token.value) {
+      remaining.push(token.raw);
       continue;
     }
 
-    switch (key) {
+    switch (token.key) {
       case "from":
-        result.from = value;
+        result.from = token.value;
         break;
       case "with":
-        result.with = value;
+        result.with = token.value;
         break;
       case "after":
-        result.after = value;
+        result.after = token.value;
         break;
       case "before":
-        result.before = value;
+        result.before = token.value;
         break;
-      case "format":
-        if (FORMAT_PATTERN.test(value)) {
-          const normalized = value.toLowerCase();
+      case "format": {
+        const match = FORMAT_PATTERN.exec(token.value);
+        if (match) {
+          const normalized = match[1].toLowerCase();
           if (!result.formats.includes(normalized)) result.formats.push(normalized);
         } else {
-          remaining.push(token);
+          remaining.push(token.raw);
         }
         break;
+      }
       case "kind":
-        if (MEDIA_KINDS.has(value.toLowerCase())) {
-          const normalized = value.toLowerCase();
+        if (MEDIA_KINDS.has(token.value.toLowerCase())) {
+          const normalized = token.value.toLowerCase();
           if (!result.kinds.includes(normalized)) result.kinds.push(normalized);
         } else {
-          remaining.push(token);
+          remaining.push(token.raw);
         }
         break;
       default:
-        remaining.push(token);
+        remaining.push(token.raw);
         break;
     }
   }

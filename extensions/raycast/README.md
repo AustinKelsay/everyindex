@@ -24,12 +24,12 @@ Inline filters work right in the search bar (quoted or unquoted, including filte
 - `from:Sarah` or `from:"Sarah Chen"` — filter by sender or Calendar organizer
 - `with:Alex` — filter by sender, recipient, chat member, or meeting attendee
 - `after:2025-03-01` / `after:"last month"` / `before:2025-04-01` — date bounds
-- `format:docx` / `format:pdf` — file extension filter
+- `format:docx` / `format:.pdf` — file extension filter (optional leading dot is normalized)
 - `kind:image` / `kind:video` / `kind:audio` / `kind:pdf` / `kind:text` — media kind filter
 
 Press **Return** to **Inspect**. This requests up to 1,000 characters per stored excerpt and transcript, scoped to the matching Segment when present. No keyframe or original media is requested. **Copy Locator** (⌘C) preserves the entire locator, including the peer prefix and timestamp range.
 
-**Deep links and file actions** require an explicit action. For local (non-peer) Matches, **Open URL in Browser** and **Copy URL** (⌘⇧U) appear on Browser Peeks with verified HTTP(S) URLs, **Open in Mail** opens Mail messages with a `Message-ID` via `message://`, and **Open in Calendar / Reminders / Notes / Messages / Photos** open their respective macOS apps. Video and audio Segment Peeks also provide **Copy Timestamp** (⌘⇧T). **Reveal in Finder** and **Open** verify macOS file metadata before offering the actions and again before invoking them: only regular files with canonical absolute paths and local data qualify, excluding remote and app locators, symlinks, placeholders, standard cloud folders and mounted shares.
+**Deep links and file actions** require an explicit action. For local (non-peer) Matches, **Open URL in Browser** and **Copy URL** (⌘⇧U) appear on complete (non-truncated) Browser Peeks whose HTTP(S) URL matches the locator digest, and **Open in Calendar / Reminders / Notes / Messages / Photos** open their respective macOS apps. Video and audio Segment Peeks also provide **Copy Timestamp** (⌘⇧T). **Reveal in Finder** and **Open** verify macOS file metadata before offering the actions and again before invoking them: only regular files with canonical absolute paths and local data qualify, excluding remote and app locators, symlinks, placeholders, standard cloud folders and mounted shares.
 
 ## Preferences and privacy
 

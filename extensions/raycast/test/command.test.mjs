@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -141,27 +142,28 @@ test("typeahead shows the peer and warning without a Peek until Inspect, and gua
   ]);
 });
 
-test("inline filters appear in section subtitle and Peek exposes Browser and Mail deep links", async (t) => {
+test("inline filters appear in section subtitle, Browser Peek exposes verified URL, and whole-item audio omits Copy Timestamp", async (t) => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "command-links-")));
   const eidxPath = join(dir, "eidx");
+  const docsUrl = "https://docs.rs/everyindex";
   const browserItem = {
     item_id: 10,
-    locator: "browser://abc/123",
+    locator: `browser://abc/${createHash("sha256").update(docsUrl).digest("hex")}`,
     source_name: "firefox",
     relative_path: "Engineering/Docs.txt",
     media_kind: "text",
   };
-  const mailItem = {
+  const wholeAudioItem = {
     item_id: 11,
-    locator: "mail://abc/msg/invoice.eml",
-    source_name: "mail",
-    relative_path: "invoice.eml",
-    media_kind: "text",
+    locator: "voicememos://abc/memo-1",
+    source_name: "memos",
+    relative_path: "memo.m4a",
+    media_kind: "audio",
   };
   const searchResp = [
     { ...browserItem, segment_id: null, interpretation_kind: "text", score: 2, snippet: "Docs" },
-    { ...mailItem, segment_id: null, interpretation_kind: "text", score: 1, snippet: "Invoice" },
+    { ...wholeAudioItem, segment_id: null, interpretation_kind: "metadata", score: 1, snippet: "Memo" },
   ];
   const browserDetail = {
     ...browserItem,
@@ -173,29 +175,29 @@ test("inline filters appear in section subtitle and Peek exposes Browser and Mai
         interpreter_name: "plain_text",
         interpreter_version: "1.0",
         kind: "text",
-        text: "Title: Docs\nURL: https://docs.rs/everyindex\nDomain: docs.rs\n",
+        text: `Title: Docs\nURL: ${docsUrl}\nDomain: docs.rs\n`,
         offset: 0,
         total_chars: 64,
         truncated: false,
       },
     ],
   };
-  const mailDetail = {
-    ...mailItem,
+  const wholeAudioDetail = {
+    ...wholeAudioItem,
     status: "active",
-    size_bytes: 64,
+    size_bytes: 128,
     modified_ms: 0,
-    excerpts: [
-      {
-        interpreter_name: "plain_text",
-        interpreter_version: "1.0",
-        kind: "text",
-        text: "From: fern@example.org\nMessage-ID: <inv-9@example.org>\n\nInvoice body",
-        offset: 0,
-        total_chars: 64,
-        truncated: false,
-      },
-    ],
+    excerpts: [],
+    transcript: {
+      interpreter_name: "speech",
+      interpreter_version: "1.0",
+      text: "Whole recording transcript",
+      start_ms: 2200,
+      end_ms: 3800,
+      offset: 0,
+      total_chars: 26,
+      truncated: false,
+    },
   };
   writeFileSync(
     eidxPath,
@@ -206,7 +208,7 @@ test("inline filters appear in section subtitle and Peek exposes Browser and Mai
     } else if (args.at(-1).startsWith("browser://")) {
       console.log(JSON.stringify(${JSON.stringify(browserDetail)}));
     } else {
-      console.log(JSON.stringify(${JSON.stringify(mailDetail)}));
+      console.log(JSON.stringify(${JSON.stringify(wholeAudioDetail)}));
     }
   `,
     { mode: 0o755 },
@@ -221,27 +223,28 @@ test("inline filters appear in section subtitle and Peek exposes Browser and Mai
   await act(() => {
     tree = create(createElement(Search));
   });
-  await act(() => tree.root.findByType("List").props.onSearchTextChange('from:fern format:txt docs'));
+  await act(() => tree.root.findByType("List").props.onSearchTextChange("from:fern format:.txt docs"));
   await until(() => tree.root.findAllByType("Item").length === 2 && !tree.root.findByType("List").props.isLoading);
   assert.equal(tree.root.findByType("Section").props.subtitle, "from: fern · format: txt");
 
-  const [browserRow, mailRow] = tree.root.findAllByType("Item");
+  const [browserRow, audioRow] = tree.root.findAllByType("Item");
   const browserTarget = browserRow.findByType("Push").props.target;
-  const mailTarget = mailRow.findByType("Push").props.target;
+  const audioTarget = audioRow.findByType("Push").props.target;
   await act(() => tree.update(browserTarget));
   await until(() => !tree.root.findByType("Detail").props.isLoading);
   const browserOpen = tree.root.findByType("Action");
   assert.equal(browserOpen.props.title, "Open URL in Browser");
   await act(() => browserOpen.props.onAction());
-  assert.ok(tree.root.findAllByType("Copy").some((c) => c.props.title === "Copy URL" && c.props.content === "https://docs.rs/everyindex"));
+  assert.ok(
+    tree.root.findAllByType("Copy").some((c) => c.props.title === "Copy URL" && c.props.content === docsUrl),
+  );
 
-  await act(() => tree.update(mailTarget));
+  // Whole-item audio Peek (segment_id: null) must not show Copy Timestamp from aggregate transcript.start_ms.
+  await act(() => tree.update(audioTarget));
   await until(() => !tree.root.findByType("Detail").props.isLoading);
-  const mailOpen = tree.root.findByType("Action");
-  assert.equal(mailOpen.props.title, "Open in Mail");
-  await act(() => mailOpen.props.onAction());
-  assert.deepEqual(actions, [
-    ["open", "https://docs.rs/everyindex"],
-    ["open", "message://%3Cinv-9%40example.org%3E"],
-  ]);
+  assert.deepEqual(
+    tree.root.findAllByType("Copy").map((c) => c.props.title),
+    ["Copy Locator"],
+  );
+  assert.deepEqual(actions, [["open", docsUrl]]);
 });

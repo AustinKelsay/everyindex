@@ -3,6 +3,10 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { deepLink } from "../src/links.ts";
 
+function browserLocator(url) {
+  return `browser://abc/${createHash("sha256").update(url).digest("hex")}`;
+}
+
 function makeMatch(locator, extra = {}) {
   return {
     item_id: 1,
@@ -42,13 +46,14 @@ function makeDetail(locator, text, truncated = false) {
   };
 }
 
-test("extracts verified HTTP(S) URL from Browser Peek and rejects unsafe or truncated URLs", () => {
-  const match = makeMatch("browser://abc/123");
+test("extracts digest-verified HTTP(S) URL from complete Browser Peek and rejects truncated, unsafe or spoofed excerpts", () => {
+  const rawWithCreds = "https://user:pass@docs.rs/everyindex?q=1";
+  const match = makeMatch(browserLocator(rawWithCreds));
   assert.equal(deepLink(match), undefined);
 
   const ok = makeDetail(
     match.locator,
-    "Title: Docs\nURL: https://user:pass@docs.rs/everyindex?q=1\nDomain: docs.rs\nKind: bookmark\n",
+    `Title: Docs\nURL: ${rawWithCreds}\nDomain: docs.rs\nKind: bookmark\n`,
   );
   assert.deepEqual(deepLink(match, ok), {
     title: "Open URL in Browser",
@@ -56,14 +61,27 @@ test("extracts verified HTTP(S) URL from Browser Peek and rejects unsafe or trun
     copyUrl: "https://docs.rs/everyindex?q=1",
   });
 
-  const unsafe = makeDetail(match.locator, "Title: Bad\nURL: javascript:alert(1)\nDomain: bad\n");
-  assert.equal(deepLink(match, unsafe), undefined);
+  // Any truncated excerpt must be skipped even when URL appears before the last line.
+  const truncatedEarly = makeDetail(
+    match.locator,
+    `Title: Docs\nURL: ${rawWithCreds}\nDomain: docs.rs\nFolder: wide`,
+    true,
+  );
+  assert.equal(deepLink(match, truncatedEarly), undefined);
 
-  const truncated = makeDetail(match.locator, "Title: Long\nURL: https://docs.rs/cut-off", true);
-  assert.equal(deepLink(match, truncated), undefined);
+  // Unsafe schemes are rejected even if the locator digest matches.
+  const jsUrl = "javascript:alert(1)";
+  const jsMatch = makeMatch(browserLocator(jsUrl));
+  const unsafe = makeDetail(jsMatch.locator, `Title: Bad\nURL: ${jsUrl}\nDomain: bad\n`);
+  assert.equal(deepLink(jsMatch, unsafe), undefined);
 
+  // Locators without a SHA-256 digest suffix are never trusted.
+  const unhashed = makeMatch("browser://abc/123");
+  assert.equal(deepLink(unhashed, makeDetail(unhashed.locator, "Title: Docs\nURL: https://docs.rs/\n")), undefined);
+
+  // Title-injected URL lines fail digest verification while the real URL succeeds.
   const realUrl = "https://docs.rs/real-page";
-  const hashedMatch = makeMatch(`browser://abc/${createHash("sha256").update(realUrl).digest("hex")}`);
+  const hashedMatch = makeMatch(browserLocator(realUrl));
   const spoofedTitle = makeDetail(
     hashedMatch.locator,
     `Title: Fake\nURL: https://evil.example/phish\nURL: ${realUrl}\nDomain: docs.rs\nKind: bookmark\n`,
@@ -75,30 +93,24 @@ test("extracts verified HTTP(S) URL from Browser Peek and rejects unsafe or trun
   });
 });
 
-test("extracts RFC 5322 Message-ID from Mail Peek into a message:// deep link", () => {
+test("never derives Mail deep links from rendered Peek excerpts", () => {
   const match = makeMatch("mail://abc/msg/invoice.eml");
   assert.equal(deepLink(match), undefined);
 
-  const ok = makeDetail(
+  const normal = makeDetail(
     match.locator,
-    "From: fern@example.org\nMessage-ID: <workshop-42@example.org>\n\nBody text",
+    "Mailbox: Inbox\nSubject: Workshop\nFrom: fern@example.org\nMessage-ID: <workshop-42@example.org>\n\nBody text",
   );
-  assert.deepEqual(deepLink(match, ok), {
-    title: "Open in Mail",
-    url: "message://%3Cworkshop-42%40example.org%3E",
-  });
+  assert.equal(deepLink(match, normal), undefined);
 
-  const missingId = makeDetail(match.locator, "From: fern@example.org\nSubject: Hi\n\nNo header");
-  assert.equal(deepLink(match, missingId), undefined);
-
-  const bodySpoof = makeDetail(
+  const decodedSpoof = makeDetail(
     match.locator,
-    "From: fern@example.org\nSubject: Forwarded\n\nMessage-ID: <spoofed@evil.example>\n",
+    "Mailbox: Inbox\nSubject: Synthetic\nMessage-ID: <wrong@example.invalid>\nMessage-ID: <actual@example.invalid>\n\nBody",
   );
-  assert.equal(deepLink(match, bodySpoof), undefined);
+  assert.equal(deepLink(match, decodedSpoof), undefined);
 
-  const badId = makeDetail(match.locator, "Message-ID: not-an-id-without-at\n\nBody");
-  assert.equal(deepLink(match, badId), undefined);
+  const malformed = makeDetail(match.locator, "Mailbox: Inbox\nMessage-ID: <foo@@>\n\nBody");
+  assert.equal(deepLink(match, malformed), undefined);
 });
 
 test("provides local macOS app links and suppresses links for remote peer matches", () => {
@@ -113,12 +125,11 @@ test("provides local macOS app links and suppresses links for remote peer matche
   assert.equal(deepLink(makeMatch("voicememos://a/1")), undefined);
   assert.equal(deepLink(makeMatch("/Users/test/doc.pdf")), undefined);
 
+  const url = "https://docs.rs/everyindex";
+  const remoteBrowser = makeMatch(`peer://desk/${browserLocator(url)}`, { peer: "desk" });
   assert.equal(deepLink(makeMatch("peer://desk/calendar://a/b", { peer: "desk" })), undefined);
   assert.equal(
-    deepLink(
-      makeMatch("peer://desk/browser://a/b", { peer: "desk" }),
-      makeDetail("peer://desk/browser://a/b", "URL: https://docs.rs/everyindex\n"),
-    ),
+    deepLink(remoteBrowser, makeDetail(remoteBrowser.locator, `Title: Docs\nURL: ${url}\n`)),
     undefined,
   );
 });

@@ -73,7 +73,10 @@ function MatchActions({
   }
 
   const link = deepLink(match, detail);
-  const startMs = detail?.segment?.start_ms ?? detail?.transcript?.start_ms ?? match.start_ms;
+  const isMediaSegment =
+    (match.media_kind === "video" || match.media_kind === "audio") &&
+    (detail?.segment !== undefined || match.segment_id !== null);
+  const startMs = isMediaSegment ? (detail?.segment?.start_ms ?? match.start_ms) : undefined;
   const timestampLabel = startMs !== undefined ? formatTimestamp(startMs) : undefined;
 
   return (

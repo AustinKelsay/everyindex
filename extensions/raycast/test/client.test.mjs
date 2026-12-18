@@ -132,9 +132,10 @@ test("both child processes disable inherited logging, previews and visual helper
     t,
     `
     const env = process.env;
+    const clipstralKeys = Object.keys(env).filter((k) => k === "EIDX_CLIPSTRAL" || k.startsWith("EIDX_CLIPSTRAL_")).sort();
     require("node:fs").appendFileSync(__dirname + "/calls", JSON.stringify([
-      env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL, env.EIDX_CLIPSTRAL_CMD,
-      env.EIDX_CLIPSTRAL_HELPER, process.argv.at(-1)]) + "\\n");
+      env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL,
+      clipstralKeys, env.EIDX_RERANK_CMD, process.argv.at(-1)]) + "\\n");
     console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
       item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
       media_kind: "text", status: "active", size_bytes: 5, modified_ms: 0, excerpts: []
@@ -148,21 +149,29 @@ test("both child processes disable inherited logging, previews and visual helper
     EIDX_VISUAL: "true",
     EIDX_CLIPSTRAL_CMD: "cmd",
     EIDX_CLIPSTRAL_HELPER: "helper",
+    EIDX_CLIPSTRAL_MODEL: "model",
+    EIDX_CLIPSTRAL_PRESET: "preset",
+    EIDX_CLIPSTRAL_REVISION: "rev",
+    EIDX_CLIPSTRAL_CACHE_ONLY: "1",
+    EIDX_RERANK_CMD: "rerank-cmd",
   };
   t.after(() => {
     process.env = original;
   });
   const query = "--query-log; $(echo hi) '$HOME'";
   await search({ eidxPath }, query);
-  await peek({ eidxPath }, { locator: "contacts://abc", segment_id: null });
+  // Filter-only searches and Peeks also strip visual helper env vars even when enableVisual is checked.
+  await search({ eidxPath, enableVisual: true }, "kind:audio");
+  await peek({ eidxPath, enableVisual: true }, { locator: "contacts://abc", segment_id: null });
   const calls = readFileSync(join(dir, "calls"), "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  assert.deepEqual(
-    calls,
-    [query, "contacts://abc"].map((arg) => ["0", "0", "0", null, null, null, arg]),
-  );
+  assert.deepEqual(calls, [
+    ["0", "0", "0", null, [], null, query],
+    ["0", "0", "0", null, [], null, "--kind=audio"],
+    ["0", "0", "0", null, [], null, "contacts://abc"],
+  ]);
 });
 
 test("nonzero eidx exit reports stderr without echoing the command line", async (t) => {
