@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -134,4 +135,116 @@ test("typeahead shows the peer and warning without a Peek until Inspect, and gua
     "--json search --source-kind apple-voice-memos -- rehearsal",
     "--json peek --max-chars 1000 --transcript --segment 7 -- " + locator,
   ]);
+  const copyActions = tree.root.findAllByType("Copy").map((c) => [c.props.title, c.props.content]);
+  assert.deepEqual(copyActions, [
+    ["Copy Locator", locator],
+    ["Copy Timestamp (0:00)", "0:00"],
+  ]);
+});
+
+test("inline filters appear in section subtitle, Browser Peek exposes verified URL, and whole-item audio omits Copy Timestamp", async (t) => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "command-links-")));
+  const eidxPath = join(dir, "eidx");
+  const docsUrl = "https://docs.rs/everyindex";
+  const browserItem = {
+    item_id: 10,
+    locator: `browser://abc/${createHash("sha256").update(docsUrl).digest("hex")}`,
+    source_name: "firefox",
+    relative_path: "Engineering/Docs.txt",
+    media_kind: "text",
+  };
+  const wholeAudioItem = {
+    item_id: 11,
+    locator: "voicememos://abc/memo-1",
+    source_name: "memos",
+    relative_path: "memo.m4a",
+    media_kind: "audio",
+  };
+  const searchResp = [
+    { ...browserItem, segment_id: null, interpretation_kind: "text", score: 2, snippet: "Docs" },
+    { ...wholeAudioItem, segment_id: null, interpretation_kind: "metadata", score: 1, snippet: "Memo" },
+  ];
+  const browserDetail = {
+    ...browserItem,
+    status: "active",
+    size_bytes: 64,
+    modified_ms: 0,
+    excerpts: [
+      {
+        interpreter_name: "plain_text",
+        interpreter_version: "1.0",
+        kind: "text",
+        text: `Title: Docs\nURL: ${docsUrl}\nDomain: docs.rs\n`,
+        offset: 0,
+        total_chars: 64,
+        truncated: false,
+      },
+    ],
+  };
+  const wholeAudioDetail = {
+    ...wholeAudioItem,
+    status: "active",
+    size_bytes: 128,
+    modified_ms: 0,
+    excerpts: [],
+    transcript: {
+      interpreter_name: "speech",
+      interpreter_version: "1.0",
+      text: "Whole recording transcript",
+      start_ms: 2200,
+      end_ms: 3800,
+      offset: 0,
+      total_chars: 26,
+      truncated: false,
+    },
+  };
+  writeFileSync(
+    eidxPath,
+    `#!${process.execPath}
+    const args = process.argv.slice(2);
+    if (args.includes("search")) {
+      console.log(JSON.stringify(${JSON.stringify(searchResp)}));
+    } else if (args.at(-1).startsWith("browser://")) {
+      console.log(JSON.stringify(${JSON.stringify(browserDetail)}));
+    } else {
+      console.log(JSON.stringify(${JSON.stringify(wholeAudioDetail)}));
+    }
+  `,
+    { mode: 0o755 },
+  );
+  const actions = [];
+  const Search = command({ eidxPath }, actions);
+  let tree;
+  t.after(async () => {
+    await act(() => tree.unmount());
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await act(() => {
+    tree = create(createElement(Search));
+  });
+  await act(() => tree.root.findByType("List").props.onSearchTextChange("from:fern format:.txt docs"));
+  await until(() => tree.root.findAllByType("Item").length === 2 && !tree.root.findByType("List").props.isLoading);
+  assert.equal(tree.root.findByType("Section").props.subtitle, "from: fern · format: txt");
+
+  const [browserRow, audioRow] = tree.root.findAllByType("Item");
+  const browserTarget = browserRow.findByType("Push").props.target;
+  const audioTarget = audioRow.findByType("Push").props.target;
+  await act(() => tree.update(browserTarget));
+  await until(() => !tree.root.findByType("Detail").props.isLoading);
+  const browserOpen = tree.root.findByType("Action");
+  assert.equal(browserOpen.props.title, "Open URL in Browser");
+  await act(() => browserOpen.props.onAction());
+  assert.ok(
+    tree.root.findAllByType("Copy").some((c) => c.props.title === "Copy URL" && c.props.content === docsUrl),
+  );
+
+  // Whole-item audio Peek (segment_id: null) must not show Copy Timestamp from aggregate transcript.start_ms.
+  await act(() => tree.update(audioTarget));
+  await until(() => !tree.root.findByType("Detail").props.isLoading);
+  assert.deepEqual(
+    tree.root.findAllByType("Copy").map((c) => c.props.title),
+    ["Copy Locator"],
+  );
+  assert.deepEqual(actions, [["open", docsUrl]]);
 });

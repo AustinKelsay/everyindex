@@ -14,8 +14,18 @@ import { useEffect, useState } from "react";
 import { basename } from "node:path";
 import { peek, search, sources, type Preferences } from "./client.ts";
 import { verifiedPath } from "./files.ts";
+import { parseQueryFilters } from "./filters.ts";
+import { deepLink } from "./links.ts";
 import { request } from "./requests.ts";
-import { detailMarkdown, literal, segmentTime, type Match, type SearchResult } from "./results.ts";
+import {
+  detailMarkdown,
+  formatTimestamp,
+  literal,
+  segmentTime,
+  type Match,
+  type PeekResult,
+  type SearchResult,
+} from "./results.ts";
 
 const icons = {
   text: Icon.TextDocument,
@@ -25,7 +35,15 @@ const icons = {
   audio: Icon.Waveform,
 };
 
-function MatchActions({ match, inspect = false }: { match: Match; inspect?: boolean }) {
+function MatchActions({
+  match,
+  detail,
+  inspect = false,
+}: {
+  match: Match;
+  detail?: PeekResult;
+  inspect?: boolean;
+}) {
   const [path, setPath] = useState<string>();
   useEffect(() => {
     setPath(undefined);
@@ -46,14 +64,45 @@ function MatchActions({ match, inspect = false }: { match: Match; inspect?: bool
     await action(current);
   }
 
+  async function openLink(url: string) {
+    try {
+      await open(url);
+    } catch {
+      await showToast({ style: Toast.Style.Failure, title: "Could not open link" });
+    }
+  }
+
+  const link = deepLink(match, detail);
+  const isMediaSegment =
+    (match.media_kind === "video" || match.media_kind === "audio") &&
+    (detail?.segment !== undefined || match.segment_id !== null);
+  const startMs = isMediaSegment ? (detail?.segment?.start_ms ?? match.start_ms) : undefined;
+  const timestampLabel = startMs !== undefined ? formatTimestamp(startMs) : undefined;
+
   return (
     <ActionPanel>
       {inspect && <Action.Push title="Inspect" icon={Icon.Eye} target={<Peek match={match} />} />}
+      {!inspect && link && <Action title={link.title} icon={Icon.ArrowNe} onAction={() => openLink(link.url)} />}
       <Action.CopyToClipboard
         title="Copy Locator"
         content={match.locator}
         shortcut={{ modifiers: ["cmd"], key: "c" }}
       />
+      {!inspect && link?.copyUrl && (
+        <Action.CopyToClipboard
+          title="Copy URL"
+          content={link.copyUrl}
+          shortcut={{ modifiers: ["cmd", "shift"], key: "u" }}
+        />
+      )}
+      {!inspect && timestampLabel && (
+        <Action.CopyToClipboard
+          title={`Copy Timestamp (${timestampLabel})`}
+          content={timestampLabel}
+          shortcut={{ modifiers: ["cmd", "shift"], key: "t" }}
+        />
+      )}
+      {inspect && link && <Action title={link.title} icon={Icon.ArrowNe} onAction={() => openLink(link.url)} />}
       {path && <Action title="Reveal in Finder" icon={Icon.Finder} onAction={() => perform(showInFinder)} />}
       {path && <Action title="Open" icon={Icon.ArrowNe} onAction={() => perform(open)} />}
     </ActionPanel>
@@ -61,21 +110,29 @@ function MatchActions({ match, inspect = false }: { match: Match; inspect?: bool
 }
 
 function Peek({ match }: { match: Match }) {
-  const [markdown, setMarkdown] = useState<string>();
+  const [detail, setDetail] = useState<PeekResult>();
+  const [error, setError] = useState<string>();
   useEffect(() => {
+    setDetail(undefined);
+    setError(undefined);
     const prefs = getPreferenceValues<Preferences>();
     return request(
-      async (signal) => detailMarkdown(await peek(prefs, match, signal)),
-      setMarkdown,
-      (error) => setMarkdown(`# Peek unavailable\n\n${literal(error)}`),
+      (signal) => peek(prefs, match, signal),
+      setDetail,
+      setError,
     );
   }, [match]);
+  const markdown = detail
+    ? detailMarkdown(detail)
+    : error
+      ? `# Peek unavailable\n\n${literal(error)}`
+      : undefined;
   return (
     <Detail
       navigationTitle={match.peer ?? match.source_name}
       isLoading={!markdown}
       markdown={markdown}
-      actions={<MatchActions match={match} />}
+      actions={<MatchActions match={match} detail={detail} />}
     />
   );
 }
@@ -111,13 +168,16 @@ export default function Search() {
     return request((signal) => search(prefs, query, source, signal), setResult, setError, 200);
   }, [query, source]);
 
+  const parsed = parseQueryFilters(query);
+  const filters = parsed.summary.join(" · ");
   const warnings = result?.peer_warnings.map((w) => `${w.peer}: ${w.message}`).join(" · ");
+  const subtitle = [filters, warnings].filter(Boolean).join(" · ") || undefined;
   const loading = !!query && !result && !error;
   return (
     <List
       filtering={false}
       isLoading={loading}
-      searchBarPlaceholder="Search Everyindex…"
+      searchBarPlaceholder="Search Everyindex… (from: with: after: format:)"
       onSearchTextChange={(text) => setQuery(text.trim())}
       searchBarAccessory={
         <List.Dropdown tooltip="Source Kind" value={source} onChange={setSource}>
@@ -130,7 +190,7 @@ export default function Search() {
       {result?.matches.length ? (
         <List.Section
           title={result.confident === false ? "Closest matches · Low confidence" : "Matches"}
-          subtitle={warnings}
+          subtitle={subtitle}
         >
           {result.matches.map((match) => (
             <MatchRow key={JSON.stringify([match.peer, match.item_id, match.segment_id])} match={match} />
@@ -142,7 +202,11 @@ export default function Search() {
           title={
             error ? "Search unavailable" : loading ? "Searching…" : query ? "No matches" : "Search your Catalog"
           }
-          description={error || warnings || (query ? undefined : "Type a phrase or a name to start.")}
+          description={
+            error ||
+            subtitle ||
+            (query ? undefined : 'Type a phrase or filter like from:Sarah, after:"last week", or format:docx.')
+          }
         />
       )}
     </List>

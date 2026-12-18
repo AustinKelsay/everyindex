@@ -26,7 +26,7 @@ test("explicit executable wins over ~/.local/bin, with guidance on invalid paths
   assert.throws(() => resolveBinary("eidx", home), /absolute path/);
 });
 
-test("search protects option-like text, applies preferences and uses the search-only local flag", () => {
+test("search protects option-like text, applies preferences, inline filters and local flag", () => {
   assert.deepEqual(searchArgs({}, "--query-log"), ["--json", "search", "--local-only", "--", "--query-log"]);
   const prefs = { enablePeers: true, enableVisual: true, catalogPath: "/tmp/a b" };
   assert.deepEqual(searchArgs(prefs, "hello", "apple-mail"), [
@@ -39,6 +39,51 @@ test("search protects option-like text, applies preferences and uses the search-
     "apple-mail",
     "--",
     "hello",
+  ]);
+  assert.deepEqual(searchArgs({}, 'from:"Sarah Chen" after:"last month" format:docx cabin'), [
+    "--json",
+    "search",
+    "--local-only",
+    "--from=Sarah Chen",
+    "--after=last month",
+    "--format=docx",
+    "--",
+    "cabin",
+  ]);
+  // Filter-only searches omit `--` and do not enable visual text embedding with no text.
+  assert.deepEqual(searchArgs({ enableVisual: true }, "from:-dash after:yesterday"), [
+    "--json",
+    "search",
+    "--local-only",
+    "--from=-dash",
+    "--after=yesterday",
+  ]);
+});
+
+test("semantic and warm MLX rerank preferences apply only to search, never Peek or query log", async (t) => {
+  const { eidxPath, dir } = fake(
+    t,
+    `
+    const env = process.env;
+    require("node:fs").appendFileSync(__dirname + "/env", JSON.stringify([
+      process.argv[3], env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK
+    ]) + "\\n");
+    console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
+      item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
+      media_kind: "text", status: "active", size_bytes: 5, modified_ms: 0, excerpts: []
+    }));
+  `,
+  );
+  const prefs = { eidxPath, enableSemantic: true, enableRerank: true };
+  await search(prefs, "workshop");
+  await peek(prefs, { locator: "contacts://abc", segment_id: null });
+  const calls = readFileSync(join(dir, "env"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(calls, [
+    ["search", "0", "1", "1"],
+    ["peek", "0", "0", "0"],
   ]);
 });
 
@@ -87,9 +132,10 @@ test("both child processes disable inherited logging, previews and visual helper
     t,
     `
     const env = process.env;
+    const clipstralKeys = Object.keys(env).filter((k) => k === "EIDX_CLIPSTRAL" || k.startsWith("EIDX_CLIPSTRAL_")).sort();
     require("node:fs").appendFileSync(__dirname + "/calls", JSON.stringify([
-      env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL, env.EIDX_CLIPSTRAL_CMD,
-      env.EIDX_CLIPSTRAL_HELPER, process.argv.at(-1)]) + "\\n");
+      env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL,
+      clipstralKeys, env.EIDX_RERANK_CMD, process.argv.at(-1)]) + "\\n");
     console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
       item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
       media_kind: "text", status: "active", size_bytes: 5, modified_ms: 0, excerpts: []
@@ -103,21 +149,29 @@ test("both child processes disable inherited logging, previews and visual helper
     EIDX_VISUAL: "true",
     EIDX_CLIPSTRAL_CMD: "cmd",
     EIDX_CLIPSTRAL_HELPER: "helper",
+    EIDX_CLIPSTRAL_MODEL: "model",
+    EIDX_CLIPSTRAL_PRESET: "preset",
+    EIDX_CLIPSTRAL_REVISION: "rev",
+    EIDX_CLIPSTRAL_CACHE_ONLY: "1",
+    EIDX_RERANK_CMD: "rerank-cmd",
   };
   t.after(() => {
     process.env = original;
   });
   const query = "--query-log; $(echo hi) '$HOME'";
   await search({ eidxPath }, query);
-  await peek({ eidxPath }, { locator: "contacts://abc", segment_id: null });
+  // Filter-only searches and Peeks also strip visual helper env vars even when enableVisual is checked.
+  await search({ eidxPath, enableVisual: true }, "kind:audio");
+  await peek({ eidxPath, enableVisual: true }, { locator: "contacts://abc", segment_id: null });
   const calls = readFileSync(join(dir, "calls"), "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  assert.deepEqual(
-    calls,
-    [query, "contacts://abc"].map((arg) => ["0", "0", "0", null, null, null, arg]),
-  );
+  assert.deepEqual(calls, [
+    ["0", "0", "0", null, [], null, query],
+    ["0", "0", "0", null, [], null, "--kind=audio"],
+    ["0", "0", "0", null, [], null, "contacts://abc"],
+  ]);
 });
 
 test("nonzero eidx exit reports stderr without echoing the command line", async (t) => {
