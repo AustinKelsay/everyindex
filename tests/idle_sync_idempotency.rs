@@ -646,7 +646,7 @@ fn v5_people_backfill_is_readonly_safe_and_reuses_all_completed_stages() {
     assert_eq!(ro.stats().unwrap().schema_version, 5);
     drop(ro);
     let mut upgraded = Catalog::open(&path).unwrap();
-    assert_eq!(upgraded.stats().unwrap().schema_version, 6);
+    assert_eq!(upgraded.stats().unwrap().schema_version, 7);
     assert!(matches!(
         upgraded.search(&query),
         Err(CatalogError::PeopleSyncRequired)

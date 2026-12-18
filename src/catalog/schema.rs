@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 6;
+pub const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS participant_words (
     PRIMARY KEY(participant_id, word)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_participant_word ON participant_words(word, participant_id);
+
+-- Verified RFC 5322 outer-header Message-IDs for Apple Mail message Items.
+CREATE TABLE IF NOT EXISTS mail_metadata (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_metadata_coverage (
+    source_id INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS segments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -300,7 +310,12 @@ pub(super) fn initialize_schema_if_needed(conn: &Connection) -> rusqlite::Result
         [],
         |row| row.get(0),
     )?;
-    if version >= CURRENT_SCHEMA_VERSION && has_items_table {
+    let has_mail_metadata_coverage: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_metadata_coverage')",
+        [],
+        |row| row.get(0),
+    )?;
+    if version >= CURRENT_SCHEMA_VERSION && has_items_table && has_mail_metadata_coverage {
         return Ok(());
     }
     conn.execute_batch(SCHEMA_SQL)?;

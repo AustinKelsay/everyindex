@@ -26,6 +26,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0019](0019-reminders-eventkit-vtodo.md) | Accepted | Independently authorized macOS Reminders and portable iCalendar tasks share one read-only Source kind and date projection. | `src/connector/reminders.rs`, `native/apple_eventkit.m` |
 | [0020](0020-pure-rust-office-and-ebook-interpreters.md) | Accepted | Pure-Rust, decompression-bounded **Interpreters** extract `.docx`, `.xlsx`, `.pptx`, `.epub`, and `.rtf` as `document_text` under wire-stable `ItemMediaKind::Text`. | `src/interpreter/document/`, `src/catalog/backfill.rs` |
 | [0021](0021-multi-browser-and-gecko-profile-discovery.md) | Accepted | Expand `BrowserConnector` with read-only Firefox/Zen `places.sqlite` support and cross-platform multi-profile discovery across 11 major desktop browsers. | `src/connector/browser.rs`, `src/cli/doctor.rs`, `src/cli/setup.rs` |
+| [0022](0022-mail-message-id-provenance.md) | Accepted | Store verified RFC 5322 outer-header Mail `Message-ID`s in Catalog v7 `mail_metadata` and expose `PeekResult.message_id`, while flattening decoded newlines in rendered Mail headers. | `src/connector/apple_mail/message_id.rs`, `src/catalog/schema.rs`, `src/catalog/peek.rs`, `src/peer/client.rs` |
 
 ✎ = has an Amendments / Current State section.
 

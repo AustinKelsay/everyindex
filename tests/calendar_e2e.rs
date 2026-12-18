@@ -292,7 +292,7 @@ fn live_calendar_reconciles_only_complete_authorized_snapshots() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(catalog.stats().unwrap().schema_version, 6);
+    assert_eq!(catalog.stats().unwrap().schema_version, 7);
 }
 
 #[cfg(target_os = "macos")]

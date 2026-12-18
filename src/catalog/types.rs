@@ -880,6 +880,9 @@ pub struct PeekResult {
     /// Stored width, height, duration, sound and format, once the `media_facts` stage ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaFacts>,
+    /// Verified RFC 5322 `Message-ID` from the outer Mail header, when present on an active Mail message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub segment: Option<PeekSegment>,
     pub excerpts: Vec<PeekExcerpt>,

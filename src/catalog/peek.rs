@@ -64,6 +64,14 @@ impl Catalog {
         let wants_transcript = request.views.contains(&PeekView::Transcript);
         let wants_decisions = request.views.contains(&PeekView::Decisions);
         result.media = self.load_media_facts(result.item_id)?;
+        let (mail_message_id, mail_metadata_covered) = if result.status == ItemStatus::Active
+            && crate::connector::is_mail_message_locator(&result.locator)
+        {
+            self.load_mail_message_id(result.item_id)?
+        } else {
+            (None, false)
+        };
+        result.message_id = mail_message_id;
 
         if resolved_segment.is_none() && wants_keyframe && result.media_kind == ItemMediaKind::Video
         {
@@ -118,8 +126,23 @@ impl Catalog {
                 if wants_transcript && kind == InterpretationKind::Transcript.as_str() {
                     continue;
                 }
-                let total_chars = content.chars().count();
-                let text: String = content
+                let display_content = if crate::connector::is_mail_message_locator(&result.locator)
+                    && (kind == InterpretationKind::Text.as_str()
+                        || kind == InterpretationKind::LocatorSummary.as_str())
+                {
+                    std::borrow::Cow::Owned(
+                        crate::connector::apple_mail::message_id::sanitize_rendered_mail_text(
+                            &content,
+                            result.modified_ms.saturating_mul(1_000_000),
+                            result.message_id.as_deref(),
+                            mail_metadata_covered,
+                        ),
+                    )
+                } else {
+                    std::borrow::Cow::Borrowed(content.as_str())
+                };
+                let total_chars = display_content.chars().count();
+                let text: String = display_content
                     .chars()
                     .skip(request.offset)
                     .take(max_chars)
@@ -338,6 +361,45 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
+    /// Loads the stored outer-header `Message-ID` for an active Mail message along with whether
+    /// its Source has completed v7 `mail_metadata` coverage, returning `(None, false)` cleanly
+    /// on un-migrated read-only v6 Catalogs.
+    fn load_mail_message_id(&self, item_id: i64) -> Result<(Option<String>, bool)> {
+        let has_table: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_metadata')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_table {
+            return Ok((None, false));
+        }
+        let message_id: Option<String> = self
+            .conn
+            .prepare_cached("SELECT message_id FROM mail_metadata WHERE item_id = ?1")?
+            .query_row(params![item_id], |row| row.get(0))
+            .optional()?;
+        let has_coverage_table: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_metadata_coverage')",
+            [],
+            |row| row.get(0),
+        )?;
+        let covered = if has_coverage_table {
+            self.conn
+                .prepare_cached(
+                    "SELECT EXISTS(
+                         SELECT 1
+                         FROM items i
+                         JOIN mail_metadata_coverage c ON c.source_id = i.source_id
+                         WHERE i.id = ?1
+                     )",
+                )?
+                .query_row(params![item_id], |row| row.get(0))?
+        } else {
+            false
+        };
+        Ok((message_id, covered))
+    }
+
     pub(super) fn load_item_for_peek_by_id(&self, item_id: i64) -> Result<Option<PeekResult>> {
         self.conn
             .query_row(
@@ -382,6 +444,7 @@ impl Catalog {
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
                         media: None,
+                        message_id: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,
@@ -438,6 +501,7 @@ impl Catalog {
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
                         media: None,
+                        message_id: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,

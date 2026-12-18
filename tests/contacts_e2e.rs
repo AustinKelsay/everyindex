@@ -380,7 +380,7 @@ fn contacts_resolve_chat_days_attachments_and_mail_only_at_query_time() {
     run(home, &["source", "remove", "people"]);
     assert!(catalog.search(&with("Clara")).unwrap().is_empty());
     assert_eq!(catalog.search(&with("+15550100123")).unwrap().len(), 2);
-    assert_eq!(catalog.stats().unwrap().schema_version, 6);
+    assert_eq!(catalog.stats().unwrap().schema_version, 7);
 }
 
 #[test]
@@ -636,7 +636,7 @@ fn live_sync_alone_resolves_renames_and_deletions_across_mail_and_messages() {
     assert_eq!(count("messages", "--with", "Clara"), 0);
     assert_eq!(count("mail", "--from", "Clara"), 0);
     assert_eq!(count("mail", "--from", "first@example.test"), 1);
-    assert_eq!(catalog.stats().unwrap().schema_version, 6);
+    assert_eq!(catalog.stats().unwrap().schema_version, 7);
 }
 
 #[test]

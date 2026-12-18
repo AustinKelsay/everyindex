@@ -84,6 +84,11 @@ impl Catalog {
         let connector = self.connector_for_source(source)?;
         let (scanned_items, scan_errors) = connector.scan_with_errors()?;
         let people = connector.participants()?;
+        let (message_ids, legacy_hashes) = if source.kind == SourceKind::AppleMail {
+            (connector.message_ids()?, connector.legacy_content_hashes()?)
+        } else {
+            (HashMap::new(), HashMap::new())
+        };
         let existing_items = self.load_existing_items(source.id)?;
         let mut runs_cache = self.load_interpreter_runs_for_source(source.id)?;
         let items_with_segments = self.load_item_ids_with_segments(source.id)?;
@@ -143,10 +148,14 @@ impl Catalog {
                 };
 
                 if let Some(existing) = existing_items.get(&scanned.locator) {
-                    if existing.status == ItemStatus::Active
+                    let unchanged_cloud_legacy = existing.status == ItemStatus::Active
+                        && legacy_hashes.get(&scanned.locator).map(String::as_str)
+                            == Some(existing.content_hash.as_str());
+                    if (existing.status == ItemStatus::Active
                         && existing.size_bytes == scanned.size_bytes
                         && existing.modified_ns == scanned.modified_ns
-                        && existing.content_hash == content_hash
+                        && existing.content_hash == content_hash)
+                        || unchanged_cloud_legacy
                     {
                         if items_with_segments.contains(&existing.id) {
                             let tx = self.conn.transaction()?;
@@ -258,10 +267,15 @@ impl Catalog {
                 let unchanged_by_hash_hint = existing.status == ItemStatus::Active
                     && existing.size_bytes == scanned.size_bytes
                     && scanned.content_hash_hint.as_deref() == Some(existing.content_hash.as_str());
+                let unchanged_by_legacy_hint = existing.status == ItemStatus::Active
+                    && legacy_hashes.get(&scanned.locator).map(String::as_str)
+                        == Some(existing.content_hash.as_str());
 
-                if unchanged_by_hash_hint || (unchanged_stat && scanned.content_hash_hint.is_none())
+                if unchanged_by_hash_hint
+                    || unchanged_by_legacy_hint
+                    || (unchanged_stat && scanned.content_hash_hint.is_none())
                 {
-                    if !unchanged_stat {
+                    if !unchanged_stat && !unchanged_by_legacy_hint {
                         metadata_only_updates.push((
                             existing.id,
                             scanned.size_bytes,
@@ -281,7 +295,7 @@ impl Catalog {
                     if outcome.updated || metadata_changed {
                         report.updated += 1;
                     } else if !outcome.had_error {
-                        if unchanged_stat {
+                        if unchanged_stat || unchanged_by_legacy_hint {
                             skipped_ids.push(existing.id);
                         }
                         report.skipped += 1;
@@ -435,19 +449,14 @@ impl Catalog {
 
         // Batch all idle/metadata/stale/legacy-marker updates + source timestamp in ONE transaction.
         let tx = self.conn.transaction()?;
-        if !skipped_ids.is_empty() {
-            let mut stmt =
-                tx.prepare_cached("UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2")?;
-            for item_id in skipped_ids {
-                stmt.execute(params![now, item_id])?;
-            }
-        }
+        let mut participants_changed = false;
+        let mut mail_metadata_changed = false;
         if !metadata_only_updates.is_empty() {
             let mut stmt = tx.prepare_cached(
                 "UPDATE items SET size_bytes = ?1, modified_ns = ?2, last_seen_at_ms = ?3 WHERE id = ?4",
             )?;
-            for (item_id, size_bytes, modified_ns) in metadata_only_updates {
-                stmt.execute(params![size_bytes as i64, modified_ns, now, item_id])?;
+            for (item_id, size_bytes, modified_ns) in &metadata_only_updates {
+                stmt.execute(params![*size_bytes as i64, *modified_ns, now, *item_id])?;
             }
         }
         if !stale_ids.is_empty() {
@@ -458,7 +467,7 @@ impl Catalog {
             drop(stmt);
             // Stale Items drop out of search, so their dense chunks and vectors (and the
             // stage marker, so a reactivated Item re-embeds) go with them.
-            for item_id in stale_ids {
+            for &item_id in &stale_ids {
                 tx.execute("DELETE FROM item_participants WHERE item_id = ?", [item_id])?;
                 invalidate_item_text_embedding(&tx, item_id)?;
                 if matches!(source.kind, SourceKind::Calendar | SourceKind::Reminders) {
@@ -466,7 +475,7 @@ impl Catalog {
                     tx.execute("DELETE FROM media_facts WHERE item_id=?", [item_id])?;
                 }
                 // Notes can be locked and messages can be retracted.
-                // Keep the stale locator, but never return the old body from Peek.
+                // Keep the stale locator, but never return the old body or Message-ID from Peek.
                 if matches!(
                     source.kind,
                     SourceKind::AppleNotes
@@ -476,6 +485,9 @@ impl Catalog {
                         | SourceKind::Calendar
                         | SourceKind::Reminders
                 ) {
+                    if source.kind == SourceKind::AppleMail {
+                        tx.execute("DELETE FROM mail_metadata WHERE item_id = ?1", [item_id])?;
+                    }
                     replace_item_segments(&tx, item_id, &[])?;
                     clear_item_level_interpretations(&tx, item_id)?;
                     clear_item_embeddings(&tx, item_id)?;
@@ -490,9 +502,13 @@ impl Catalog {
                 | SourceKind::Contacts
                 | SourceKind::Calendar
         ) {
-            refresh_participants(&tx, source.id, people)?;
+            participants_changed = refresh_participants(&tx, source.id, people)?;
         }
-        if !runs_cache.pending_markers.is_empty() {
+        if source.kind == SourceKind::AppleMail {
+            mail_metadata_changed = refresh_mail_metadata(&tx, source.id, message_ids)?;
+        }
+        let had_pending_markers = !runs_cache.pending_markers.is_empty();
+        if had_pending_markers {
             let mut stmt = tx.prepare_cached(
                 "INSERT OR REPLACE INTO interpreter_runs (
                      item_id, stage, interpreter_name, interpreter_version, updated_at_ms
@@ -502,10 +518,28 @@ impl Catalog {
                 stmt.execute(params![item_id, stage.as_str(), name, version, now])?;
             }
         }
-        tx.execute(
-            "UPDATE sources SET last_synced_at_ms = ?1 WHERE id = ?2",
-            params![now, source.id],
-        )?;
+        let genuinely_idle_mail = source.kind == SourceKind::AppleMail
+            && source.last_synced_at_ms.is_some()
+            && report.indexed == 0
+            && report.updated == 0
+            && metadata_only_updates.is_empty()
+            && stale_ids.is_empty()
+            && !had_pending_markers
+            && !participants_changed
+            && !mail_metadata_changed;
+        if !genuinely_idle_mail {
+            if !skipped_ids.is_empty() {
+                let mut stmt =
+                    tx.prepare_cached("UPDATE items SET last_seen_at_ms = ?1 WHERE id = ?2")?;
+                for item_id in skipped_ids {
+                    stmt.execute(params![now, item_id])?;
+                }
+            }
+            tx.execute(
+                "UPDATE sources SET last_synced_at_ms = ?1 WHERE id = ?2",
+                params![now, source.id],
+            )?;
+        }
         tx.commit()?;
 
         // Opt-in `--semantic` stage: embeds stored text only, so it needs no Connector.
@@ -1271,8 +1305,9 @@ fn refresh_participants(
     tx: &rusqlite::Transaction<'_>,
     source_id: i64,
     mut people: crate::connector::Participants,
-) -> Result<()> {
+) -> Result<bool> {
     use std::collections::{BTreeMap, BTreeSet};
+    let mut changed = false;
     let mut items =
         tx.prepare("SELECT id, locator FROM items WHERE source_id=? AND status='active'")?;
     let mut current =
@@ -1329,6 +1364,7 @@ fn refresh_participants(
                 continue;
             }
         }
+        changed = true;
         clear.execute([id])?;
         for ((role, handle), display) in expected {
             let key = display.as_deref().map(crate::connector::name_key);
@@ -1341,15 +1377,65 @@ fn refresh_participants(
             }
         }
     }
-    tx.execute(
+    let inserted_coverage = tx.execute(
         "INSERT OR IGNORE INTO participant_coverage(source_id) VALUES(?)",
         [source_id],
     )?;
-    Ok(())
+    Ok(changed || inserted_coverage > 0)
 }
 
 fn name_words(key: &str) -> impl Iterator<Item = String> + '_ {
     key.split(|c: char| !c.is_alphanumeric())
         .filter(move |t| !t.is_empty() && *t != key)
         .map(str::to_owned)
+}
+
+/// Synchronizes verified outer-header `Message-ID`s for active Apple Mail message Items
+/// independently of content hashes so v6->v7 upgrades backfill unchanged messages without
+/// re-running Interpreters or rewriting unchanged rows on idle Syncs.
+fn refresh_mail_metadata(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    mut message_ids: HashMap<String, String>,
+) -> Result<bool> {
+    let mut changed = false;
+    let mut active = tx.prepare(
+        "SELECT i.id, i.locator, m.message_id
+         FROM items i
+         LEFT JOIN mail_metadata m ON m.item_id = i.id
+         WHERE i.source_id = ?1 AND i.status = 'active'",
+    )?;
+    let mut upsert = tx.prepare(
+        "INSERT INTO mail_metadata(item_id, message_id) VALUES(?1, ?2)
+         ON CONFLICT(item_id) DO UPDATE SET message_id = excluded.message_id",
+    )?;
+    let mut clear = tx.prepare("DELETE FROM mail_metadata WHERE item_id = ?1")?;
+
+    let rows: Vec<(i64, String, Option<String>)> = active
+        .query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item_id, locator, existing) in rows {
+        let expected = message_ids.remove(&locator).and_then(|raw| {
+            crate::connector::is_mail_message_locator(&locator)
+                .then(|| crate::connector::parse_rfc5322_message_id(raw.as_bytes()))
+                .flatten()
+        });
+        if existing == expected {
+            continue;
+        }
+        changed = true;
+        match expected {
+            Some(id) => {
+                upsert.execute(params![item_id, id])?;
+            }
+            None => {
+                clear.execute([item_id])?;
+            }
+        }
+    }
+    let inserted_coverage = tx.execute(
+        "INSERT OR IGNORE INTO mail_metadata_coverage(source_id) VALUES(?1)",
+        [source_id],
+    )?;
+    Ok(changed || inserted_coverage > 0)
 }
