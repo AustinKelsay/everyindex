@@ -245,12 +245,8 @@ pub(crate) fn sanitize_rendered_mail_text(
     if !content.starts_with("Mailbox: ") {
         return content.to_owned();
     }
-    let (header_block, body_suffix) = split_legacy_mail_header_block(
-        content,
-        item_modified_ns,
-        verified_message_id,
-        mail_metadata_covered,
-    );
+    let (header_block, body_suffix) =
+        split_legacy_mail_header_block(content, item_modified_ns, verified_message_id);
     let lines: Vec<&str> = header_block.split('\n').collect();
     let ranks: Vec<Option<usize>> = lines
         .iter()
@@ -329,7 +325,6 @@ fn split_legacy_mail_header_block<'a>(
     content: &'a str,
     item_modified_ns: i64,
     verified_message_id: Option<&str>,
-    mail_metadata_covered: bool,
 ) -> (&'a str, Option<&'a str>) {
     let Some(mut header_end) = content.find("\n\n") else {
         return (content, None);
@@ -379,13 +374,11 @@ fn split_legacy_mail_header_block<'a>(
             .unwrap_or("");
 
         // Evidence 1: Legacy v6 `Date:` decoded with blank line(s) followed by a synthetic
-        // `Message-ID:` line (which broke v6 RFC 2822 Date parsing -> `item_modified_ns == 0`).
+        // `Message-ID:` line (which broke v6 RFC 2822 Date parsing -> `item_modified_ns == 0`,
+        // even though the `Date:` line itself is valid RFC 2822).
         let leaked_after_unparsed_date = max_seen_rank == 5
             && item_modified_ns == 0
-            && (is_unparsed_rfc2822_date_line(last_nonempty_header)
-                || (mail_metadata_covered
-                    && verified_message_id.is_none()
-                    && last_nonempty_header.starts_with("Date: ")))
+            && is_unparsed_rfc2822_date_line(last_nonempty_header)
             && para.split('\n').any(|line| {
                 line.strip_prefix("Message-ID: ").is_some_and(|val| {
                     verified_message_id.is_none()
@@ -413,7 +406,16 @@ fn split_legacy_mail_header_block<'a>(
                     .is_some_and(|ns| ns / 1_000_000 == item_modified_ns / 1_000_000)
             });
 
-        if leaked_after_unparsed_date || ends_with_verified_msg_id || contains_matching_date {
+        // Evidence 4: Legacy decoded `Subject:` pushed `From:` (and any following strictly
+        // increasing rendered headers) past a blank line.
+        let pushed_from_after_subject =
+            max_seen_rank < 2 && para_ends_with_strict_header_tail(para, 2);
+
+        if leaked_after_unparsed_date
+            || ends_with_verified_msg_id
+            || contains_matching_date
+            || pushed_from_after_subject
+        {
             header_end = next_end;
             continue;
         }
@@ -425,6 +427,27 @@ fn split_legacy_mail_header_block<'a>(
     } else {
         (&content[..header_end], Some(&content[header_end..]))
     }
+}
+
+fn para_ends_with_strict_header_tail(para: &str, start_rank: usize) -> bool {
+    let lines: Vec<&str> = para
+        .split('\n')
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let Some(pos) = lines
+        .iter()
+        .position(|line| rendered_header_rank(line) == Some(start_rank))
+    else {
+        return false;
+    };
+    let mut prev = start_rank;
+    for line in &lines[pos + 1..] {
+        match rendered_header_rank(line) {
+            Some(rank) if rank > prev => prev = rank,
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn parsed_rfc2822_date_ns(line: &str) -> Option<i64> {
@@ -788,6 +811,18 @@ mod tests {
         assert_eq!(
             sanitized_double,
             "Mailbox: Mail\nSubject: Synthetic\nFrom: a@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000 Message-ID: <unrelated@example.org>\n\nBody\n"
+        );
+        // Intact message with unparseable Date + quoted Message-ID in body keeps body intact.
+        let unparseable_date_body = "Mailbox: Mail\nSubject: Intact\nFrom: a@example.org\nDate: not-a-date\n\nQuoted:\nMessage-ID: <quoted@example.org>\n\nEnd\n";
+        assert_eq!(
+            sanitize_rendered_mail_text(unparseable_date_body, 0, None, true),
+            unparseable_date_body
+        );
+        // Legacy decoded Subject pushing From: past a blank line folds synthetic Message-ID into Subject.
+        let subject_split = "Mailbox: Mail\nSubject: Rehearsal\n\nMessage-ID: <synthetic@example.org>\nFrom: a@example.org\n\nBody\n";
+        assert_eq!(
+            sanitize_rendered_mail_text(subject_split, 0, None, false),
+            "Mailbox: Mail\nSubject: Rehearsal Message-ID: <synthetic@example.org>\nFrom: a@example.org\n\nBody\n"
         );
     }
 }
