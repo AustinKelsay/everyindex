@@ -139,6 +139,7 @@ flowchart TB
   | --- | --- | --- |
   | `OcrInterpreter` | `AppleVisionOcrInterpreter` | Native Objective-C (`native/apple_vision_ocr.m`, built by `build.rs`) |
   | `PdfInterpreter` | `PdftotextInterpreter` | Poppler `pdftotext` |
+  | `PdfPageRenderer` | `PdftoppmRenderer` | Poppler `pdftoppm` (`-png -scale-to 2048 -f 1 -l 20`), scanned-PDF OCR fallback (`pdf-ocr-v1`, ADR 0023) |
   | `VisualEmbeddingInterpreter` | `ClipstralSubprocessInterpreter` | `uv` + `mlx-vlm` helper (`helpers/clipstral/`), 1024-d, default preset `8bit` |
   | `SpeechInterpreter` | `WhisperCliSpeechInterpreter`, `CommandSpeechInterpreter` | `whisper-cli` (whisper.cpp) with `-mc 0 -sns`, or any JSON-span command |
   | `TextEmbeddingInterpreter` | `OllamaTextEmbeddingInterpreter` | Local Ollama `/api/embed`, default `qwen3-embedding:0.6b` (1,024-d), on by default (`--no-semantic` / `EIDX_SEMANTIC=0` to turn off, `--semantic-model` to swap); when it is not explicitly requested, Sync probes it once and skips the stage with a note if it is unavailable |

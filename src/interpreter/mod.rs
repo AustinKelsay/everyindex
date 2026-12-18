@@ -32,7 +32,7 @@ pub use decision::{
 };
 pub use document::{DocumentFormat, DocumentInterpreter};
 pub use ocr::AppleVisionOcrInterpreter;
-pub use pdf::PdftotextInterpreter;
+pub use pdf::{MAX_PDF_OCR_PAGES, PdfPageRenderer, PdftoppmRenderer, PdftotextInterpreter};
 pub use semantic::{
     CHUNK_CHARS, CHUNK_OVERLAP_CHARS, DEFAULT_SEMANTIC_MODEL, HEAD_TEXT_CHARS, MAX_CHUNKS_PER_ITEM,
     OllamaTextEmbeddingInterpreter, TEXT_CHUNKING_VERSION, TEXT_EMBEDDING_DIM,
@@ -159,6 +159,7 @@ pub struct InterpreterSuite {
     document: DocumentInterpreter,
     ocr: Box<dyn OcrInterpreter>,
     pdf: Box<dyn PdfInterpreter>,
+    pdf_renderer: Option<Box<dyn PdfPageRenderer>>,
     visual: Option<Box<dyn VisualEmbeddingInterpreter>>,
     speech: Option<Box<dyn SpeechInterpreter>>,
     text_embedding: Option<Arc<dyn TextEmbeddingInterpreter>>,
@@ -171,6 +172,7 @@ impl InterpreterSuite {
             Box::new(AppleVisionOcrInterpreter::new()),
             Box::new(PdftotextInterpreter::new()),
         )
+        .with_pdf_page_renderer(Box::new(PdftoppmRenderer::new()))
     }
 
     pub fn new(ocr: Box<dyn OcrInterpreter>, pdf: Box<dyn PdfInterpreter>) -> Self {
@@ -179,6 +181,7 @@ impl InterpreterSuite {
             document: DocumentInterpreter::new(),
             ocr,
             pdf,
+            pdf_renderer: None,
             visual: None,
             speech: None,
             text_embedding: None,
@@ -196,6 +199,20 @@ impl InterpreterSuite {
 
     pub fn pdf(&self) -> &dyn PdfInterpreter {
         self.pdf.as_ref()
+    }
+
+    pub fn with_pdf_page_renderer(mut self, renderer: Box<dyn PdfPageRenderer>) -> Self {
+        self.pdf_renderer = Some(renderer);
+        self
+    }
+
+    pub fn pdf_renderer(&self) -> Option<&dyn PdfPageRenderer> {
+        self.pdf_renderer.as_deref()
+    }
+
+    /// True iff both OCR and a PDF page renderer are available for scanned-PDF OCR fallback.
+    pub fn pdf_ocr_available(&self) -> bool {
+        self.ocr.available() && self.pdf_renderer.as_ref().is_some_and(|r| r.available())
     }
 
     pub fn with_visual(mut self, visual: Box<dyn VisualEmbeddingInterpreter>) -> Self {

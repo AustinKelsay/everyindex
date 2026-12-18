@@ -759,6 +759,12 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             "Install Poppler for PDF text extraction: `brew install poppler`.",
         ),
         check_binary(
+            "pdftoppm",
+            Path::new("pdftoppm"),
+            &["-v"],
+            "Install Poppler for scanned PDF OCR fallback: `brew install poppler`.",
+        ),
+        check_binary(
             "ffmpeg",
             Path::new("ffmpeg"),
             &["-version"],

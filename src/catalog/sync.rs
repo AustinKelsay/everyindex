@@ -24,7 +24,7 @@ use crate::connector::{
 };
 use crate::interpreter::{
     AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite,
-    VideoSegmentSpec, document, markdown, plan_segments, probe_media,
+    MAX_PDF_OCR_PAGES, VideoSegmentSpec, document, markdown, pdf, plan_segments, probe_media,
 };
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
@@ -823,6 +823,41 @@ fn compute_item_outputs(
         }
     };
     let mut interpretations: Vec<_> = interpretation.into_iter().collect();
+    if scanned.media_kind == ItemMediaKind::Pdf
+        && let Some(renderer) = interpreters.pdf_renderer()
+        && interpreters.pdf_ocr_available()
+        && interpretations.first().is_some_and(|i| {
+            i.kind == InterpretationKind::PdfText && pdf::needs_ocr_fallback(&i.content)
+        })
+    {
+        match pdf::extract_pdf_ocr_text(local_path, renderer, interpreters.ocr(), MAX_PDF_OCR_PAGES)
+        {
+            Ok(ocr_text) => {
+                if !ocr_text.trim().is_empty() {
+                    let ocr = interpreters.ocr();
+                    let ocr_version = effective_stage_version(
+                        ItemMediaKind::Pdf,
+                        InterpreterStage::Ocr,
+                        ocr.version(),
+                    );
+                    interpretations.retain(|i| i.kind != InterpretationKind::PdfText);
+                    interpretations.push(Interpretation {
+                        interpreter_name: ocr.name().to_string(),
+                        interpreter_version: ocr_version,
+                        kind: InterpretationKind::Ocr,
+                        content: ocr_text,
+                    });
+                }
+            }
+            Err(err) => {
+                errors.push(SyncItemError {
+                    locator: scanned.locator.clone(),
+                    message: err.to_string(),
+                });
+                return None;
+            }
+        }
+    }
     if markdown::eligible(scanned)
         && let Some(text) = interpretations.first()
         && let Some(metadata) = markdown::extract(&text.content)
@@ -1195,6 +1230,7 @@ fn clear_item_interpreter_runs(
 /// (`AGENTS.md` Interpreter versioning invariant), without invalidating unchanged image items.
 const VIDEO_OCR_PIPELINE_TAG: &str = "video-ocr-v3";
 const VIDEO_VISUAL_PIPELINE_TAG: &str = "video-frames-v2";
+const PDF_OCR_PIPELINE_TAG: &str = "pdf-ocr-v1";
 
 pub(super) fn effective_stage_version(
     media_kind: ItemMediaKind,
@@ -1204,6 +1240,9 @@ pub(super) fn effective_stage_version(
     match (media_kind, stage) {
         (ItemMediaKind::Video, InterpreterStage::Ocr) => {
             format!("{base_version}+{VIDEO_OCR_PIPELINE_TAG}")
+        }
+        (ItemMediaKind::Pdf, InterpreterStage::Ocr) => {
+            format!("{base_version}+{PDF_OCR_PIPELINE_TAG}")
         }
         (ItemMediaKind::Video, InterpreterStage::Visual) => {
             format!("{base_version}+{VIDEO_VISUAL_PIPELINE_TAG}")
@@ -1253,6 +1292,19 @@ fn record_completed_interpreter_runs(
                 pdf.version(),
                 now_ms,
             )?;
+            if interpreters.pdf_ocr_available() {
+                let ocr = interpreters.ocr();
+                let ocr_version =
+                    effective_stage_version(media_kind, InterpreterStage::Ocr, ocr.version());
+                record_interpreter_run(
+                    tx,
+                    item_id,
+                    InterpreterStage::Ocr,
+                    ocr.name(),
+                    &ocr_version,
+                    now_ms,
+                )?;
+            }
         }
         ItemMediaKind::Image | ItemMediaKind::Video if interpreters.ocr().available() => {
             let ocr = interpreters.ocr();
