@@ -18,6 +18,9 @@ pub(crate) const SPEECH_TIMEOUT: Duration = Duration::from_secs(600);
 pub(crate) const RCLONE_LIST_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const RCLONE_COPY_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const CLIPSTRAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+/// Hard cap on captured subprocess `stderr` (and diagnostic `stdout` for file-writing commands)
+/// so noisy/corrupt media or PDF tool loops cannot exhaust RAM.
+const MAX_SUBPROCESS_DIAG_BYTES: usize = 256 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum SubprocessError {
@@ -188,7 +191,7 @@ pub(crate) fn run_command_with_timeout_and_dir_cap(
     timeout: Duration,
     dir_cap: Option<(&Path, u64)>,
 ) -> Result<Output, SubprocessError> {
-    run_command_impl(cmd, timeout, dir_cap, None)
+    run_command_impl(cmd, timeout, dir_cap, Some(MAX_SUBPROCESS_DIAG_BYTES))
 }
 
 fn read_pipe_bounded(mut pipe: impl Read, max_bytes: Option<usize>) -> Vec<u8> {
@@ -243,7 +246,7 @@ fn run_command_impl(
     });
     let stderr_thread = thread::spawn(move || {
         let buf = match stderr_pipe {
-            Some(pipe) => read_pipe_bounded(pipe, None),
+            Some(pipe) => read_pipe_bounded(pipe, Some(MAX_SUBPROCESS_DIAG_BYTES)),
             None => Vec::new(),
         };
         let _ = stderr_tx.send(buf);
@@ -321,6 +324,22 @@ fn run_command_impl(
     // Both channels delivered their buffers above, so the reader threads have already exited.
     let _ = stdout_thread.join();
     let _ = stderr_thread.join();
+    // Final post-exit directory cap check closes the window between the last poll tick and exit.
+    if let Some((dir, max_bytes)) = dir_cap {
+        match directory_file_bytes(dir) {
+            Ok(bytes) if bytes > max_bytes => {
+                return Err(SubprocessError::Io(io::Error::other(format!(
+                    "transfer exceeded maximum allowed size of {max_bytes} bytes"
+                ))));
+            }
+            Ok(_) => {}
+            Err(err) => {
+                return Err(SubprocessError::Io(io::Error::other(format!(
+                    "failed inspecting temporary transfer directory size: {err}"
+                ))));
+            }
+        }
+    }
     Ok(Output {
         status,
         stdout,
@@ -565,5 +584,25 @@ mod tests {
         );
         assert_eq!(out.stdout.len(), 1025);
         assert!(out.stdout.iter().all(|&b| b == b'A'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_with_timeout_and_dir_cap_enforces_cap_even_on_fast_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let out_file = dir.path().join("big.bin");
+        let mut cmd = Command::new("python3");
+        cmd.args([
+            "-c",
+            "import sys; open(sys.argv[1], 'wb').write(b'x' * 4096)",
+            out_file.to_str().unwrap(),
+        ]);
+        let err = run_command_with_timeout_and_dir_cap(
+            &mut cmd,
+            Duration::from_secs(5),
+            Some((dir.path(), 1024)),
+        )
+        .expect_err("fast exit writing past dir cap must still fail");
+        assert!(err.to_string().contains("exceeded maximum allowed size"));
     }
 }

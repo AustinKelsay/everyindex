@@ -227,13 +227,12 @@ impl Catalog {
                             InterpreterStage::Ocr,
                             ocr.version(),
                         );
-                        let already_ocred =
-                            runs_cache.has_current(
-                                item_id,
-                                InterpreterStage::Ocr,
-                                ocr.name(),
-                                &ocr_version,
-                            ) && self.count_item_interpretations(item_id, "ocr", false)? > 0;
+                        let already_ocred = runs_cache.has_current(
+                            item_id,
+                            InterpreterStage::Ocr,
+                            ocr.name(),
+                            &ocr_version,
+                        ) && !self.item_has_non_empty_pdf_text(item_id)?;
                         if !already_ocred {
                             match pdf::extract_pdf_ocr_text(
                                 local_path,
@@ -440,6 +439,11 @@ impl Catalog {
         } else {
             0
         };
+        let existing_any_pdf_ocr = if pdf_output.is_some() {
+            self.count_item_interpretations(item_id, "ocr", false)?
+        } else {
+            0
+        };
         let existing_pdf_ocr_state: Option<(Option<String>, i64, bool)> =
             if pdf_ocr_action.is_some() {
                 let prev_ocr: Option<String> = self
@@ -569,6 +573,7 @@ impl Catalog {
                     any_updated = true;
                 }
             } else if !content.trim().is_empty() || existing_any_pdf > 0 {
+                let non_empty_pdf = !pdf::needs_ocr_fallback(&content);
                 let interp = Interpretation {
                     interpreter_name: pdf.name().to_string(),
                     interpreter_version: pdf.version().to_string(),
@@ -582,6 +587,11 @@ impl Catalog {
                     Some(&interp),
                     now_ms,
                 )?;
+                // Always clear any prior scanned-PDF `ocr` fallback once native `pdf_text` exists,
+                // even when PDF OCR is unavailable on this host (e.g. Linux or missing Poppler).
+                if non_empty_pdf && existing_any_pdf_ocr > 0 {
+                    clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Ocr)?;
+                }
                 any_updated = true;
             }
         }
@@ -643,6 +653,13 @@ impl Catalog {
                     } else if prev_ocr.is_some() {
                         if existing_any_pdf > 0 || prev_summary > 0 {
                             clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Ocr)?;
+                            any_updated = true;
+                        } else if prev_ocr.as_deref() == Some("") {
+                            tx.execute(
+                                "UPDATE interpretations SET interpreter_name=?1, interpreter_version=?2
+                                 WHERE item_id=?3 AND segment_id IS NULL AND kind='ocr'",
+                                params![ocr.name(), ocr_version, item_id],
+                            )?;
                         } else {
                             // Keep an empty row so filename lookup via `interpretations_fts` survives.
                             let interp = Interpretation {
@@ -658,8 +675,8 @@ impl Catalog {
                                 Some(&interp),
                                 now_ms,
                             )?;
+                            any_updated = true;
                         }
-                        any_updated = true;
                     }
                 }
             }
@@ -1037,9 +1054,6 @@ impl Catalog {
                 Ok(true)
             }
             ItemMediaKind::Pdf => {
-                if !interpreters.pdf_ocr_available() {
-                    return Ok(false);
-                }
                 if need_pdf {
                     // `need_pdf` already triggers materialization; Phase 4 reconciles OCR against
                     // the freshly extracted `pdf_text` once it completes.
@@ -1052,6 +1066,9 @@ impl Catalog {
                 );
                 if runs_cache.has_current(item_id, InterpreterStage::Ocr, ocr.name(), &ocr_version)
                 {
+                    return Ok(false);
+                }
+                if !interpreters.pdf_ocr_available() {
                     return Ok(false);
                 }
                 let existing_match: i64 = self

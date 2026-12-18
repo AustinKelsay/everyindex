@@ -221,7 +221,8 @@ fn extract_pdf_ocr_text_bounded(
 
     let mut combined = String::new();
     for page_path in pages.into_iter().take(max_pages) {
-        if combined.len() >= max_bytes {
+        let sep_len = if combined.is_empty() { 0 } else { 2 };
+        if combined.len().saturating_add(sep_len) >= max_bytes {
             break;
         }
         let raw = ocr.extract_text(&page_path)?;
@@ -229,21 +230,24 @@ fn extract_pdf_ocr_text_bounded(
         if trimmed.is_empty() {
             continue;
         }
-        if !combined.is_empty() {
-            if combined.len() + 2 > max_bytes {
-                break;
+        let remaining = max_bytes - combined.len() - sep_len;
+        let end = if trimmed.len() <= remaining {
+            trimmed.len()
+        } else {
+            let mut e = remaining;
+            while e > 0 && !trimmed.is_char_boundary(e) {
+                e -= 1;
             }
+            e
+        };
+        if end == 0 {
+            break;
+        }
+        if sep_len > 0 {
             combined.push_str("\n\n");
         }
-        let remaining = max_bytes - combined.len();
-        if trimmed.len() <= remaining {
-            combined.push_str(trimmed);
-        } else {
-            let mut end = remaining;
-            while end > 0 && !trimmed.is_char_boundary(end) {
-                end -= 1;
-            }
-            combined.push_str(&trimmed[..end]);
+        combined.push_str(&trimmed[..end]);
+        if end < trimmed.len() {
             break;
         }
     }
@@ -268,7 +272,7 @@ fn collect_rendered_pages(out_dir: &Path, max_pages: usize) -> std::io::Result<V
             numbered.push((page_num, entry.path()));
         }
     }
-    numbered.sort_by_key(|(num, _)| *num);
+    numbered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     Ok(numbered
         .into_iter()
         .take(max_pages)
@@ -420,6 +424,28 @@ mod tests {
             extract_pdf_ocr_text_bounded(Path::new("scan.pdf"), &renderer, &ocr2, 10, 30).unwrap();
         assert_eq!(truncated, "Page one text\n\nPage three caf");
         assert_eq!(ocr2.calls.load(Ordering::SeqCst), 3);
+
+        // Exact separator boundary (`len("Page one text") + 2 == 15`) must NOT emit trailing
+        // "\n\n" and must NOT invoke OCR on page 2.
+        let ocr3 = CountingOcr {
+            calls: AtomicUsize::new(0),
+        };
+        let exact_sep =
+            extract_pdf_ocr_text_bounded(Path::new("scan.pdf"), &renderer, &ocr3, 10, 15).unwrap();
+        assert_eq!(exact_sep, "Page one text");
+        assert_eq!(ocr3.calls.load(Ordering::SeqCst), 1);
+
+        // Multi-byte first char exceeding a 1-byte remainder must NOT emit trailing "\n\n".
+        let mb_renderer = StubRenderer {
+            pages: vec!["abc", "élan"],
+        };
+        let ocr4 = CountingOcr {
+            calls: AtomicUsize::new(0),
+        };
+        let mb_fit =
+            extract_pdf_ocr_text_bounded(Path::new("scan.pdf"), &mb_renderer, &ocr4, 10, 6)
+                .unwrap();
+        assert_eq!(mb_fit, "abc");
     }
 
     #[test]

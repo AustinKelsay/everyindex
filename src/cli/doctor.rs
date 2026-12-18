@@ -102,8 +102,9 @@ fn check_apple_vision() -> DoctorCheck {
         DoctorCheck {
             name: "apple_vision_ocr".to_string(),
             status: CheckStatus::Warn,
-            detail: "Apple Vision OCR is macOS-only; image OCR skipped on this platform"
-                .to_string(),
+            detail:
+                "Apple Vision OCR is macOS-only; image and scanned-PDF OCR skipped on this platform"
+                    .to_string(),
             hint: None,
         }
     }

@@ -2,6 +2,7 @@ use everyindex::catalog::{Catalog, PeekRequest, SearchQuery};
 use everyindex::connector::{ItemMediaKind, SourceKind};
 use everyindex::interpreter::{
     InterpreterError, InterpreterSuite, OcrInterpreter, PdfInterpreter, PdfPageRenderer,
+    TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -473,6 +474,250 @@ fn renderer_error_reports_per_item_error_without_blocking_other_pdfs() {
     assert_eq!(r1.errors.len(), 1);
     assert!(r1.errors[0].locator.ends_with("broken.pdf"));
     assert!(r1.errors[0].message.contains("pdftoppm crashed"));
+}
+
+#[test]
+fn pdf_extraction_error_skips_renderer_and_ocr_completely() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("docs");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("encrypted.pdf"), b"%PDF-1.4 encrypted").unwrap();
+
+    let (pdf, _) = MapPdfInterpreter::new(
+        "v1",
+        HashMap::from([("encrypted.pdf".into(), Err("Incorrect password".into()))]),
+    );
+    let (renderer, _, render_calls) = MapPageRenderer::new(
+        true,
+        HashMap::from([("encrypted.pdf".into(), Ok(vec!["Should never run".into()]))]),
+    );
+    let (ocr, _, ocr_calls) = FileReadingOcr::new(true, "ocr-v1");
+    let suite = InterpreterSuite::new(Box::new(ocr), Box::new(pdf))
+        .with_pdf_page_renderer(Box::new(renderer));
+
+    let mut catalog = Catalog::open(dir.path().join("catalog.sqlite")).unwrap();
+    catalog
+        .register_source(
+            SourceKind::LocalFolder,
+            &src.to_string_lossy(),
+            Some("docs"),
+        )
+        .unwrap();
+
+    let report = catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(report.indexed, 0);
+    assert_eq!(report.errors.len(), 1);
+    assert!(report.errors[0].message.contains("Incorrect password"));
+    assert_eq!(render_calls.lock().unwrap().values().sum::<usize>(), 0);
+    assert_eq!(ocr_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn upgraded_pdf_text_clears_stale_ocr_even_when_pdf_ocr_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("docs");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("scan.pdf"), b"%PDF-1.4 scan").unwrap();
+
+    // First sync on a host with PDF OCR: stores `ocr`.
+    let (pdf1, _) = MapPdfInterpreter::new(
+        "v1",
+        HashMap::from([("scan.pdf".into(), Ok(String::new()))]),
+    );
+    let (renderer1, _, _) = MapPageRenderer::new(
+        true,
+        HashMap::from([("scan.pdf".into(), Ok(vec!["Old scanned OCR text".into()]))]),
+    );
+    let (ocr1, _, _) = FileReadingOcr::new(true, "ocr-v1");
+    let suite_with_ocr = InterpreterSuite::new(Box::new(ocr1), Box::new(pdf1))
+        .with_pdf_page_renderer(Box::new(renderer1));
+
+    let mut catalog = Catalog::open(dir.path().join("catalog.sqlite")).unwrap();
+    catalog
+        .register_source(
+            SourceKind::LocalFolder,
+            &src.to_string_lossy(),
+            Some("docs"),
+        )
+        .unwrap();
+    let r1 = catalog.sync_source("docs", &suite_with_ocr).unwrap();
+    assert_eq!(r1.indexed, 1);
+    let hits = catalog
+        .search(&SearchQuery::new("Old scanned OCR"))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    let locator = hits[0].locator.clone();
+
+    // Second sync upgrades PdfInterpreter so native `pdf_text` now succeeds on a host
+    // WITHOUT PDF OCR available (e.g. Linux or missing pdftoppm). Stale `ocr` must be cleared.
+    let (pdf2, _) = MapPdfInterpreter::new(
+        "v2",
+        HashMap::from([("scan.pdf".into(), Ok("Fresh native PDF text layer".into()))]),
+    );
+    let (ocr2, _, _) = FileReadingOcr::new(false, "ocr-v1");
+    let suite_no_ocr = InterpreterSuite::new(Box::new(ocr2), Box::new(pdf2));
+
+    let r2 = catalog.sync_source("docs", &suite_no_ocr).unwrap();
+    assert_eq!(r2.updated, 1);
+    assert_eq!(r2.errors.len(), 0);
+    assert!(
+        catalog
+            .search(&SearchQuery::new("Old scanned OCR"))
+            .unwrap()
+            .is_empty(),
+        "stale OCR text must be removed from FTS5"
+    );
+    let peeked = catalog.peek(&PeekRequest::new(&locator)).unwrap();
+    assert_eq!(peeked.excerpts.len(), 1);
+    assert_eq!(peeked.excerpts[0].kind, "pdf_text");
+    assert_eq!(peeked.excerpts[0].text, "Fresh native PDF text layer");
+}
+
+struct CountingTextEmbedder {
+    embedded_texts: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl CountingTextEmbedder {
+    fn new() -> (Self, Arc<std::sync::Mutex<Vec<String>>>) {
+        let texts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            Self {
+                embedded_texts: Arc::clone(&texts),
+            },
+            texts,
+        )
+    }
+}
+
+impl TextEmbeddingInterpreter for CountingTextEmbedder {
+    fn name(&self) -> &str {
+        "stub_text_embed"
+    }
+
+    fn version(&self) -> &str {
+        "1"
+    }
+
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        let mut log = self.embedded_texts.lock().unwrap();
+        for t in texts {
+            log.push(t.clone());
+        }
+        Ok(texts
+            .iter()
+            .map(|_| {
+                let mut v = vec![0.0f32; TEXT_EMBEDDING_DIM];
+                v[0] = 1.0;
+                v
+            })
+            .collect())
+    }
+
+    fn embed_query(&self, _query: &str) -> Result<Vec<f32>, InterpreterError> {
+        let mut v = vec![0.0f32; TEXT_EMBEDDING_DIM];
+        v[0] = 1.0;
+        Ok(v)
+    }
+}
+
+#[test]
+fn scanned_pdf_backfill_reembeds_scanned_pdf_without_reembedding_digital_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("docs");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("digital.pdf"), b"%PDF-1.4 digital").unwrap();
+    fs::write(src.join("scan.pdf"), b"%PDF-1.4 scan").unwrap();
+
+    // Sync 1 without PDF OCR renderer: digital.pdf gets text embedded, scan.pdf has no text.
+    let (pdf1, _) = MapPdfInterpreter::new(
+        "v1",
+        HashMap::from([
+            ("digital.pdf".into(), Ok("Annual tax return summary".into())),
+            ("scan.pdf".into(), Ok(String::new())),
+        ]),
+    );
+    let (ocr1, _, _) = FileReadingOcr::new(true, "ocr-v1");
+    let (emb1, emb1_log) = CountingTextEmbedder::new();
+    let suite1 =
+        InterpreterSuite::new(Box::new(ocr1), Box::new(pdf1)).with_text_embedding(Box::new(emb1));
+
+    let mut catalog = Catalog::open(dir.path().join("catalog.sqlite")).unwrap();
+    catalog
+        .register_source(
+            SourceKind::LocalFolder,
+            &src.to_string_lossy(),
+            Some("docs"),
+        )
+        .unwrap();
+    let r1 = catalog.sync_source("docs", &suite1).unwrap();
+    assert_eq!(r1.indexed, 2);
+    assert!(
+        emb1_log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.contains("Annual tax return summary"))
+    );
+
+    // Sync 2 enables PDF OCR renderer: ONLY scan.pdf is OCR'd and embedded; digital.pdf is not re-embedded.
+    let (pdf2, _) = MapPdfInterpreter::new(
+        "v1",
+        HashMap::from([
+            ("digital.pdf".into(), Ok("Annual tax return summary".into())),
+            ("scan.pdf".into(), Ok(String::new())),
+        ]),
+    );
+    let (renderer2, _, _) = MapPageRenderer::new(
+        true,
+        HashMap::from([(
+            "scan.pdf".into(),
+            Ok(vec!["Scanned contractor W-9 form".into()]),
+        )]),
+    );
+    let (ocr2, _, _) = FileReadingOcr::new(true, "ocr-v1");
+    let (emb2, emb2_log) = CountingTextEmbedder::new();
+    let suite2 = InterpreterSuite::new(Box::new(ocr2), Box::new(pdf2))
+        .with_pdf_page_renderer(Box::new(renderer2))
+        .with_text_embedding(Box::new(emb2));
+
+    let r2 = catalog.sync_source("docs", &suite2).unwrap();
+    assert_eq!(r2.updated, 1);
+    assert_eq!(r2.skipped, 1);
+    assert_eq!(r2.errors.len(), 0);
+    let embedded_in_r2 = emb2_log.lock().unwrap();
+    assert!(
+        embedded_in_r2
+            .iter()
+            .any(|t| t.contains("Scanned contractor W-9 form")),
+        "backfilled scanned PDF OCR text must be embedded"
+    );
+    assert!(
+        !embedded_in_r2
+            .iter()
+            .any(|t| t.contains("Annual tax return summary")),
+        "digital PDF must NOT be re-embedded during scanned-PDF backfill"
+    );
+}
+
+#[test]
+fn doctor_json_reports_pdftoppm_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_eidx"))
+        .args([
+            "--json",
+            "--catalog",
+            dir.path().join("missing.sqlite").to_str().unwrap(),
+            "doctor",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "doctor exited {:?}", out.status);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let checks = json["checks"].as_array().unwrap();
+    assert!(
+        checks.iter().any(|c| c["name"] == "pdftoppm"),
+        "doctor JSON must report pdftoppm readiness check"
+    );
 }
 
 #[cfg(target_os = "macos")]

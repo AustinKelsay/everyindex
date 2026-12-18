@@ -795,6 +795,7 @@ impl Catalog {
 
 struct ComputedItemOutputs {
     interpretations: Vec<Interpretation>,
+    pdf_ocr_completed: bool,
     media_segments: Vec<VideoSegmentSpec>,
     computed_embeddings: Vec<ComputedEmbedding>,
     computed_transcripts: Vec<AlignedSegmentTranscript>,
@@ -823,39 +824,49 @@ fn compute_item_outputs(
         }
     };
     let mut interpretations: Vec<_> = interpretation.into_iter().collect();
+    let mut pdf_ocr_completed = false;
     if scanned.media_kind == ItemMediaKind::Pdf
         && let Some(renderer) = interpreters.pdf_renderer()
         && interpreters.pdf_ocr_available()
-        && interpretations.first().is_some_and(|i| {
-            i.kind == InterpretationKind::PdfText && pdf::needs_ocr_fallback(&i.content)
-        })
     {
-        match pdf::extract_pdf_ocr_text(local_path, renderer, interpreters.ocr(), MAX_PDF_OCR_PAGES)
-        {
-            Ok(ocr_text) => {
-                if !ocr_text.trim().is_empty() {
-                    let ocr = interpreters.ocr();
-                    let ocr_version = effective_stage_version(
-                        ItemMediaKind::Pdf,
-                        InterpreterStage::Ocr,
-                        ocr.version(),
-                    );
-                    interpretations.retain(|i| i.kind != InterpretationKind::PdfText);
-                    interpretations.push(Interpretation {
-                        interpreter_name: ocr.name().to_string(),
-                        interpreter_version: ocr_version,
-                        kind: InterpretationKind::Ocr,
-                        content: ocr_text,
+        if interpretations.first().is_some_and(|i| {
+            i.kind == InterpretationKind::PdfText && pdf::needs_ocr_fallback(&i.content)
+        }) {
+            match pdf::extract_pdf_ocr_text(
+                local_path,
+                renderer,
+                interpreters.ocr(),
+                MAX_PDF_OCR_PAGES,
+            ) {
+                Ok(ocr_text) => {
+                    if !ocr_text.trim().is_empty() {
+                        let ocr = interpreters.ocr();
+                        let ocr_version = effective_stage_version(
+                            ItemMediaKind::Pdf,
+                            InterpreterStage::Ocr,
+                            ocr.version(),
+                        );
+                        interpretations.retain(|i| i.kind != InterpretationKind::PdfText);
+                        interpretations.push(Interpretation {
+                            interpreter_name: ocr.name().to_string(),
+                            interpreter_version: ocr_version,
+                            kind: InterpretationKind::Ocr,
+                            content: ocr_text,
+                        });
+                    }
+                    pdf_ocr_completed = true;
+                }
+                Err(err) => {
+                    errors.push(SyncItemError {
+                        locator: scanned.locator.clone(),
+                        message: err.to_string(),
                     });
+                    return None;
                 }
             }
-            Err(err) => {
-                errors.push(SyncItemError {
-                    locator: scanned.locator.clone(),
-                    message: err.to_string(),
-                });
-                return None;
-            }
+        } else {
+            // Digital PDF with embedded text already satisfies the OCR fallback stage.
+            pdf_ocr_completed = true;
         }
     }
     if markdown::eligible(scanned)
@@ -997,6 +1008,7 @@ fn compute_item_outputs(
 
     Some(ComputedItemOutputs {
         interpretations,
+        pdf_ocr_completed,
         media_segments,
         computed_embeddings,
         computed_transcripts,
@@ -1092,7 +1104,15 @@ fn persist_item_outputs(
         .interpretations
         .iter()
         .any(|i| i.kind == InterpretationKind::DocumentText);
-    record_completed_interpreter_runs(tx, item_id, scanned, has_document_text, interpreters, now)?;
+    record_completed_interpreter_runs(
+        tx,
+        item_id,
+        scanned,
+        has_document_text,
+        outputs.pdf_ocr_completed,
+        interpreters,
+        now,
+    )?;
     Ok(())
 }
 
@@ -1225,9 +1245,10 @@ fn clear_item_interpreter_runs(
     Ok(())
 }
 
-/// Video pipeline version tags appended to `interpreter_runs`, `interpretations`, and
-/// `embeddings` versions when video frame geometry or shared-frame OCR selection changes
-/// (`AGENTS.md` Interpreter versioning invariant), without invalidating unchanged image items.
+/// Media-specific pipeline version tags appended to `interpreter_runs`, `interpretations`, and
+/// `embeddings` versions when video frame geometry, video OCR sampling, or scanned-PDF OCR
+/// extraction changes (`AGENTS.md` Interpreter versioning invariant), without invalidating
+/// unchanged image items.
 const VIDEO_OCR_PIPELINE_TAG: &str = "video-ocr-v3";
 const VIDEO_VISUAL_PIPELINE_TAG: &str = "video-frames-v2";
 const PDF_OCR_PIPELINE_TAG: &str = "pdf-ocr-v1";
@@ -1256,6 +1277,7 @@ fn record_completed_interpreter_runs(
     item_id: i64,
     scanned: &ScannedItem,
     has_document_text: bool,
+    pdf_ocr_completed: bool,
     interpreters: &InterpreterSuite,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
@@ -1292,7 +1314,7 @@ fn record_completed_interpreter_runs(
                 pdf.version(),
                 now_ms,
             )?;
-            if interpreters.pdf_ocr_available() {
+            if pdf_ocr_completed {
                 let ocr = interpreters.ocr();
                 let ocr_version =
                     effective_stage_version(media_kind, InterpreterStage::Ocr, ocr.version());
