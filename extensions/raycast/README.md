@@ -17,11 +17,19 @@ Search a synced **Catalog** from Raycast on macOS. The extension calls your inst
 
 ## Search and inspect
 
-Type a phrase and optionally select a Source kind. **All** includes all registered kinds, including iCloud Drive and rclone. **Local** filters to local folders on the machines being searched. The peer badge identifies the remote machine. **Closest matches** signals low confidence. A peer warning leaves the other Matches available.
+Type a phrase and optionally select a Source kind or inline filter. **All** includes all registered kinds, including iCloud Drive and rclone. **Local** filters to local folders on the machines being searched. The peer badge identifies the remote machine. **Closest matches** signals low confidence. A peer warning leaves the other Matches available.
+
+Inline filters work right in the search bar (quoted or unquoted, including filter-only chronological listings):
+
+- `from:Sarah` or `from:"Sarah Chen"` — filter by sender or Calendar organizer
+- `with:Alex` — filter by sender, recipient, chat member, or meeting attendee
+- `after:2025-03-01` / `after:"last month"` / `before:2025-04-01` — date bounds
+- `format:docx` / `format:pdf` — file extension filter
+- `kind:image` / `kind:video` / `kind:audio` / `kind:pdf` / `kind:text` — media kind filter
 
 Press **Return** to **Inspect**. This requests up to 1,000 characters per stored excerpt and transcript, scoped to the matching Segment when present. No keyframe or original media is requested. **Copy Locator** (⌘C) preserves the entire locator, including the peer prefix and timestamp range.
 
-**Reveal in Finder** and **Open** require an explicit action. The extension checks macOS file metadata before offering the actions and again before invoking them. Only regular files with canonical absolute paths and local data qualify. It excludes remote and app locators, symlinks, placeholders, standard cloud folders and mounted shares. If a check fails, Inspect and Copy Locator remain available.
+**Deep links and file actions** require an explicit action. For local (non-peer) Matches, **Open URL in Browser** and **Copy URL** (⌘⇧U) appear on Browser Peeks with verified HTTP(S) URLs, **Open in Mail** opens Mail messages with a `Message-ID` via `message://`, and **Open in Calendar / Reminders / Notes / Messages / Photos** open their respective macOS apps. Video and audio Segment Peeks also provide **Copy Timestamp** (⌘⇧T). **Reveal in Finder** and **Open** verify macOS file metadata before offering the actions and again before invoking them: only regular files with canonical absolute paths and local data qualify, excluding remote and app locators, symlinks, placeholders, standard cloud folders and mounted shares.
 
 ## Preferences and privacy
 
@@ -29,10 +37,12 @@ Press **Return** to **Inspect**. This requests up to 1,000 characters per stored
 | --- | --- |
 | **eidx Binary** | Optional absolute path or `~/…`. With no override, lookup checks `~/.local/bin/eidx`, `/opt/homebrew/bin/eidx`, `/usr/local/bin/eidx`, then absolute entries in Raycast’s `PATH`. |
 | **Catalog** | Optional path to an existing Catalog for `--catalog`. Otherwise the CLI uses `EIDX_CATALOG` or `~/.local/share/everyindex/catalog.sqlite`. |
-| **Visual Search** | Off by default. Enables `--visual` for text queries. The local Clipstral helper and its dependencies must be available to Raycast. |
+| **Semantic Search** | Off by default. Sets `EIDX_SEMANTIC=1` on searches to blend local Ollama dense text embeddings into ranking. |
+| **Warm MLX Reranking** | Off by default. Sets `EIDX_RERANK=1` on searches to rerank top Matches with the cached local Qwen3 MLX helper (~34 ms warm after the first search). Never downloads models. |
+| **Visual Search** | Off by default. Enables `--visual` for text queries using the warm local Clipstral helper (~18 ms warm after the first search). |
 | **Tailnet Peers** | Off by default. Enabling this sends partial queries, filters and optional visual embeddings to [registered peers](../../README.md#search-across-your-tailnet) after a 200 ms typing pause. Raycast needs access to any configured token environment variables. The CLI still respects `EIDX_LOCAL_ONLY=1`. |
 
-The extension forces `EIDX_QUERY_LOG=0` for every search and Peek. It disables semantic embeddings and reranking to keep typeahead lightweight and prevent automatic media previews. Ranking can therefore differ from a default Terminal search. Copy Locator puts the locator on the system clipboard.
+The extension forces `EIDX_QUERY_LOG=0` for every search and Peek, and always keeps `EIDX_SEMANTIC=0` and `EIDX_RERANK=0` on Peek. With Semantic Search and Warm MLX Reranking left off, ranking stays lexical-only and can differ from a default Terminal search. Copy Locator puts the locator on the system clipboard.
 
 ## Verify without Raycast
 

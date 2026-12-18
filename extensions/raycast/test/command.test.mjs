@@ -134,4 +134,114 @@ test("typeahead shows the peer and warning without a Peek until Inspect, and gua
     "--json search --source-kind apple-voice-memos -- rehearsal",
     "--json peek --max-chars 1000 --transcript --segment 7 -- " + locator,
   ]);
+  const copyActions = tree.root.findAllByType("Copy").map((c) => [c.props.title, c.props.content]);
+  assert.deepEqual(copyActions, [
+    ["Copy Locator", locator],
+    ["Copy Timestamp (0:00)", "0:00"],
+  ]);
+});
+
+test("inline filters appear in section subtitle and Peek exposes Browser and Mail deep links", async (t) => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "command-links-")));
+  const eidxPath = join(dir, "eidx");
+  const browserItem = {
+    item_id: 10,
+    locator: "browser://abc/123",
+    source_name: "firefox",
+    relative_path: "Engineering/Docs.txt",
+    media_kind: "text",
+  };
+  const mailItem = {
+    item_id: 11,
+    locator: "mail://abc/msg/invoice.eml",
+    source_name: "mail",
+    relative_path: "invoice.eml",
+    media_kind: "text",
+  };
+  const searchResp = [
+    { ...browserItem, segment_id: null, interpretation_kind: "text", score: 2, snippet: "Docs" },
+    { ...mailItem, segment_id: null, interpretation_kind: "text", score: 1, snippet: "Invoice" },
+  ];
+  const browserDetail = {
+    ...browserItem,
+    status: "active",
+    size_bytes: 64,
+    modified_ms: 0,
+    excerpts: [
+      {
+        interpreter_name: "plain_text",
+        interpreter_version: "1.0",
+        kind: "text",
+        text: "Title: Docs\nURL: https://docs.rs/everyindex\nDomain: docs.rs\n",
+        offset: 0,
+        total_chars: 64,
+        truncated: false,
+      },
+    ],
+  };
+  const mailDetail = {
+    ...mailItem,
+    status: "active",
+    size_bytes: 64,
+    modified_ms: 0,
+    excerpts: [
+      {
+        interpreter_name: "plain_text",
+        interpreter_version: "1.0",
+        kind: "text",
+        text: "From: fern@example.org\nMessage-ID: <inv-9@example.org>\n\nInvoice body",
+        offset: 0,
+        total_chars: 64,
+        truncated: false,
+      },
+    ],
+  };
+  writeFileSync(
+    eidxPath,
+    `#!${process.execPath}
+    const args = process.argv.slice(2);
+    if (args.includes("search")) {
+      console.log(JSON.stringify(${JSON.stringify(searchResp)}));
+    } else if (args.at(-1).startsWith("browser://")) {
+      console.log(JSON.stringify(${JSON.stringify(browserDetail)}));
+    } else {
+      console.log(JSON.stringify(${JSON.stringify(mailDetail)}));
+    }
+  `,
+    { mode: 0o755 },
+  );
+  const actions = [];
+  const Search = command({ eidxPath }, actions);
+  let tree;
+  t.after(async () => {
+    await act(() => tree.unmount());
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await act(() => {
+    tree = create(createElement(Search));
+  });
+  await act(() => tree.root.findByType("List").props.onSearchTextChange('from:fern format:txt docs'));
+  await until(() => tree.root.findAllByType("Item").length === 2 && !tree.root.findByType("List").props.isLoading);
+  assert.equal(tree.root.findByType("Section").props.subtitle, "from: fern · format: txt");
+
+  const [browserRow, mailRow] = tree.root.findAllByType("Item");
+  const browserTarget = browserRow.findByType("Push").props.target;
+  const mailTarget = mailRow.findByType("Push").props.target;
+  await act(() => tree.update(browserTarget));
+  await until(() => !tree.root.findByType("Detail").props.isLoading);
+  const browserOpen = tree.root.findByType("Action");
+  assert.equal(browserOpen.props.title, "Open URL in Browser");
+  await act(() => browserOpen.props.onAction());
+  assert.ok(tree.root.findAllByType("Copy").some((c) => c.props.title === "Copy URL" && c.props.content === "https://docs.rs/everyindex"));
+
+  await act(() => tree.update(mailTarget));
+  await until(() => !tree.root.findByType("Detail").props.isLoading);
+  const mailOpen = tree.root.findByType("Action");
+  assert.equal(mailOpen.props.title, "Open in Mail");
+  await act(() => mailOpen.props.onAction());
+  assert.deepEqual(actions, [
+    ["open", "https://docs.rs/everyindex"],
+    ["open", "message://%3Cinv-9%40example.org%3E"],
+  ]);
 });

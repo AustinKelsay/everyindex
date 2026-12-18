@@ -3,11 +3,14 @@ import { promisify } from "node:util";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { hasFilters, parseQueryFilters } from "./filters.ts";
 import { parseSearch, parsePeek, type Match } from "./results.ts";
 
 export interface Preferences {
   eidxPath?: string;
   catalogPath?: string;
+  enableSemantic?: boolean;
+  enableRerank?: boolean;
   enableVisual?: boolean;
   enablePeers?: boolean;
 }
@@ -60,12 +63,22 @@ function base({ catalogPath }: Preferences) {
 }
 
 export function searchArgs(prefs: Preferences, query: string, source = "") {
+  const parsed = parseQueryFilters(query);
   const args = base(prefs);
-  if (prefs.enableVisual) args.push("--visual");
+  if (prefs.enableVisual && parsed.text) args.push("--visual");
   args.push("search");
   if (!prefs.enablePeers) args.push("--local-only");
   if (source) args.push("--source-kind", source);
-  return [...args, "--", query];
+  // Use `--flag=value` so user-supplied values starting with `-` cannot be parsed as options.
+  if (parsed.from) args.push(`--from=${parsed.from}`);
+  if (parsed.with) args.push(`--with=${parsed.with}`);
+  if (parsed.after) args.push(`--after=${parsed.after}`);
+  if (parsed.before) args.push(`--before=${parsed.before}`);
+  for (const fmt of parsed.formats) args.push(`--format=${fmt}`);
+  for (const kind of parsed.kinds) args.push(`--kind=${kind}`);
+  if (parsed.text) return [...args, "--", parsed.text];
+  if (!hasFilters(parsed) && !source) return [...args, "--", query];
+  return args;
 }
 
 export function peekArgs(prefs: Preferences, match: Match) {
@@ -79,12 +92,23 @@ export function peekArgs(prefs: Preferences, match: Match) {
 
 const execute = promisify(execFile);
 
-async function run(prefs: Preferences, args: string[], signal?: AbortSignal) {
+async function run(
+  prefs: Preferences,
+  args: string[],
+  mode: "search" | "peek",
+  signal?: AbortSignal,
+) {
   const binary = resolveBinary(prefs.eidxPath);
-  // The default reranker can request keyframes during search. Keep typeahead
-  // on stored text, with only the explicitly enabled visual query helper.
-  const env: NodeJS.ProcessEnv = { ...process.env, EIDX_QUERY_LOG: "0", EIDX_RERANK: "0", EIDX_SEMANTIC: "0" };
-  if (!prefs.enableVisual) {
+  const enableSemantic = mode === "search" && Boolean(prefs.enableSemantic);
+  const enableRerank = mode === "search" && Boolean(prefs.enableRerank);
+  const enableVisual = mode === "search" && Boolean(prefs.enableVisual) && args.includes("--visual");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    EIDX_QUERY_LOG: "0",
+    EIDX_RERANK: enableRerank ? "1" : "0",
+    EIDX_SEMANTIC: enableSemantic ? "1" : "0",
+  };
+  if (!enableVisual) {
     delete env.EIDX_VISUAL;
     delete env.EIDX_CLIPSTRAL_CMD;
     delete env.EIDX_CLIPSTRAL_HELPER;
@@ -106,11 +130,11 @@ async function run(prefs: Preferences, args: string[], signal?: AbortSignal) {
 }
 
 export async function search(prefs: Preferences, query: string, source = "", signal?: AbortSignal) {
-  const { stdout, stderr } = await run(prefs, searchArgs(prefs, query, source), signal);
+  const { stdout, stderr } = await run(prefs, searchArgs(prefs, query, source), "search", signal);
   return parseSearch(stdout, stderr);
 }
 
 export async function peek(prefs: Preferences, match: Match, signal?: AbortSignal) {
-  const { stdout } = await run(prefs, peekArgs(prefs, match), signal);
+  const { stdout } = await run(prefs, peekArgs(prefs, match), "peek", signal);
   return parsePeek(stdout);
 }

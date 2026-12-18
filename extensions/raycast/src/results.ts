@@ -78,12 +78,14 @@ const peek = item.extend({
   transcript: passage.extend({ start_ms: z.int().optional(), end_ms: z.int().optional() }).optional(),
 });
 
-export function parsePeek(json: string) {
+export type PeekResult = z.infer<typeof peek>;
+
+export function parsePeek(json: string): PeekResult {
   return decode(peek, json, "peek");
 }
 
-function time(ms: number) {
-  const seconds = Math.floor(ms / 1000);
+export function formatTimestamp(ms: number) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(seconds / 60);
   const pad = (n: number) => String(n).padStart(2, "0");
   const prefix = minutes >= 60 ? `${Math.floor(minutes / 60)}:${pad(minutes % 60)}` : minutes;
@@ -91,7 +93,7 @@ function time(ms: number) {
 }
 
 export function segmentTime({ start_ms, end_ms }: { start_ms?: number; end_ms?: number }) {
-  if (start_ms !== undefined && end_ms !== undefined) return `${time(start_ms)}–${time(end_ms)}`;
+  if (start_ms !== undefined && end_ms !== undefined) return `${formatTimestamp(start_ms)}–${formatTimestamp(end_ms)}`;
 }
 
 // Treat Source and peer text as literal content, including Markdown image syntax.

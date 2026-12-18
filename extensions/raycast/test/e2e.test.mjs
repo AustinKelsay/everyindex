@@ -20,6 +20,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { peek, search, sources } from "../src/client.ts";
 import { localPath } from "../src/files.ts";
+import { deepLink } from "../src/links.ts";
 
 function build() {
   const output = execFileSync("cargo", ["build", "--locked", "--bin", "eidx", "--message-format=json"], {
@@ -35,11 +36,29 @@ function build() {
 }
 
 function makeSources(root) {
-  for (const name of ["mail", "messages/Attachments", "memos", "desk"])
+  for (const name of ["mail", "messages/Attachments", "memos", "desk", "browser"])
     mkdirSync(join(root, name), { recursive: true });
   writeFileSync(
     join(root, "mail/invoice.eml"),
-    "From: fern@example.org\r\nSubject: Workshop\r\n\r\nAmethyst " + "receipt ".repeat(250),
+    "From: fern@example.org\r\nMessage-ID: <workshop-42@example.org>\r\nSubject: Workshop\r\n\r\nAmethyst " +
+      "receipt ".repeat(250),
+  );
+  writeFileSync(
+    join(root, "browser/Bookmarks"),
+    JSON.stringify({
+      roots: {
+        bookmark_bar: {
+          name: "Bookmarks",
+          children: [
+            {
+              name: "Obsidian Handbook",
+              url: "https://docs.example.org/obsidian-handbook",
+              date_added: "13348540800000000",
+            },
+          ],
+        },
+      },
+    }),
   );
   writeFileSync(join(root, "desk/archive.txt"), "Cinnabar workshop plans");
   writeFileSync(
@@ -144,6 +163,7 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
     ["appointments.ics", "calendar"],
     ["tasks.ics", "vtodo"],
     ["mail", "apple-mail"],
+    ["browser", "browser"],
     ["messages", "apple-messages"],
     ["memos", "apple-voice-memos"],
   ]) {
@@ -198,6 +218,21 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
     const detail = await measure(t, "local Peek", () => peek(prefs, letter));
     assert.equal(detail.locator, letter.locator);
     assert.ok(detail.excerpts.some((e) => e.truncated && e.text.length === 1000 && e.text.includes("Amethyst")));
+    assert.deepEqual(deepLink(letter, detail), {
+      title: "Open in Mail",
+      url: "message://%3Cworkshop-42%40example.org%3E",
+    });
+    const bySender = await search(prefs, "from:fern@example.org Amethyst");
+    assert.equal(bySender.matches.length, 1);
+    assert.equal(bySender.matches[0].locator, letter.locator);
+    const web = await search(prefs, "Obsidian Handbook", "browser");
+    assert.equal(web.matches.length, 1);
+    const [bookmark] = web.matches;
+    assert.deepEqual(deepLink(bookmark, await peek(prefs, bookmark)), {
+      title: "Open URL in Browser",
+      url: "https://docs.example.org/obsidian-handbook",
+      copyUrl: "https://docs.example.org/obsidian-handbook",
+    });
     const attachment = await search(prefs, "azurite", "apple-messages");
     assert.equal(attachment.matches.length, 1);
     const [image] = attachment.matches;
