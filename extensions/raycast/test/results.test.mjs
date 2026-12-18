@@ -98,3 +98,22 @@ test("metadata-only Peek identifies the Item when there is no stored text", () =
   assert.match(detailMarkdown(result), /No stored text/);
   assert.match(detailMarkdown(result), /Workshop/);
 });
+
+test("Peek preserves optional string message_id and rejects non-string values", () => {
+  const withId = parsePeek(
+    JSON.stringify({
+      ...peek,
+      locator: "mail://abc/msg/invoice.eml",
+      media_kind: "text",
+      message_id: "<workshop-42@example.org>",
+      segment: undefined,
+      transcript: undefined,
+      excerpts: [],
+    }),
+  );
+  assert.equal(withId.message_id, "<workshop-42@example.org>");
+
+  for (const bad of [null, 123, true, [], {}]) {
+    assert.throws(() => parsePeek(JSON.stringify({ ...peek, message_id: bad })), /Invalid eidx peek/);
+  }
+});

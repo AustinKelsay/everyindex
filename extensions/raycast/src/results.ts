@@ -65,6 +65,7 @@ const peek = item.extend({
   status: z.enum(["active", "stale"]),
   size_bytes: z.number(),
   modified_ms: z.number(),
+  message_id: z.string().optional(),
   segment: z
     .object({
       id: z.int(),

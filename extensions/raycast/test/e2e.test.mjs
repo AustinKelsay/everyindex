@@ -44,6 +44,10 @@ function makeSources(root) {
       "receipt ".repeat(250),
   );
   writeFileSync(
+    join(root, "mail/spoofed.eml"),
+    "From: fern@example.org\r\nSubject: =?UTF-8?Q?Synthetic=0AMessage-ID:_<wrong@example.invalid>?=\r\n\r\nBeryl memo",
+  );
+  writeFileSync(
     join(root, "browser/Bookmarks"),
     JSON.stringify({
       roots: {
@@ -192,6 +196,7 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
   );
   for (const report of reports) assert.deepEqual(report.errors, []);
   cli(remote, "source", "add", "--kind", "ics", join(root, "appointments.ics"));
+  cli(remote, "source", "add", "--name", "mail", "--kind", "apple-mail", join(root, "mail"));
   cli(remote, "source", "add", "--name", "archive", join(root, "desk"));
   cli(remote, "source", "add", "--name", "recordings", "--kind", "apple-voice-memos", join(root, "memos"));
   cli(remote, "--speech-cmd", "node speech.cjs", "sync", "--segment-window-secs", "2");
@@ -227,9 +232,20 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
     assert.equal(letter.source_name, "mail");
     const detail = await measure(t, "local Peek", () => peek(prefs, letter));
     assert.equal(detail.locator, letter.locator);
+    assert.equal(detail.message_id, "<workshop-42@example.org>");
     assert.ok(detail.excerpts.some((e) => e.truncated && e.text.length === 1000 && e.text.includes("Amethyst")));
-    // Mail rendered excerpts never generate a message:// deep link without header provenance.
-    assert.equal(deepLink(letter, detail), undefined);
+    // Verified outer-header Message-ID enables Open in Mail even when the Peek excerpt is truncated.
+    assert.deepEqual(deepLink(letter, detail), {
+      title: "Open in Mail",
+      url: "message://%3Cworkshop-42%40example.org%3E",
+      copyUrl: "message://%3Cworkshop-42%40example.org%3E",
+    });
+    const spoofedMail = await search(prefs, "Beryl", "apple-mail");
+    assert.equal(spoofedMail.matches.length, 1);
+    const [spoofLetter] = spoofedMail.matches;
+    const spoofDetail = await peek(prefs, spoofLetter);
+    assert.equal(spoofDetail.message_id, undefined);
+    assert.equal(deepLink(spoofLetter, spoofDetail), undefined);
     const bySender = await search(prefs, "from:fern@example.org Amethyst");
     assert.equal(bySender.matches.length, 1);
     assert.equal(bySender.matches[0].locator, letter.locator);
@@ -290,6 +306,12 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
     const remoteSegment = await peek(federated, moment);
     assert.equal(remoteSegment.segment.timestamp_locator, moment.locator);
     assert.equal(remoteSegment.transcript.text, "Malachite quartet");
+    const federatedMail = await search(federated, "Amethyst", "apple-mail");
+    const remoteMail = federatedMail.matches.find((match) => match.peer === "desk");
+    assert.equal(remoteMail.locator, "peer://desk/" + letter.locator);
+    const remoteMailDetail = await peek(federated, remoteMail);
+    assert.equal(remoteMailDetail.message_id, "<workshop-42@example.org>");
+    assert.equal(deepLink(remoteMail, remoteMailDetail), undefined);
     for (const catalog of [catalogPath, remote])
       assert.equal(existsSync(join(dirname(catalog), "query_log.jsonl")), false);
     assert.deepEqual(snapshot(root), before);
