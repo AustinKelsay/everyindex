@@ -8,6 +8,56 @@ export interface DeepLink {
 }
 
 const SHA256_SUFFIX = /\/([0-9a-f]{64})$/;
+const MAX_MESSAGE_ID_BYTES = 512;
+const CONTROL_CHAR = /[\u0000-\u001F\u007F-\u009F]/;
+const DOT_ATOM_TEXT = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+(?:\.[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+)*$/;
+const NO_FOLD_LITERAL = /^\[[\x21-\x5A\x5E-\x7E]*\]$/;
+
+function isMailMessageLocator(locator: string): boolean {
+  if (!locator.startsWith("mail://")) return false;
+  const rest = locator.slice("mail://".length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return false;
+  const root = rest.slice(0, slash);
+  if (root === "." || root === ".." || root.includes("\\") || CONTROL_CHAR.test(root)) {
+    return false;
+  }
+  const suffix = rest.slice(slash + 1);
+  if (!suffix.startsWith("msg/")) return false;
+  const rel = suffix.slice("msg/".length);
+  if (!rel || rel.includes("\\") || CONTROL_CHAR.test(rel)) return false;
+  const segments = rel.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) return false;
+  const last = segments[segments.length - 1];
+  const dot = last.lastIndexOf(".");
+  if (dot <= 0) return false;
+  const ext = last.slice(dot + 1).toLowerCase();
+  return ext === "eml" || ext === "emlx";
+}
+
+function isCanonicalMessageId(raw: string): boolean {
+  if (raw.length < 5 || raw.length > MAX_MESSAGE_ID_BYTES) return false;
+  if (!raw.startsWith("<") || !raw.endsWith(">")) return false;
+  const inner = raw.slice(1, -1);
+  const at = inner.indexOf("@");
+  if (at <= 0) return false;
+  const idLeft = inner.slice(0, at);
+  const idRight = inner.slice(at + 1);
+  if (!DOT_ATOM_TEXT.test(idLeft)) return false;
+  return idRight.startsWith("[") ? NO_FOLD_LITERAL.test(idRight) : DOT_ATOM_TEXT.test(idRight);
+}
+
+function encodeRfc3986Component(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+function mailDeepLinkUrl(messageId: unknown): string | undefined {
+  if (typeof messageId !== "string" || !isCanonicalMessageId(messageId)) return undefined;
+  return `message://${encodeRfc3986Component(messageId)}`;
+}
 
 function extractBrowserUrl(locator: string, detail: PeekResult): string | undefined {
   // Require the Browser connector's SHA-256 locator suffix so title/folder newlines cannot spoof a URL.
@@ -48,8 +98,14 @@ export function deepLink(match: Match, detail?: PeekResult): DeepLink | undefine
     return url ? { title: "Open URL in Browser", url, copyUrl: url } : undefined;
   }
 
-  // Mail rendered excerpts cannot prove outer Message-ID header provenance (decoded RFC 2047
-  // Subject/Date fields may contain newlines), so keep mail:// on Inspect + Copy Locator.
+  // Only trust structured RFC 5322 outer-header Message-ID provenance from active Mail Peeks,
+  // never rendered text excerpts.
+  if (isMailMessageLocator(match.locator)) {
+    if (!detail || detail.status !== "active" || detail.locator !== match.locator) return undefined;
+    const url = mailDeepLinkUrl(detail.message_id);
+    return url ? { title: "Open in Mail", url, copyUrl: url } : undefined;
+  }
+
   if (match.locator.startsWith("calendar://")) {
     return { title: "Open in Calendar", url: "ical://" };
   }

@@ -161,8 +161,17 @@ test("inline filters appear in section subtitle, Browser Peek exposes verified U
     relative_path: "memo.m4a",
     media_kind: "audio",
   };
+  const mailItem = {
+    item_id: 12,
+    locator: "mail://abc/msg/invoice.eml",
+    source_name: "mail",
+    relative_path: "INBOX/invoice.eml",
+    media_kind: "text",
+  };
+  const mailUrl = "message://%3Cworkshop-42%40example.org%3E";
   const searchResp = [
-    { ...browserItem, segment_id: null, interpretation_kind: "text", score: 2, snippet: "Docs" },
+    { ...browserItem, segment_id: null, interpretation_kind: "text", score: 3, snippet: "Docs" },
+    { ...mailItem, segment_id: null, interpretation_kind: "text", score: 2, snippet: "Invoice" },
     { ...wholeAudioItem, segment_id: null, interpretation_kind: "metadata", score: 1, snippet: "Memo" },
   ];
   const browserDetail = {
@@ -179,6 +188,24 @@ test("inline filters appear in section subtitle, Browser Peek exposes verified U
         offset: 0,
         total_chars: 64,
         truncated: false,
+      },
+    ],
+  };
+  const mailDetail = {
+    ...mailItem,
+    status: "active",
+    size_bytes: 2048,
+    modified_ms: 0,
+    message_id: "<workshop-42@example.org>",
+    excerpts: [
+      {
+        interpreter_name: "plain_text",
+        interpreter_version: "1.0",
+        kind: "text",
+        text: "Mailbox: INBOX\nSubject: Workshop\n\nTruncated body...",
+        offset: 0,
+        total_chars: 2048,
+        truncated: true,
       },
     ],
   };
@@ -207,6 +234,8 @@ test("inline filters appear in section subtitle, Browser Peek exposes verified U
       console.log(JSON.stringify(${JSON.stringify(searchResp)}));
     } else if (args.at(-1).startsWith("browser://")) {
       console.log(JSON.stringify(${JSON.stringify(browserDetail)}));
+    } else if (args.at(-1).startsWith("mail://")) {
+      console.log(JSON.stringify(${JSON.stringify(mailDetail)}));
     } else {
       console.log(JSON.stringify(${JSON.stringify(wholeAudioDetail)}));
     }
@@ -224,11 +253,14 @@ test("inline filters appear in section subtitle, Browser Peek exposes verified U
     tree = create(createElement(Search));
   });
   await act(() => tree.root.findByType("List").props.onSearchTextChange("from:fern format:.txt docs"));
-  await until(() => tree.root.findAllByType("Item").length === 2 && !tree.root.findByType("List").props.isLoading);
+  await until(() => tree.root.findAllByType("Item").length === 3 && !tree.root.findByType("List").props.isLoading);
   assert.equal(tree.root.findByType("Section").props.subtitle, "from: fern · format: txt");
 
-  const [browserRow, audioRow] = tree.root.findAllByType("Item");
+  const [browserRow, mailRow, audioRow] = tree.root.findAllByType("Item");
+  // Mail deep link waits for explicit Peek provenance and does not appear on the List row.
+  assert.equal(mailRow.findAllByType("Action").length, 0);
   const browserTarget = browserRow.findByType("Push").props.target;
+  const mailTarget = mailRow.findByType("Push").props.target;
   const audioTarget = audioRow.findByType("Push").props.target;
   await act(() => tree.update(browserTarget));
   await until(() => !tree.root.findByType("Detail").props.isLoading);
@@ -239,6 +271,15 @@ test("inline filters appear in section subtitle, Browser Peek exposes verified U
     tree.root.findAllByType("Copy").some((c) => c.props.title === "Copy URL" && c.props.content === docsUrl),
   );
 
+  await act(() => tree.update(mailTarget));
+  await until(() => !tree.root.findByType("Detail").props.isLoading);
+  const mailOpen = tree.root.findByType("Action");
+  assert.equal(mailOpen.props.title, "Open in Mail");
+  await act(() => mailOpen.props.onAction());
+  assert.ok(
+    tree.root.findAllByType("Copy").some((c) => c.props.title === "Copy URL" && c.props.content === mailUrl),
+  );
+
   // Whole-item audio Peek (segment_id: null) must not show Copy Timestamp from aggregate transcript.start_ms.
   await act(() => tree.update(audioTarget));
   await until(() => !tree.root.findByType("Detail").props.isLoading);
@@ -246,5 +287,8 @@ test("inline filters appear in section subtitle, Browser Peek exposes verified U
     tree.root.findAllByType("Copy").map((c) => c.props.title),
     ["Copy Locator"],
   );
-  assert.deepEqual(actions, [["open", docsUrl]]);
+  assert.deepEqual(actions, [
+    ["open", docsUrl],
+    ["open", mailUrl],
+  ]);
 });

@@ -22,7 +22,7 @@ function makeMatch(locator, extra = {}) {
   };
 }
 
-function makeDetail(locator, text, truncated = false) {
+function makeDetail(locator, text, truncated = false, extra = {}) {
   return {
     item_id: 1,
     locator,
@@ -43,6 +43,7 @@ function makeDetail(locator, text, truncated = false) {
         truncated,
       },
     ],
+    ...extra,
   };
 }
 
@@ -93,10 +94,11 @@ test("extracts digest-verified HTTP(S) URL from complete Browser Peek and reject
   });
 });
 
-test("never derives Mail deep links from rendered Peek excerpts", () => {
-  const match = makeMatch("mail://abc/msg/invoice.eml");
+test("builds Mail deep links only from verified active outer-header message_id, never rendered text", () => {
+  const match = makeMatch("mail://abc/msg/INBOX/invoice.eml");
   assert.equal(deepLink(match), undefined);
 
+  // Rendered text without structured message_id (e.g. v6 Catalog or spoofed headers) never links.
   const normal = makeDetail(
     match.locator,
     "Mailbox: Inbox\nSubject: Workshop\nFrom: fern@example.org\nMessage-ID: <workshop-42@example.org>\n\nBody text",
@@ -109,8 +111,89 @@ test("never derives Mail deep links from rendered Peek excerpts", () => {
   );
   assert.equal(deepLink(match, decodedSpoof), undefined);
 
-  const malformed = makeDetail(match.locator, "Mailbox: Inbox\nMessage-ID: <foo@@>\n\nBody");
-  assert.equal(deepLink(match, malformed), undefined);
+  // Verified message_id works on active Mail message Peeks, including truncated or empty excerpts.
+  const verifiedTruncated = makeDetail(match.locator, "Mailbox: Inbox\nSubject: Long\n\nBody...", true, {
+    message_id: "<workshop-42@example.org>",
+  });
+  assert.deepEqual(deepLink(match, verifiedTruncated), {
+    title: "Open in Mail",
+    url: "message://%3Cworkshop-42%40example.org%3E",
+    copyUrl: "message://%3Cworkshop-42%40example.org%3E",
+  });
+
+  const emlxMatch = makeMatch("mail://abc/msg/12345.partial.emlx");
+  const verifiedEmptyExcerpts = makeDetail(emlxMatch.locator, "", false, {
+    excerpts: [],
+    message_id: "<a!#$%&'*+-/=?^_`{|}~@[127.0.0.1]>",
+  });
+  assert.deepEqual(deepLink(emlxMatch, verifiedEmptyExcerpts), {
+    title: "Open in Mail",
+    url: "message://%3Ca%21%23%24%25%26%27%2A%2B-%2F%3D%3F%5E_%60%7B%7C%7D~%40%5B127.0.0.1%5D%3E",
+    copyUrl: "message://%3Ca%21%23%24%25%26%27%2A%2B-%2F%3D%3F%5E_%60%7B%7C%7D~%40%5B127.0.0.1%5D%3E",
+  });
+
+  // RFC 5322 no-fold-literal edge cases (empty brackets and `>` inside brackets).
+  for (const id of ["<x@[]>", "<x@[a>b]>"]) {
+    const link = deepLink(match, makeDetail(match.locator, "", false, { message_id: id }));
+    assert.equal(link?.title, "Open in Mail");
+    assert.equal(decodeURIComponent(link.url.slice("message://".length)), id);
+  }
+
+  // Reject stale items, mismatched detail locators, remote peers, and non-message locators.
+  assert.equal(
+    deepLink(match, makeDetail(match.locator, "", false, { status: "stale", message_id: "<ok@example.org>" })),
+    undefined,
+  );
+  assert.equal(
+    deepLink(match, makeDetail("mail://abc/msg/other.eml", "", false, { message_id: "<ok@example.org>" })),
+    undefined,
+  );
+  const remoteMail = makeMatch(`peer://desk/${match.locator}`, { peer: "desk" });
+  assert.equal(
+    deepLink(remoteMail, makeDetail(remoteMail.locator, "", false, { message_id: "<ok@example.org>" })),
+    undefined,
+  );
+  for (const nonMsg of [
+    "mail://abc/att/invoice.eml/0/file.pdf",
+    "mail://abc/side/invoice.eml",
+    "mail://abc/msg/.eml",
+    "mail://abc/msg/../invoice.eml",
+    "mail://abc/msg/a//b.eml",
+    "mail://abc/msg/note.txt",
+    "mail://abc/msg/invoice.eml#0-1000",
+    "mail://../msg/invoice.eml",
+  ]) {
+    const m = makeMatch(nonMsg);
+    assert.equal(deepLink(m, makeDetail(nonMsg, "", false, { message_id: "<ok@example.org>" })), undefined, nonMsg);
+  }
+
+  // Reject malformed, non-canonical, oversized, or control-containing message_id values.
+  const tooLong = `<${"a".repeat(500)}@example.org>`;
+  for (const badId of [
+    "<foo@@>",
+    " <ok@example.org>",
+    "<ok@example.org> ",
+    "<ok@example.org> (comment)",
+    "ok@example.org",
+    "<>",
+    "<@example.org>",
+    "<ok@>",
+    "<a..b@example.org>",
+    "<.a@example.org>",
+    "<a@example.org.>",
+    "<a@b><c@d>",
+    "<a@[b\\c]>",
+    "<a@[b[c]]>",
+    "<a@b\nc>",
+    "<café@example.org>",
+    tooLong,
+  ]) {
+    assert.equal(
+      deepLink(match, makeDetail(match.locator, "", false, { message_id: badId })),
+      undefined,
+      badId,
+    );
+  }
 });
 
 test("provides local macOS app links and suppresses links for remote peer matches", () => {
