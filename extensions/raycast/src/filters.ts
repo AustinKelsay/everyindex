@@ -1,7 +1,9 @@
 const MEDIA_KINDS = new Set(["image", "video", "audio", "pdf", "text"]);
 const FILTER_KEYS = new Set(["from", "with", "after", "before", "format", "kind"]);
 const FORMAT_PATTERN = /^\.?([a-z0-9]+)$/i;
-const WORD_CHAR = /[\p{L}\p{N}]/u;
+const PREV_WORD_CHAR = /[\p{L}\p{N}\p{M}]$/u;
+const NEXT_WORD_CHAR = /^[\p{L}\p{N}\p{M}]/u;
+const NEXT_FILTER_BOUNDARY = /\s(?:from|with|after|before|format|kind):/i;
 
 export interface ParsedQuery {
   text: string;
@@ -25,8 +27,9 @@ type FilterQuoteScan =
   | { kind: "malformed"; tokenEnd: number }
   | { kind: "unclosed" };
 
-function isWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && WORD_CHAR.test(ch);
+function isInternalWordApostrophe(input: string, index: number): boolean {
+  // Match full Unicode code points (including combining marks and surrogate pairs).
+  return PREV_WORD_CHAR.test(input.slice(0, index)) && NEXT_WORD_CHAR.test(input.slice(index + 1));
 }
 
 function scanFilterQuotedValue(input: string, valueStart: number, quote: string): FilterQuoteScan {
@@ -47,15 +50,18 @@ function scanFilterQuotedValue(input: string, valueStart: number, quote: string)
     const prev = input[j - 1];
     const next = input[j + 1];
 
-    // An apostrophe between two Unicode word characters (e.g. O'Brien, D'Ávila) may be
-    // internal to the value, or it may be trailing text after a closing quote (month'junk).
-    // Remember the first one in case no valid closing quote follows.
-    if (isWordChar(prev) && isWordChar(next)) {
+    // An apostrophe between two Unicode word characters (e.g. O'Brien, D'Ávila, José's, D'𠮷田)
+    // may be internal to the value, or trailing letters after a closing quote (month'junk).
+    if (isInternalWordApostrophe(input, j)) {
       if (firstInternalQuote === -1) firstInternalQuote = j;
       continue;
     }
 
     if (next === undefined || /\s/.test(next)) {
+      // Never swallow a later recognized filter into a malformed or unclosed single-quoted value.
+      if (NEXT_FILTER_BOUNDARY.test(input.slice(valueStart + 1, j))) {
+        break;
+      }
       return { kind: "valid", close: j };
     }
 
@@ -83,16 +89,16 @@ function findLiteralPhraseClose(input: string, start: number, quote: string): nu
     return input.indexOf('"', start + 1);
   }
   // Preserve leading-apostrophe words like `'tis` by aborting if a new opening `'` starts
-  // before a valid phrase-ending `'`.
+  // before a valid phrase-ending `'`, while allowing Unicode apostrophes and decade forms (`'90s`).
   for (let j = start + 1; j < input.length; j++) {
     if (input[j] !== "'") continue;
     const prev = input[j - 1];
     const next = input[j + 1];
-    if (isWordChar(prev) && isWordChar(next)) continue;
+    if (isInternalWordApostrophe(input, j)) continue;
     if (next === undefined || /[\s,.;:!?)]/.test(next)) {
       return j;
     }
-    if (prev === ":" || /\s/.test(prev)) {
+    if ((prev === ":" || /\s/.test(prev)) && !/\d/.test(next)) {
       return -1;
     }
   }

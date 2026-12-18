@@ -64,6 +64,14 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   assert.equal(accentedApostrophe.from, "D'Ávila, Ana");
   assert.equal(accentedApostrophe.text, "invoice");
 
+  const combiningMarkApostrophe = parseQueryFilters("from:'Jose\u0301's Studio' invoice");
+  assert.equal(combiningMarkApostrophe.from, "Jose\u0301's Studio");
+  assert.equal(combiningMarkApostrophe.text, "invoice");
+
+  const surrogatePairApostrophe = parseQueryFilters("from:'D'𠮷田, Ana' invoice");
+  assert.equal(surrogatePairApostrophe.from, "D'𠮷田, Ana");
+  assert.equal(surrogatePairApostrophe.text, "invoice");
+
   const doubleQuotedApostrophe = parseQueryFilters('from:"O\'Brien, Pat" invoice');
   assert.equal(doubleQuotedApostrophe.from, "O'Brien, Pat");
   assert.equal(doubleQuotedApostrophe.text, "invoice");
@@ -77,6 +85,11 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   assert.equal(quotedSinglePhrase.from, "Sarah");
   assert.deepEqual(quotedSinglePhrase.kinds, []);
   assert.equal(quotedSinglePhrase.text, "'tutorial kind:audio '");
+
+  const quotedDecadePhrase = parseQueryFilters("'tutorial kind:audio from the '90s' from:Sarah");
+  assert.equal(quotedDecadePhrase.from, "Sarah");
+  assert.deepEqual(quotedDecadePhrase.kinds, []);
+  assert.equal(quotedDecadePhrase.text, "'tutorial kind:audio from the '90s'");
 
   // Trailing punctuation or letters after a quoted filter value keep that token literal and preserve later filters.
   const trailingCommaDouble = parseQueryFilters('after:"last month", before:"2025-04-01" workshop');
@@ -93,4 +106,9 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   assert.equal(trailingJunkSingle.after, undefined);
   assert.equal(trailingJunkSingle.before, "2025-04-01");
   assert.equal(trailingJunkSingle.text, "after:'last month'junk workshop");
+
+  const trailingJunkBeforeUnquoted = parseQueryFilters("after:'last month'junk before:2025-04-01 customers' records");
+  assert.equal(trailingJunkBeforeUnquoted.after, undefined);
+  assert.equal(trailingJunkBeforeUnquoted.before, "2025-04-01");
+  assert.equal(trailingJunkBeforeUnquoted.text, "after:'last month'junk customers' records");
 });
