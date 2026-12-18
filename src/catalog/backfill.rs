@@ -21,8 +21,9 @@ use super::{Catalog, Result, SyncItemError};
 
 use crate::connector::{Connector, ItemMediaKind, MaterializedItem, ScannedItem};
 use crate::interpreter::{
-    AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite, MediaProbe,
-    VideoSegmentSpec, document, markdown, plan_segments, probe_media,
+    AlignedSegmentTranscript, Interpretation, InterpretationKind, InterpreterSuite,
+    MAX_PDF_OCR_PAGES, MediaProbe, VideoSegmentSpec, document, markdown, pdf, plan_segments,
+    probe_media,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::Path;
@@ -32,6 +33,13 @@ type LoadedSegments = (Vec<(i64, VideoSegmentSpec)>, Vec<VideoSegmentSpec>);
 pub(super) struct BackfillOutcome {
     pub updated: bool,
     pub had_error: bool,
+}
+
+enum PdfOcrBackfillAction {
+    /// Embedded `pdf_text` is non-empty, so OCR fallback is unnecessary (clear any stale PDF OCR).
+    SkipHasPdfText,
+    /// OCR fallback ran for a PDF with empty `pdf_text`.
+    Computed(String),
 }
 
 impl Catalog {
@@ -79,7 +87,8 @@ impl Catalog {
         let need_document =
             self.stage_needs_document_backfill(item_id, scanned, interpreters, runs_cache)?;
         let need_pdf = self.stage_needs_pdf_backfill(item_id, scanned, interpreters, runs_cache)?;
-        let need_ocr = self.stage_needs_ocr_backfill(item_id, scanned, interpreters, runs_cache)?;
+        let need_ocr =
+            self.stage_needs_ocr_backfill(item_id, scanned, need_pdf, interpreters, runs_cache)?;
         let need_visual =
             self.stage_needs_visual_backfill(item_id, scanned, interpreters, runs_cache)?;
         let need_speech =
@@ -198,9 +207,73 @@ impl Catalog {
         }
 
         let mut image_ocr_output: Option<String> = None;
+        let mut pdf_ocr_action: Option<PdfOcrBackfillAction> = None;
         let mut video_ocr_output: Option<Vec<SegmentOcrText>> = None;
         let mut visual_output: Option<Vec<ComputedEmbedding>> = None;
         let mut speech_output: Option<Vec<AlignedSegmentTranscript>> = None;
+
+        if scanned.media_kind == ItemMediaKind::Pdf
+            && let Some(renderer) = interpreters.pdf_renderer()
+            && interpreters.pdf_ocr_available()
+        {
+            if need_pdf {
+                if let Some(ref text) = pdf_output {
+                    if !pdf::needs_ocr_fallback(text) {
+                        pdf_ocr_action = Some(PdfOcrBackfillAction::SkipHasPdfText);
+                    } else {
+                        let ocr = interpreters.ocr();
+                        let ocr_version = effective_stage_version(
+                            ItemMediaKind::Pdf,
+                            InterpreterStage::Ocr,
+                            ocr.version(),
+                        );
+                        let already_ocred = runs_cache.has_current(
+                            item_id,
+                            InterpreterStage::Ocr,
+                            ocr.name(),
+                            &ocr_version,
+                        ) && !self.item_has_non_empty_pdf_text(item_id)?;
+                        if !already_ocred {
+                            match pdf::extract_pdf_ocr_text(
+                                local_path,
+                                renderer,
+                                ocr,
+                                MAX_PDF_OCR_PAGES,
+                            ) {
+                                Ok(ocr_text) => {
+                                    pdf_ocr_action = Some(PdfOcrBackfillAction::Computed(ocr_text));
+                                }
+                                Err(err) => {
+                                    errors.push(SyncItemError {
+                                        locator: scanned.locator.clone(),
+                                        message: err.to_string(),
+                                    });
+                                    had_error = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if need_ocr {
+                match pdf::extract_pdf_ocr_text(
+                    local_path,
+                    renderer,
+                    interpreters.ocr(),
+                    MAX_PDF_OCR_PAGES,
+                ) {
+                    Ok(ocr_text) => {
+                        pdf_ocr_action = Some(PdfOcrBackfillAction::Computed(ocr_text));
+                    }
+                    Err(err) => {
+                        errors.push(SyncItemError {
+                            locator: scanned.locator.clone(),
+                            message: err.to_string(),
+                        });
+                        had_error = true;
+                    }
+                }
+            }
+        }
 
         if need_ocr && scanned.media_kind == ItemMediaKind::Image {
             match interpreters.ocr().extract_text(local_path) {
@@ -333,6 +406,7 @@ impl Catalog {
 
         let any_stage_computed = document_output.is_some()
             || pdf_output.is_some()
+            || pdf_ocr_action.is_some()
             || image_ocr_output.is_some()
             || video_ocr_output.is_some()
             || visual_output.is_some()
@@ -360,11 +434,34 @@ impl Catalog {
         } else {
             None
         };
-        let existing_any_pdf = if pdf_output.is_some() {
+        let existing_any_pdf = if pdf_output.is_some() || pdf_ocr_action.is_some() {
             self.count_item_interpretations(item_id, "pdf_text", false)?
         } else {
             0
         };
+        let existing_any_pdf_ocr = if pdf_output.is_some() {
+            self.count_item_interpretations(item_id, "ocr", false)?
+        } else {
+            0
+        };
+        let existing_pdf_ocr_state: Option<(Option<String>, i64, bool)> =
+            if pdf_ocr_action.is_some() {
+                let prev_ocr: Option<String> = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT content FROM interpretations
+                         WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'ocr'
+                         ORDER BY id ASC LIMIT 1",
+                    )?
+                    .query_row(params![item_id], |row| row.get(0))
+                    .optional()?;
+                let prev_summary =
+                    self.count_item_interpretations(item_id, "locator_summary", false)?;
+                let has_non_empty_pdf = self.item_has_non_empty_pdf_text(item_id)?;
+                Some((prev_ocr, prev_summary, has_non_empty_pdf))
+            } else {
+                None
+            };
         let existing_any_img_ocr = if image_ocr_output.is_some() {
             self.count_item_interpretations(item_id, "ocr", false)?
         } else {
@@ -455,6 +552,10 @@ impl Catalog {
             }
         }
 
+        let pdf_ocr_has_text = matches!(
+            &pdf_ocr_action,
+            Some(PdfOcrBackfillAction::Computed(text)) if !text.trim().is_empty()
+        );
         if let Some(content) = pdf_output {
             let pdf = interpreters.pdf();
             record_interpreter_run(
@@ -466,7 +567,13 @@ impl Catalog {
                 now_ms,
             )?;
             runs_cache.set_recorded(item_id, InterpreterStage::Pdf, pdf.name(), pdf.version());
-            if !content.trim().is_empty() || existing_any_pdf > 0 {
+            if content.trim().is_empty() && pdf_ocr_has_text {
+                if existing_any_pdf > 0 {
+                    clear_item_interpretation_kind(&tx, item_id, InterpretationKind::PdfText)?;
+                    any_updated = true;
+                }
+            } else if !content.trim().is_empty() || existing_any_pdf > 0 {
+                let non_empty_pdf = !pdf::needs_ocr_fallback(&content);
                 let interp = Interpretation {
                     interpreter_name: pdf.name().to_string(),
                     interpreter_version: pdf.version().to_string(),
@@ -480,7 +587,98 @@ impl Catalog {
                     Some(&interp),
                     now_ms,
                 )?;
+                // Always clear any prior scanned-PDF `ocr` fallback once native `pdf_text` exists,
+                // even when PDF OCR is unavailable on this host (e.g. Linux or missing Poppler).
+                if non_empty_pdf && existing_any_pdf_ocr > 0 {
+                    clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Ocr)?;
+                }
                 any_updated = true;
+            }
+        }
+
+        if let Some(action) = pdf_ocr_action {
+            let ocr = interpreters.ocr();
+            let ocr_version =
+                effective_stage_version(ItemMediaKind::Pdf, InterpreterStage::Ocr, ocr.version());
+            record_interpreter_run(
+                &tx,
+                item_id,
+                InterpreterStage::Ocr,
+                ocr.name(),
+                &ocr_version,
+                now_ms,
+            )?;
+            runs_cache.set_recorded(item_id, InterpreterStage::Ocr, ocr.name(), &ocr_version);
+            let (prev_ocr, prev_summary, had_non_empty_pdf) =
+                existing_pdf_ocr_state.unwrap_or((None, 0, false));
+            match action {
+                PdfOcrBackfillAction::SkipHasPdfText => {
+                    if prev_ocr.is_some() {
+                        clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Ocr)?;
+                        any_updated = true;
+                    }
+                }
+                PdfOcrBackfillAction::Computed(content) => {
+                    if !content.trim().is_empty() {
+                        if !had_non_empty_pdf && existing_any_pdf > 0 {
+                            clear_item_interpretation_kind(
+                                &tx,
+                                item_id,
+                                InterpretationKind::PdfText,
+                            )?;
+                            any_updated = true;
+                        }
+                        if prev_ocr.as_deref() != Some(content.as_str()) {
+                            let interp = Interpretation {
+                                interpreter_name: ocr.name().to_string(),
+                                interpreter_version: ocr_version,
+                                kind: InterpretationKind::Ocr,
+                                content,
+                            };
+                            replace_item_interpretation(
+                                &tx,
+                                item_id,
+                                &scanned.relative_path,
+                                Some(&interp),
+                                now_ms,
+                            )?;
+                            any_updated = true;
+                        } else {
+                            tx.execute(
+                                "UPDATE interpretations SET interpreter_name=?1, interpreter_version=?2
+                                 WHERE item_id=?3 AND segment_id IS NULL AND kind='ocr'",
+                                params![ocr.name(), ocr_version, item_id],
+                            )?;
+                        }
+                    } else if prev_ocr.is_some() {
+                        if existing_any_pdf > 0 || prev_summary > 0 {
+                            clear_item_interpretation_kind(&tx, item_id, InterpretationKind::Ocr)?;
+                            any_updated = true;
+                        } else if prev_ocr.as_deref() == Some("") {
+                            tx.execute(
+                                "UPDATE interpretations SET interpreter_name=?1, interpreter_version=?2
+                                 WHERE item_id=?3 AND segment_id IS NULL AND kind='ocr'",
+                                params![ocr.name(), ocr_version, item_id],
+                            )?;
+                        } else {
+                            // Keep an empty row so filename lookup via `interpretations_fts` survives.
+                            let interp = Interpretation {
+                                interpreter_name: ocr.name().to_string(),
+                                interpreter_version: ocr_version,
+                                kind: InterpretationKind::Ocr,
+                                content: String::new(),
+                            };
+                            replace_item_interpretation(
+                                &tx,
+                                item_id,
+                                &scanned.relative_path,
+                                Some(&interp),
+                                now_ms,
+                            )?;
+                            any_updated = true;
+                        }
+                    }
+                }
             }
         }
 
@@ -771,6 +969,7 @@ impl Catalog {
         &self,
         item_id: i64,
         scanned: &ScannedItem,
+        need_pdf: bool,
         interpreters: &InterpreterSuite,
         runs_cache: &mut InterpreterRunCache,
     ) -> Result<bool> {
@@ -854,7 +1053,56 @@ impl Catalog {
                 }
                 Ok(true)
             }
-            ItemMediaKind::Text | ItemMediaKind::Pdf | ItemMediaKind::Audio => Ok(false),
+            ItemMediaKind::Pdf => {
+                if need_pdf {
+                    // `need_pdf` already triggers materialization; Phase 4 reconciles OCR against
+                    // the freshly extracted `pdf_text` once it completes.
+                    return Ok(false);
+                }
+                let ocr_version = effective_stage_version(
+                    scanned.media_kind,
+                    InterpreterStage::Ocr,
+                    ocr.version(),
+                );
+                if runs_cache.has_current(item_id, InterpreterStage::Ocr, ocr.name(), &ocr_version)
+                {
+                    return Ok(false);
+                }
+                if !interpreters.pdf_ocr_available() {
+                    return Ok(false);
+                }
+                let existing_match: i64 = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT COUNT(*) FROM interpretations
+                         WHERE item_id = ?1
+                           AND segment_id IS NULL
+                           AND kind = 'ocr'
+                           AND interpreter_name = ?2
+                           AND interpreter_version = ?3",
+                    )?
+                    .query_row(params![item_id, ocr.name(), &ocr_version], |row| row.get(0))?;
+                if existing_match > 0 {
+                    runs_cache.queue_marker(
+                        item_id,
+                        InterpreterStage::Ocr,
+                        ocr.name(),
+                        &ocr_version,
+                    );
+                    return Ok(false);
+                }
+                if self.item_has_non_empty_pdf_text(item_id)? {
+                    runs_cache.queue_marker(
+                        item_id,
+                        InterpreterStage::Ocr,
+                        ocr.name(),
+                        &ocr_version,
+                    );
+                    return Ok(false);
+                }
+                Ok(true)
+            }
+            ItemMediaKind::Text | ItemMediaKind::Audio => Ok(false),
         }
     }
 
@@ -954,6 +1202,21 @@ impl Catalog {
             return Ok(false);
         }
         Ok(true)
+    }
+
+    fn item_has_non_empty_pdf_text(&self, item_id: i64) -> Result<bool> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT content FROM interpretations
+             WHERE item_id = ?1 AND segment_id IS NULL AND kind = 'pdf_text'",
+        )?;
+        let mut rows = stmt.query(params![item_id])?;
+        while let Some(row) = rows.next()? {
+            let content: String = row.get(0)?;
+            if !pdf::needs_ocr_fallback(&content) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn count_item_interpretations(

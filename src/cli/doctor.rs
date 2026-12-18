@@ -102,8 +102,9 @@ fn check_apple_vision() -> DoctorCheck {
         DoctorCheck {
             name: "apple_vision_ocr".to_string(),
             status: CheckStatus::Warn,
-            detail: "Apple Vision OCR is macOS-only; image OCR skipped on this platform"
-                .to_string(),
+            detail:
+                "Apple Vision OCR is macOS-only; image and scanned-PDF OCR skipped on this platform"
+                    .to_string(),
             hint: None,
         }
     }
@@ -757,6 +758,12 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             Path::new("pdftotext"),
             &["-v"],
             "Install Poppler for PDF text extraction: `brew install poppler`.",
+        ),
+        check_binary(
+            "pdftoppm",
+            Path::new("pdftoppm"),
+            &["-v"],
+            "Install Poppler for scanned PDF OCR fallback: `brew install poppler`.",
         ),
         check_binary(
             "ffmpeg",
