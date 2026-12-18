@@ -399,6 +399,11 @@ pub trait Connector {
     fn message_ids(&self) -> Result<HashMap<String, String>, ConnectorError> {
         Ok(HashMap::new())
     }
+    /// Optional legacy content hashes (e.g. pre-sanitization v6 Mail fingerprints) keyed by
+    /// locator so unchanged Items can backfill metadata without replacing Interpretations.
+    fn legacy_content_hashes(&self) -> Result<HashMap<String, String>, ConnectorError> {
+        Ok(HashMap::new())
+    }
 }
 
 /// Media facts a Connector can report from its own metadata (Apple Photos keeps them in

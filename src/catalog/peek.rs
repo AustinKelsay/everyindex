@@ -125,8 +125,20 @@ impl Catalog {
                 if wants_transcript && kind == InterpretationKind::Transcript.as_str() {
                     continue;
                 }
-                let total_chars = content.chars().count();
-                let text: String = content
+                let display_content = if crate::connector::is_mail_message_locator(&result.locator)
+                    && (kind == InterpretationKind::Text.as_str()
+                        || kind == InterpretationKind::LocatorSummary.as_str())
+                {
+                    std::borrow::Cow::Owned(
+                        crate::connector::apple_mail::message_id::sanitize_rendered_mail_text(
+                            &content,
+                        ),
+                    )
+                } else {
+                    std::borrow::Cow::Borrowed(content.as_str())
+                };
+                let total_chars = display_content.chars().count();
+                let text: String = display_content
                     .chars()
                     .skip(request.offset)
                     .take(max_chars)

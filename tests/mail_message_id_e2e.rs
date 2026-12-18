@@ -119,12 +119,84 @@ Inner body\r\n\
         forwarded_body,
     );
 
-    // 5. Cloud-only partial message with intact outer Message-ID.
+    // 5. Cloud-only partial messages: complete header block gets ID, mid-header truncation gets None.
+    let framed_payload = b"From: sender@example.org\r\nSubject: JasperPartial\r\nMessage-ID: <partial-7@example.org>\r\n\r\n";
+    let mut framed_bytes = format!("{}\n", framed_payload.len() + 100).into_bytes();
+    framed_bytes.extend_from_slice(framed_payload);
+    fs::write(mail_root.join("partial.partial.emlx"), framed_bytes).unwrap();
     fs::write(
-        mail_root.join("partial.partial.emlx"),
-        b"From: sender@example.org\r\nSubject: JasperPartial\r\nMessage-ID: <partial-7@example.org>\r\n\r\n",
+        mail_root.join("truncated-hdr.partial.emlx"),
+        b"9999\nFrom: sender@example.org\r\nSubject: MidHeaderCut\r\nMessage-ID: <cut@example.org>",
     )
     .unwrap();
+
+    // 5b. Unreliable outer headers: colonless prefix line, obsolete whitespace-before-colon duplicate,
+    //     bare-LF folding, oversized CFWS, and decoded TAB control flattening + valid literal IDs.
+    fs::write(
+        mail_root.join("body-prefix.eml"),
+        b"From: sender@example.org\r\nSubject: ColonlessPrefix\r\nBody begins here\r\nMessage-ID: <body@example.org>\r\n\r\nAgate\r\n",
+    )
+    .unwrap();
+    write_eml(
+        &mail_root,
+        "obs-dup.eml",
+        &[
+            "From: sender@example.org",
+            "Subject: ObsDup",
+            "Message-ID: <first@example.org>",
+            "Message-ID : <second@example.org>",
+        ],
+        "Chalcedony",
+    );
+    write_eml(
+        &mail_root,
+        "literal-angle.eml",
+        &[
+            "From: sender@example.org",
+            "Subject: LiteralAngle",
+            "Message-ID: <x@[a>b]>",
+        ],
+        "Peridot",
+    );
+    write_eml(
+        &mail_root,
+        "empty-literal.eml",
+        &[
+            "From: sender@example.org",
+            "Subject: EmptyLiteral",
+            "Message-ID: <x@[]>",
+        ],
+        "Zircon",
+    );
+    let tab_subject = b64.encode("Before\tAfter");
+    write_eml(
+        &mail_root,
+        "tab.eml",
+        &[
+            "From: sender@example.org",
+            &format!("Subject: =?UTF-8?B?{tab_subject}?="),
+            "Message-ID: <tab@example.org>",
+        ],
+        "Onyx",
+    );
+
+    // 5c. Mail shard `Attachments/42/1/forwarded.eml` must NOT be indexed as a `msg/` Item.
+    fs::create_dir_all(mail_root.join("Inbox.mbox/Messages")).unwrap();
+    fs::create_dir_all(mail_root.join("Inbox.mbox/Attachments/42/1")).unwrap();
+    let shard_outer = b"From: sender@example.org\r\nSubject: ShardOuter\r\nMessage-ID: <shard-outer@example.org>\r\n\r\nCitrine\r\n";
+    let mut shard_bytes = format!("{}\n", shard_outer.len()).into_bytes();
+    shard_bytes.extend_from_slice(shard_outer);
+    fs::write(mail_root.join("Inbox.mbox/Messages/42.emlx"), shard_bytes).unwrap();
+    write_eml(
+        &mail_root.join("Inbox.mbox/Attachments/42/1"),
+        "forwarded.eml",
+        &[
+            "From: sender@example.org",
+            "Subject: ShardForwarded",
+            "Message-ID: <shard-forwarded@example.org>",
+        ],
+        "KunziteForwardedAttachment",
+    );
 
     // 6. Message with embedded image attachment: message gets message_id, attachment does not.
     let png_b64 = b64.encode(
@@ -211,11 +283,40 @@ Inner body\r\n\
     assert_eq!(peek_for(&catalog, "Beryl").message_id, None);
     assert_eq!(peek_for(&catalog, "Spinel").message_id, None);
 
-    // Partial cloud-only message -> intact outer Message-ID preserved.
+    // Partial cloud-only message: complete header block preserved, mid-header cut rejected.
     let partial_peek = peek_for(&catalog, "JasperPartial");
     assert_eq!(
         partial_peek.message_id.as_deref(),
         Some("<partial-7@example.org>")
+    );
+    assert_eq!(peek_for(&catalog, "MidHeaderCut").message_id, None);
+
+    // Unreliable outer headers rejected, valid RFC 5322 literals accepted, decoded tab flattened.
+    assert_eq!(peek_for(&catalog, "Agate").message_id, None);
+    assert_eq!(peek_for(&catalog, "Chalcedony").message_id, None);
+    assert_eq!(
+        peek_for(&catalog, "Peridot").message_id.as_deref(),
+        Some("<x@[a>b]>")
+    );
+    assert_eq!(
+        peek_for(&catalog, "Zircon").message_id.as_deref(),
+        Some("<x@[]>")
+    );
+    let tab_peek = peek_for(&catalog, "Onyx");
+    assert_eq!(tab_peek.message_id.as_deref(), Some("<tab@example.org>"));
+    assert!(tab_peek.excerpts[0].text.contains("Subject: Before After"));
+    assert!(!tab_peek.excerpts[0].text.contains('\t'));
+
+    // Shard outer message gets its ID; downloaded `.eml` under `Attachments/` is not indexed as `msg/`.
+    assert_eq!(
+        peek_for(&catalog, "Citrine").message_id.as_deref(),
+        Some("<shard-outer@example.org>")
+    );
+    assert!(
+        catalog
+            .search(&SearchQuery::new("KunziteForwardedAttachment"))
+            .unwrap()
+            .is_empty()
     );
 
     // Embedded attachment: message has message_id, attachment does not.
@@ -318,16 +419,20 @@ Inner body\r\n\
 }
 
 #[test]
-fn v6_catalog_stays_readable_readonly_and_backfills_message_id_without_rerunning_interpreters() {
+fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_and_idle_sync_writes_zero_rows()
+ {
     let tmp = TempDir::new().unwrap();
     let mail_root = tmp.path().join("mail");
     fs::create_dir_all(&mail_root).unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let encoded_subject = b64.encode("Order\nMessage-ID: <decoded@example.org>");
     write_eml(
         &mail_root,
-        "note.eml",
+        "legacy.eml",
         &[
             "From: alice@example.org",
-            "Subject: Quarterly Plan",
+            "Date: Thu, 17 Dec 2026 17:00:00 +0000",
+            &format!("Subject: =?UTF-8?B?{encoded_subject}?="),
             "Message-ID: <qplan-9@example.org>",
         ],
         "Malachite quarterly summary",
@@ -352,36 +457,45 @@ fn v6_catalog_stays_readable_readonly_and_backfills_message_id_without_rerunning
         .locator;
     drop(catalog);
 
-    // Downgrade DB to v6 (no `mail_metadata` table) and snapshot interpretation + stage rows.
+    // Simulate an actual v6 Catalog built before header sanitization (raw `\n` in Subject +
+    // legacy content_hash + no `mail_metadata` table), then snapshot interpretation rows.
+    let legacy_text = "Mailbox: Mail\nSubject: Order\nMessage-ID: <decoded@example.org>\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <qplan-9@example.org>\n\nMalachite quarterly summary\n";
+    let legacy_hash = everyindex::connector::LocalFolderConnector::hash_str(legacy_text);
     let raw = Connection::open(&db_path).unwrap();
+    raw.execute(
+        "UPDATE items SET size_bytes = ?1, content_hash = ?2 WHERE locator = ?3",
+        rusqlite::params![legacy_text.len() as i64, legacy_hash, locator],
+    )
+    .unwrap();
+    raw.execute(
+        "UPDATE interpretations SET content = ?1 WHERE kind = 'text'",
+        rusqlite::params![legacy_text],
+    )
+    .unwrap();
     raw.execute_batch("DROP TABLE mail_metadata; PRAGMA user_version = 6;")
         .unwrap();
-    let before_interps: Vec<(i64, String, i64)> = raw
-        .prepare("SELECT id, kind, created_at_ms FROM interpretations ORDER BY id")
+    let before_interps: Vec<(i64, String, String, i64)> = raw
+        .prepare("SELECT id, kind, content, created_at_ms FROM interpretations ORDER BY id")
         .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     assert!(!before_interps.is_empty());
-    let before_runs: Vec<(i64, String, i64)> = raw
-        .prepare(
-            "SELECT item_id, stage, updated_at_ms FROM interpreter_runs ORDER BY item_id, stage",
-        )
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
     drop(raw);
 
-    // Read-only Peek against un-migrated v6 Catalog must succeed with message_id: None.
+    // Read-only Peek against un-migrated v6 Catalog succeeds with message_id: None and sanitized view.
     let ro = Catalog::open_readonly(&db_path).unwrap();
     let v6_peek = ro.peek(&PeekRequest::new(&locator)).unwrap();
     assert_eq!(v6_peek.message_id, None);
+    assert!(
+        v6_peek.excerpts[0]
+            .text
+            .contains("Subject: Order Message-ID: <decoded@example.org>")
+    );
     drop(ro);
 
-    // Opening read-write migrates v6 -> v7, and normal Sync backfills message_id without re-running stages.
+    // Opening read-write migrates v6 -> v7, and normal Sync backfills message_id without replacing interpretations.
     let mut upgraded = Catalog::open(&db_path).unwrap();
     let report = upgraded
         .sync_source(&source.name, &InterpreterSuite::native())
@@ -395,6 +509,12 @@ fn v6_catalog_stays_readable_readonly_and_backfills_message_id_without_rerunning
         after_peek.message_id.as_deref(),
         Some("<qplan-9@example.org>")
     );
+    assert!(
+        !after_peek.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line == "Message-ID: <decoded@example.org>")
+    );
     drop(upgraded);
 
     let raw = Connection::open(&db_path).unwrap();
@@ -402,24 +522,53 @@ fn v6_catalog_stays_readable_readonly_and_backfills_message_id_without_rerunning
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
     assert_eq!(uv, 7);
-    let after_interps: Vec<(i64, String, i64)> = raw
-        .prepare("SELECT id, kind, created_at_ms FROM interpretations ORDER BY id")
+    let after_interps: Vec<(i64, String, String, i64)> = raw
+        .prepare("SELECT id, kind, content, created_at_ms FROM interpretations ORDER BY id")
         .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     assert_eq!(before_interps, after_interps);
-    let after_runs: Vec<(i64, String, i64)> = raw
-        .prepare(
-            "SELECT item_id, stage, updated_at_ms FROM interpreter_runs ORDER BY item_id, stage",
-        )
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
+
+    // Attach write-audit triggers across Catalog tables and confirm a subsequent idle Sync writes 0 rows.
+    raw.execute_batch("CREATE TABLE review_writes (target TEXT, action TEXT);")
         .unwrap();
-    assert_eq!(before_runs, after_runs);
+    for table in [
+        "items",
+        "sources",
+        "mail_metadata",
+        "interpretations",
+        "interpreter_runs",
+        "item_participants",
+    ] {
+        for op in ["INSERT", "UPDATE", "DELETE"] {
+            raw.execute_batch(&format!(
+                "CREATE TRIGGER review_{table}_{op} AFTER {op} ON {table} \
+                 BEGIN INSERT INTO review_writes VALUES ('{table}', '{op}'); END;"
+            ))
+            .unwrap();
+        }
+    }
+    drop(raw);
+
+    let mut idle_cat = Catalog::open(&db_path).unwrap();
+    let idle_report = idle_cat
+        .sync_source(&source.name, &InterpreterSuite::native())
+        .unwrap();
+    assert_eq!(idle_report.indexed, 0);
+    assert_eq!(idle_report.updated, 0);
+    assert_eq!(idle_report.skipped, 1);
+    drop(idle_cat);
+
+    let raw = Connection::open(&db_path).unwrap();
+    let write_count: i64 = raw
+        .query_row("SELECT COUNT(*) FROM review_writes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        write_count, 0,
+        "idle Mail Sync must perform zero SQLite writes"
+    );
 }
 
 #[test]
@@ -482,6 +631,58 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "message_id": "<retracted@example.org>",
             "excerpts": []
         }),
+        // 5. Impossible Mail extension -> rejected.
+        json!({
+            "item_id": 5,
+            "locator": "mail://root123/msg/not-a-message.txt",
+            "relative_path": "Inbox/not-a-message.txt",
+            "source_name": "mail",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 12,
+            "modified_ms": 0,
+            "message_id": "<ok-1@example.org>",
+            "excerpts": []
+        }),
+        // 6. Traversal in Mail locator -> rejected.
+        json!({
+            "item_id": 6,
+            "locator": "mail://root123/msg/../side/image.png",
+            "relative_path": "image.png",
+            "source_name": "mail",
+            "media_kind": "image",
+            "status": "active",
+            "size_bytes": 12,
+            "modified_ms": 0,
+            "message_id": "<ok-1@example.org>",
+            "excerpts": []
+        }),
+        // 7. Substituted msg/ locator in response to an att/ request -> rejected.
+        json!({
+            "item_id": 1,
+            "locator": "mail://root123/msg/ok.eml",
+            "relative_path": "Inbox/ok.txt",
+            "source_name": "mail",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 12,
+            "modified_ms": 0,
+            "message_id": "<ok-1@example.org>",
+            "excerpts": []
+        }),
+        // 8. Non-string message_id JSON type -> rejected with "invalid peer preview".
+        json!({
+            "item_id": 8,
+            "locator": "mail://root123/msg/numeric.eml",
+            "relative_path": "Inbox/numeric.txt",
+            "source_name": "mail",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 12,
+            "modified_ms": 0,
+            "message_id": 42,
+            "excerpts": []
+        }),
     ];
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -517,6 +718,10 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
         "peer://desk/mail://root123/msg/bad.eml",
         "peer://desk//tmp/note.txt",
         "peer://desk/mail://root123/msg/stale.eml",
+        "peer://desk/mail://root123/msg/not-a-message.txt",
+        "peer://desk/mail://root123/msg/../side/image.png",
+        "peer://desk/mail://root123/att/ok.eml#1",
+        "peer://desk/mail://root123/msg/numeric.eml",
     ] {
         let err = peer::peek(&catalog, &PeekRequest::new(bad_locator)).unwrap_err();
         assert!(

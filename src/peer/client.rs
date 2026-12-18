@@ -507,15 +507,30 @@ impl Peer {
             segment_id: req.segment_id,
             views: Some(req.views.clone()),
         };
-        let mut result: PeekResult = self.request("/v1/peek", Some(serde_json::to_vec(&p)?))?;
+        let raw: serde_json::Value = self.request("/v1/peek", Some(serde_json::to_vec(&p)?))?;
+        if let Some(mid) = raw.as_object().and_then(|obj| obj.get("message_id"))
+            && !mid.is_null()
+            && !mid.is_string()
+        {
+            return Err("invalid peer preview".into());
+        }
+        let mut result: PeekResult =
+            serde_json::from_value(raw).map_err(|_| "invalid or incomplete peer response")?;
         // A misconfigured endpoint must not bypass the caller's MCP budgets.
         let max_chars = req.max_chars.clamp(1, crate::mcp::MAX_MCP_PEEK_CHARS);
         let dim = req.keyframe_max_dim.clamp(
             crate::mcp::MIN_MCP_KEYFRAME_DIM,
             crate::mcp::MAX_MCP_KEYFRAME_DIM,
         );
+        let matches_requested = (result.locator == remote
+            || result
+                .segment
+                .as_ref()
+                .is_some_and(|seg| seg.timestamp_locator == remote))
+            && req.item_id.is_none_or(|id| id == result.item_id);
         if result.locator.is_empty()
             || result.locator.starts_with("peer://")
+            || !matches_requested
             || result
                 .excerpts
                 .iter()

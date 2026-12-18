@@ -1,18 +1,21 @@
-//! Strict RFC 5322 §3.6.4 outer-header `Message-ID` parsing and validation.
+//! Strict RFC 5322 §3.6.4 outer-header `Message-ID` parsing, locator validation,
+//! and rendered Mail header sanitization.
 //!
-//! Operates exclusively on raw header bytes (never RFC 2047-decoded text or rendered
-//! Mail excerpts) so decoded newlines in `Subject`/`Date` or forwarded message bodies
+//! Operates exclusively on raw outer header bytes (never RFC 2047-decoded text,
+//! MIME subparts, or message bodies) so decoded newlines or malformed headers
 //! can never spoof an Item's `message_id`.
 
-use mailparse::{MailHeaderMap, ParsedMail};
+use std::path::Path;
 
 use super::MAIL_SCHEME;
 
-/// Maximum allowed byte length of a canonical `<id-left@id-right>` Message-ID.
+/// Maximum allowed byte length of a raw `Message-ID` field value (before CFWS stripping)
+/// and of the canonical `<id-left@id-right>` result.
 pub const MAX_MESSAGE_ID_BYTES: usize = 512;
 
-/// True iff `locator` identifies a local Apple Mail message Item (`mail://<root>/msg/<rel>`),
-/// excluding Mail attachments (`att/`, `side/`) and peer-prefixed locators (`peer://`).
+/// True iff `locator` identifies a local Apple Mail message Item (`mail://<root>/msg/<rel>`)
+/// with a normal relative path ending in `.eml` or `.emlx`, excluding attachments (`att/`, `side/`),
+/// traversal segments, and peer-prefixed locators (`peer://`).
 pub fn is_mail_message_locator(locator: &str) -> bool {
     let Some(rest) = locator.strip_prefix(MAIL_SCHEME) else {
         return false;
@@ -20,53 +23,288 @@ pub fn is_mail_message_locator(locator: &str) -> bool {
     let Some((root, suffix)) = rest.split_once('/') else {
         return false;
     };
-    if root.is_empty() {
+    if root.is_empty()
+        || root == "."
+        || root == ".."
+        || root.contains('\\')
+        || root.chars().any(char::is_control)
+    {
         return false;
     }
-    suffix
-        .strip_prefix("msg/")
-        .is_some_and(|rel| !rel.is_empty())
+    let Some(rel) = suffix.strip_prefix("msg/") else {
+        return false;
+    };
+    if rel.is_empty() || rel.contains('\\') || rel.chars().any(char::is_control) {
+        return false;
+    }
+    if rel
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return false;
+    }
+    Path::new(rel)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("eml") || ext.eq_ignore_ascii_case("emlx"))
 }
 
-/// Extracts and validates the canonical `<id-left@id-right>` from the outer message's
-/// `Message-ID` header. Returns `None` when the outer message has zero or multiple
-/// `Message-ID` headers, or when the raw value is not a single valid RFC 5322 §3.6.4 `msg-id`.
-pub(super) fn extract_outer_message_id(mail: &ParsedMail<'_>) -> Option<String> {
-    let headers = mail.headers.get_all_headers("Message-ID");
-    if headers.len() != 1 {
+/// Splits optional Apple Mail `.emlx` leading byte-count framing from `bytes`.
+/// Returns `(rfc_bytes, truncated_by_declared_count)`.
+fn split_emlx_framing(bytes: &[u8]) -> (&[u8], bool) {
+    let Some(end) = bytes.iter().position(|&b| b == b'\n') else {
+        return (bytes, false);
+    };
+    let count = bytes[..end].trim_ascii();
+    if count.is_empty() || !count.iter().all(u8::is_ascii_digit) {
+        return (bytes, false);
+    }
+    let rest = &bytes[end + 1..];
+    match std::str::from_utf8(count)
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        Some(n) if n <= rest.len() => (&rest[..n], false),
+        _ => (rest, true),
+    }
+}
+
+/// Extracts and validates the canonical `<id-left@id-right>` directly from the raw
+/// outer header block of an `.eml` or `.emlx` file.
+///
+/// Rejects unreliable header blocks:
+/// - truncated `.emlx` files whose declared byte count exceeds EOF without completing the
+///   outer header block (`CRLF CRLF` / `LF LF`),
+/// - colonless non-continuation lines or invalid RFC 5322 field names in the header block,
+/// - zero or multiple outer `Message-ID` headers (including RFC 5322 §4.5 obsolete
+///   whitespace-before-colon forms such as `Message-ID :`),
+/// - non-CRLF folding, bare CR/LF, oversized raw field values (> 512 bytes), or invalid syntax.
+pub(super) fn extract_outer_message_id_from_raw(raw_file_bytes: &[u8]) -> Option<String> {
+    let (msg, emlx_truncated) = split_emlx_framing(raw_file_bytes);
+
+    let mut fields: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut pos = 0;
+    let mut prev_term: &[u8] = b"";
+    let mut saw_header_terminator = false;
+
+    while pos < msg.len() {
+        let rem = &msg[pos..];
+        let (line, term, next_pos) = match rem.iter().position(|&b| b == b'\n') {
+            Some(lf) => {
+                if lf > 0 && rem[lf - 1] == b'\r' {
+                    (&rem[..lf - 1], &b"\r\n"[..], pos + lf + 1)
+                } else {
+                    (&rem[..lf], &b"\n"[..], pos + lf + 1)
+                }
+            }
+            None => (rem, &b""[..], msg.len()),
+        };
+
+        if line.is_empty() {
+            saw_header_terminator = true;
+            break;
+        }
+
+        if matches!(line[0], b' ' | b'\t') {
+            // Folded continuation of the previous header field.
+            let (_, value) = fields.last_mut()?;
+            value.extend_from_slice(prev_term);
+            value.extend_from_slice(line);
+        } else {
+            let colon = line.iter().position(|&b| b == b':')?;
+            let raw_name = &line[..colon];
+            // RFC 5322 §4.5.4 / §3.6.8 allows obsolete WSP before `:` (e.g. `Message-ID :`).
+            let name_end = raw_name
+                .iter()
+                .rposition(|&b| !matches!(b, b' ' | b'\t'))
+                .map_or(0, |idx| idx + 1);
+            let name = &raw_name[..name_end];
+            if name.is_empty() || !name.iter().all(|&b| is_ftext(b)) {
+                return None;
+            }
+            let raw_value = &line[colon + 1..];
+            // Strip only the single optional separator space after `:`.
+            let raw_value = raw_value.strip_prefix(b" ").unwrap_or(raw_value);
+            fields.push((name.to_vec(), raw_value.to_vec()));
+        }
+
+        prev_term = term;
+        pos = next_pos;
+    }
+
+    if emlx_truncated && !saw_header_terminator {
         return None;
     }
-    parse_rfc5322_message_id(headers[0].get_value_raw())
+
+    let mut matched: Option<&[u8]> = None;
+    for (name, value) in &fields {
+        if name.eq_ignore_ascii_case(b"Message-ID") {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(value.as_slice());
+        }
+    }
+    parse_rfc5322_message_id(matched?)
 }
 
 /// Parses a single RFC 5322 §3.6.4 `msg-id` (`[CFWS] "<" id-left "@" id-right ">" [CFWS]`)
 /// from raw header bytes without RFC 2047 decoding, returning canonical `<id-left@id-right>`.
+///
+/// Enforces the 512-byte limit on the raw field value before CFWS stripping, requires CRLF
+/// for RFC header folding, and supports `no-fold-literal` (`"[" *dtext "]"`) including
+/// empty brackets and `>` inside brackets.
 pub fn parse_rfc5322_message_id(raw: &[u8]) -> Option<String> {
+    if raw.len() > MAX_MESSAGE_ID_BYTES {
+        return None;
+    }
     let rest = skip_cfws(raw)?;
     let rest = rest.strip_prefix(b"<")?;
-    let close = rest.iter().position(|&b| b == b'>')?;
-    let inside = &rest[..close];
-    let trailing = skip_cfws(&rest[close + 1..])?;
+    let at = rest.iter().position(|&b| b == b'@')?;
+    let id_left = &rest[..at];
+    if !is_dot_atom_text(id_left) {
+        return None;
+    }
+    let after_at = &rest[at + 1..];
+    let (id_right, after_close) = if let Some(after_open_bracket) = after_at.strip_prefix(b"[") {
+        let close_bracket = after_open_bracket.iter().position(|&b| b == b']')?;
+        let dtext = &after_open_bracket[..close_bracket];
+        if !dtext.iter().all(|&b| is_dtext(b)) {
+            return None;
+        }
+        let after_bracket = &after_open_bracket[close_bracket + 1..];
+        let after_angle = after_bracket.strip_prefix(b">")?;
+        (&after_at[..close_bracket + 2], after_angle)
+    } else {
+        let close_angle = after_at.iter().position(|&b| b == b'>')?;
+        let domain = &after_at[..close_angle];
+        if !is_dot_atom_text(domain) {
+            return None;
+        }
+        (domain, &after_at[close_angle + 1..])
+    };
+
+    let trailing = skip_cfws(after_close)?;
     if !trailing.is_empty() {
         return None;
     }
-    // `<` + inside + `>` must stay within the bounded budget.
-    if inside.len() + 2 > MAX_MESSAGE_ID_BYTES {
+
+    let total_len = 1 + id_left.len() + 1 + id_right.len() + 1;
+    if total_len > MAX_MESSAGE_ID_BYTES {
         return None;
     }
-    let at = inside.iter().position(|&b| b == b'@')?;
-    let id_left = &inside[..at];
-    let id_right = &inside[at + 1..];
-    if !is_dot_atom_text(id_left) || !is_id_right(id_right) {
-        return None;
-    }
-    // Both sides are validated printable US-ASCII, so UTF-8 conversion is infallible.
-    let inside_str = std::str::from_utf8(inside).ok()?;
-    Some(format!("<{inside_str}>"))
+    let left_str = std::str::from_utf8(id_left).ok()?;
+    let right_str = std::str::from_utf8(id_right).ok()?;
+    Some(format!("<{left_str}@{right_str}>"))
 }
 
-/// Skips RFC 5322 §3.2.2 `CFWS` (folding whitespace and balanced nested comments).
-/// Returns `None` on malformed comments, bare CR/LF without following WSP, or control/non-ASCII bytes.
+/// Flattens all control characters (including CR, LF, TAB, and Unicode line/paragraph
+/// separators) into single spaces so decoded header values stay strictly single-line.
+/// Leaves ordinary single-line values untouched.
+pub(super) fn sanitize_header_value(raw: &str) -> String {
+    let needs_clean = raw
+        .chars()
+        .any(|c| matches!(c, '\u{2028}' | '\u{2029}') || c.is_control());
+    if !needs_clean {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if matches!(ch, '\u{2028}' | '\u{2029}') || ch.is_control() {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = ch == ' ';
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// Sanitizes the leading rendered header block of a stored Mail interpretation (e.g., from a
+/// legacy v6 Catalog before header sanitization existed) without modifying the database.
+///
+/// The Mail renderer emits headers in strict order: `Mailbox`, `Subject`, `From`, `To`, `Cc`,
+/// `Date`, `Message-ID`, followed by `\n\n`. Any header line containing control characters or
+/// breaking that strict order (such as a decoded `\nMessage-ID:` inside `Subject`) is folded
+/// onto its preceding header line.
+pub(crate) fn sanitize_rendered_mail_text(content: &str) -> String {
+    let (header_block, body_suffix) = match content.find("\n\n") {
+        Some(idx) => (&content[..idx], Some(&content[idx..])),
+        None => (content, None),
+    };
+    let lines: Vec<&str> = header_block.split('\n').collect();
+    if lines.is_empty() || !lines[0].starts_with("Mailbox: ") {
+        return content.to_owned();
+    }
+
+    let ranks: Vec<Option<usize>> = lines
+        .iter()
+        .map(|line| rendered_header_rank(line))
+        .collect();
+    let mut out_lines: Vec<String> = Vec::with_capacity(lines.len());
+
+    for (idx, line) in lines.iter().enumerate() {
+        let cleaned = sanitize_header_value(line);
+        if idx == 0 {
+            out_lines.push(cleaned);
+            continue;
+        }
+        let is_injected = match ranks[idx] {
+            None => true,
+            Some(rank) => {
+                // If an earlier-or-equal rendered header appears AFTER this line (e.g., `From:`
+                // after a `Message-ID:` injected by `Subject:`, or a duplicate `Message-ID:`),
+                // this line belonged to the previous header value.
+                ranks[idx + 1..]
+                    .iter()
+                    .flatten()
+                    .any(|&later_rank| later_rank <= rank)
+            }
+        };
+        if is_injected {
+            if let Some(prev) = out_lines.last_mut()
+                && !cleaned.is_empty()
+            {
+                if !prev.ends_with(' ') && !prev.is_empty() {
+                    prev.push(' ');
+                }
+                prev.push_str(&cleaned);
+            }
+        } else {
+            out_lines.push(cleaned);
+        }
+    }
+
+    let mut rendered = out_lines.join("\n");
+    if let Some(body) = body_suffix {
+        rendered.push_str(body);
+    }
+    rendered
+}
+
+fn rendered_header_rank(line: &str) -> Option<usize> {
+    const PREFIXES: [&str; 7] = [
+        "Mailbox: ",
+        "Subject: ",
+        "From: ",
+        "To: ",
+        "Cc: ",
+        "Date: ",
+        "Message-ID: ",
+    ];
+    PREFIXES.iter().position(|prefix| line.starts_with(prefix))
+}
+
+/// RFC 5322 §3.6.8 `ftext`: printable US-ASCII except `:`.
+fn is_ftext(b: u8) -> bool {
+    matches!(b, 33..=57 | 59..=126)
+}
+
+/// Skips RFC 5322 §3.2.2 `CFWS` (CRLF folding whitespace and balanced nested comments).
 fn skip_cfws(mut bytes: &[u8]) -> Option<&[u8]> {
     loop {
         bytes = skip_fws(bytes)?;
@@ -78,14 +316,13 @@ fn skip_cfws(mut bytes: &[u8]) -> Option<&[u8]> {
     }
 }
 
-/// Skips RFC 5322 §3.2.2 `FWS` (`WSP` and folded `CRLF WSP` / `LF WSP`).
-/// Rejects bare `\r` or `\n` that is not followed by `b' '` or `b'\t'`.
+/// Skips RFC 5322 §3.2.2 `FWS` (`WSP` and strict `CRLF WSP` folding).
+/// Rejects bare `\r` and bare `\n`.
 fn skip_fws(mut bytes: &[u8]) -> Option<&[u8]> {
     loop {
         match bytes {
             [b' ' | b'\t', rest @ ..] => bytes = rest,
             [b'\r', b'\n', b' ' | b'\t', rest @ ..] => bytes = rest,
-            [b'\n', b' ' | b'\t', rest @ ..] => bytes = rest,
             [b'\r' | b'\n', ..] => return None,
             _ => return Some(bytes),
         }
@@ -166,18 +403,6 @@ fn is_dot_atom_text(bytes: &[u8]) -> bool {
             .all(|part| !part.is_empty() && part.iter().all(|&b| is_atext(b)))
 }
 
-/// RFC 5322 §3.6.4 `id-right = dot-atom-text / no-fold-literal`.
-fn is_id_right(bytes: &[u8]) -> bool {
-    if is_dot_atom_text(bytes) {
-        return true;
-    }
-    // `no-fold-literal = "[" 1*dtext "]"` (non-empty to avoid degenerate `<>` / `<a@[]>`).
-    bytes
-        .strip_prefix(b"[")
-        .and_then(|rest| rest.strip_suffix(b"]"))
-        .is_some_and(|inner| !inner.is_empty() && inner.iter().all(|&b| is_dtext(b)))
-}
-
 /// RFC 5322 §3.4.1 `dtext`: printable US-ASCII excluding `[`, `]`, `\`.
 fn is_dtext(b: u8) -> bool {
     matches!(b, 33..=90 | 94..=126)
@@ -188,7 +413,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_valid_rfc5322_message_ids_and_strips_cfws() {
+    fn accepts_valid_rfc5322_message_ids_including_literals_and_crlf_folding() {
         for (raw, want) in [
             (
                 b"<workshop-42@example.org>".as_slice(),
@@ -198,6 +423,7 @@ mod tests {
                 b"  \t<A1B2C3D4-E5F6@icloud.com>\r\n ".as_slice(),
                 "<A1B2C3D4-E5F6@icloud.com>",
             ),
+            (b"(a\r\n b) <x@example.org>".as_slice(), "<x@example.org>"),
             (
                 b"(generated) <AustinKelsay/everyindex/pull/71@github.com> (nested (comment \\)))"
                     .as_slice(),
@@ -212,6 +438,8 @@ mod tests {
                 b"<local@[IPv6:2001:db8::1]>".as_slice(),
                 "<local@[IPv6:2001:db8::1]>",
             ),
+            (b"<x@[a>b]>".as_slice(), "<x@[a>b]>"),
+            (b"<x@[]>".as_slice(), "<x@[]>"),
         ] {
             assert_eq!(
                 parse_rfc5322_message_id(raw).as_deref(),
@@ -223,8 +451,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_malformed_ambiguous_folded_inner_encoded_and_oversized_ids() {
-        let too_long = format!("<{}@example.org>", "a".repeat(MAX_MESSAGE_ID_BYTES));
+    fn rejects_malformed_bare_lf_oversized_cfws_and_trailing_cr() {
+        let too_long_id = format!("<{}@example.org>", "a".repeat(MAX_MESSAGE_ID_BYTES));
+        let too_long_cfws = format!("({}) <x@example.org>", "a".repeat(520));
         for bad in [
             b"".as_slice(),
             b"workshop-42@example.org".as_slice(),
@@ -239,16 +468,18 @@ mod tests {
             b"<a@b..c>".as_slice(),
             b"<space inside@example.org>".as_slice(),
             b"<fold\r\n @example.org>".as_slice(),
+            b"(a\n b) <x@example.org>".as_slice(),
+            b"<x@example.org>\r".as_slice(),
             b"<one@example.org> <two@example.org>".as_slice(),
             b"<one@example.org> trailing".as_slice(),
-            b"<one@[]>".as_slice(),
             b"<one@[bad\\literal]>".as_slice(),
             b"=?UTF-8?B?PGZvb0BleGFtcGxlLm9yZz4=?=".as_slice(),
             b"(unclosed <one@example.org>".as_slice(),
             b"<one@example.org>\n<bare-lf@example.org>".as_slice(),
             b"<one@example.org>\x00".as_slice(),
             "<\u{00e9}@example.org>".as_bytes(),
-            too_long.as_bytes(),
+            too_long_id.as_bytes(),
+            too_long_cfws.as_bytes(),
         ] {
             assert_eq!(
                 parse_rfc5322_message_id(bad),
@@ -260,37 +491,88 @@ mod tests {
     }
 
     #[test]
-    fn extracts_only_unique_outer_message_id_and_ignores_subparts() {
-        let normal = mailparse::parse_mail(
-            b"From: a@example.org\r\nMessage-ID: <outer@example.org>\r\n\r\nBody",
-        )
-        .unwrap();
+    fn raw_header_extractor_rejects_unreliable_blocks_obs_duplicates_and_truncated_emlx() {
         assert_eq!(
-            extract_outer_message_id(&normal).as_deref(),
+            extract_outer_message_id_from_raw(
+                b"From: a@example.org\r\nMessage-ID: (a\r\n b) <outer@example.org>\r\n\r\nBody",
+            )
+            .as_deref(),
             Some("<outer@example.org>")
         );
 
-        let duplicate = mailparse::parse_mail(
-            b"Message-ID: <a@example.org>\r\nMessage-ID: <b@example.org>\r\n\r\nBody",
-        )
-        .unwrap();
-        assert_eq!(extract_outer_message_id(&duplicate), None);
+        // Obsolete whitespace before colon counts as a duplicate Message-ID header.
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"Message-ID: <first@example.org>\r\nMessage-ID : <second@example.org>\r\n\r\nBody",
+            ),
+            None
+        );
 
-        let forwarded = mailparse::parse_mail(
-            b"From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
-              --b\r\nContent-Type: message/rfc822\r\n\r\n\
-              Message-ID: <inner@example.org>\r\n\r\nInner body\r\n--b--\r\n",
-        )
-        .unwrap();
-        assert_eq!(extract_outer_message_id(&forwarded), None);
+        // Colonless line before Message-ID invalidates outer header provenance.
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"From: a@example.org\r\nBody begins here\r\nMessage-ID: <body@example.org>\r\n\r\nBody",
+            ),
+            None
+        );
+
+        // Truncated .emlx mid-header (no blank-line terminator) is rejected, while complete header block passes.
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"9999\nFrom: a@example.org\r\nMessage-ID: <truncated@example.org>",
+            ),
+            None
+        );
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"9999\nFrom: a@example.org\r\nMessage-ID: <partial@example.org>\r\n\r\n",
+            )
+            .as_deref(),
+            Some("<partial@example.org>")
+        );
+
+        // Trailing bare CR before CRLF is rejected.
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"From: a@example.org\r\nMessage-ID: <x@example.org>\r\r\n\r\nBody",
+            ),
+            None
+        );
+
+        // Bare LF folding is rejected.
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"From: a@example.org\r\nMessage-ID: (a\n b) <x@example.org>\r\n\r\nBody",
+            ),
+            None
+        );
+
+        // Forwarded MIME subpart Message-ID is ignored.
+        assert_eq!(
+            extract_outer_message_id_from_raw(
+                b"From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+                  --b\r\nContent-Type: message/rfc822\r\n\r\n\
+                  Message-ID: <inner@example.org>\r\n\r\nInner body\r\n--b--\r\n",
+            ),
+            None
+        );
     }
 
     #[test]
-    fn recognizes_only_local_mail_message_locators() {
+    fn recognizes_only_normal_local_mail_message_locators_with_mail_extensions() {
         assert!(is_mail_message_locator("mail://abc123/msg/1.emlx"));
         assert!(is_mail_message_locator(
-            "mail://abc123/msg/Inbox.mbox/1.eml"
+            "mail://abc123/msg/Inbox.mbox/1.EML"
         ));
+        assert!(!is_mail_message_locator(
+            "mail://abc123/msg/not-a-message.txt"
+        ));
+        assert!(!is_mail_message_locator(
+            "mail://abc123/msg/../side/image.png"
+        ));
+        assert!(!is_mail_message_locator("mail://abc123/msg/../1.eml"));
+        assert!(!is_mail_message_locator("mail://abc123/msg/./1.eml"));
+        assert!(!is_mail_message_locator("mail://abc123/msg/.eml"));
         assert!(!is_mail_message_locator("mail://abc123/att/1.eml#2"));
         assert!(!is_mail_message_locator(
             "mail://abc123/side/Attachments/a.png"
@@ -301,5 +583,20 @@ mod tests {
             "peer://desk/mail://abc123/msg/1.eml"
         ));
         assert!(!is_mail_message_locator("browser://abc123/def"));
+    }
+
+    #[test]
+    fn sanitizes_header_tabs_and_legacy_rendered_header_blocks() {
+        assert_eq!(sanitize_header_value("Before\tAfter"), "Before After");
+        assert_eq!(
+            sanitize_header_value("Order\nMessage-ID: <decoded@example.org>"),
+            "Order Message-ID: <decoded@example.org>"
+        );
+        let legacy = "Mailbox: Mail\nSubject: Order\nMessage-ID: <decoded@example.org>\nFrom: synthetic@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <outer@example.org>\n\nBody\n";
+        let sanitized = sanitize_rendered_mail_text(legacy);
+        assert_eq!(
+            sanitized,
+            "Mailbox: Mail\nSubject: Order Message-ID: <decoded@example.org>\nFrom: synthetic@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <outer@example.org>\n\nBody\n"
+        );
     }
 }

@@ -28,6 +28,7 @@ pub struct AppleMailConnector {
     people: RefCell<Participants>,
     hints: RefCell<Option<HashMap<String, MediaHints>>>,
     message_ids: RefCell<HashMap<String, String>>,
+    legacy_hashes: RefCell<HashMap<String, String>>,
 }
 
 impl AppleMailConnector {
@@ -37,6 +38,7 @@ impl AppleMailConnector {
             people: Default::default(),
             hints: Default::default(),
             message_ids: Default::default(),
+            legacy_hashes: Default::default(),
         }
     }
 
@@ -134,59 +136,46 @@ fn participants(mail: &ParsedMail<'_>) -> Vec<Participant> {
     people
 }
 
-/// Flattens decoded header newlines and control characters so an RFC 2047-encoded
-/// Subject, Date, or mailbox folder name can never inject synthetic header lines
-/// into rendered Mail text. Leaves ordinary single-line values untouched.
-fn sanitize_header_value(raw: &str) -> String {
-    let needs_clean = raw.chars().any(|c| {
-        matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}') || (c.is_control() && c != '\t')
-    });
-    if !needs_clean {
-        return raw.to_owned();
-    }
-    let mut out = String::with_capacity(raw.len());
-    let mut prev_space = false;
-    for ch in raw.chars() {
-        if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') || (ch.is_control() && ch != '\t') {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
-            }
-        } else {
-            out.push(ch);
-            prev_space = ch == ' ';
-        }
-    }
-    out.trim().to_owned()
-}
-
 struct Message {
     title: String,
     headers: String,
+    legacy_headers: Option<String>,
     date: Option<i64>,
     message_id: Option<String>,
 }
 
 impl Message {
-    fn new(relative: &Path, mail: &ParsedMail<'_>) -> Self {
-        let header =
-            |name| sanitize_header_value(&mail.headers.get_first_value(name).unwrap_or_default());
-        let subject = header("Subject");
-        let mailbox = sanitize_header_value(&mailbox(relative));
-        let mut headers = format!("Mailbox: {mailbox}\nSubject: {subject}");
+    fn new(relative: &Path, raw_bytes: &[u8], mail: &ParsedMail<'_>) -> Self {
+        let raw_header = |name| mail.headers.get_first_value(name).unwrap_or_default();
+        let raw_subject = raw_header("Subject");
+        let raw_mailbox = mailbox(relative);
+        let subject = message_id::sanitize_header_value(&raw_subject);
+        let clean_mailbox = message_id::sanitize_header_value(&raw_mailbox);
+
+        let mut headers = format!("Mailbox: {clean_mailbox}\nSubject: {subject}");
+        let mut legacy = format!("Mailbox: {raw_mailbox}\nSubject: {raw_subject}");
         for field in ["From", "To", "Cc", "Date", "Message-ID"] {
-            let value = header(field);
+            let raw_value = raw_header(field);
+            if !raw_value.is_empty() {
+                legacy.push_str(&format!("\n{field}: {raw_value}"));
+            }
+            let value = message_id::sanitize_header_value(&raw_value);
             if !value.is_empty() {
                 headers.push_str(&format!("\n{field}: {value}"));
             }
         }
-        let date = OffsetDateTime::parse(&header("Date"), &Rfc2822)
-            .ok()
-            .and_then(|date| date.unix_timestamp_nanos().try_into().ok());
-        let message_id = message_id::extract_outer_message_id(mail);
+        let legacy_headers = (legacy != headers).then_some(legacy);
+        let date = OffsetDateTime::parse(
+            &message_id::sanitize_header_value(&raw_header("Date")),
+            &Rfc2822,
+        )
+        .ok()
+        .and_then(|date| date.unix_timestamp_nanos().try_into().ok());
+        let message_id = message_id::extract_outer_message_id_from_raw(raw_bytes);
         Self {
-            title: format!("{mailbox}/{}", native::component(&subject)),
+            title: format!("{clean_mailbox}/{}", native::component(&subject)),
             headers,
+            legacy_headers,
             date,
             message_id,
         }
@@ -203,6 +192,22 @@ impl Message {
             return None;
         }
         Some(format!("{}\n\n{body}\n", self.headers))
+    }
+
+    /// Exact pre-sanitization v6 rendered text when header sanitization changed any header,
+    /// used only to recognize unchanged v6 Catalog Items during v7 backfill without re-indexing.
+    fn render_legacy(&self, relative: &Path, mail: &ParsedMail<'_>) -> Option<String> {
+        let legacy_headers = self.legacy_headers.as_ref()?;
+        let body = body(mail).unwrap_or_default();
+        if body.is_empty()
+            && relative
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".partial.emlx")
+        {
+            return Some(legacy_headers.clone());
+        }
+        Some(format!("{legacy_headers}\n\n{body}\n"))
     }
 }
 
@@ -255,18 +260,27 @@ impl Connector for AppleMailConnector {
         self.hints.take();
         self.people.take();
         self.message_ids.take();
+        self.legacy_hashes.take();
         let mut people = Participants::new();
         let mut message_ids = HashMap::new();
+        let mut legacy_hashes = HashMap::new();
         let prefix = self.prefix()?;
         let mut items = Vec::new();
         let mut hints = HashMap::new();
         for entry in WalkDir::new(&self.root)
             // During delivery both 42.emlx and 42.partial.emlx can share
             // Attachments/42. Prefer the full message's headers and date.
+            // Skip Mail shard `Attachments/` subtrees so downloaded `.eml`
+            // attachments stay under sidecar handling rather than `msg/`.
             .sort_by_file_name()
             .follow_links(false)
             .into_iter()
-            .filter_entry(|entry| !IcloudDriveConnector::is_cloud_only_path(entry.path()))
+            .filter_entry(|entry| {
+                !IcloudDriveConnector::is_cloud_only_path(entry.path())
+                    && !(entry.depth() > 0
+                        && entry.file_type().is_dir()
+                        && entry.file_name() == "Attachments")
+            })
         {
             let entry = entry?;
             let path = entry.path();
@@ -279,12 +293,18 @@ impl Connector for AppleMailConnector {
             };
             let bytes = fs::read(path)?;
             let mail = parse(&bytes)?;
-            let message = Message::new(relative, &mail);
+            let message = Message::new(relative, &bytes, &mail);
             let rendered = message.render(relative, &mail);
             let text = rendered.as_ref().unwrap_or(&message.headers);
             let locator = format!("{prefix}msg/{rel}");
             if let Some(id) = message.message_id.clone() {
                 message_ids.insert(locator.clone(), id);
+            }
+            if let Some(legacy_text) = message.render_legacy(relative, &mail) {
+                legacy_hashes.insert(
+                    locator.clone(),
+                    LocalFolderConnector::hash_str(&legacy_text),
+                );
             }
             let start = items.len();
             items.push(ScannedItem {
@@ -318,6 +338,7 @@ impl Connector for AppleMailConnector {
         }
         self.people.replace(people);
         self.message_ids.replace(message_ids);
+        self.legacy_hashes.replace(legacy_hashes);
         self.hints.replace(Some(hints));
         items.sort_by(|a, b| a.locator.cmp(&b.locator));
         items.dedup_by(|a, b| a.locator == b.locator);
@@ -343,6 +364,13 @@ impl Connector for AppleMailConnector {
             self.scan()?;
         }
         Ok(self.message_ids.borrow().clone())
+    }
+
+    fn legacy_content_hashes(&self) -> Result<HashMap<String, String>, ConnectorError> {
+        if self.hints.borrow().is_none() {
+            self.scan()?;
+        }
+        Ok(self.legacy_hashes.borrow().clone())
     }
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
@@ -382,7 +410,7 @@ impl Connector for AppleMailConnector {
             let media = media::decode(part).ok_or_else(invalid)?;
             return native::temporary(&format!("part.{}", media.extension), &media.data);
         }
-        let text = Message::new(relative, &mail)
+        let text = Message::new(relative, &bytes, &mail)
             .render(relative, &mail)
             .ok_or_else(|| ConnectorError::CloudOnlyItem(locator.into()))?;
         native::temporary("message.txt", text.as_bytes())
@@ -420,9 +448,10 @@ mod tests {
 
     #[test]
     fn downloaded_partial_and_nested_html_are_readable() {
-        let mail=parse(b"Content-Type: multipart/alternative; boundary=a\n\n--a\nContent-Type: text/plain\n\n \n--a\nContent-Type: multipart/related; boundary=b\n\n--b\nContent-Type: text/html\nContent-Transfer-Encoding: base64\n\nPHA+SGVsbG88L3A+\n--b--\n--a--").unwrap();
+        let raw = b"Content-Type: multipart/alternative; boundary=a\n\n--a\nContent-Type: text/plain\n\n \n--a\nContent-Type: multipart/related; boundary=b\n\n--b\nContent-Type: text/html\nContent-Transfer-Encoding: base64\n\nPHA+SGVsbG88L3A+\n--b--\n--a--";
+        let mail = parse(raw).unwrap();
         let path = Path::new("1.partial.emlx");
-        let text = Message::new(path, &mail).render(path, &mail).unwrap();
+        let text = Message::new(path, raw, &mail).render(path, &mail).unwrap();
         assert!(text.ends_with("\nHello\n"), "{text}");
     }
 }

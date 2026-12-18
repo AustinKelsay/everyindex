@@ -1,6 +1,6 @@
 # ADR 0022: Structured Outer-Header Mail Message-ID Provenance
 
-**Status:** Accepted  
+**Status:** Accepted
 **Date:** 2026-12-18
 
 ## Decision
