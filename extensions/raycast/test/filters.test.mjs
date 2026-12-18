@@ -73,6 +73,19 @@ test("supports filter-only queries, leading-dot formats, double-quoted phrases, 
   assert.deepEqual(parenthesizedPhrase.kinds, []);
   assert.equal(parenthesizedPhrase.text, '("tutorial kind:audio examples")');
 
+  const keyBeforeCloseFilter = parseQueryFilters('from:"Studio with:" invoice');
+  assert.equal(keyBeforeCloseFilter.from, "Studio with:");
+  assert.equal(keyBeforeCloseFilter.text, "invoice");
+
+  const keyBeforeClosePhrase = parseQueryFilters('"tutorial kind:audio before:" from:Sarah');
+  assert.equal(keyBeforeClosePhrase.from, "Sarah");
+  assert.deepEqual(keyBeforeClosePhrase.kinds, []);
+  assert.equal(keyBeforeClosePhrase.text, '"tutorial kind:audio before:"');
+
+  const inchMarkBeforeFilter = parseQueryFilters('27" from:Sarah "desk setup"');
+  assert.equal(inchMarkBeforeFilter.from, "Sarah");
+  assert.equal(inchMarkBeforeFilter.text, '27" "desk setup"');
+
   // Unclosed quoted filter does not swallow a later quoted filter.
   const unclosedBeforeFilter = parseQueryFilters('after:"last month before:"2025-04-01" workshop');
   assert.equal(unclosedBeforeFilter.after, undefined);

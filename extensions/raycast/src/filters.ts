@@ -2,6 +2,7 @@ const MEDIA_KINDS = new Set(["image", "video", "audio", "pdf", "text"]);
 const FILTER_KEYS = new Set(["from", "with", "after", "before", "format", "kind"]);
 const FORMAT_PATTERN = /^\.?([a-z0-9]+)$/i;
 const FILTER_PREFIX_BEFORE_QUOTE = /\s(?:from|with|after|before|format|kind):$/i;
+const OPENING_PHRASE_PREFIX = /^[(\[{+\-!]*$/;
 
 export interface ParsedQuery {
   text: string;
@@ -23,8 +24,13 @@ interface Token {
 function findClosingDoubleQuote(input: string, openQuote: number): number {
   const close = input.indexOf('"', openQuote + 1);
   if (close === -1) return -1;
-  // Do not pair an unclosed quote with the opening quote of a later filter like `before:"..."`.
-  if (FILTER_PREFIX_BEFORE_QUOTE.test(input.slice(openQuote + 1, close))) {
+  // Do not pair an unclosed quote with the opening quote of a later filter like `before:"2025"`,
+  // while still allowing a valid closing quote after text ending in `key:` (e.g. `"Studio with:"`).
+  if (
+    close + 1 < input.length &&
+    !/\s/.test(input[close + 1]) &&
+    FILTER_PREFIX_BEFORE_QUOTE.test(input.slice(openQuote + 1, close))
+  ) {
     return -1;
   }
   return close;
@@ -80,9 +86,9 @@ function scanTokens(input: string): Token[] {
     }
 
     // Preserve balanced double-quoted phrases (including leading punctuation like `("...")`
-    // or `-"..."`) as a single literal text token so inner `key:value` text is not parsed.
+    // or `-"..."`) as a single literal text token, without treating inch marks like `27"` as quotes.
     const quoteInWord = word.indexOf('"');
-    if (quoteInWord !== -1) {
+    if (quoteInWord !== -1 && OPENING_PHRASE_PREFIX.test(word.slice(0, quoteInWord))) {
       const close = findClosingDoubleQuote(input, start + quoteInWord);
       if (close !== -1) {
         let tokenEnd = close + 1;
