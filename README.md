@@ -7,13 +7,13 @@ eidx search "meetings with Sarah last week"
 eidx search "in my reminders about taxes"
 ```
 
-In **v0.6.0**, pure-Rust Interpreters index `.docx`, `.xlsx`, `.pptx`, `.epub`, and `.rtf` files with zero external tools, the Browser Connector discovers profiles across **11 browsers** on macOS and Linux (including Firefox and Zen), and [Raycast v2](#quick-search-in-raycast) adds inline filters (`from:`, `with:`, `after:`, `before:`, `format:`, `kind:`), warm MLX toggles, and verified **Open URL in Browser** and **Open in Mail** deep links backed by Catalog v7 RFC 5322 outer-header `Message-ID` provenance.
+In **v0.7.0**, Everyindex reaches cross-platform parity on macOS and Linux: **scanned PDFs** automatically fall back to bounded page rendering (`pdftoppm`) plus local OCR, **Mail** expands beyond Apple Mail to read **Thunderbird profiles, `.mbox` exports (like Gmail Takeout), and Maildir / Maildir++** with verified RFC 5322 `Message-ID` provenance, and a bounded **Tesseract OCR** backend brings local screenshot, slide, attachment, and scanned-PDF OCR to Linux (while macOS keeps Apple Vision by default).
 
-On a Mac, connect Calendar and Reminders through EventKit and live Contacts through Contacts.framework. On macOS or Linux, use `.ics` and `.vcf` exports. Each Source is a separate opt-in.
+On a Mac, connect Calendar and Reminders through EventKit, Mail through Apple Mail or Thunderbird, and live Contacts through Contacts.framework. On macOS or Linux, use Thunderbird, Maildir, `.mbox`, `.ics`, and `.vcf` stores, plus pure-Rust `.docx`, `.xlsx`, `.pptx`, `.epub`, and `.rtf` Interpreters and multi-profile discovery across **11 browsers**. Each Source is a separate opt-in.
 
 [Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
 
-[![Everyindex v0.6.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+[![Everyindex v0.7.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
 
 [78-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
 
@@ -21,14 +21,14 @@ On a Mac, connect Calendar and Reminders through EventKit and live Contacts thro
 
 ### Install on macOS or Linux
 
-Prebuilt releases support **macOS on Apple Silicon** and **glibc Linux on x86_64 or arm64**. The installer verifies the checksum and installs `eidx` and shell completions under `~/.local`. Apple Vision OCR and the bundled MLX helpers require a Mac.
+Prebuilt releases support **macOS on Apple Silicon** and **glibc Linux on x86_64 or arm64**. The installer verifies the checksum and installs `eidx` and shell completions under `~/.local`. On Linux, install `tesseract-ocr` for local image, slide, attachment, and scanned-PDF OCR (macOS uses built-in Apple Vision OCR and optional Apple Silicon MLX helpers).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-For media and PDF tools, use `brew install ffmpeg poppler uv` on macOS, `sudo apt install ffmpeg poppler-utils` on Debian or Ubuntu, or `sudo dnf install ffmpeg poppler-utils` on Fedora with FFmpeg available.
+For media, PDF, and Linux OCR tools, use `brew install ffmpeg poppler uv` on macOS, `sudo apt install ffmpeg poppler-utils tesseract-ocr` on Debian or Ubuntu, or `sudo dnf install ffmpeg poppler-utils tesseract` on Fedora with FFmpeg available.
 
 On macOS, Homebrew can also install Everyindex and its dependencies together.
 
@@ -51,7 +51,7 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading from v0.5.0?** Version 0.6.0 adds a sparse Catalog v7 `mail_metadata` table for verified Apple Mail `Message-ID` provenance and backfills unchanged Mail on your next normal `eidx sync` without re-running Interpreters or embeddings. Existing v6 Catalogs stay readable in read-only mode until synced. Check permissions and tools with `eidx doctor`.
+**Upgrading from v0.6.0?** Version 0.7.0 keeps Catalog **v7** with zero schema migration. Existing digital PDFs backfill zero-work markers on the next `eidx sync`, while scanned PDFs automatically run bounded OCR fallback; Linux hosts with `tesseract` installed automatically backfill OCR across images, video slides, Mail attachments, and scanned PDFs. Check local tools and Thunderbird profiles with `eidx doctor`.
 
 ### Quick search in Raycast
 
@@ -65,9 +65,9 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia, Safari, Arc, Dia, Chrome, Brave, Edge, Vivaldi, Chromium, Firefox, and Zen across macOS and Linux), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
+| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia, Safari, Arc, Dia, Chrome, Brave, Edge, Vivaldi, Chromium, Firefox, and Zen across macOS and Linux), Apple Messages (iMessage and SMS), Mail (Apple Mail `.eml`/`.emlx`, Thunderbird profiles, Maildir / Maildir++, and streaming `.mbox` exports across macOS and Linux), Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
-| **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` documents. Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
+| **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` documents. Apple Vision (macOS) and bounded Tesseract CLI (Linux, or opt-in on macOS via `--tesseract-bin`) OCR screenshots, photos, video slides, attachments, and scanned PDFs (`pdftoppm` fallback when `pdftotext` returns empty text). Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
 | **Search and Peek** | Search combines text, semantic and visual Matches. One local 1.8 GB model can rerank them on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
 | **Triage** | Clef answers yes/no, choice or score questions. Decisions stay in the Catalog. |
@@ -101,21 +101,24 @@ The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Ove
 
 ### 1. Register Sources & Sync Incrementally
 
-Choose the Sources you want to search. For protected app data, macOS may require **Full Disk Access** for the terminal or app running `eidx` under System Settings → Privacy & Security. Notes, Voice Memos, Messages, and browser history use private temporary SQLite snapshots to avoid locking live app databases. Mail reads local `.eml` and `.emlx` files directly. Browser search uses saved titles and URLs without loading pages or reading cookies.
+Choose the Sources you want to search. For protected app data, macOS may require **Full Disk Access** for the terminal or app running `eidx` under System Settings → Privacy & Security. Notes, Voice Memos, Messages, and browser history use private temporary SQLite snapshots to avoid locking live app databases. Mail reads Apple Mail `.eml`/`.emlx`, Maildir / Maildir++, Thunderbird profiles, and `.mbox` files directly in place (skipping Thunderbird expunged messages and Maildir `tmp/`). Browser search uses saved titles and URLs without loading pages or reading cookies.
 
 ```bash
 # Index local folders in place (never copied, never modified)
 eidx source add ~/Desktop/Screens --name screens
 eidx source add ~/Downloads --name downloads
 
-# Optional Mac apps. Comments show --kind aliases.
+# Optional app Sources. Comments show --kind aliases.
 eidx source add --kind apple-notes --name notes           # notes
 eidx source add --kind apple-voice-memos --name memos     # voicememos
 eidx source add --kind browser --name web                 # ardia, safari, arc, dia, chrome, brave, edge, vivaldi, chromium, firefox, zen
 eidx source add --kind apple-messages --name messages     # messages, imessage
-eidx source add --kind apple-mail --name mail             # mail
+eidx source add --kind apple-mail --name mail             # mail, thunderbird, mbox, maildir
 
-# Portable exports on macOS or Linux. Choose a separate root for each Source.
+# Cross-platform Mail, Contacts, Calendar, and Reminders on macOS or Linux.
+eidx source add --kind thunderbird                        # auto-discovers default Thunderbird profile
+eidx source add --kind mbox ~/Exports/Takeout.mbox --name takeout
+eidx source add --kind maildir ~/Maildir --name maildir
 eidx source add --kind contacts ~/Documents/people.vcf --name people
 eidx source add --kind calendar ~/Documents/events.ics --name schedule
 eidx source add --kind reminders ~/Documents/tasks.ics --name tasks

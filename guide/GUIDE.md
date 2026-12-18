@@ -1,10 +1,10 @@
-# Everyindex, Visually · v0.6.0
+# Everyindex, Visually · v0.7.0
 
 **Find last week’s meeting, a reminder about taxes or a slide in a recording. Search 12 read-only sources across Mac and Linux.**
 
 Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).
 
-> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.6.0` on 2026-12-18. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
+> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.7.0` on 2026-12-18. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
 
 ## Walkthrough video
 
@@ -18,7 +18,7 @@ The 78-second walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 2
 | 0:05 | Find a meeting with Sarah in Raycast |
 | 0:15 | One private search |
 | 0:20 | Discover Tailnet peers in one command |
-| 0:28 | 12 read-only sources, Office docs and vaults |
+| 0:28 | 12 read-only sources, scanned PDFs and Thunderbird |
 | 0:36 | Jump to a slide in a recording |
 | 0:45 | Find a photo offline |
 | 0:53 | One local model for words and images |
@@ -55,14 +55,14 @@ eidx setup
 
 ### 2. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 28 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 29 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
 `eidx sync` runs local **Interpreters** on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.
 
-- **First pass:** 25 Items across 4 Sources in 9.1 s
-- **Idle pass:** 25 skipped, updated=0, in 28 ms
+- **First pass:** 25 Items across 4 Sources in 9.0 s
+- **Idle pass:** 25 skipped, updated=0, in 29 ms
 - **Your files:** 0 copied, 0 modified. One Catalog file of 8.3 MB.
 
 > **More Sources:** Alongside local folders, use `--kind icloud-drive` for iCloud Drive, `--kind apple-photos` for Apple Photos or `--kind rclone` for Google Drive.
@@ -119,24 +119,24 @@ eidx search "Red Bridge" --source vault
 eidx peek ~/Documents/Vault/trip.md
 ```
 
-### 5. Index Office docs, ebooks and verified Mail IDs
+### 5. Office docs, scanned PDFs and cross-platform Mail
 
 ![Pure-Rust Interpreters index .docx and .rtf files with zero external tools, and eidx peek surfaces the verified RFC 5322 outer-header message_id for Apple Mail messages.](annotated/19-office-and-mail.png)
 
-Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` files directly with zero external tools. Filter by extension with `--format docx` or `--format epub`.
+Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` directly. Image-only scanned PDFs fall back to bounded `pdftoppm` rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).
 
-For Apple Mail, Catalog v7 parses the raw RFC 5322 outer `Message-ID` header into sparse `mail_metadata` and surfaces `message_id` on `eidx peek` and MCP even when excerpts are truncated.
+Mail indexes Apple Mail, Thunderbird, Maildir, and `.mbox` across macOS and Linux. Catalog v7 stores verified outer `Message-ID` headers in `mail_metadata` for `eidx peek` and MCP.
 
-- **Bounded ZIP:** Single-pass ZIP and streaming XML readers enforce strict entry and byte caps.
-- **Mail provenance:** Decoded header newlines are flattened and cannot spoof a `Message-ID`.
-- **Zero rework:** Existing v6 Catalogs backfill Mail IDs on the next Sync without re-embedding.
+- **Bounded:** Single-pass ZIP/XML readers, streaming Mbox slices, and 20-page scanned-PDF OCR cap.
+- **Linux OCR:** Bounded Tesseract CLI (`--tesseract-bin`, `--tesseract-lang`) across images, slides and scans.
+- **Provenance:** Flattened headers prevent `Message-ID` spoofing; Thunderbird expunged mail is skipped.
 
 ```bash
 eidx source add ~/Documents/Docs --name docs
 eidx sync --source docs
 eidx search "ferry schedule" --format docx --source docs
 eidx search "headlamps" --format rtf --source docs
-# Peek any Mail match to inspect its verified message_id
+eidx source add --kind thunderbird
 eidx peek 'mail://<root>/msg/tickets.eml' --max-chars 200
 ```
 
@@ -165,8 +165,8 @@ eidx status
 
 | Local tool | Reads | Gives your Agent |
 | --- | --- | --- |
-| **Apple Vision OCR** | Images and up to 3 frames per video Segment | Searchable text with repeated lines removed across frames |
-| **Documents** (pure Rust + `pdftotext`) | PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf` | Page and Office/ebook text with zero Office tools |
+| **Local OCR** (Apple Vision / Tesseract) | Images, scanned PDFs, and up to 3 frames per video Segment | Cross-platform text with repeated lines removed |
+| **Documents** (pure Rust + `pdftotext`) | PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf` | Page, scanned-PDF OCR, and Office/ebook text |
 | **Semantic text** (`qwen3-embedding:0.6b`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search, on by default via Ollama |
 | **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
 | **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
@@ -455,7 +455,7 @@ eidx --visual launchd install --no-load
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
 - **Reclaimed:** 28.0 KB (8.3 MB to 8.3 MB)
-- **Version:** `eidx --version` prints `0.6.0`
+- **Version:** `eidx --version` prints `0.7.0`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 
