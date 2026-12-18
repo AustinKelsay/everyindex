@@ -48,6 +48,10 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   assert.deepEqual(leadingApostrophe.kinds, ["audio"]);
   assert.equal(leadingApostrophe.text, "'tis");
 
+  const leadingApostropheBeforeQuoted = parseQueryFilters("'tis kind:audio 'voice memo'");
+  assert.deepEqual(leadingApostropheBeforeQuoted.kinds, ["audio"]);
+  assert.equal(leadingApostropheBeforeQuoted.text, "'tis 'voice memo'");
+
   const apostrophes = parseQueryFilters("don't forget from:O'Brien invoice");
   assert.equal(apostrophes.from, "O'Brien");
   assert.equal(apostrophes.text, "don't forget invoice");
@@ -55,6 +59,10 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   const singleQuotedApostrophe = parseQueryFilters("from:'O'Brien, Pat' tally");
   assert.equal(singleQuotedApostrophe.from, "O'Brien, Pat");
   assert.equal(singleQuotedApostrophe.text, "tally");
+
+  const accentedApostrophe = parseQueryFilters("from:'D'Ávila, Ana' invoice");
+  assert.equal(accentedApostrophe.from, "D'Ávila, Ana");
+  assert.equal(accentedApostrophe.text, "invoice");
 
   const doubleQuotedApostrophe = parseQueryFilters('from:"O\'Brien, Pat" invoice');
   assert.equal(doubleQuotedApostrophe.from, "O'Brien, Pat");
@@ -65,12 +73,12 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   assert.equal(hasFilters(quotedDoublePhrase), false);
   assert.equal(quotedDoublePhrase.text, '"tutorial kind:audio examples"');
 
-  const quotedSinglePhrase = parseQueryFilters("'tutorial kind:audio examples' from:Sarah");
+  const quotedSinglePhrase = parseQueryFilters("'tutorial kind:audio ' from:Sarah");
   assert.equal(quotedSinglePhrase.from, "Sarah");
   assert.deepEqual(quotedSinglePhrase.kinds, []);
-  assert.equal(quotedSinglePhrase.text, "'tutorial kind:audio examples'");
+  assert.equal(quotedSinglePhrase.text, "'tutorial kind:audio '");
 
-  // Trailing punctuation after a quoted filter value keeps that token literal and preserves later filters.
+  // Trailing punctuation or letters after a quoted filter value keep that token literal and preserve later filters.
   const trailingCommaDouble = parseQueryFilters('after:"last month", before:"2025-04-01" workshop');
   assert.equal(trailingCommaDouble.after, undefined);
   assert.equal(trailingCommaDouble.before, "2025-04-01");
@@ -80,4 +88,9 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   assert.equal(trailingCommaSingle.after, undefined);
   assert.equal(trailingCommaSingle.before, "2025-04-01");
   assert.equal(trailingCommaSingle.text, "after:'last month', workshop");
+
+  const trailingJunkSingle = parseQueryFilters("after:'last month'junk before:'2025-04-01' workshop");
+  assert.equal(trailingJunkSingle.after, undefined);
+  assert.equal(trailingJunkSingle.before, "2025-04-01");
+  assert.equal(trailingJunkSingle.text, "after:'last month'junk workshop");
 });

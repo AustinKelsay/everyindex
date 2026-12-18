@@ -1,6 +1,7 @@
 const MEDIA_KINDS = new Set(["image", "video", "audio", "pdf", "text"]);
 const FILTER_KEYS = new Set(["from", "with", "after", "before", "format", "kind"]);
 const FORMAT_PATTERN = /^\.?([a-z0-9]+)$/i;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 export interface ParsedQuery {
   text: string;
@@ -19,37 +20,80 @@ interface Token {
   value?: string;
 }
 
+type FilterQuoteScan =
+  | { kind: "valid"; close: number }
+  | { kind: "malformed"; tokenEnd: number }
+  | { kind: "unclosed" };
+
 function isWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[a-z0-9]/i.test(ch);
+  return ch !== undefined && WORD_CHAR.test(ch);
 }
 
-function findFilterClosingQuote(input: string, valueStart: number, quote: string): number {
+function scanFilterQuotedValue(input: string, valueStart: number, quote: string): FilterQuoteScan {
   if (quote === '"') {
-    return input.indexOf('"', valueStart + 1);
-  }
-  // For single-quoted filter values, skip internal word apostrophes like O'Brien
-  // while stopping at the first real closing quote (e.g. before whitespace or punctuation).
-  for (let j = valueStart + 1; j < input.length; j++) {
-    if (input[j] === "'" && !(isWordChar(input[j - 1]) && isWordChar(input[j + 1]))) {
-      return j;
+    const close = input.indexOf('"', valueStart + 1);
+    if (close === -1) return { kind: "unclosed" };
+    if (close + 1 === input.length || /\s/.test(input[close + 1])) {
+      return { kind: "valid", close };
     }
+    let tokenEnd = close + 1;
+    while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
+    return { kind: "malformed", tokenEnd };
   }
-  return -1;
+
+  let firstInternalQuote = -1;
+  for (let j = valueStart + 1; j < input.length; j++) {
+    if (input[j] !== "'") continue;
+    const prev = input[j - 1];
+    const next = input[j + 1];
+
+    // An apostrophe between two Unicode word characters (e.g. O'Brien, D'Ávila) may be
+    // internal to the value, or it may be trailing text after a closing quote (month'junk).
+    // Remember the first one in case no valid closing quote follows.
+    if (isWordChar(prev) && isWordChar(next)) {
+      if (firstInternalQuote === -1) firstInternalQuote = j;
+      continue;
+    }
+
+    if (next === undefined || /\s/.test(next)) {
+      return { kind: "valid", close: j };
+    }
+
+    // A quote preceded by whitespace or `:` and followed by non-whitespace opens a later token
+    // (e.g. `before:'2025-04-01'` or `'voice memo'`), so stop scanning this token.
+    if (prev === ":" || /\s/.test(prev)) {
+      break;
+    }
+
+    let tokenEnd = j + 1;
+    while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
+    return { kind: "malformed", tokenEnd };
+  }
+
+  if (firstInternalQuote !== -1) {
+    let tokenEnd = firstInternalQuote + 1;
+    while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
+    return { kind: "malformed", tokenEnd };
+  }
+  return { kind: "unclosed" };
 }
 
 function findLiteralPhraseClose(input: string, start: number, quote: string): number {
   if (quote === '"') {
     return input.indexOf('"', start + 1);
   }
-  // Preserve leading-apostrophe words like `'tis` by requiring a closing `'` at a phrase boundary.
+  // Preserve leading-apostrophe words like `'tis` by aborting if a new opening `'` starts
+  // before a valid phrase-ending `'`.
   for (let j = start + 1; j < input.length; j++) {
-    if (
-      input[j] === "'" &&
-      !isWordChar(input[j + 1]) &&
-      (j + 1 === input.length || /[\s,.;:!?)]/.test(input[j + 1])) &&
-      !/\s/.test(input[j - 1])
-    ) {
+    if (input[j] !== "'") continue;
+    const prev = input[j - 1];
+    const next = input[j + 1];
+    if (isWordChar(prev) && isWordChar(next)) continue;
+    if (next === undefined || /[\s,.;:!?)]/.test(next)) {
       return j;
+    }
+    if (prev === ":" || /\s/.test(prev)) {
+      return -1;
     }
   }
   return -1;
@@ -90,25 +134,21 @@ function scanTokens(input: string): Token[] {
         const valueStart = start + colon + 1;
         const first = input[valueStart];
         if (first === '"' || first === "'") {
-          const close = findFilterClosingQuote(input, valueStart, first);
-          if (close === -1) {
-            tokens.push({ raw: word });
-            i = end;
-            continue;
-          }
-          if (close + 1 === input.length || /\s/.test(input[close + 1])) {
-            const inner = input.slice(valueStart + 1, close).trim();
-            const raw = input.slice(start, close + 1);
-            i = close + 1;
+          const scan = scanFilterQuotedValue(input, valueStart, first);
+          if (scan.kind === "valid") {
+            const inner = input.slice(valueStart + 1, scan.close).trim();
+            const raw = input.slice(start, scan.close + 1);
+            i = scan.close + 1;
             tokens.push(inner.length > 0 ? { raw, key, value: inner } : { raw });
             continue;
           }
-          // Trailing punctuation or text after the closing quote (e.g. `after:"last month",`):
-          // keep the malformed token verbatim as text and resume at the next token.
-          let tokenEnd = close + 1;
-          while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
-          tokens.push({ raw: input.slice(start, tokenEnd) });
-          i = tokenEnd;
+          if (scan.kind === "malformed") {
+            tokens.push({ raw: input.slice(start, scan.tokenEnd) });
+            i = scan.tokenEnd;
+            continue;
+          }
+          tokens.push({ raw: word });
+          i = end;
           continue;
         }
         const value = word.slice(colon + 1).trim();
