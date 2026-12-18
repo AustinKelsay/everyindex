@@ -7,13 +7,13 @@ eidx search "meetings with Sarah last week"
 eidx search "in my reminders about taxes"
 ```
 
-In **v0.5.0**, the first search finds Sarah’s invitation even if it lists only her email address. [Apple Calendar](#search-calendar-events) supplies the event, and the Contacts directory you choose connects that address to her name. The second search looks in [Apple Reminders](#search-reminders). Try either phrase in [Raycast](#quick-search-in-raycast) or with an [AI Agent](#read-only-mcp-server).
+In **v0.6.0**, pure-Rust Interpreters index `.docx`, `.xlsx`, `.pptx`, `.epub`, and `.rtf` files with zero external tools, the Browser Connector discovers profiles across **11 browsers** on macOS and Linux (including Firefox and Zen), and [Raycast v2](#quick-search-in-raycast) adds inline filters (`from:`, `with:`, `after:`, `before:`, `format:`, `kind:`), warm MLX toggles, and verified **Open URL in Browser** and **Open in Mail** deep links backed by Catalog v7 RFC 5322 outer-header `Message-ID` provenance.
 
 On a Mac, connect Calendar and Reminders through EventKit and live Contacts through Contacts.framework. On macOS or Linux, use `.ics` and `.vcf` exports. Each Source is a separate opt-in.
 
 [Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
 
-[![Everyindex v0.5.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+[![Everyindex v0.6.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
 
 [78-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
 
@@ -51,13 +51,13 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading from v0.4.0?** Version 0.5.0 keeps Catalog v6 and requires no schema migration. Check permissions with `eidx doctor`, add the Sources you want, then run `eidx sync` on each machine.
+**Upgrading from v0.5.0?** Version 0.6.0 adds a sparse Catalog v7 `mail_metadata` table for verified Apple Mail `Message-ID` provenance and backfills unchanged Mail on your next normal `eidx sync` without re-running Interpreters or embeddings. Existing v6 Catalogs stay readable in read-only mode until synced. Check permissions and tools with `eidx doctor`.
 
 ### Quick search in Raycast
 
-On macOS, [import the optional extension](./extensions/raycast/README.md) and run **Search Everyindex**. Type a phrase, narrow by Source kind and press **Return** to inspect a short excerpt or transcript. **⌘C** copies the locator, including any peer name and timestamp range.
+On macOS, [import the optional extension](./extensions/raycast/README.md) and run **Search Everyindex**. Type a phrase or inline filters (`from:Sarah`, `with:Alex`, `after:"last week"`, `before:2025-04-01`, `format:docx`, `kind:pdf`), narrow by Source kind, and press **Return** to inspect a short excerpt or transcript. **⌘C** copies the complete locator, **⌘⇧U** copies verified Browser or Mail URLs, and **⌘⇧T** copies Segment timestamps.
 
-In a [synthetic Raycast test](./extensions/raycast/test/e2e.test.mjs) on a Mac, the median local search took **8 ms** over ten warm CLI runs, excluding typing delay. Typeahead disables semantic search, reranking and the Query log. **Visual Search** and **Tailnet Peers** are separate opt-ins. Enabling peers sends partial queries after a 200 ms pause.
+Active Mail message Peeks with verified Catalog v7 `message_id` provenance expose **Open in Mail** (`message://%3C...%3E`) even on truncated previews, complete Browser Peeks verify URLs against the locator digest, and local macOS app actions open Calendar, Reminders, Notes, Messages, and Photos. All deep links are suppressed for remote peer Matches. **Semantic Search**, **Warm MLX Reranking**, **Visual Search**, and **Tailnet Peers** are separate opt-in preferences; query logging stays off (`EIDX_QUERY_LOG=0`). In a [synthetic Raycast test](./extensions/raycast/test/e2e.test.mjs) on a Mac, the median warm local search took **~10 ms** over ten CLI runs, excluding typing delay.
 
 ## How It Works
 
@@ -530,9 +530,9 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Visual Walkthrough & Media
 
-The [78-second film](./guide/GUIDE.md#walkthrough-video) has **12 chapters**. Jump to Sarah’s meeting in Raycast at **0:05**, Tailnet discovery at **0:20**, all 12 Sources and Markdown vaults at **0:28**, warm MLX search at **0:57** or guided setup at **1:12**. Open the HTML guide locally for playback after rendering.
+The [78-second film](./guide/GUIDE.md#walkthrough-video) has **12 chapters**. Jump to Sarah’s meeting in Raycast at **0:05**, Tailnet discovery at **0:20**, all 12 Sources, Office docs and Markdown vaults at **0:28**, warm MLX search at **0:57** or guided setup at **1:12**. Open the HTML guide locally for playback after rendering.
 
-The **25-page guide** includes 18 annotated examples. Go straight to [Calendar and Reminders](./guide/GUIDE.md#7-where-did-we-meet-last-week), [warm helpers](./guide/GUIDE.md#10-keep-local-models-ready) or [peer discovery](./guide/GUIDE.md#12-discover-your-tailnet-in-one-step).
+The **26-page guide** includes 19 annotated examples. Go straight to [Office docs and verified Mail IDs](./guide/GUIDE.md#5-index-office-docs-ebooks-and-verified-mail-ids), [Calendar and Reminders](./guide/GUIDE.md#8-where-did-we-meet-last-week), [warm helpers](./guide/GUIDE.md#11-keep-local-models-ready) or [peer discovery](./guide/GUIDE.md#13-discover-your-tailnet-in-one-step).
 
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |
@@ -549,7 +549,7 @@ The **25-page guide** includes 18 annotated examples. Go straight to [Calendar a
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0019)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0022)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

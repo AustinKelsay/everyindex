@@ -444,8 +444,22 @@ export function plateSpecs(session, captureDir) {
         ], { style: 'flex: 1;', max: 20 })}</div>`),
     },
     {
+      id: '19-office-and-mail',
+      alt: 'Pure-Rust Interpreters index .docx and .rtf files with zero external tools, and eidx peek surfaces the verified RFC 5322 outer-header message_id for Apple Mail messages.',
+      html: page(`
+        <div class="col" style="flex: 1.08;">${term('Docs · pure-Rust Office and RTF Interpreters', [
+          block(S.docs_add),
+          block(S.docs_sync, { sync: { match: /indexed=2/ } }),
+          block(S.docs_docx, { docx: { cmd: true, match: /itinerary\.docx/ } }),
+          block(S.docs_rtf, { rtf: { match: /packing\.rtf/ } }),
+        ], { style: 'flex: 1;', max: 19 })}</div>
+        <div class="col" style="flex: 1;">${term('Catalog v7 · verified outer-header Mail Message-ID', [
+          block(S.mail_peek, { msgid: { match: /^message_id:/ } }),
+        ], { style: 'flex: 1;', max: 19 })}</div>`),
+    },
+    {
       id: '14-quick-search',
-      alt: 'Illustrated Raycast search using a real remote Match from desk. Return inspects an excerpt. Command-C copies the peer locator.',
+      alt: 'Illustrated Raycast search using a real remote Match from desk. Return inspects an excerpt. Command-C copies the peer locator and Command-Shift-U copies verified URLs.',
       html: page(`
         <div class="col" style="flex: 1.2;">${win('Raycast · Search Everyindex · illustrated with a captured Match', `
           <div class="quick fit">
@@ -454,7 +468,7 @@ export function plateSpecs(session, captureDir) {
               <div><b>Calendar · ${esc(hit.source_name)}</b><span>${esc(hit.peer)}</span></div>
               <p>${esc(meeting)}</p>
             </div>
-            <div class="keys"><span><kbd>↵</kbd> Inspect</span><span><kbd>⌘C</kbd> Copy Locator</span></div>
+            <div class="keys"><span><kbd>↵</kbd> Inspect</span><span><kbd>⌘C</kbd> Copy Locator</span><span><kbd>⌘⇧U</kbd> Copy URL</span></div>
           </div>`, { style: 'flex: 1;' })}</div>
         <div class="col" style="flex: 1;">${term('Search by topic, recency or date', [
           block(S.mail_search, { topic: { cmd: true } }), block(S.recent_search),
@@ -576,7 +590,7 @@ export function plateSpecs(session, captureDir) {
             ${[
               ['Apple Notes', 'apple-notes', 'notes'],
               ['Apple Voice Memos', 'apple-voice-memos', 'voicememos'],
-              ['Browser', 'browser', 'ardia, safari'],
+              ['Browser', 'browser', 'ardia, safari, firefox, zen, chrome'],
               ['Apple Messages', 'apple-messages', 'messages, imessage'],
               ['Apple Mail', 'apple-mail', 'mail'],
             ].map(([name, kind, aliases]) => `

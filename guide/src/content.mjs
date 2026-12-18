@@ -125,7 +125,7 @@ export function guideSpec(session, video) {
             title: 'Register Sources, then sync',
             paragraphs: [
               '`eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.',
-              '`eidx sync` runs local **Interpreters** on new or changed Items. Version 0.5.0 keeps the v6 Catalog schema. Sync any Sources you add. Once up to date, unchanged Items are skipped.',
+              '`eidx sync` runs local **Interpreters** on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.',
             ],
             bullets: [
               { label: 'First pass', desc: `${f.itemsIndexed} Items across ${f.sources} Sources in ${s1} s` },
@@ -143,11 +143,11 @@ export function guideSpec(session, video) {
               'Private SQLite snapshots keep live app databases free of locks from Everyindex. Recordings, bookmarks and Mail files are read in place.',
             ],
             bullets: [
-              { label: 'Apple Notes', desc: 'Search unlocked notes with `apple-notes` or `notes`.' },
-              { label: 'Voice Memos', desc: 'Use `apple-voice-memos` or `voicememos`. Whisper transcribes speech.' },
-              { label: 'Browser', desc: 'Ardia/Chromium or Safari bookmarks and history. Pass a profile directory to choose one.' },
-              { label: 'Messages', desc: 'iMessage and SMS by day. Use `apple-messages`, `messages` or `imessage`.' },
-              { label: 'Apple Mail', desc: 'Use `apple-mail` or `mail` for local `.eml` and `.emlx` files.' },
+              { label: 'Apple Notes', desc: 'Unlocked notes with `apple-notes` or `notes`.' },
+              { label: 'Voice Memos', desc: 'Whisper transcripts with `apple-voice-memos` or `voicememos`.' },
+              { label: 'Browser', desc: '11 browsers on Mac and Linux (Ardia, Safari, Firefox, Zen, Chrome, Arc, Brave, Edge, Vivaldi, Dia, Chromium).' },
+              { label: 'Messages', desc: 'iMessage and SMS by day with `messages` or `imessage`.' },
+              { label: 'Apple Mail', desc: 'Local `.eml` and `.emlx` files with verified Catalog v7 `Message-ID`s.' },
             ],
             note: { kicker: 'Mac permissions', text: 'If macOS blocks access, check System Settings > Privacy & Security > Full Disk Access for the app running `eidx`.' },
             cli: [
@@ -174,6 +174,20 @@ export function guideSpec(session, video) {
             cli: ['eidx source add ~/Documents/Vault --name vault', S.vault_sync.display, S.vault_alias.display, S.vault_link.display, 'eidx peek ~/Documents/Vault/trip.md'].join('\n'),
           },
           {
+            plate: '19-office-and-mail',
+            title: 'Index Office docs, ebooks and verified Mail IDs',
+            paragraphs: [
+              'Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` files directly with zero external tools. Filter by extension with `--format docx` or `--format epub`.',
+              'For Apple Mail, Catalog v7 parses the raw RFC 5322 outer `Message-ID` header into sparse `mail_metadata` and surfaces `message_id` on `eidx peek` and MCP even when excerpts are truncated.',
+            ],
+            bullets: [
+              { label: 'Bounded ZIP', desc: 'Single-pass ZIP and streaming XML readers enforce strict entry and byte caps.' },
+              { label: 'Mail provenance', desc: 'Decoded header newlines are flattened and cannot spoof a `Message-ID`.' },
+              { label: 'Zero rework', desc: 'Existing v6 Catalogs backfill Mail IDs on the next Sync without re-embedding.' },
+            ],
+            cli: ['eidx source add ~/Documents/Docs --name docs', S.docs_sync.display, S.docs_docx.display, S.docs_rtf.display, '# Peek any Mail match to inspect its verified message_id', "eidx peek 'mail://<root>/msg/tickets.eml' --max-chars 200"].join('\n'),
+          },
+          {
             plate: '07-doctor-and-status',
             title: 'Check that your unified reranker is ready',
             paragraphs: [
@@ -194,7 +208,7 @@ export function guideSpec(session, video) {
           headers: ['Local tool', 'Reads', 'Gives your Agent'],
           rows: [
             ['**Apple Vision OCR**', 'Images and up to 3 frames per video Segment', 'Searchable text with repeated lines removed across frames'],
-            ['**pdftotext**', 'PDFs', 'Page text'],
+            ['**Documents** (pure Rust + `pdftotext`)', 'PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`', 'Page and Office/ebook text with zero Office tools'],
             ['**Semantic text** (`qwen3-embedding:0.6b`)', 'Stored text, OCR, PDFs, transcripts', 'Meaning-based text search, on by default via Ollama'],
             ['**Clipstral MLX**', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
             ['**Whisper** (`whisper-cli`)', 'Speech in audio and video', 'Timestamped transcripts'],
@@ -250,13 +264,13 @@ export function guideSpec(session, video) {
             plate: '14-quick-search',
             title: 'Search from Raycast',
             paragraphs: [
-              'On a Mac with Node.js 22.22.2 or newer, run `npm ci` and `npm run dev` in `extensions/raycast`. Run **Search Everyindex**, type a phrase and optionally pick a Source kind.',
-              'Try “meetings with Sarah last week”. The illustrated result comes from the Calendar on `desk`. Try “recent emails” for a chronological list or add “about the cabin” to rank by topic.',
+              'On a Mac with Node.js 22.22.2 or newer, run `npm ci` and `npm run dev` in `extensions/raycast`. Run **Search Everyindex**, type a phrase or inline filters like `from:Sarah`, `after:"last week"`, or `format:docx`, and optionally pick a Source kind.',
+              'Press **Return** to inspect a bounded excerpt. Active Mail Peeks with verified `message_id` provenance expose **Open in Mail** and **Copy URL** (`message://...`), complete Browser Peeks verify URLs against the locator digest, and video/audio Segments offer **Copy Timestamp**.',
             ],
             bullets: [
-              { label: 'Return', desc: 'Inspect a short excerpt or transcript. Copy the complete locator with Command-C.' },
-              { label: 'Local first', desc: 'Median warm local search took 8 ms in a synthetic CLI test, excluding typing delay. Typeahead skips semantic search, reranking and logging.' },
-              { label: 'Tailnet', desc: 'Enable Tailnet Peers to include `desk` as shown. Peers can then see partial queries as you type.' },
+              { label: 'Deep links', desc: 'Open in Mail, Open URL in Browser, Copy URL (Command-Shift-U) and local macOS app actions require an explicit action.' },
+              { label: 'Opt-in MLX', desc: 'Enable Semantic Search, Warm MLX Reranking (~34 ms warm) or Visual Search (~18 ms warm) in preferences. Query logging stays off.' },
+              { label: 'Tailnet', desc: 'Enable Tailnet Peers to include `desk` as shown. Remote peer matches suppress local app deep links.' },
             ],
             cli: ['# From the checkout with Raycast and Node.js 22.22.2 or newer', 'cd extensions/raycast', 'npm ci', 'npm run dev'].join('\n'),
           },

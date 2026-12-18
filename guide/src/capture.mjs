@@ -135,7 +135,7 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
     roots: { bar: { name: 'Trips', children: [{ type: 'url', name: 'Lighthouse trail', url: 'https://example.org/trail' }] } },
   }));
   fs.writeFileSync(path.join(root, 'mail/tickets.eml'),
-    'From: trips@example.org\r\nSubject: Cabin reservation\r\n\r\nYour cabin is booked for Friday.\r\n');
+    'From: trips@example.org\r\nMessage-ID: <cabin-42@example.org>\r\nSubject: Cabin reservation\r\n\r\nYour cabin is booked for Friday.\r\n');
   fs.writeFileSync(path.join(root, 'people.vcf'), [
     'BEGIN:VCARD', 'VERSION:3.0', 'UID:demo', 'FN:Sarah Chen', 'NICKNAME:Sal',
     'EMAIL:trips@example.org', 'TEL:+1 (555) 010-0123', 'END:VCARD', '',
@@ -163,6 +163,19 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
     '---', 'title: Cabin weekend', 'aliases: [Pine Hideaway]', 'tags: [cabin, travel]',
     '---', '## Directions', 'Turn left after [[Red Bridge]].', '',
   ].join('\n'));
+  fs.mkdirSync(path.join(root, 'Docs'));
+  // Minimal valid OOXML .docx (built via Python stdlib zipfile) plus an .rtf note.
+  const docxPath = path.join(root, 'Docs/itinerary.docx');
+  const mkDocx = spawnSync('python3', ['-c', `
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+  z.writestr('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  z.writestr('_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+  z.writestr('word/document.xml', '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Cabin weekend itinerary: Friday 15:30 ferry schedule to Red Bridge.</w:t></w:r></w:p></w:body></w:document>')
+`, docxPath], { env, encoding: 'utf8' });
+  if (mkDocx.status !== 0) throw new Error(`[capture] docx fixture: ${mkDocx.stderr}`);
+  fs.writeFileSync(path.join(root, 'Docs/packing.rtf'),
+    '{\\rtf1\\ansi\\deff0 Bring rain jackets and headlamps for Red Bridge trail.}\n');
   // The corpus export is audio-only AAC in an MP4 container.
   const memo = path.join(root, 'memos/Travel.m4a');
   const yesterday = new Date();
@@ -223,9 +236,16 @@ async function captureMacAndPeer({ H, repo, env, run, steps, whisperFlag }) {
   expectStep('with_search', 'eidx search cabin --source-kind messages --with Sarah', 'red bridge');
   expectStep('from_search', 'eidx search --source-kind mail --from Sal', 'Cabin reservation');
   expectStep('mail_search', 'eidx search "in my emails about the cabin"', 'Cabin reservation');
+  const mailLoc = steps.mail_search.out.match(/mail:\/\/\S+/)?.[0];
+  if (!mailLoc) throw new Error('[capture] missing Mail locator');
+  expectStep('mail_peek', `eidx peek '${mailLoc}' --max-chars 200`, 'message_id: <cabin-42@example.org>');
   expectStep('recent_search', 'eidx search "recent emails"', 'Cabin reservation');
 
   expectStep('memo_search', 'eidx search "voice memo from yesterday"', 'Travel.m4a');
+  run('docs_add', 'eidx source add ~/Demo/Apps/Docs --name docs', { env: quick });
+  expectStep('docs_sync', 'eidx sync --source docs', 'indexed=2');
+  expectStep('docs_docx', 'eidx search "ferry schedule" --format docx --source docs', 'itinerary.docx');
+  expectStep('docs_rtf', 'eidx search "headlamps" --format rtf --source docs', 'packing.rtf');
   run('vault_add', 'eidx source add ~/Demo/Apps/Vault --name vault', { env: quick });
   expectStep('vault_sync', 'eidx sync --source vault', 'indexed=1');
   expectStep('vault_alias', 'eidx search "Pine Hideaway" --source vault', 'trip.md');

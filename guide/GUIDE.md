@@ -1,10 +1,10 @@
-# Everyindex, Visually · v0.5.0
+# Everyindex, Visually · v0.6.0
 
 **Find last week’s meeting, a reminder about taxes or a slide in a recording. Search 12 read-only sources across Mac and Linux.**
 
 Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).
 
-> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.5.0` on 2026-12-15. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
+> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.6.0` on 2026-12-18. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
 
 ## Walkthrough video
 
@@ -18,7 +18,7 @@ The 78-second walkthrough MP4 (`marketing/out/everyindex-explainer.mp4`, about 2
 | 0:05 | Find a meeting with Sarah in Raycast |
 | 0:15 | One private search |
 | 0:20 | Discover Tailnet peers in one command |
-| 0:28 | 12 read-only sources and Markdown vaults |
+| 0:28 | 12 read-only sources, Office docs and vaults |
 | 0:36 | Jump to a slide in a recording |
 | 0:45 | Find a photo offline |
 | 0:53 | One local model for words and images |
@@ -55,14 +55,14 @@ eidx setup
 
 ### 2. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 27 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 28 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
-`eidx sync` runs local **Interpreters** on new or changed Items. Version 0.5.0 keeps the v6 Catalog schema. Sync any Sources you add. Once up to date, unchanged Items are skipped.
+`eidx sync` runs local **Interpreters** on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.
 
-- **First pass:** 25 Items across 4 Sources in 8.1 s
-- **Idle pass:** 25 skipped, updated=0, in 27 ms
+- **First pass:** 25 Items across 4 Sources in 9.1 s
+- **Idle pass:** 25 skipped, updated=0, in 28 ms
 - **Your files:** 0 copied, 0 modified. One Catalog file of 8.3 MB.
 
 > **More Sources:** Alongside local folders, use `--kind icloud-drive` for iCloud Drive, `--kind apple-photos` for Apple Photos or `--kind rclone` for Google Drive.
@@ -82,11 +82,11 @@ The `desk` Catalog has one synthetic Item per app. Sync and Peek left all five u
 
 Private SQLite snapshots keep live app databases free of locks from Everyindex. Recordings, bookmarks and Mail files are read in place.
 
-- **Apple Notes:** Search unlocked notes with `apple-notes` or `notes`.
-- **Voice Memos:** Use `apple-voice-memos` or `voicememos`. Whisper transcribes speech.
-- **Browser:** Ardia/Chromium or Safari bookmarks and history. Pass a profile directory to choose one.
-- **Messages:** iMessage and SMS by day. Use `apple-messages`, `messages` or `imessage`.
-- **Apple Mail:** Use `apple-mail` or `mail` for local `.eml` and `.emlx` files.
+- **Apple Notes:** Unlocked notes with `apple-notes` or `notes`.
+- **Voice Memos:** Whisper transcripts with `apple-voice-memos` or `voicememos`.
+- **Browser:** 11 browsers on Mac and Linux (Ardia, Safari, Firefox, Zen, Chrome, Arc, Brave, Edge, Vivaldi, Dia, Chromium).
+- **Messages:** iMessage and SMS by day with `messages` or `imessage`.
+- **Apple Mail:** Local `.eml` and `.emlx` files with verified Catalog v7 `Message-ID`s.
 
 > **Mac permissions:** If macOS blocks access, check System Settings > Privacy & Security > Full Disk Access for the app running `eidx`.
 
@@ -119,7 +119,28 @@ eidx search "Red Bridge" --source vault
 eidx peek ~/Documents/Vault/trip.md
 ```
 
-### 5. Check that your unified reranker is ready
+### 5. Index Office docs, ebooks and verified Mail IDs
+
+![Pure-Rust Interpreters index .docx and .rtf files with zero external tools, and eidx peek surfaces the verified RFC 5322 outer-header message_id for Apple Mail messages.](annotated/19-office-and-mail.png)
+
+Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` files directly with zero external tools. Filter by extension with `--format docx` or `--format epub`.
+
+For Apple Mail, Catalog v7 parses the raw RFC 5322 outer `Message-ID` header into sparse `mail_metadata` and surfaces `message_id` on `eidx peek` and MCP even when excerpts are truncated.
+
+- **Bounded ZIP:** Single-pass ZIP and streaming XML readers enforce strict entry and byte caps.
+- **Mail provenance:** Decoded header newlines are flattened and cannot spoof a `Message-ID`.
+- **Zero rework:** Existing v6 Catalogs backfill Mail IDs on the next Sync without re-embedding.
+
+```bash
+eidx source add ~/Documents/Docs --name docs
+eidx sync --source docs
+eidx search "ferry schedule" --format docx --source docs
+eidx search "headlamps" --format rtf --source docs
+# Peek any Mail match to inspect its verified message_id
+eidx peek 'mail://<root>/msg/tickets.eml' --max-chars 200
+```
+
+### 6. Check that your unified reranker is ready
 
 ![eidx doctor reports the unified rerank_model cache status. In the full demo, eidx status shows 4 Sources with per-Source Items, Segments, Interpretations, Embeddings, Decisions, and last sync, all read-only.](annotated/07-doctor-and-status.png)
 
@@ -145,7 +166,7 @@ eidx status
 | Local tool | Reads | Gives your Agent |
 | --- | --- | --- |
 | **Apple Vision OCR** | Images and up to 3 frames per video Segment | Searchable text with repeated lines removed across frames |
-| **pdftotext** | PDFs | Page text |
+| **Documents** (pure Rust + `pdftotext`) | PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf` | Page and Office/ebook text with zero Office tools |
 | **Semantic text** (`qwen3-embedding:0.6b`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search, on by default via Ollama |
 | **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
 | **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
@@ -161,7 +182,7 @@ One local Apache-2.0 reranker (`1.8 GB`) runs on Apple Silicon and skips remote 
 
 Start with a name, a phrase or a picture. **Search** returns compact **Matches** for you or your Agent. **Peek** shows an excerpt or frame. **Triage** adds Decisions you can filter by.
 
-### 6. Find Sarah’s directions
+### 7. Find Sarah’s directions
 
 ![Syncing only Sarah Chen’s vCard connects a phone number in Messages and an email address in Mail. The cabin query finds the red bridge.](annotated/12-contacts.png)
 
@@ -184,7 +205,7 @@ eidx search cabin --source-kind messages --with Sarah
 eidx search --source-kind mail --from Sal
 ```
 
-### 7. Where did we meet last week?
+### 8. Where did we meet last week?
 
 ![An attendee email connects Sarah to Cabin plans at Red Bridge Café. A separate VTODO export returns File quarterly taxes.](annotated/16-calendar-reminders.png)
 
@@ -208,17 +229,17 @@ eidx search --source-kind calendar --place "Red Bridge"
 eidx search "in my reminders about taxes"
 ```
 
-### 8. Search from Raycast
+### 9. Search from Raycast
 
-![Illustrated Raycast search using a real remote Match from desk. Return inspects an excerpt. Command-C copies the peer locator.](annotated/14-quick-search.png)
+![Illustrated Raycast search using a real remote Match from desk. Return inspects an excerpt. Command-C copies the peer locator and Command-Shift-U copies verified URLs.](annotated/14-quick-search.png)
 
-On a Mac with Node.js 22.22.2 or newer, run `npm ci` and `npm run dev` in `extensions/raycast`. Run **Search Everyindex**, type a phrase and optionally pick a Source kind.
+On a Mac with Node.js 22.22.2 or newer, run `npm ci` and `npm run dev` in `extensions/raycast`. Run **Search Everyindex**, type a phrase or inline filters like `from:Sarah`, `after:"last week"`, or `format:docx`, and optionally pick a Source kind.
 
-Try “meetings with Sarah last week”. The illustrated result comes from the Calendar on `desk`. Try “recent emails” for a chronological list or add “about the cabin” to rank by topic.
+Press **Return** to inspect a bounded excerpt. Active Mail Peeks with verified `message_id` provenance expose **Open in Mail** and **Copy URL** (`message://...`), complete Browser Peeks verify URLs against the locator digest, and video/audio Segments offer **Copy Timestamp**.
 
-- **Return:** Inspect a short excerpt or transcript. Copy the complete locator with Command-C.
-- **Local first:** Median warm local search took 8 ms in a synthetic CLI test, excluding typing delay. Typeahead skips semantic search, reranking and logging.
-- **Tailnet:** Enable Tailnet Peers to include `desk` as shown. Peers can then see partial queries as you type.
+- **Deep links:** Open in Mail, Open URL in Browser, Copy URL (Command-Shift-U) and local macOS app actions require an explicit action.
+- **Opt-in MLX:** Enable Semantic Search, Warm MLX Reranking (~34 ms warm) or Visual Search (~18 ms warm) in preferences. Query logging stays off.
+- **Tailnet:** Enable Tailnet Peers to include `desk` as shown. Remote peer matches suppress local app deep links.
 
 ```bash
 # From the checkout with Raycast and Node.js 22.22.2 or newer
@@ -227,7 +248,7 @@ npm ci
 npm run dev
 ```
 
-### 9. How local reranking works
+### 10. How local reranking works
 
 ![eidx search fuses OCR, PDF text, Clipstral visual similarity, video Segments, and a Whisper transcript into compact Matches, and --image finds look-alike pictures.](annotated/02-hybrid-search.png)
 
@@ -248,7 +269,7 @@ eidx --visual search "canary 503" --limit 4
 eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limit 2
 ```
 
-### 10. Keep local models ready
+### 11. Keep local models ready
 
 ![Apple Silicon benchmarks show 17.8 ms for visual search and 34.0 ms for reranked search. Status shows both helpers ready, then none after stop.](annotated/17-warm-helpers.png)
 
@@ -267,7 +288,7 @@ eidx helper stop
 eidx helper status
 ```
 
-### 11. Find a slide that appears after the midpoint
+### 12. Find a slide that appears after the midpoint
 
 ![The first Segment contains Ledger 7742 in its multi-frame OCR even though the midpoint keyframe shows the dashboard.](annotated/03-bounded-peek.png)
 
@@ -286,7 +307,7 @@ eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2
 eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe
 ```
 
-### 12. Discover your Tailnet in one step
+### 13. Discover your Tailnet in one step
 
 ![Local discovery shows desk online and studio offline. The online-only view suggests a registration command for desk with a token variable name.](annotated/18-peer-discovery.png)
 
@@ -307,7 +328,7 @@ eidx peer discover --online-only
 eidx setup
 ```
 
-### 13. Keep a peer available at login
+### 14. Keep a peer available at login
 
 ![The launchd preview shows how the service would start at login and stay running. A chronological Mail query returns the desk peer’s Match.](annotated/15-peer-service.png)
 
@@ -332,7 +353,7 @@ eidx peer status
 eidx search "recent emails"
 ```
 
-### 14. Search across your Tailnet
+### 15. Search across your Tailnet
 
 ![Search returns two local recording Segments and a remote Apple Note. Peek shows the note about lighthouse tickets. With desk offline the local Match survives alongside a warning.](annotated/10-tailnet.png)
 
@@ -357,7 +378,7 @@ eidx search "ledger 7742" --local-only
 # To disconnect later: eidx peer remove desk
 ```
 
-### 15. Triage with calibrated Clef Decisions
+### 16. Triage with calibrated Clef Decisions
 
 ![Clef triage scores every screenshot with a calibrated yes or no Decision, 1 of 12 clear the synthetic 0.80 demo bar, and eidx search --decision filters Matches by that stored Decision.](annotated/04-clef-triage.png)
 
@@ -402,7 +423,7 @@ Use `eidx peer list` to see registered machines, `eidx peer status` to check ava
 
 Keep the Catalog fresh without thinking about it, then hand it to your Agent through MCP. Every tool reads. None can change a file.
 
-### 16. Keep the Catalog fresh on its own
+### 17. Keep the Catalog fresh on its own
 
 ![eidx watch listens for filesystem events, a new screenshot lands, one events tick indexes it, and eidx launchd install --no-load writes a real com.everyindex.sync LaunchAgent with WatchPaths and a 300 s fallback.](annotated/05-watch-and-launchd.png)
 
@@ -424,7 +445,7 @@ wait
 eidx --visual launchd install --no-load
 ```
 
-### 17. Remove a Source, compact the Catalog, add completions
+### 18. Remove a Source, compact the Catalog, add completions
 
 ![eidx source remove drops one Source from the Catalog and leaves its files on disk, eidx compact reclaims 28.0 KB of Catalog space, and eidx completions prints a zsh completion script.](annotated/08-maintenance.png)
 
@@ -434,7 +455,7 @@ eidx --visual launchd install --no-load
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
 - **Reclaimed:** 28.0 KB (8.3 MB to 8.3 MB)
-- **Version:** `eidx --version` prints `0.5.0`
+- **Version:** `eidx --version` prints `0.6.0`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 
@@ -444,7 +465,7 @@ eidx compact
 eidx completions zsh | head -n 6
 ```
 
-### 18. Hand the Catalog to your Agent, read-only
+### 19. Hand the Catalog to your Agent, read-only
 
 ![eidx mcp setup prints the Privacy boundary warning and a client config, and a real tools/list call over stdio shows only search, peek, and triage, with no tool that changes files.](annotated/06-mcp-and-privacy.png)
 
