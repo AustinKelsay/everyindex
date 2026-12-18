@@ -592,7 +592,7 @@ export function plateSpecs(session, captureDir) {
               ['Apple Voice Memos', 'apple-voice-memos', 'voicememos'],
               ['Browser', 'browser', 'ardia, safari, firefox, zen, chrome'],
               ['Apple Messages', 'apple-messages', 'messages, imessage'],
-              ['Apple Mail', 'apple-mail', 'mail'],
+              ['Mail', 'apple-mail', 'mail, thunderbird, mbox, maildir'],
             ].map(([name, kind, aliases]) => `
               <div class="app"><strong>${name}</strong><code>--kind ${kind}</code><span>Also accepts <b>${aliases}</b></span></div>
             `).join('')}

@@ -175,17 +175,17 @@ export function guideSpec(session, video) {
           },
           {
             plate: '19-office-and-mail',
-            title: 'Index Office docs, ebooks and verified Mail IDs',
+            title: 'Office docs, scanned PDFs and cross-platform Mail',
             paragraphs: [
-              'Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` files directly with zero external tools. Filter by extension with `--format docx` or `--format epub`.',
-              'For Apple Mail, Catalog v7 parses the raw RFC 5322 outer `Message-ID` header into sparse `mail_metadata` and surfaces `message_id` on `eidx peek` and MCP even when excerpts are truncated.',
+              'Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` directly. Image-only scanned PDFs fall back to bounded `pdftoppm` rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).',
+              'Mail indexes Apple Mail, Thunderbird, Maildir, and `.mbox` across macOS and Linux. Catalog v7 stores verified outer `Message-ID` headers in `mail_metadata` for `eidx peek` and MCP.',
             ],
             bullets: [
-              { label: 'Bounded ZIP', desc: 'Single-pass ZIP and streaming XML readers enforce strict entry and byte caps.' },
-              { label: 'Mail provenance', desc: 'Decoded header newlines are flattened and cannot spoof a `Message-ID`.' },
-              { label: 'Zero rework', desc: 'Existing v6 Catalogs backfill Mail IDs on the next Sync without re-embedding.' },
+              { label: 'Bounded', desc: 'Single-pass ZIP/XML readers, streaming Mbox slices, and 20-page scanned-PDF OCR cap.' },
+              { label: 'Linux OCR', desc: 'Bounded Tesseract CLI (`--tesseract-bin`, `--tesseract-lang`) across images, slides and scans.' },
+              { label: 'Provenance', desc: 'Flattened headers prevent `Message-ID` spoofing; Thunderbird expunged mail is skipped.' },
             ],
-            cli: ['eidx source add ~/Documents/Docs --name docs', S.docs_sync.display, S.docs_docx.display, S.docs_rtf.display, '# Peek any Mail match to inspect its verified message_id', "eidx peek 'mail://<root>/msg/tickets.eml' --max-chars 200"].join('\n'),
+            cli: ['eidx source add ~/Documents/Docs --name docs', S.docs_sync.display, S.docs_docx.display, S.docs_rtf.display, 'eidx source add --kind thunderbird', "eidx peek 'mail://<root>/msg/tickets.eml' --max-chars 200"].join('\n'),
           },
           {
             plate: '07-doctor-and-status',
@@ -207,8 +207,8 @@ export function guideSpec(session, video) {
           title: 'Interpreters and the local reranker',
           headers: ['Local tool', 'Reads', 'Gives your Agent'],
           rows: [
-            ['**Apple Vision OCR**', 'Images and up to 3 frames per video Segment', 'Searchable text with repeated lines removed across frames'],
-            ['**Documents** (pure Rust + `pdftotext`)', 'PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`', 'Page and Office/ebook text with zero Office tools'],
+            ['**Local OCR** (Apple Vision / Tesseract)', 'Images, scanned PDFs, and up to 3 frames per video Segment', 'Cross-platform text with repeated lines removed'],
+            ['**Documents** (pure Rust + `pdftotext`)', 'PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`', 'Page, scanned-PDF OCR, and Office/ebook text'],
             ['**Semantic text** (`qwen3-embedding:0.6b`)', 'Stored text, OCR, PDFs, transcripts', 'Meaning-based text search, on by default via Ollama'],
             ['**Clipstral MLX**', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
             ['**Whisper** (`whisper-cli`)', 'Speech in audio and video', 'Timestamped transcripts'],

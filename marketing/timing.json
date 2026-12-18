@@ -3,7 +3,7 @@
   "width": 1920,
   "height": 1080,
   "duration": 78,
-  "title": "Everyindex v0.6.0 | Find it the way you remember it.",
+  "title": "Everyindex v0.7.0 | Find it the way you remember it.",
   "scenes": [
     { "id": "lost", "kind": "card", "start": 0, "end": 5 },
     { "id": "people", "kind": "beat", "start": 5, "end": 15,
@@ -27,7 +27,7 @@
     { "startId": "people", "title": "Find a meeting with Sarah in Raycast", "label": "Contacts" },
     { "startId": "reveal", "title": "One private search", "label": "Everyindex" },
     { "startId": "peers", "title": "Discover Tailnet peers in one command", "label": "Tailnet" },
-    { "startId": "sources", "title": "12 read-only sources, Office docs and vaults", "label": "Sources" },
+    { "startId": "sources", "title": "12 read-only sources, scanned PDFs and Thunderbird", "label": "Sources" },
     { "startId": "video", "title": "Jump to a slide in a recording", "label": "Video" },
     { "startId": "photo", "title": "Find a photo offline", "label": "Photos" },
     { "startId": "model", "title": "One local model for words and images", "label": "Ranking" },
