@@ -606,7 +606,7 @@ fn calendar_setup_keeps_export_and_live_choices_separate() {
                 Store::apple_calendar(status),
                 Store {
                     kind: SourceKind::Calendar,
-                    label: "Calendar (.ics file or directory)",
+                    label: std::borrow::Cow::Borrowed("Calendar (.ics file or directory)"),
                     root: None,
                     readiness: Readiness::Explicit,
                 },
@@ -656,7 +656,7 @@ fn reminders_setup_keeps_export_and_live_choices_separate() {
                 Store::apple_reminders(status),
                 Store {
                     kind: SourceKind::Reminders,
-                    label: "Reminders (.ics file or directory)",
+                    label: std::borrow::Cow::Borrowed("Reminders (.ics file or directory)"),
                     root: None,
                     readiness: Readiness::Explicit,
                 },

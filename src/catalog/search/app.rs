@@ -103,7 +103,11 @@ pub(super) fn extract<'a>(
         ("calendar" | "meeting" | "meetings", _) => (Calendar, tail),
         ("reminders", _) => (Reminders, tail),
         ("notes", _) => (AppleNotes, tail),
-        ("browser", "history") => (Browser, after_next),
+        (
+            "browser" | "safari" | "ardia" | "arc" | "dia" | "chrome" | "brave" | "edge"
+            | "vivaldi" | "chromium" | "firefox" | "zen",
+            "history" | "bookmarks",
+        ) => (Browser, after_next),
         ("bookmarks", _) => (Browser, tail),
         _ => return None,
     };
@@ -204,6 +208,38 @@ mod tests {
             let mut query = SearchQuery::new(text);
             assert_eq!(extract(text, 1709251200, &mut query), None, "{text}");
             assert!(!query.has_people());
+        }
+    }
+
+    #[test]
+    fn browser_family_cues_require_history_or_bookmarks() {
+        for (text, tail) in [
+            ("chrome bookmarks about rust", "rust"),
+            ("in my firefox history about postgres", "postgres"),
+            ("recent zen bookmarks", ""),
+            ("latest arc history", ""),
+            ("in my brave bookmarks about wasm", "wasm"),
+            ("edge history from yesterday", "from yesterday"),
+            ("safari bookmarks about cooking", "cooking"),
+        ] {
+            let mut query = SearchQuery::new(text);
+            assert_eq!(
+                extract(text, 1709251200, &mut query),
+                Some((SourceKind::Browser, tail)),
+                "{text}"
+            );
+        }
+        for text in [
+            "chrome bumper",
+            "zen garden",
+            "safari trip",
+            "arc reactor",
+            "brave new world",
+            "edge computing",
+            "firefox logo",
+        ] {
+            let mut query = SearchQuery::new(text);
+            assert_eq!(extract(text, 1709251200, &mut query), None, "{text}");
         }
     }
 }

@@ -65,7 +65,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia/Chromium and Safari), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
+| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia, Safari, Arc, Dia, Chrome, Brave, Edge, Vivaldi, Chromium, Firefox, and Zen across macOS and Linux), Apple Messages (iMessage and SMS), Apple Mail, Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` documents. Apple Vision reads screenshots and video frames, `pdftotext` reads PDFs, Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
@@ -111,7 +111,7 @@ eidx source add ~/Downloads --name downloads
 # Optional Mac apps. Comments show --kind aliases.
 eidx source add --kind apple-notes --name notes           # notes
 eidx source add --kind apple-voice-memos --name memos     # voicememos
-eidx source add --kind browser --name web                 # ardia, safari
+eidx source add --kind browser --name web                 # ardia, safari, arc, dia, chrome, brave, edge, vivaldi, chromium, firefox, zen
 eidx source add --kind apple-messages --name messages     # messages, imessage
 eidx source add --kind apple-mail --name mail             # mail
 
@@ -142,7 +142,7 @@ eidx --visual \
   sync
 ```
 
-iCloud Drive skips evicted files and Apple Photos uses local previews. The browser aliases select the same Connector. It looks for the default Ardia profile first, then Safari. Pass the profile directory as the positional root to pick one explicitly.
+iCloud Drive skips evicted files and Apple Photos uses local previews. `--kind browser` selects the first detected local profile (Ardia, then Safari, then other installed browsers), while browser-specific aliases such as `--kind chrome`, `--kind firefox`, `--kind zen`, `--kind arc`, or `--kind safari` target that browser's default profile directly. Pass a profile directory as the positional root to pick any secondary profile explicitly.
 
 **Another computer?** Sync its own Sources there, then [register it as a Tailnet peer](#search-across-your-tailnet) with `eidx setup` or `eidx peer discover` followed by `eidx peer add`. The peer keeps its own Catalog, so you can skip adding its folders on this machine.
 

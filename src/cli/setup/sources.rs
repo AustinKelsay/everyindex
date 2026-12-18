@@ -153,7 +153,7 @@ impl SetupPlan {
             let default = if kind == SourceKind::Rclone {
                 RcloneConnector::default_source_name(&root)
             } else if store.readiness != Readiness::Explicit {
-                store.label.to_owned()
+                store.label.as_ref().to_owned()
             } else {
                 Path::new(&root)
                     .file_name()
