@@ -62,11 +62,22 @@ test("supports filter-only queries, leading-dot formats, double-quoted phrases, 
     assert.equal(parsed.text, "invoice");
   }
 
-  // Balanced double-quoted search phrases stay literal text instead of activating filters inside them.
+  // Balanced double-quoted search phrases (including wrapped in parens) stay literal text.
   const quotedPhrase = parseQueryFilters('"tutorial kind:audio from the \'90s" from:Sarah');
   assert.equal(quotedPhrase.from, "Sarah");
   assert.deepEqual(quotedPhrase.kinds, []);
   assert.equal(quotedPhrase.text, '"tutorial kind:audio from the \'90s"');
+
+  const parenthesizedPhrase = parseQueryFilters('("tutorial kind:audio examples") from:Sarah');
+  assert.equal(parenthesizedPhrase.from, "Sarah");
+  assert.deepEqual(parenthesizedPhrase.kinds, []);
+  assert.equal(parenthesizedPhrase.text, '("tutorial kind:audio examples")');
+
+  // Unclosed quoted filter does not swallow a later quoted filter.
+  const unclosedBeforeFilter = parseQueryFilters('after:"last month before:"2025-04-01" workshop');
+  assert.equal(unclosedBeforeFilter.after, undefined);
+  assert.equal(unclosedBeforeFilter.before, "2025-04-01");
+  assert.equal(unclosedBeforeFilter.text, 'after:"last month workshop');
 
   // Trailing punctuation or letters after a double-quoted filter value keep that token literal.
   const trailingComma = parseQueryFilters('after:"last month", before:"2025-04-01" workshop');

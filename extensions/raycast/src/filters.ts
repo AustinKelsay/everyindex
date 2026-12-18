@@ -1,6 +1,7 @@
 const MEDIA_KINDS = new Set(["image", "video", "audio", "pdf", "text"]);
 const FILTER_KEYS = new Set(["from", "with", "after", "before", "format", "kind"]);
 const FORMAT_PATTERN = /^\.?([a-z0-9]+)$/i;
+const FILTER_PREFIX_BEFORE_QUOTE = /\s(?:from|with|after|before|format|kind):$/i;
 
 export interface ParsedQuery {
   text: string;
@@ -19,6 +20,16 @@ interface Token {
   value?: string;
 }
 
+function findClosingDoubleQuote(input: string, openQuote: number): number {
+  const close = input.indexOf('"', openQuote + 1);
+  if (close === -1) return -1;
+  // Do not pair an unclosed quote with the opening quote of a later filter like `before:"..."`.
+  if (FILTER_PREFIX_BEFORE_QUOTE.test(input.slice(openQuote + 1, close))) {
+    return -1;
+  }
+  return close;
+}
+
 function scanTokens(input: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
@@ -28,31 +39,19 @@ function scanTokens(input: string): Token[] {
     if (i >= input.length) break;
 
     const start = i;
-
-    // Only double quotes delimit phrases and multi-word filter values; single quotes stay
-    // ordinary characters so apostrophes ('tis, O'Brien, '90s, customers') never clash.
-    if (input[start] === '"') {
-      const close = input.indexOf('"', start + 1);
-      if (close > start) {
-        let tokenEnd = close + 1;
-        while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
-        tokens.push({ raw: input.slice(start, tokenEnd) });
-        i = tokenEnd;
-        continue;
-      }
-    }
-
     let end = start;
     while (end < input.length && !/\s/.test(input[end])) end++;
     const word = input.slice(start, end);
     const colon = word.indexOf(":");
 
+    // Only double quotes delimit phrases and multi-word filter values; single quotes stay
+    // ordinary characters so apostrophes ('tis, O'Brien, '90s, customers') never clash.
     if (colon > 0) {
       const key = word.slice(0, colon).toLowerCase();
       if (FILTER_KEYS.has(key)) {
         const valueStart = start + colon + 1;
         if (input[valueStart] === '"') {
-          const close = input.indexOf('"', valueStart + 1);
+          const close = findClosingDoubleQuote(input, valueStart);
           if (close === -1) {
             tokens.push({ raw: word });
             i = end;
@@ -76,6 +75,20 @@ function scanTokens(input: string): Token[] {
         const value = word.slice(colon + 1).trim();
         tokens.push(value.length > 0 ? { raw: word, key, value } : { raw: word });
         i = end;
+        continue;
+      }
+    }
+
+    // Preserve balanced double-quoted phrases (including leading punctuation like `("...")`
+    // or `-"..."`) as a single literal text token so inner `key:value` text is not parsed.
+    const quoteInWord = word.indexOf('"');
+    if (quoteInWord !== -1) {
+      const close = findClosingDoubleQuote(input, start + quoteInWord);
+      if (close !== -1) {
+        let tokenEnd = close + 1;
+        while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
+        tokens.push({ raw: input.slice(start, tokenEnd) });
+        i = tokenEnd;
         continue;
       }
     }
