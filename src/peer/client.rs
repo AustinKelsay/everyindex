@@ -521,10 +521,10 @@ impl Peer {
             .or_else(|| crate::catalog::items::parse_item_id_locator(req_base));
         let item_matches = match req_item_id {
             Some(id) => result.item_id == id,
-            None if req_base.contains("://") => result.locator == req_base,
-            // Filesystem paths on a peer can resolve through symlinks or normalized whitespace
-            // to another canonical filesystem path, never to an opaque connector scheme locator.
-            None => !result.locator.contains("://"),
+            None if has_uri_scheme(req_base) => result.locator == req_base,
+            // Filesystem paths on a peer can resolve through symlinks, repeated separators, or
+            // normalized whitespace to another filesystem path, never to a connector URI scheme.
+            None => !has_uri_scheme(&result.locator),
         };
         let segment_valid = match &result.segment {
             Some(seg) => {
@@ -574,6 +574,18 @@ impl Peer {
         }
         Ok(result)
     }
+}
+
+/// True iff `locator` begins with an RFC 3986 URI scheme (`ALPHA *(ALPHA / DIGIT / "+" / "-" / ".") "://"`),
+/// so an interior `://` inside an absolute filesystem path (such as `/tmp/Archive://item.txt`) is not
+/// misclassified as an opaque connector scheme.
+fn has_uri_scheme(locator: &str) -> bool {
+    let Some((scheme, _)) = locator.split_once("://") else {
+        return false;
+    };
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
 }
 
 pub(crate) fn enabled(catalog: &Catalog) -> bool {

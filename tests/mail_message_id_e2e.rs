@@ -991,3 +991,202 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
 
     server.join().unwrap();
 }
+
+#[test]
+fn mail_peek_preserves_header_like_bodies_and_handles_multi_blank_legacy_dates_and_colon_paths() {
+    // 1. Ordinary email whose body starts with `To:` keeps paragraph breaks untouched (S10).
+    let tmp = TempDir::new().unwrap();
+    let mail_root = tmp.path().join("mail");
+    fs::create_dir_all(&mail_root).unwrap();
+    let body_to = "To: the testing team\nAzurite is ready.\n\nPlease review it.";
+    write_eml(
+        &mail_root,
+        "body-to.eml",
+        &["From: alice@example.org", "Subject: Rehearsal"],
+        body_to,
+    );
+    // 2. Ordinary email whose body quotes the verified outer Message-ID keeps both untouched (S10).
+    let body_quote =
+        "Beryl mail details:\nMessage-ID: <outer-body@example.org>\n\nPlease review it.";
+    write_eml(
+        &mail_root,
+        "body-quote.eml",
+        &[
+            "From: alice@example.org",
+            "Subject: Rehearsal",
+            "Message-ID: <outer-body@example.org>",
+        ],
+        body_quote,
+    );
+    // 3. Legacy decoded Date with 4 consecutive newlines before synthetic Message-ID (S2).
+    let quad_date =
+        "Thu, 17 Dec 2026 17:00:00 +0000\n\n\n\nMessage-ID: <synthetic-quad@example.org>";
+    let encoded_quad = base64::engine::general_purpose::STANDARD.encode(quad_date);
+    write_eml(
+        &mail_root,
+        "quad-break.eml",
+        &[
+            "Subject: QuadBreak",
+            "From: alice@example.org",
+            &format!("Date: =?UTF-8?B?{encoded_quad}?="),
+        ],
+        "Spodumene quad check",
+    );
+
+    let db_path = tmp.path().join("mail.sqlite");
+    let mut catalog = Catalog::open(&db_path).unwrap();
+    catalog
+        .register_source(
+            SourceKind::AppleMail,
+            mail_root.to_str().unwrap(),
+            Some("mail"),
+        )
+        .unwrap();
+    catalog
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
+
+    let to_loc = catalog
+        .search(&SearchQuery::new("Azurite"))
+        .unwrap()
+        .remove(0)
+        .locator;
+    let to_peek = catalog.peek(&PeekRequest::new(&to_loc)).unwrap();
+    assert_eq!(to_peek.message_id, None);
+    assert!(
+        to_peek.excerpts[0]
+            .text
+            .ends_with(&format!("\n\n{body_to}\n")),
+        "{:?}",
+        to_peek.excerpts[0].text
+    );
+
+    let quote_loc = catalog
+        .search(&SearchQuery::new("Beryl"))
+        .unwrap()
+        .remove(0)
+        .locator;
+    let quote_peek = catalog.peek(&PeekRequest::new(&quote_loc)).unwrap();
+    assert_eq!(
+        quote_peek.message_id.as_deref(),
+        Some("<outer-body@example.org>")
+    );
+    assert!(
+        quote_peek.excerpts[0].text.ends_with(&format!(
+            "\nMessage-ID: <outer-body@example.org>\n\n{body_quote}\n"
+        )),
+        "{:?}",
+        quote_peek.excerpts[0].text
+    );
+
+    // Downgrade quad-break.eml to legacy v6 text + hash and verify both read-only v6 & v7 Peek.
+    let quad_loc = catalog
+        .search(&SearchQuery::new("Spodumene"))
+        .unwrap()
+        .remove(0)
+        .locator;
+    drop(catalog);
+    let legacy_quad = format!(
+        "Mailbox: Mail\nSubject: QuadBreak\nFrom: alice@example.org\nDate: {quad_date}\n\nSpodumene quad check\n"
+    );
+    let raw = Connection::open(&db_path).unwrap();
+    raw.execute(
+        "UPDATE items SET size_bytes = ?1, modified_ns = 0, content_hash = ?2 WHERE locator = ?3",
+        rusqlite::params![
+            legacy_quad.len() as i64,
+            everyindex::connector::LocalFolderConnector::hash_str(&legacy_quad),
+            quad_loc
+        ],
+    )
+    .unwrap();
+    raw.execute(
+        "UPDATE interpretations SET content = ?1
+         WHERE kind = 'text' AND item_id = (SELECT id FROM items WHERE locator = ?2)",
+        rusqlite::params![legacy_quad, quad_loc],
+    )
+    .unwrap();
+    raw.execute_batch(
+        "DROP TABLE mail_metadata; DROP TABLE mail_metadata_coverage; PRAGMA user_version = 6;",
+    )
+    .unwrap();
+    drop(raw);
+
+    let ro = Catalog::open_readonly(&db_path).unwrap();
+    let ro_quad = ro.peek(&PeekRequest::new(&quad_loc)).unwrap();
+    assert_eq!(ro_quad.message_id, None);
+    assert!(
+        !ro_quad.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line.starts_with("Message-ID:")),
+        "{:?}",
+        ro_quad.excerpts[0].text
+    );
+    drop(ro);
+
+    let mut upgraded = Catalog::open(&db_path).unwrap();
+    let rep = upgraded
+        .sync_source("mail", &InterpreterSuite::native())
+        .unwrap();
+    assert_eq!(rep.updated, 0);
+    assert_eq!(rep.skipped, 3);
+    let v7_quad = upgraded.peek(&PeekRequest::new(&quad_loc)).unwrap();
+    assert_eq!(v7_quad.message_id, None);
+    assert!(
+        !v7_quad.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line.starts_with("Message-ID:")),
+        "{:?}",
+        v7_quad.excerpts[0].text
+    );
+    drop(upgraded);
+
+    // 4. Absolute filesystem path containing interior `://` (e.g. `Archive://item.txt`) over real peer (S3).
+    let remote_root = tmp.path().join("files");
+    let archive_dir = remote_root.join("Archive:");
+    fs::create_dir_all(&archive_dir).unwrap();
+    fs::write(archive_dir.join("item.txt"), "Periclase colon path check").unwrap();
+    let remote_db = tmp.path().join("remote.sqlite");
+    let mut remote_cat = Catalog::open(&remote_db).unwrap();
+    remote_cat
+        .register_local_source(&remote_root, Some("files"))
+        .unwrap();
+    remote_cat
+        .sync_all_sources(&InterpreterSuite::native())
+        .unwrap();
+    let slash_path = format!("{}//item.txt", archive_dir.display());
+    let expected = remote_cat.peek(&PeekRequest::new(&slash_path)).unwrap();
+    assert_ne!(expected.locator, slash_path);
+    drop(remote_cat);
+
+    let server = peer::PeerServer::start(
+        remote_db,
+        "127.0.0.1:0".parse().unwrap(),
+        "desk".into(),
+        None,
+        false,
+        false,
+    )
+    .unwrap();
+    let local_db = tmp.path().join("local-peer.sqlite");
+    let local_cat = Catalog::open(&local_db).unwrap();
+    peer::Registry::beside(&local_db)
+        .add(
+            "desk",
+            &format!("http://{}", server.local_addr()),
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+    let actual = peer::peek(
+        &local_cat,
+        &PeekRequest::new(peer::format_peer_locator("desk", &slash_path)),
+    )
+    .unwrap();
+    assert_eq!(
+        actual.locator,
+        peer::format_peer_locator("desk", &expected.locator)
+    );
+}

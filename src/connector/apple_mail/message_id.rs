@@ -320,9 +320,11 @@ pub(crate) fn sanitize_rendered_mail_text(
     rendered
 }
 
-/// Finds the true end of a rendered Mail header block, absorbing blank lines that were
-/// injected inside a decoded legacy v6 header (e.g., `Date: Thu, ...\n\nMessage-ID: <...>`
-/// or `Subject: ...\n\nFrom: ...`) before the real `\n\n` body separator.
+/// Finds the true end of a rendered Mail header block, absorbing blank lines (including
+/// consecutive empty lines such as `\n\n\n\n`) only when there is concrete evidence of a
+/// legacy v6 header split before the real `\n\n` body separator. Fresh single-line v7
+/// headers and ordinary email bodies (including body paragraphs starting with `To:` or
+/// quoting the outer `Message-ID:`) are never rewritten.
 fn split_legacy_mail_header_block<'a>(
     content: &'a str,
     item_modified_ns: i64,
@@ -337,36 +339,49 @@ fn split_legacy_mail_header_block<'a>(
         if header_end >= content.len() {
             return (content, None);
         }
-        let rest = &content[header_end + 2..];
+        // Skip all consecutive `\n` separators so multiple decoded blank lines
+        // (e.g., `Date: ...\n\n\n\nMessage-ID: <synthetic>`) are inspected together.
+        let mut para_start = header_end + 2;
+        while para_start < content.len() && content.as_bytes()[para_start] == b'\n' {
+            para_start += 1;
+        }
+        if para_start >= content.len() {
+            break;
+        }
+        let rest = &content[para_start..];
         let (para, next_end) = match rest.find("\n\n") {
-            Some(rel) => (&rest[..rel], header_end + 2 + rel),
+            Some(rel) => (&rest[..rel], para_start + rel),
             None => (rest, content.len()),
         };
         if para.is_empty() {
             break;
         }
+
         let current_block = &content[..header_end];
         let max_seen_rank = current_block
             .split('\n')
             .filter_map(rendered_header_rank)
             .max()
             .unwrap_or(0);
-        let para_has_later_core_header = para
-            .split('\n')
-            .filter_map(rendered_header_rank)
-            .any(|rank| rank > max_seen_rank && rank < 6);
-        let para_has_verified_msg_id = verified_message_id.is_some_and(|canonical| {
-            para.split('\n').any(|line| {
-                line.strip_prefix("Message-ID: ").is_some_and(|val| {
-                    parse_rfc5322_message_id(val.as_bytes()).as_deref() == Some(canonical)
-                })
-            })
-        });
+        if max_seen_rank >= 6 {
+            // Once the header block already contains a `Message-ID:` line, everything
+            // after `\n\n` is the message body.
+            break;
+        }
+
         let last_nonempty_header = current_block
             .split('\n')
             .rfind(|line| !line.trim().is_empty())
             .unwrap_or("");
-        let leaked_after_unparsed_date = item_modified_ns == 0
+        let para_last_nonempty = para
+            .split('\n')
+            .rfind(|line| !line.trim().is_empty())
+            .unwrap_or("");
+
+        // Evidence 1: Legacy v6 `Date:` decoded with blank line(s) followed by a synthetic
+        // `Message-ID:` line (which broke v6 RFC 2822 Date parsing -> `item_modified_ns == 0`).
+        let leaked_after_unparsed_date = max_seen_rank == 5
+            && item_modified_ns == 0
             && (is_unparsed_rfc2822_date_line(last_nonempty_header)
                 || (mail_metadata_covered
                     && verified_message_id.is_none()
@@ -379,26 +394,51 @@ fn split_legacy_mail_header_block<'a>(
                 })
             });
 
-        if para_has_later_core_header || para_has_verified_msg_id || leaked_after_unparsed_date {
+        // Evidence 2: `Message-ID:` has not been seen yet, and this paragraph ends with
+        // the exact verified outer `Message-ID:` right before `\n\n{body}`.
+        let ends_with_verified_msg_id = verified_message_id.is_some_and(|canonical| {
+            para_last_nonempty
+                .strip_prefix("Message-ID: ")
+                .is_some_and(|val| {
+                    parse_rfc5322_message_id(val.as_bytes()).as_deref() == Some(canonical)
+                })
+        });
+
+        // Evidence 3: `Date:` has not been seen yet, and this paragraph contains a `Date:`
+        // line whose RFC 2822 timestamp matches the stored `item_modified_ns`.
+        let contains_matching_date = max_seen_rank < 5
+            && item_modified_ns != 0
+            && para.split('\n').any(|line| {
+                parsed_rfc2822_date_ns(line)
+                    .is_some_and(|ns| ns / 1_000_000 == item_modified_ns / 1_000_000)
+            });
+
+        if leaked_after_unparsed_date || ends_with_verified_msg_id || contains_matching_date {
             header_end = next_end;
             continue;
         }
         break;
     }
 
-    (&content[..header_end], Some(&content[header_end..]))
+    if header_end >= content.len() {
+        (content, None)
+    } else {
+        (&content[..header_end], Some(&content[header_end..]))
+    }
+}
+
+fn parsed_rfc2822_date_ns(line: &str) -> Option<i64> {
+    let date_str = line.strip_prefix("Date: ")?;
+    time::OffsetDateTime::parse(
+        date_str.trim(),
+        &time::format_description::well_known::Rfc2822,
+    )
+    .ok()
+    .and_then(|dt| i64::try_from(dt.unix_timestamp_nanos()).ok())
 }
 
 fn is_unparsed_rfc2822_date_line(line: &str) -> bool {
-    line.strip_prefix("Date: ").is_some_and(|date_str| {
-        time::OffsetDateTime::parse(
-            date_str.trim(),
-            &time::format_description::well_known::Rfc2822,
-        )
-        .ok()
-        .and_then(|dt| i64::try_from(dt.unix_timestamp_nanos()).ok())
-        .is_some_and(|ns| ns != 0)
-    })
+    parsed_rfc2822_date_ns(line).is_some_and(|ns| ns != 0)
 }
 
 fn rendered_header_rank(line: &str) -> Option<usize> {
