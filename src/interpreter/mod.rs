@@ -22,6 +22,7 @@ pub mod visual;
 #[cfg(unix)]
 pub mod warm_helper;
 
+pub use crate::subprocess::{BinaryProbeOutcome, probe_binary_with_timeout};
 pub use clipstral::{
     ClipstralSubprocessInterpreter, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_CLIPSTRAL_PRESET,
 };
@@ -31,7 +32,10 @@ pub use decision::{
     OllamaClefInterpreter, validate_decision_results,
 };
 pub use document::{DocumentFormat, DocumentInterpreter};
-pub use ocr::AppleVisionOcrInterpreter;
+pub use ocr::{
+    AppleVisionOcrInterpreter, DEFAULT_TESSERACT_BIN, DEFAULT_TESSERACT_LANG,
+    TesseractOcrInterpreter, validate_tesseract_lang,
+};
 pub use pdf::{MAX_PDF_OCR_PAGES, PdfPageRenderer, PdftoppmRenderer, PdftotextInterpreter};
 pub use semantic::{
     CHUNK_CHARS, CHUNK_OVERLAP_CHARS, DEFAULT_SEMANTIC_MODEL, HEAD_TEXT_CHARS, MAX_CHUNKS_PER_ITEM,
@@ -168,11 +172,13 @@ pub struct InterpreterSuite {
 
 impl InterpreterSuite {
     pub fn native() -> Self {
-        Self::new(
-            Box::new(AppleVisionOcrInterpreter::new()),
-            Box::new(PdftotextInterpreter::new()),
-        )
-        .with_pdf_page_renderer(Box::new(PdftoppmRenderer::new()))
+        #[cfg(target_os = "macos")]
+        let ocr: Box<dyn OcrInterpreter> = Box::new(AppleVisionOcrInterpreter::new());
+        #[cfg(not(target_os = "macos"))]
+        let ocr: Box<dyn OcrInterpreter> = Box::new(TesseractOcrInterpreter::from_env());
+
+        Self::new(ocr, Box::new(PdftotextInterpreter::new()))
+            .with_pdf_page_renderer(Box::new(PdftoppmRenderer::new()))
     }
 
     pub fn new(ocr: Box<dyn OcrInterpreter>, pdf: Box<dyn PdfInterpreter>) -> Self {
@@ -199,6 +205,11 @@ impl InterpreterSuite {
 
     pub fn pdf(&self) -> &dyn PdfInterpreter {
         self.pdf.as_ref()
+    }
+
+    pub fn with_ocr(mut self, ocr: Box<dyn OcrInterpreter>) -> Self {
+        self.ocr = ocr;
+        self
     }
 
     pub fn with_pdf_page_renderer(mut self, renderer: Box<dyn PdfPageRenderer>) -> Self {

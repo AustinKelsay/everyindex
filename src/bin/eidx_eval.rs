@@ -125,6 +125,14 @@ struct RunArgs {
     #[arg(long, env = "EIDX_WHISPER_BIN", default_value = DEFAULT_WHISPER_BIN)]
     whisper_bin: PathBuf,
 
+    /// Path or executable name for local `tesseract` binary (default OCR on non-macOS; opt-in on macOS)
+    #[arg(long, env = "EIDX_TESSERACT_BIN")]
+    tesseract_bin: Option<PathBuf>,
+
+    /// Tesseract OCR language tag (e.g. `eng`, `eng+deu`, `chi_sim`; default `eng`)
+    #[arg(long, env = "EIDX_TESSERACT_LANG")]
+    tesseract_lang: Option<String>,
+
     /// Video Segment window duration in seconds (overrides answer_key.default_segment_window_secs)
     #[arg(long)]
     segment_window_secs: Option<u64>,
@@ -399,6 +407,8 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 speech_cmd,
                 whisper_model,
                 whisper_bin,
+                tesseract_bin,
+                tesseract_lang,
                 segment_window_secs,
                 ollama_url,
                 semantic,
@@ -517,6 +527,19 @@ fn run_command(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             let mut interpreters = InterpreterSuite::native()
                 .with_video_segment_window_ms((effective_segment_secs as i64).saturating_mul(1000));
+            let explicit_tess_bin = tesseract_bin.as_ref().filter(|p| !p.as_os_str().is_empty());
+            let explicit_tess_lang = tesseract_lang.as_deref().filter(|s| !s.is_empty());
+            if !cfg!(target_os = "macos") || explicit_tess_bin.is_some() {
+                let mut tess = everyindex::interpreter::TesseractOcrInterpreter::new();
+                if let Some(bin) = explicit_tess_bin {
+                    tess = tess.with_binary(bin);
+                }
+                if let Some(lang) = explicit_tess_lang {
+                    everyindex::interpreter::validate_tesseract_lang(lang)?;
+                    tess = tess.with_lang(lang);
+                }
+                interpreters = interpreters.with_ocr(Box::new(tess));
+            }
             if (!matches!(suite, EvalSuite::Clef) || with_agent)
                 && let Some(vis) = build_visual_interpreter(
                     visual,

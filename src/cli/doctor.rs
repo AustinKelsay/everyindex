@@ -1,7 +1,7 @@
 //! `eidx doctor` — non-destructive local environment and Catalog diagnostics.
 //!
-//! Checks required and optional local tools, Apple Vision OCR support, Clipstral
-//! helper resolution, local Ollama models, native app permissions, local Tailnet
+//! Checks required and optional local tools, local OCR support (Apple Vision / Tesseract),
+//! Clipstral helper resolution, local Ollama models, native app permissions, local Tailnet
 //! configuration and aggregate Catalog statistics. No peer probes or Source scans.
 
 use super::{Cli, CliResult, absolutize_path, resolve_default_helper_script};
@@ -18,7 +18,6 @@ use serde::Serialize;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -61,53 +60,96 @@ struct DoctorReport {
     checks: Vec<DoctorCheck>,
 }
 
+const DOCTOR_BINARY_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn check_binary(name: &str, bin: &Path, args: &[&str], hint: &str) -> DoctorCheck {
-    match Command::new(bin).args(args).output() {
-        Ok(out) if out.status.success() => DoctorCheck {
+    use everyindex::interpreter::{BinaryProbeOutcome, probe_binary_with_timeout};
+    let explicit_path = bin.to_string_lossy().chars().any(std::path::is_separator);
+    match probe_binary_with_timeout(bin, args, DOCTOR_BINARY_PROBE_TIMEOUT) {
+        BinaryProbeOutcome::Available => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Ok,
             detail: "available".into(),
             hint: None,
         },
-        Ok(out) => DoctorCheck {
+        BinaryProbeOutcome::NonZero(code) => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Warn,
-            detail: format!("exited with status {}", out.status),
+            detail: match code {
+                Some(c) => format!("exited with status {c}"),
+                None => "terminated by signal".into(),
+            },
             hint: Some(hint.to_string()),
         },
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => DoctorCheck {
+        BinaryProbeOutcome::TimedOut => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Warn,
-            detail: "not found on PATH".into(),
+            detail: "timed out".into(),
             hint: Some(hint.to_string()),
         },
-        Err(err) => DoctorCheck {
+        BinaryProbeOutcome::NotFound => DoctorCheck {
             name: name.to_string(),
             status: CheckStatus::Warn,
-            detail: format!("cannot run tool ({})", err.kind()),
+            detail: if explicit_path {
+                "not found".into()
+            } else {
+                "not found on PATH".into()
+            },
+            hint: Some(hint.to_string()),
+        },
+        BinaryProbeOutcome::IoError(kind) => DoctorCheck {
+            name: name.to_string(),
+            status: CheckStatus::Warn,
+            detail: format!("cannot run tool ({kind})"),
             hint: Some(hint.to_string()),
         },
     }
 }
 
-fn check_apple_vision() -> DoctorCheck {
+fn check_ocr(cli: &Cli) -> Vec<DoctorCheck> {
+    let mut out = Vec::new();
+    let explicit_bin = cli
+        .tesseract_bin
+        .as_ref()
+        .filter(|p| !p.as_os_str().is_empty());
+    let check_tesseract = |bin: &Path| {
+        if let Some(lang) = cli.tesseract_lang.as_deref().filter(|s| !s.is_empty())
+            && everyindex::interpreter::validate_tesseract_lang(lang).is_err()
+        {
+            return DoctorCheck {
+                name: "tesseract_ocr".to_string(),
+                status: CheckStatus::Warn,
+                detail: "invalid tesseract language configuration".to_string(),
+                hint: Some(
+                    "Set --tesseract-lang or EIDX_TESSERACT_LANG to a valid Tesseract language tag (e.g. `eng` or `eng+deu`)."
+                        .to_string(),
+                ),
+            };
+        }
+        check_binary(
+            "tesseract_ocr",
+            bin,
+            &["--version"],
+            "Install Tesseract OCR (e.g. `apt install tesseract-ocr`) or set EIDX_TESSERACT_BIN for image, video slide, and scanned-PDF OCR.",
+        )
+    };
     if cfg!(target_os = "macos") {
-        DoctorCheck {
+        out.push(DoctorCheck {
             name: "apple_vision_ocr".to_string(),
             status: CheckStatus::Ok,
             detail: "macOS native Apple Vision OCR compiled in".to_string(),
             hint: None,
+        });
+        if let Some(bin) = explicit_bin {
+            out.push(check_tesseract(bin));
         }
     } else {
-        DoctorCheck {
-            name: "apple_vision_ocr".to_string(),
-            status: CheckStatus::Warn,
-            detail:
-                "Apple Vision OCR is macOS-only; image and scanned-PDF OCR skipped on this platform"
-                    .to_string(),
-            hint: None,
-        }
+        let bin = explicit_bin
+            .map(PathBuf::as_path)
+            .unwrap_or_else(|| Path::new(everyindex::interpreter::DEFAULT_TESSERACT_BIN));
+        out.push(check_tesseract(bin));
     }
+    out
 }
 
 pub(super) fn contacts_authorization() -> Option<Authorization> {
@@ -795,8 +837,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
 
     let ollama_base = cli.ollama_url.trim_end_matches('/');
     let ollama = ollama_models(ollama_base);
-    let mut checks = vec![
-        check_apple_vision(),
+    let mut checks = check_ocr(cli);
+    checks.extend([
         check_binary(
             "pdftotext",
             Path::new("pdftotext"),
@@ -846,7 +888,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             "Optional: install rclone (`brew install rclone`) to index Google Drive / cloud remotes.",
         ),
         tailnet_peers(&cli.catalog_path()),
-    ];
+    ]);
     checks.extend(native_checks());
     checks.push(check_mail_profiles());
     checks.extend(reminders_authorization().map(check_apple_reminders));
