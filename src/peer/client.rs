@@ -528,6 +528,12 @@ impl Peer {
                 .keyframe
                 .as_ref()
                 .is_some_and(|k| !p.keyframe || k.width.max(k.height) > dim)
+            || result.message_id.as_deref().is_some_and(|id| {
+                result.status != crate::connector::ItemStatus::Active
+                    || !crate::connector::is_mail_message_locator(&result.locator)
+                    || crate::connector::parse_rfc5322_message_id(id.as_bytes()).as_deref()
+                        != Some(id)
+            })
         {
             return Err("invalid peer preview".into());
         }

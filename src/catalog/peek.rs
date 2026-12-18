@@ -64,6 +64,13 @@ impl Catalog {
         let wants_transcript = request.views.contains(&PeekView::Transcript);
         let wants_decisions = request.views.contains(&PeekView::Decisions);
         result.media = self.load_media_facts(result.item_id)?;
+        result.message_id = if result.status == ItemStatus::Active
+            && crate::connector::is_mail_message_locator(&result.locator)
+        {
+            self.load_mail_message_id(result.item_id)?
+        } else {
+            None
+        };
 
         if resolved_segment.is_none() && wants_keyframe && result.media_kind == ItemMediaKind::Video
         {
@@ -338,6 +345,24 @@ impl Catalog {
             .map_err(CatalogError::from)
     }
 
+    /// Loads the stored outer-header `Message-ID` for an active Mail message, returning `None`
+    /// cleanly on un-migrated read-only v6 Catalogs where `mail_metadata` does not exist yet.
+    fn load_mail_message_id(&self, item_id: i64) -> Result<Option<String>> {
+        let has_table: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_metadata')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_table {
+            return Ok(None);
+        }
+        self.conn
+            .prepare_cached("SELECT message_id FROM mail_metadata WHERE item_id = ?1")?
+            .query_row(params![item_id], |row| row.get(0))
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
     pub(super) fn load_item_for_peek_by_id(&self, item_id: i64) -> Result<Option<PeekResult>> {
         self.conn
             .query_row(
@@ -382,6 +407,7 @@ impl Catalog {
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
                         media: None,
+                        message_id: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,
@@ -438,6 +464,7 @@ impl Catalog {
                         size_bytes: row.get::<_, i64>(6)? as u64,
                         modified_ms: modified_ns / 1_000_000,
                         media: None,
+                        message_id: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,

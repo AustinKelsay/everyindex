@@ -270,6 +270,9 @@ pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResu
         {
             println!("media: {summary}");
         }
+        if let Some(message_id) = &result.message_id {
+            println!("message_id: {message_id}");
+        }
         if let Some(seg) = &result.segment {
             println!(
                 "segment: id={} index={} range={}ms..{}ms locator={}",

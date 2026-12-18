@@ -2,6 +2,9 @@
 //! Peek and visual reranking need neither a mailbox walk nor an Envelope Index.
 mod html;
 mod media;
+pub(crate) mod message_id;
+
+pub use message_id::{is_mail_message_locator, parse_rfc5322_message_id};
 
 use super::{
     Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
@@ -24,6 +27,7 @@ pub struct AppleMailConnector {
     root: PathBuf,
     people: RefCell<Participants>,
     hints: RefCell<Option<HashMap<String, MediaHints>>>,
+    message_ids: RefCell<HashMap<String, String>>,
 }
 
 impl AppleMailConnector {
@@ -32,6 +36,7 @@ impl AppleMailConnector {
             root: root.into(),
             people: Default::default(),
             hints: Default::default(),
+            message_ids: Default::default(),
         }
     }
 
@@ -129,17 +134,45 @@ fn participants(mail: &ParsedMail<'_>) -> Vec<Participant> {
     people
 }
 
+/// Flattens decoded header newlines and control characters so an RFC 2047-encoded
+/// Subject, Date, or mailbox folder name can never inject synthetic header lines
+/// into rendered Mail text. Leaves ordinary single-line values untouched.
+fn sanitize_header_value(raw: &str) -> String {
+    let needs_clean = raw.chars().any(|c| {
+        matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}') || (c.is_control() && c != '\t')
+    });
+    if !needs_clean {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = false;
+    for ch in raw.chars() {
+        if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') || (ch.is_control() && ch != '\t') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = ch == ' ';
+        }
+    }
+    out.trim().to_owned()
+}
+
 struct Message {
     title: String,
     headers: String,
     date: Option<i64>,
+    message_id: Option<String>,
 }
 
 impl Message {
     fn new(relative: &Path, mail: &ParsedMail<'_>) -> Self {
-        let header = |name| mail.headers.get_first_value(name).unwrap_or_default();
+        let header =
+            |name| sanitize_header_value(&mail.headers.get_first_value(name).unwrap_or_default());
         let subject = header("Subject");
-        let mailbox = mailbox(relative);
+        let mailbox = sanitize_header_value(&mailbox(relative));
         let mut headers = format!("Mailbox: {mailbox}\nSubject: {subject}");
         for field in ["From", "To", "Cc", "Date", "Message-ID"] {
             let value = header(field);
@@ -150,10 +183,12 @@ impl Message {
         let date = OffsetDateTime::parse(&header("Date"), &Rfc2822)
             .ok()
             .and_then(|date| date.unix_timestamp_nanos().try_into().ok());
+        let message_id = message_id::extract_outer_message_id(mail);
         Self {
             title: format!("{mailbox}/{}", native::component(&subject)),
             headers,
             date,
+            message_id,
         }
     }
 
@@ -219,7 +254,9 @@ impl Connector for AppleMailConnector {
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
         self.hints.take();
         self.people.take();
+        self.message_ids.take();
         let mut people = Participants::new();
+        let mut message_ids = HashMap::new();
         let prefix = self.prefix()?;
         let mut items = Vec::new();
         let mut hints = HashMap::new();
@@ -246,6 +283,9 @@ impl Connector for AppleMailConnector {
             let rendered = message.render(relative, &mail);
             let text = rendered.as_ref().unwrap_or(&message.headers);
             let locator = format!("{prefix}msg/{rel}");
+            if let Some(id) = message.message_id.clone() {
+                message_ids.insert(locator.clone(), id);
+            }
             let start = items.len();
             items.push(ScannedItem {
                 locator,
@@ -277,6 +317,7 @@ impl Connector for AppleMailConnector {
             }
         }
         self.people.replace(people);
+        self.message_ids.replace(message_ids);
         self.hints.replace(Some(hints));
         items.sort_by(|a, b| a.locator.cmp(&b.locator));
         items.dedup_by(|a, b| a.locator == b.locator);
@@ -295,6 +336,13 @@ impl Connector for AppleMailConnector {
             self.scan()?;
         }
         Ok(self.hints.borrow().as_ref().unwrap().clone())
+    }
+
+    fn message_ids(&self) -> Result<HashMap<String, String>, ConnectorError> {
+        if self.hints.borrow().is_none() {
+            self.scan()?;
+        }
+        Ok(self.message_ids.borrow().clone())
     }
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {

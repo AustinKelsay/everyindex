@@ -84,6 +84,11 @@ impl Catalog {
         let connector = self.connector_for_source(source)?;
         let (scanned_items, scan_errors) = connector.scan_with_errors()?;
         let people = connector.participants()?;
+        let message_ids = if source.kind == SourceKind::AppleMail {
+            connector.message_ids()?
+        } else {
+            HashMap::new()
+        };
         let existing_items = self.load_existing_items(source.id)?;
         let mut runs_cache = self.load_interpreter_runs_for_source(source.id)?;
         let items_with_segments = self.load_item_ids_with_segments(source.id)?;
@@ -466,7 +471,7 @@ impl Catalog {
                     tx.execute("DELETE FROM media_facts WHERE item_id=?", [item_id])?;
                 }
                 // Notes can be locked and messages can be retracted.
-                // Keep the stale locator, but never return the old body from Peek.
+                // Keep the stale locator, but never return the old body or Message-ID from Peek.
                 if matches!(
                     source.kind,
                     SourceKind::AppleNotes
@@ -476,6 +481,9 @@ impl Catalog {
                         | SourceKind::Calendar
                         | SourceKind::Reminders
                 ) {
+                    if source.kind == SourceKind::AppleMail {
+                        tx.execute("DELETE FROM mail_metadata WHERE item_id = ?1", [item_id])?;
+                    }
                     replace_item_segments(&tx, item_id, &[])?;
                     clear_item_level_interpretations(&tx, item_id)?;
                     clear_item_embeddings(&tx, item_id)?;
@@ -491,6 +499,9 @@ impl Catalog {
                 | SourceKind::Calendar
         ) {
             refresh_participants(&tx, source.id, people)?;
+        }
+        if source.kind == SourceKind::AppleMail {
+            refresh_mail_metadata(&tx, source.id, message_ids)?;
         }
         if !runs_cache.pending_markers.is_empty() {
             let mut stmt = tx.prepare_cached(
@@ -1352,4 +1363,48 @@ fn name_words(key: &str) -> impl Iterator<Item = String> + '_ {
     key.split(|c: char| !c.is_alphanumeric())
         .filter(move |t| !t.is_empty() && *t != key)
         .map(str::to_owned)
+}
+
+/// Synchronizes verified outer-header `Message-ID`s for active Apple Mail message Items
+/// independently of content hashes so v6->v7 upgrades backfill unchanged messages without
+/// re-running Interpreters or rewriting unchanged rows on idle Syncs.
+fn refresh_mail_metadata(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    mut message_ids: HashMap<String, String>,
+) -> Result<()> {
+    let mut active = tx.prepare(
+        "SELECT i.id, i.locator, m.message_id
+         FROM items i
+         LEFT JOIN mail_metadata m ON m.item_id = i.id
+         WHERE i.source_id = ?1 AND i.status = 'active'",
+    )?;
+    let mut upsert = tx.prepare(
+        "INSERT INTO mail_metadata(item_id, message_id) VALUES(?1, ?2)
+         ON CONFLICT(item_id) DO UPDATE SET message_id = excluded.message_id",
+    )?;
+    let mut clear = tx.prepare("DELETE FROM mail_metadata WHERE item_id = ?1")?;
+
+    let rows: Vec<(i64, String, Option<String>)> = active
+        .query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item_id, locator, existing) in rows {
+        let expected = message_ids.remove(&locator).and_then(|raw| {
+            crate::connector::is_mail_message_locator(&locator)
+                .then(|| crate::connector::parse_rfc5322_message_id(raw.as_bytes()))
+                .flatten()
+        });
+        if existing == expected {
+            continue;
+        }
+        match expected {
+            Some(id) => {
+                upsert.execute(params![item_id, id])?;
+            }
+            None => {
+                clear.execute([item_id])?;
+            }
+        }
+    }
+    Ok(())
 }

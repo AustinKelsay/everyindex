@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 6;
+pub const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS participant_words (
     PRIMARY KEY(participant_id, word)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_participant_word ON participant_words(word, participant_id);
+
+-- Verified RFC 5322 outer-header Message-IDs for Apple Mail message Items.
+CREATE TABLE IF NOT EXISTS mail_metadata (
+    item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS segments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

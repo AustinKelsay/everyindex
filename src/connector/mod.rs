@@ -21,7 +21,9 @@ pub(crate) use participants::{name_key, normalize_handle};
 pub mod rclone;
 mod sqlite_ro;
 
-pub use apple_mail::{AppleMailConnector, MAIL_SCHEME};
+pub use apple_mail::{
+    AppleMailConnector, MAIL_SCHEME, is_mail_message_locator, parse_rfc5322_message_id,
+};
 pub use apple_messages::{AppleMessagesConnector, MESSAGES_SCHEME};
 pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
 pub use apple_photos::{ApplePhotosConnector, PHOTOS_SCHEME};
@@ -391,6 +393,10 @@ pub trait Connector {
     /// Media facts this Connector knows without opening any file, keyed by locator. Used by
     /// the `media_facts` stage before it probes local files; most Connectors know none.
     fn media_hints(&self) -> Result<HashMap<String, MediaHints>, ConnectorError> {
+        Ok(HashMap::new())
+    }
+    /// Verified RFC 5322 `Message-ID`s extracted from outer Mail headers, keyed by message locator.
+    fn message_ids(&self) -> Result<HashMap<String, String>, ConnectorError> {
         Ok(HashMap::new())
     }
 }
