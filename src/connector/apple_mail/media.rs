@@ -80,11 +80,22 @@ impl Message {
         prefix: &str,
         relative: &str,
     ) {
+        self.attachments_with_locator(items, mail, |index| {
+            format!("{prefix}att/{relative}#{index}")
+        });
+    }
+
+    pub(super) fn attachments_with_locator(
+        &self,
+        items: &mut Vec<ScannedItem>,
+        mail: &ParsedMail<'_>,
+        make_locator: impl Fn(usize) -> String,
+    ) {
         // A stable depth-first index includes containers and non-media parts.
         for (index, part) in mail.parts().enumerate() {
             let Some(media) = decode(part) else { continue };
             items.push(ScannedItem {
-                locator: format!("{prefix}att/{relative}#{index}"),
+                locator: make_locator(index),
                 relative_path: format!("{}/{}", self.title, media.name),
                 media_kind: media.kind,
                 size_bytes: media.data.len() as u64,

@@ -34,6 +34,10 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
             SourceKind::Contacts => ("vcf", "Expected a directory or a .vcf file for Contacts"),
             SourceKind::Calendar => ("ics", "Expected a directory or an .ics file for Calendar"),
             SourceKind::Reminders => ("ics", "Expected a directory or an .ics file for Reminders"),
+            SourceKind::AppleMail => (
+                "mbox",
+                "Expected a directory (Mail, Thunderbird, Maildir) or an .mbox file for Mail",
+            ),
             _ => return Err("Expected a directory".into()),
         };
         if !path.is_file()

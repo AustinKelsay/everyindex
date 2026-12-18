@@ -587,6 +587,7 @@ impl Catalog {
         let export = match kind {
             SourceKind::Contacts => contacts::is_vcard(&canonical),
             SourceKind::Calendar | SourceKind::Reminders => ical::is_ics(&canonical),
+            SourceKind::AppleMail => crate::connector::apple_mail::is_mbox_path(&canonical),
             _ => false,
         };
         if !canonical.is_dir() && !(export && canonical.is_file()) {
@@ -596,6 +597,9 @@ impl Catalog {
                     SourceKind::Contacts => "expected a .vcf file or a directory of vCards",
                     SourceKind::Calendar | SourceKind::Reminders => {
                         "expected an .ics file or directory"
+                    }
+                    SourceKind::AppleMail => {
+                        "expected a Mail directory (Apple Mail, Thunderbird, Maildir) or an .mbox file"
                     }
                     _ => "path is not a directory",
                 }

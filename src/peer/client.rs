@@ -519,30 +519,37 @@ impl Peer {
         let req_item_id = req
             .item_id
             .or_else(|| crate::catalog::items::parse_item_id_locator(req_base));
-        let item_matches = match req_item_id {
-            Some(id) => result.item_id == id,
-            None if has_uri_scheme(req_base) => result.locator == req_base,
-            // Filesystem paths on a peer can resolve through symlinks, repeated separators, or
-            // normalized whitespace to another filesystem path, never to a connector URI scheme.
-            None => !has_uri_scheme(&result.locator),
-        };
-        let segment_valid = match &result.segment {
-            Some(seg) => {
-                seg.timestamp_locator
-                    == crate::catalog::items::format_segment_locator(
-                        &result.locator,
-                        seg.start_ms,
-                        seg.end_ms,
-                    )
-                    && match (req.segment_id, req_range) {
-                        // Explicit `segment_id` takes precedence over `#start-end` on the server.
-                        (Some(id), _) => seg.id == id,
-                        (None, Some((s, e))) => seg.start_ms == s && seg.end_ms == e,
-                        (None, None) => true,
-                    }
-            }
-            None => req.segment_id.is_none() && req_range.is_none(),
-        };
+        let exact_literal_match = req.item_id.is_none()
+            && req.segment_id.is_none()
+            && req_range.is_some()
+            && result.segment.is_none()
+            && result.locator == remote;
+        let item_matches = exact_literal_match
+            || match req_item_id {
+                Some(id) => result.item_id == id,
+                None if has_uri_scheme(req_base) => result.locator == req_base,
+                // Filesystem paths on a peer can resolve through symlinks, repeated separators, or
+                // normalized whitespace to another filesystem path, never to a connector URI scheme.
+                None => !has_uri_scheme(&result.locator),
+            };
+        let segment_valid = exact_literal_match
+            || match &result.segment {
+                Some(seg) => {
+                    seg.timestamp_locator
+                        == crate::catalog::items::format_segment_locator(
+                            &result.locator,
+                            seg.start_ms,
+                            seg.end_ms,
+                        )
+                        && match (req.segment_id, req_range) {
+                            // Explicit `segment_id` takes precedence over `#start-end` on the server.
+                            (Some(id), _) => seg.id == id,
+                            (None, Some((s, e))) => seg.start_ms == s && seg.end_ms == e,
+                            (None, None) => true,
+                        }
+                }
+                None => req.segment_id.is_none() && req_range.is_none(),
+            };
         if result.locator.is_empty()
             || result.locator.starts_with("peer://")
             || !item_matches
