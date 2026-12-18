@@ -28,7 +28,7 @@
 
 mod backfill;
 mod interpretations;
-mod items;
+pub(crate) mod items;
 mod maintenance;
 mod media_facts;
 mod peek;

@@ -507,30 +507,39 @@ impl Peer {
             segment_id: req.segment_id,
             views: Some(req.views.clone()),
         };
-        let raw: serde_json::Value = self.request("/v1/peek", Some(serde_json::to_vec(&p)?))?;
-        if let Some(mid) = raw.as_object().and_then(|obj| obj.get("message_id"))
-            && !mid.is_null()
-            && !mid.is_string()
-        {
-            return Err("invalid peer preview".into());
-        }
-        let mut result: PeekResult =
-            serde_json::from_value(raw).map_err(|_| "invalid or incomplete peer response")?;
+        let wire: WirePeekResult = self.request("/v1/peek", Some(serde_json::to_vec(&p)?))?;
+        let mut result = wire.into_peek_result()?;
         // A misconfigured endpoint must not bypass the caller's MCP budgets.
         let max_chars = req.max_chars.clamp(1, crate::mcp::MAX_MCP_PEEK_CHARS);
         let dim = req.keyframe_max_dim.clamp(
             crate::mcp::MIN_MCP_KEYFRAME_DIM,
             crate::mcp::MAX_MCP_KEYFRAME_DIM,
         );
-        let matches_requested = (result.locator == remote
-            || result
-                .segment
-                .as_ref()
-                .is_some_and(|seg| seg.timestamp_locator == remote))
-            && req.item_id.is_none_or(|id| id == result.item_id);
+        let (req_base, req_range) = crate::catalog::items::parse_segment_locator(remote);
+        let req_item_id = req
+            .item_id
+            .or_else(|| crate::catalog::items::parse_item_id_locator(req_base));
+        let item_matches = match req_item_id {
+            Some(id) => result.item_id == id,
+            None => result.locator == req_base,
+        };
+        let segment_valid = match &result.segment {
+            Some(seg) => {
+                seg.timestamp_locator
+                    == crate::catalog::items::format_segment_locator(
+                        &result.locator,
+                        seg.start_ms,
+                        seg.end_ms,
+                    )
+                    && req.segment_id.is_none_or(|id| seg.id == id)
+                    && req_range.is_none_or(|(s, e)| seg.start_ms == s && seg.end_ms == e)
+            }
+            None => req.segment_id.is_none() && req_range.is_none(),
+        };
         if result.locator.is_empty()
             || result.locator.starts_with("peer://")
-            || !matches_requested
+            || !item_matches
+            || !segment_valid
             || result
                 .excerpts
                 .iter()
@@ -566,4 +575,114 @@ pub(crate) fn enabled(catalog: &Catalog) -> bool {
         && Registry::beside(&catalog.path)
             .load()
             .is_ok_and(|peers| peers.iter().any(|p| p.enabled))
+}
+
+/// Typed wire mirror of [`PeekResult`] that preserves serde's duplicate-field rejection
+/// while allowing non-string `message_id` values to surface as `"invalid peer preview"`.
+#[derive(serde::Deserialize)]
+struct WirePeekResult {
+    item_id: i64,
+    locator: String,
+    relative_path: String,
+    source_name: String,
+    media_kind: crate::connector::ItemMediaKind,
+    status: crate::connector::ItemStatus,
+    size_bytes: u64,
+    modified_ms: i64,
+    #[serde(default)]
+    media: Option<crate::catalog::MediaFacts>,
+    #[serde(default)]
+    message_id: Option<WireMessageId>,
+    #[serde(default)]
+    segment: Option<crate::catalog::PeekSegment>,
+    excerpts: Vec<crate::catalog::PeekExcerpt>,
+    #[serde(default)]
+    keyframe: Option<crate::catalog::PeekKeyframe>,
+    #[serde(default)]
+    transcript: Option<crate::catalog::PeekTranscript>,
+    #[serde(default)]
+    decisions: Vec<crate::catalog::StoredDecision>,
+}
+
+impl WirePeekResult {
+    fn into_peek_result(self) -> ResultBox<PeekResult> {
+        let message_id = match self.message_id {
+            None => None,
+            Some(WireMessageId::Valid(s)) => Some(s),
+            Some(WireMessageId::InvalidType) => return Err("invalid peer preview".into()),
+        };
+        Ok(PeekResult {
+            item_id: self.item_id,
+            locator: self.locator,
+            relative_path: self.relative_path,
+            source_name: self.source_name,
+            media_kind: self.media_kind,
+            status: self.status,
+            size_bytes: self.size_bytes,
+            modified_ms: self.modified_ms,
+            media: self.media,
+            message_id,
+            segment: self.segment,
+            excerpts: self.excerpts,
+            keyframe: self.keyframe,
+            transcript: self.transcript,
+            decisions: self.decisions,
+        })
+    }
+}
+
+enum WireMessageId {
+    Valid(String),
+    InvalidType,
+}
+
+impl<'de> serde::Deserialize<'de> for WireMessageId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = WireMessageId;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string message_id")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(WireMessageId::Valid(v.to_owned()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(WireMessageId::Valid(v))
+            }
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(WireMessageId::InvalidType)
+            }
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(WireMessageId::InvalidType)
+            }
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(WireMessageId::InvalidType)
+            }
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(WireMessageId::InvalidType)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(WireMessageId::InvalidType)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(WireMessageId::InvalidType)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
 }

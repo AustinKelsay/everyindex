@@ -149,7 +149,6 @@ impl Catalog {
 
                 if let Some(existing) = existing_items.get(&scanned.locator) {
                     let unchanged_cloud_legacy = existing.status == ItemStatus::Active
-                        && existing.modified_ns == scanned.modified_ns
                         && legacy_hashes.get(&scanned.locator).map(String::as_str)
                             == Some(existing.content_hash.as_str());
                     if (existing.status == ItemStatus::Active
@@ -269,7 +268,6 @@ impl Catalog {
                     && existing.size_bytes == scanned.size_bytes
                     && scanned.content_hash_hint.as_deref() == Some(existing.content_hash.as_str());
                 let unchanged_by_legacy_hint = existing.status == ItemStatus::Active
-                    && existing.modified_ns == scanned.modified_ns
                     && legacy_hashes.get(&scanned.locator).map(String::as_str)
                         == Some(existing.content_hash.as_str());
 
@@ -1435,5 +1433,9 @@ fn refresh_mail_metadata(
             }
         }
     }
-    Ok(changed)
+    let inserted_coverage = tx.execute(
+        "INSERT OR IGNORE INTO mail_metadata_coverage(source_id) VALUES(?1)",
+        [source_id],
+    )?;
+    Ok(changed || inserted_coverage > 0)
 }

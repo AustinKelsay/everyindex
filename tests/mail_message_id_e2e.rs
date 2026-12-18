@@ -119,11 +119,16 @@ Inner body\r\n\
         forwarded_body,
     );
 
-    // 5. Cloud-only partial messages: complete header block gets ID, mid-header truncation gets None.
+    // 5. Cloud-only partial messages: complete header block gets ID on .emlx,
+    //    mid-header truncation and framed .eml both get None.
     let framed_payload = b"From: sender@example.org\r\nSubject: JasperPartial\r\nMessage-ID: <partial-7@example.org>\r\n\r\n";
     let mut framed_bytes = format!("{}\n", framed_payload.len() + 100).into_bytes();
     framed_bytes.extend_from_slice(framed_payload);
-    fs::write(mail_root.join("partial.partial.emlx"), framed_bytes).unwrap();
+    fs::write(mail_root.join("partial.partial.emlx"), &framed_bytes).unwrap();
+    let framed_eml_payload = b"From: sender@example.org\r\nSubject: FramedEml\r\nMessage-ID: <framed-eml@example.org>\r\n\r\nMoonstone\r\n";
+    let mut framed_eml_bytes = format!("{}\n", framed_eml_payload.len()).into_bytes();
+    framed_eml_bytes.extend_from_slice(framed_eml_payload);
+    fs::write(mail_root.join("framed.eml"), framed_eml_bytes).unwrap();
     fs::write(
         mail_root.join("truncated-hdr.partial.emlx"),
         b"9999\nFrom: sender@example.org\r\nSubject: MidHeaderCut\r\nMessage-ID: <cut@example.org>",
@@ -283,13 +288,14 @@ Inner body\r\n\
     assert_eq!(peek_for(&catalog, "Beryl").message_id, None);
     assert_eq!(peek_for(&catalog, "Spinel").message_id, None);
 
-    // Partial cloud-only message: complete header block preserved, mid-header cut rejected.
+    // Partial cloud-only message: complete header block preserved on .emlx, mid-header cut & framed .eml rejected.
     let partial_peek = peek_for(&catalog, "JasperPartial");
     assert_eq!(
         partial_peek.message_id.as_deref(),
         Some("<partial-7@example.org>")
     );
     assert_eq!(peek_for(&catalog, "MidHeaderCut").message_id, None);
+    assert_eq!(peek_for(&catalog, "Moonstone").message_id, None);
 
     // Unreliable outer headers rejected, valid RFC 5322 literals accepted, decoded tab flattened.
     assert_eq!(peek_for(&catalog, "Agate").message_id, None);
@@ -437,6 +443,30 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         ],
         "Malachite quarterly summary",
     );
+    let encoded_date =
+        b64.encode("Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <unrelated@example.org>");
+    write_eml(
+        &mail_root,
+        "legacy-date.eml",
+        &[
+            "From: alice@example.org",
+            "Subject: LegacyDate",
+            &format!("Date: =?UTF-8?B?{encoded_date}?="),
+        ],
+        "Rhodonite date summary",
+    );
+    let encoded_trimmed_date = b64.encode("Thu, 17 Dec 2026 17:00:00 +0000\n");
+    write_eml(
+        &mail_root,
+        "legacy-trimmed-date.eml",
+        &[
+            "From: alice@example.org",
+            "Subject: LegacyTrimmedDate",
+            &format!("Date: =?UTF-8?B?{encoded_trimmed_date}?="),
+            "Message-ID: <trimmed-date@example.org>",
+        ],
+        "Sardonyx date summary",
+    );
 
     let db_path = tmp.path().join("catalog.sqlite");
     let mut catalog = Catalog::open(&db_path).unwrap();
@@ -455,25 +485,54 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         .unwrap()
         .remove(0)
         .locator;
+    let date_locator = catalog
+        .search(&SearchQuery::new("Rhodonite"))
+        .unwrap()
+        .remove(0)
+        .locator;
+    let trimmed_date_locator = catalog
+        .search(&SearchQuery::new("Sardonyx"))
+        .unwrap()
+        .remove(0)
+        .locator;
     drop(catalog);
 
-    // Simulate an actual v6 Catalog built before header sanitization (raw `\n` in Subject +
-    // legacy content_hash + no `mail_metadata` table), then snapshot interpretation rows.
+    // Simulate an actual v6 Catalog built before header sanitization (raw `\n` in Subject/Date +
+    // legacy content_hash + modified_ns=0 on unparsed Date + no `mail_metadata` tables).
     let legacy_text = "Mailbox: Mail\nSubject: Order\nMessage-ID: <decoded@example.org>\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <qplan-9@example.org>\n\nMalachite quarterly summary\n";
-    let legacy_hash = everyindex::connector::LocalFolderConnector::hash_str(legacy_text);
+    let legacy_date_text = "Mailbox: Mail\nSubject: LegacyDate\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <unrelated@example.org>\n\nRhodonite date summary\n";
+    let legacy_trimmed_text = "Mailbox: Mail\nSubject: LegacyTrimmedDate\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\n\nMessage-ID: <trimmed-date@example.org>\n\nSardonyx date summary\n";
     let raw = Connection::open(&db_path).unwrap();
-    raw.execute(
-        "UPDATE items SET size_bytes = ?1, content_hash = ?2 WHERE locator = ?3",
-        rusqlite::params![legacy_text.len() as i64, legacy_hash, locator],
-    )
-    .unwrap();
-    raw.execute(
-        "UPDATE interpretations SET content = ?1 WHERE kind = 'text'",
-        rusqlite::params![legacy_text],
-    )
-    .unwrap();
-    raw.execute_batch("DROP TABLE mail_metadata; PRAGMA user_version = 6;")
+    for (loc, text, reset_mtime) in [
+        (&locator, legacy_text, false),
+        (&date_locator, legacy_date_text, true),
+        (&trimmed_date_locator, legacy_trimmed_text, true),
+    ] {
+        let hash = everyindex::connector::LocalFolderConnector::hash_str(text);
+        if reset_mtime {
+            raw.execute(
+                "UPDATE items SET size_bytes = ?1, modified_ns = 0, content_hash = ?2 WHERE locator = ?3",
+                rusqlite::params![text.len() as i64, hash, loc],
+            )
+            .unwrap();
+        } else {
+            raw.execute(
+                "UPDATE items SET size_bytes = ?1, content_hash = ?2 WHERE locator = ?3",
+                rusqlite::params![text.len() as i64, hash, loc],
+            )
+            .unwrap();
+        }
+        raw.execute(
+            "UPDATE interpretations SET content = ?1
+             WHERE kind = 'text' AND item_id = (SELECT id FROM items WHERE locator = ?2)",
+            rusqlite::params![text, loc],
+        )
         .unwrap();
+    }
+    raw.execute_batch(
+        "DROP TABLE mail_metadata; DROP TABLE mail_metadata_coverage; PRAGMA user_version = 6;",
+    )
+    .unwrap();
     let before_interps: Vec<(i64, String, String, i64)> = raw
         .prepare("SELECT id, kind, content, created_at_ms FROM interpretations ORDER BY id")
         .unwrap()
@@ -484,7 +543,8 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
     assert!(!before_interps.is_empty());
     drop(raw);
 
-    // Read-only Peek against un-migrated v6 Catalog succeeds with message_id: None and sanitized view.
+    // Read-only Peek against un-migrated v6 Catalog succeeds with message_id: None and sanitized view
+    // for BOTH decoded Subject and decoded Date (no synthetic standalone Message-ID: line).
     let ro = Catalog::open_readonly(&db_path).unwrap();
     let v6_peek = ro.peek(&PeekRequest::new(&locator)).unwrap();
     assert_eq!(v6_peek.message_id, None);
@@ -492,6 +552,16 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         v6_peek.excerpts[0]
             .text
             .contains("Subject: Order Message-ID: <decoded@example.org>")
+    );
+    let v6_date_peek = ro.peek(&PeekRequest::new(&date_locator)).unwrap();
+    assert_eq!(v6_date_peek.message_id, None);
+    assert!(
+        !v6_date_peek.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line.starts_with("Message-ID:")),
+        "synthetic Date Message-ID survived read-only v6 Peek:\n{}",
+        v6_date_peek.excerpts[0].text
     );
     drop(ro);
 
@@ -502,7 +572,7 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         .unwrap();
     assert_eq!(report.indexed, 0);
     assert_eq!(report.updated, 0);
-    assert_eq!(report.skipped, 1);
+    assert_eq!(report.skipped, 3);
 
     let after_peek = upgraded.peek(&PeekRequest::new(&locator)).unwrap();
     assert_eq!(
@@ -514,6 +584,23 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
             .text
             .lines()
             .any(|line| line == "Message-ID: <decoded@example.org>")
+    );
+    let after_date_peek = upgraded.peek(&PeekRequest::new(&date_locator)).unwrap();
+    assert_eq!(after_date_peek.message_id, None);
+    assert!(
+        !after_date_peek.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line.starts_with("Message-ID:")),
+        "synthetic Date Message-ID survived v7 Peek:\n{}",
+        after_date_peek.excerpts[0].text
+    );
+    let after_trimmed_peek = upgraded
+        .peek(&PeekRequest::new(&trimmed_date_locator))
+        .unwrap();
+    assert_eq!(
+        after_trimmed_peek.message_id.as_deref(),
+        Some("<trimmed-date@example.org>")
     );
     drop(upgraded);
 
@@ -538,6 +625,7 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         "items",
         "sources",
         "mail_metadata",
+        "mail_metadata_coverage",
         "interpretations",
         "interpreter_runs",
         "item_participants",
@@ -558,7 +646,7 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         .unwrap();
     assert_eq!(idle_report.indexed, 0);
     assert_eq!(idle_report.updated, 0);
-    assert_eq!(idle_report.skipped, 1);
+    assert_eq!(idle_report.skipped, 3);
     drop(idle_cat);
 
     let raw = Connection::open(&db_path).unwrap();
@@ -578,7 +666,7 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
     let catalog = Catalog::open(&catalog_path).unwrap();
 
     // Serve scripted responses on loopback for three bad peer payloads and one valid Mail payload.
-    let responses = [
+    let responses = vec![
         // 1. Valid active Mail message -> accepted.
         json!({
             "item_id": 1,
@@ -591,7 +679,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<ok-1@example.org>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 2. Malformed Message-ID -> rejected.
         json!({
             "item_id": 2,
@@ -604,7 +693,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<foo@@>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 3. Non-Mail locator carrying message_id -> rejected.
         json!({
             "item_id": 3,
@@ -617,7 +707,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<spoof@example.org>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 4. Stale Mail item leaking message_id -> rejected.
         json!({
             "item_id": 4,
@@ -630,7 +721,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<retracted@example.org>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 5. Impossible Mail extension -> rejected.
         json!({
             "item_id": 5,
@@ -643,7 +735,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<ok-1@example.org>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 6. Traversal in Mail locator -> rejected.
         json!({
             "item_id": 6,
@@ -656,7 +749,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<ok-1@example.org>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 7. Substituted msg/ locator in response to an att/ request -> rejected.
         json!({
             "item_id": 1,
@@ -669,7 +763,8 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": "<ok-1@example.org>",
             "excerpts": []
-        }),
+        })
+        .to_string(),
         // 8. Non-string message_id JSON type -> rejected with "invalid peer preview".
         json!({
             "item_id": 8,
@@ -682,12 +777,50 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "modified_ms": 0,
             "message_id": 42,
             "excerpts": []
-        }),
+        })
+        .to_string(),
+        // 9. Substituted Item using forged segment.timestamp_locator -> rejected.
+        json!({
+            "item_id": 9,
+            "locator": "mail://root123/msg/ok.eml",
+            "relative_path": "Inbox/ok.txt",
+            "source_name": "mail",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 12,
+            "modified_ms": 0,
+            "message_id": "<ok-1@example.org>",
+            "segment": {
+                "id": 1,
+                "segment_index": 0,
+                "start_ms": 0,
+                "end_ms": 1000,
+                "timestamp_locator": "mail://root123/att/ok.eml#1"
+            },
+            "excerpts": []
+        })
+        .to_string(),
+        // 10. Duplicate JSON `message_id` keys -> rejected by typed deserialization.
+        r#"{"item_id":10,"locator":"mail://root123/msg/dup.eml","relative_path":"Inbox/dup.txt","source_name":"mail","media_kind":"text","status":"active","size_bytes":12,"modified_ms":0,"message_id":42,"message_id":"<ok-1@example.org>","excerpts":[]}"#.to_string(),
+        // 11. Valid `peer://desk/item:1` lookup -> accepted when item_id matches.
+        json!({
+            "item_id": 1,
+            "locator": "mail://root123/msg/ok.eml",
+            "relative_path": "Inbox/ok.txt",
+            "source_name": "mail",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 12,
+            "modified_ms": 0,
+            "message_id": "<ok-1@example.org>",
+            "excerpts": []
+        })
+        .to_string(),
     ];
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let payloads: Vec<String> = responses.iter().map(|v| v.to_string()).collect();
+    let payloads: Vec<String> = responses;
     let server = thread::spawn(move || {
         for body in payloads {
             let (mut stream, _) = listener.accept().unwrap();
@@ -722,6 +855,7 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
         "peer://desk/mail://root123/msg/../side/image.png",
         "peer://desk/mail://root123/att/ok.eml#1",
         "peer://desk/mail://root123/msg/numeric.eml",
+        "peer://desk/mail://root123/att/ok.eml#1",
     ] {
         let err = peer::peek(&catalog, &PeekRequest::new(bad_locator)).unwrap_err();
         assert!(
@@ -729,6 +863,23 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "expected invalid peer preview for {bad_locator}, got: {err}"
         );
     }
+
+    // Duplicate JSON `message_id` key must be rejected by serde.
+    let dup_err = peer::peek(
+        &catalog,
+        &PeekRequest::new("peer://desk/mail://root123/msg/dup.eml"),
+    )
+    .unwrap_err();
+    assert!(
+        dup_err.to_string().contains("invalid"),
+        "expected duplicate JSON key rejection, got: {dup_err}"
+    );
+
+    // Valid `peer://desk/item:1` lookup succeeds and preserves verified message_id.
+    let by_item_id = peer::peek(&catalog, &PeekRequest::new("peer://desk/item:1")).unwrap();
+    assert_eq!(by_item_id.item_id, 1);
+    assert_eq!(by_item_id.message_id.as_deref(), Some("<ok-1@example.org>"));
+    assert_eq!(by_item_id.locator, "peer://desk/mail://root123/msg/ok.eml");
 
     server.join().unwrap();
 }

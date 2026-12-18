@@ -238,11 +238,11 @@ impl Catalog {
     }
 }
 
-pub(super) fn format_segment_locator(item_locator: &str, start_ms: i64, end_ms: i64) -> String {
+pub(crate) fn format_segment_locator(item_locator: &str, start_ms: i64, end_ms: i64) -> String {
     format!("{item_locator}#{start_ms}-{end_ms}")
 }
 
-pub(super) fn parse_segment_locator(locator: &str) -> (&str, Option<(i64, i64)>) {
+pub(crate) fn parse_segment_locator(locator: &str) -> (&str, Option<(i64, i64)>) {
     let Some((base, suffix)) = locator.rsplit_once('#') else {
         return (locator, None);
     };
@@ -255,7 +255,7 @@ pub(super) fn parse_segment_locator(locator: &str) -> (&str, Option<(i64, i64)>)
     }
 }
 
-pub(super) fn parse_item_id_locator(input: &str) -> Option<i64> {
+pub(crate) fn parse_item_id_locator(input: &str) -> Option<i64> {
     let trimmed = input.trim();
     let rest = trimmed
         .strip_prefix("item:")

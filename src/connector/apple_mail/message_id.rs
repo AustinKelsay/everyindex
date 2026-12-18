@@ -79,8 +79,15 @@ fn split_emlx_framing(bytes: &[u8]) -> (&[u8], bool) {
 /// - zero or multiple outer `Message-ID` headers (including RFC 5322 §4.5 obsolete
 ///   whitespace-before-colon forms such as `Message-ID :`),
 /// - non-CRLF folding, bare CR/LF, oversized raw field values (> 512 bytes), or invalid syntax.
-pub(super) fn extract_outer_message_id_from_raw(raw_file_bytes: &[u8]) -> Option<String> {
-    let (msg, emlx_truncated) = split_emlx_framing(raw_file_bytes);
+pub(super) fn extract_outer_message_id_from_raw(
+    raw_file_bytes: &[u8],
+    is_emlx: bool,
+) -> Option<String> {
+    let (msg, emlx_truncated) = if is_emlx {
+        split_emlx_framing(raw_file_bytes)
+    } else {
+        (raw_file_bytes, false)
+    };
 
     let mut fields: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut pos = 0;
@@ -123,8 +130,6 @@ pub(super) fn extract_outer_message_id_from_raw(raw_file_bytes: &[u8]) -> Option
                 return None;
             }
             let raw_value = &line[colon + 1..];
-            // Strip only the single optional separator space after `:`.
-            let raw_value = raw_value.strip_prefix(b" ").unwrap_or(raw_value);
             fields.push((name.to_vec(), raw_value.to_vec()));
         }
 
@@ -231,7 +236,12 @@ pub(super) fn sanitize_header_value(raw: &str) -> String {
 /// `Date`, `Message-ID`, followed by `\n\n`. Any header line containing control characters or
 /// breaking that strict order (such as a decoded `\nMessage-ID:` inside `Subject`) is folded
 /// onto its preceding header line.
-pub(crate) fn sanitize_rendered_mail_text(content: &str) -> String {
+pub(crate) fn sanitize_rendered_mail_text(
+    content: &str,
+    item_modified_ns: i64,
+    verified_message_id: Option<&str>,
+    mail_metadata_covered: bool,
+) -> String {
     let (header_block, body_suffix) = match content.find("\n\n") {
         Some(idx) => (&content[..idx], Some(&content[idx..])),
         None => (content, None),
@@ -253,7 +263,7 @@ pub(crate) fn sanitize_rendered_mail_text(content: &str) -> String {
             out_lines.push(cleaned);
             continue;
         }
-        let is_injected = match ranks[idx] {
+        let mut is_injected = match ranks[idx] {
             None => true,
             Some(rank) => {
                 // If an earlier-or-equal rendered header appears AFTER this line (e.g., `From:`
@@ -265,6 +275,38 @@ pub(crate) fn sanitize_rendered_mail_text(content: &str) -> String {
                     .any(|&later_rank| later_rank <= rank)
             }
         };
+        if !is_injected && ranks[idx] == Some(6) {
+            // A terminal `Message-ID:` line can still be synthetic if a legacy v6 `Date:`
+            // decoded with `\nMessage-ID: ...` (causing v6 RFC 2822 Date parsing to fail ->
+            // `modified_ns == 0` even though the `Date:` line itself is valid RFC 2822), or
+            // if v7 `mail_metadata` proved no matching outer `Message-ID` exists.
+            let id_value = cleaned.strip_prefix("Message-ID: ").unwrap_or("");
+            let matches_verified = verified_message_id.is_some_and(|canonical| {
+                parse_rfc5322_message_id(id_value.as_bytes()).as_deref() == Some(canonical)
+            });
+            let prev_is_unparsed_valid_date = !matches_verified
+                && item_modified_ns == 0
+                && out_lines
+                    .last()
+                    .and_then(|prev| prev.strip_prefix("Date: "))
+                    .is_some_and(|date_str| {
+                        time::OffsetDateTime::parse(
+                            date_str,
+                            &time::format_description::well_known::Rfc2822,
+                        )
+                        .ok()
+                        .and_then(|dt| i64::try_from(dt.unix_timestamp_nanos()).ok())
+                        .is_some_and(|ns| ns != 0)
+                    });
+            let contradicts_v7_provenance = mail_metadata_covered
+                && match verified_message_id {
+                    Some(_) => !matches_verified,
+                    None => parse_rfc5322_message_id(id_value.as_bytes()).is_some(),
+                };
+            if prev_is_unparsed_valid_date || contradicts_v7_provenance {
+                is_injected = true;
+            }
+        }
         if is_injected {
             if let Some(prev) = out_lines.last_mut()
                 && !cleaned.is_empty()
@@ -495,6 +537,7 @@ mod tests {
         assert_eq!(
             extract_outer_message_id_from_raw(
                 b"From: a@example.org\r\nMessage-ID: (a\r\n b) <outer@example.org>\r\n\r\nBody",
+                false,
             )
             .as_deref(),
             Some("<outer@example.org>")
@@ -504,6 +547,7 @@ mod tests {
         assert_eq!(
             extract_outer_message_id_from_raw(
                 b"Message-ID: <first@example.org>\r\nMessage-ID : <second@example.org>\r\n\r\nBody",
+                false,
             ),
             None
         );
@@ -512,29 +556,49 @@ mod tests {
         assert_eq!(
             extract_outer_message_id_from_raw(
                 b"From: a@example.org\r\nBody begins here\r\nMessage-ID: <body@example.org>\r\n\r\nBody",
+                false,
             ),
             None
         );
 
-        // Truncated .emlx mid-header (no blank-line terminator) is rejected, while complete header block passes.
+        // Numeric byte-count framing applies ONLY to `.emlx`, never `.eml`.
+        let framed = b"9999\nFrom: a@example.org\r\nMessage-ID: <partial@example.org>\r\n\r\n";
+        assert_eq!(
+            extract_outer_message_id_from_raw(framed, true).as_deref(),
+            Some("<partial@example.org>")
+        );
+        assert_eq!(extract_outer_message_id_from_raw(framed, false), None);
+
+        // Truncated .emlx mid-header (no blank-line terminator) is rejected.
         assert_eq!(
             extract_outer_message_id_from_raw(
                 b"9999\nFrom: a@example.org\r\nMessage-ID: <truncated@example.org>",
+                true,
             ),
             None
         );
+
+        // 512-byte raw field limit includes leading CFWS after `:`.
+        let id_512 = format!("<{}@example.org>", "a".repeat(512 - 14));
+        assert_eq!(id_512.len(), 512);
+        let mut exactly_513 = b"Message-ID: ".to_vec(); // 1 leading space after ':' -> 513 bytes
+        exactly_513.extend_from_slice(id_512.as_bytes());
+        exactly_513.extend_from_slice(b"\r\n\r\nBody");
+        assert_eq!(extract_outer_message_id_from_raw(&exactly_513, false), None);
+
+        let mut exactly_512 = b"Message-ID:".to_vec(); // 0 spaces after ':' -> 512 bytes exact
+        exactly_512.extend_from_slice(id_512.as_bytes());
+        exactly_512.extend_from_slice(b"\r\n\r\nBody");
         assert_eq!(
-            extract_outer_message_id_from_raw(
-                b"9999\nFrom: a@example.org\r\nMessage-ID: <partial@example.org>\r\n\r\n",
-            )
-            .as_deref(),
-            Some("<partial@example.org>")
+            extract_outer_message_id_from_raw(&exactly_512, false).as_deref(),
+            Some(id_512.as_str())
         );
 
         // Trailing bare CR before CRLF is rejected.
         assert_eq!(
             extract_outer_message_id_from_raw(
                 b"From: a@example.org\r\nMessage-ID: <x@example.org>\r\r\n\r\nBody",
+                false,
             ),
             None
         );
@@ -543,6 +607,7 @@ mod tests {
         assert_eq!(
             extract_outer_message_id_from_raw(
                 b"From: a@example.org\r\nMessage-ID: (a\n b) <x@example.org>\r\n\r\nBody",
+                false,
             ),
             None
         );
@@ -553,6 +618,7 @@ mod tests {
                 b"From: a@example.org\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
                   --b\r\nContent-Type: message/rfc822\r\n\r\n\
                   Message-ID: <inner@example.org>\r\n\r\nInner body\r\n--b--\r\n",
+                false,
             ),
             None
         );
@@ -593,10 +659,16 @@ mod tests {
             "Order Message-ID: <decoded@example.org>"
         );
         let legacy = "Mailbox: Mail\nSubject: Order\nMessage-ID: <decoded@example.org>\nFrom: synthetic@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <outer@example.org>\n\nBody\n";
-        let sanitized = sanitize_rendered_mail_text(legacy);
+        let sanitized = sanitize_rendered_mail_text(legacy, 0, Some("<outer@example.org>"), true);
         assert_eq!(
             sanitized,
             "Mailbox: Mail\nSubject: Order Message-ID: <decoded@example.org>\nFrom: synthetic@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <outer@example.org>\n\nBody\n"
+        );
+        let legacy_date = "Mailbox: Mail\nSubject: Synthetic\nFrom: a@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <unrelated@example.org>\n\nBody\n";
+        let sanitized_v6 = sanitize_rendered_mail_text(legacy_date, 0, None, false);
+        assert_eq!(
+            sanitized_v6,
+            "Mailbox: Mail\nSubject: Synthetic\nFrom: a@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000 Message-ID: <unrelated@example.org>\n\nBody\n"
         );
     }
 }

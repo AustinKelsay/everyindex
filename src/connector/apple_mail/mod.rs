@@ -171,7 +171,11 @@ impl Message {
         )
         .ok()
         .and_then(|date| date.unix_timestamp_nanos().try_into().ok());
-        let message_id = message_id::extract_outer_message_id_from_raw(raw_bytes);
+        let is_emlx = relative
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("emlx"));
+        let message_id = message_id::extract_outer_message_id_from_raw(raw_bytes, is_emlx);
         Self {
             title: format!("{clean_mailbox}/{}", native::component(&subject)),
             headers,
