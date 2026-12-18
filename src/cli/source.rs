@@ -286,16 +286,33 @@ pub(super) fn add_source(
     root: Option<&str>,
     name: Option<&str>,
 ) -> CliResult<Source> {
-    add_source_with_browser(catalog, source_kind, None, root, name)
+    let cli_kind = match source_kind {
+        SourceKind::LocalFolder => crate::cli::CliSourceKind::Local,
+        SourceKind::IcloudDrive => crate::cli::CliSourceKind::IcloudDrive,
+        SourceKind::ApplePhotos => crate::cli::CliSourceKind::ApplePhotos,
+        SourceKind::AppleMessages => crate::cli::CliSourceKind::AppleMessages,
+        SourceKind::AppleMail => crate::cli::CliSourceKind::AppleMail,
+        SourceKind::Calendar => crate::cli::CliSourceKind::Calendar,
+        SourceKind::Reminders => crate::cli::CliSourceKind::Reminders,
+        SourceKind::Contacts => crate::cli::CliSourceKind::Contacts,
+        SourceKind::AppleNotes => crate::cli::CliSourceKind::AppleNotes,
+        SourceKind::AppleVoiceMemos => crate::cli::CliSourceKind::AppleVoiceMemos,
+        SourceKind::Browser => crate::cli::CliSourceKind::Browser,
+        SourceKind::Rclone => crate::cli::CliSourceKind::Rclone,
+    };
+    add_source_with_cli_kind(catalog, cli_kind, root, name)
 }
 
-fn add_source_with_browser(
+fn add_source_with_cli_kind(
     catalog: &Catalog,
-    source_kind: SourceKind,
-    browser_family: Option<BrowserFamily>,
+    cli_kind: crate::cli::CliSourceKind,
     root: Option<&str>,
     name: Option<&str>,
 ) -> CliResult<Source> {
+    let source_kind: SourceKind = cli_kind.into();
+    let browser_family = cli_kind.browser_family();
+    let explicit_root = root.map(str::trim).filter(|r| !r.is_empty());
+    let mut used_thunderbird_default = false;
     let resolved_root = match root {
         Some(r) if !r.trim().is_empty() => r.to_owned(),
         Some(_) if source_kind == SourceKind::Reminders => {
@@ -307,66 +324,98 @@ fn add_source_with_browser(
         Some(_) if source_kind == SourceKind::Contacts => {
             return Err("An explicit Contacts root must be a .vcf file or directory".into());
         }
-        _ => match source_kind {
-            SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
-                .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
-                .to_string_lossy()
-                .into_owned(),
-            SourceKind::ApplePhotos => ApplePhotosConnector::default_root()
-                .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
-                .to_string_lossy()
-                .into_owned(),
-            SourceKind::AppleMessages => AppleMessagesConnector::default_root()
-                .ok_or(
-                    "could not resolve default macOS Messages directory, pass <ROOT> explicitly",
-                )?
-                .to_string_lossy()
-                .into_owned(),
-            SourceKind::AppleMail => AppleMailConnector::default_root()
-                .ok_or("could not resolve default macOS Mail directory, pass <ROOT> explicitly")?
-                .to_string_lossy()
-                .into_owned(),
-            SourceKind::AppleNotes => AppleNotesConnector::default_root()
-                .ok_or("could not resolve default macOS Notes container, pass <ROOT> explicitly")?
-                .to_string_lossy()
-                .into_owned(),
-            SourceKind::AppleVoiceMemos => AppleVoiceMemosConnector::default_root()
-                .ok_or(
-                    "could not resolve default macOS Voice Memos directory, pass <ROOT> explicitly",
-                )?
-                .to_string_lossy()
-                .into_owned(),
-            SourceKind::Browser => match browser_family {
-                Some(family) => BrowserConnector::default_root_for(family)
-                    .ok_or_else(|| {
-                        format!(
-                            "could not resolve default {} profile, pass <ROOT> explicitly",
-                            family.label()
-                        )
-                    })?
+        _ => match cli_kind {
+            crate::cli::CliSourceKind::Thunderbird => {
+                used_thunderbird_default = true;
+                AppleMailConnector::default_thunderbird_root()
+                    .ok_or("could not resolve default Thunderbird profile, pass <ROOT> explicitly")?
+                    .to_string_lossy()
+                    .into_owned()
+            }
+            crate::cli::CliSourceKind::Mbox => {
+                return Err("mbox source requires an .mbox file or directory <ROOT> path".into());
+            }
+            crate::cli::CliSourceKind::Maildir => {
+                return Err("maildir source requires a Maildir directory <ROOT> path".into());
+            }
+            _ => match source_kind {
+                SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
+                    .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
                     .to_string_lossy()
                     .into_owned(),
-                None => BrowserConnector::default_root()
-                    .ok_or("could not resolve default browser profile, pass <ROOT> explicitly")?
+                SourceKind::ApplePhotos => ApplePhotosConnector::default_root()
+                    .ok_or("could not resolve default macOS Photos library; pass <ROOT> explicitly")?
                     .to_string_lossy()
                     .into_owned(),
+                SourceKind::AppleMessages => AppleMessagesConnector::default_root()
+                    .ok_or(
+                        "could not resolve default macOS Messages directory, pass <ROOT> explicitly",
+                    )?
+                    .to_string_lossy()
+                    .into_owned(),
+                SourceKind::AppleMail => {
+                    if let Some(apple_mail) = AppleMailConnector::default_root()
+                        .filter(|p| p.try_exists().unwrap_or(true))
+                    {
+                        apple_mail.to_string_lossy().into_owned()
+                    } else if let Some(tb) = AppleMailConnector::default_thunderbird_root() {
+                        used_thunderbird_default = true;
+                        tb.to_string_lossy().into_owned()
+                    } else if let Some(apple_mail) = AppleMailConnector::default_root() {
+                        apple_mail.to_string_lossy().into_owned()
+                    } else {
+                        return Err(
+                            "could not resolve default Mail directory or Thunderbird profile, pass <ROOT> explicitly"
+                                .into(),
+                        );
+                    }
+                }
+                SourceKind::AppleNotes => AppleNotesConnector::default_root()
+                    .ok_or("could not resolve default macOS Notes container, pass <ROOT> explicitly")?
+                    .to_string_lossy()
+                    .into_owned(),
+                SourceKind::AppleVoiceMemos => AppleVoiceMemosConnector::default_root()
+                    .ok_or(
+                        "could not resolve default macOS Voice Memos directory, pass <ROOT> explicitly",
+                    )?
+                    .to_string_lossy()
+                    .into_owned(),
+                SourceKind::Browser => match browser_family {
+                    Some(family) => BrowserConnector::default_root_for(family)
+                        .ok_or_else(|| {
+                            format!(
+                                "could not resolve default {} profile, pass <ROOT> explicitly",
+                                family.label()
+                            )
+                        })?
+                        .to_string_lossy()
+                        .into_owned(),
+                    None => BrowserConnector::default_root()
+                        .ok_or("could not resolve default browser profile, pass <ROOT> explicitly")?
+                        .to_string_lossy()
+                        .into_owned(),
+                },
+                SourceKind::Reminders => everyindex::connector::reminders::LIVE_ROOT.into(),
+                SourceKind::Calendar => everyindex::connector::calendar::LIVE_ROOT.into(),
+                SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
+                SourceKind::LocalFolder => {
+                    return Err("local source requires a folder <ROOT> path".into());
+                }
+                SourceKind::Rclone => {
+                    return Err(
+                        "rclone source requires a remote <ROOT> (e.g. `gdrive:Documents`)".into(),
+                    );
+                }
             },
-            SourceKind::Reminders => everyindex::connector::reminders::LIVE_ROOT.into(),
-            SourceKind::Calendar => everyindex::connector::calendar::LIVE_ROOT.into(),
-            SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
-            SourceKind::LocalFolder => {
-                return Err("local source requires a folder <ROOT> path".into());
-            }
-            SourceKind::Rclone => {
-                return Err(
-                    "rclone source requires a remote <ROOT> (e.g. `gdrive:Documents`)".into(),
-                );
-            }
         },
     };
     let effective_name = name.or_else(|| {
-        if root.is_none() {
-            browser_family.map(BrowserFamily::slug)
+        if explicit_root.is_none() {
+            if used_thunderbird_default {
+                Some("thunderbird")
+            } else {
+                browser_family.map(BrowserFamily::slug)
+            }
         } else {
             None
         }
@@ -377,14 +426,8 @@ fn add_source_with_browser(
 pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceCommands) -> CliResult {
     match command {
         SourceCommands::Add { root, name, kind } => {
-            let source_kind: SourceKind = (*kind).into();
-            let source = add_source_with_browser(
-                catalog,
-                source_kind,
-                kind.browser_family(),
-                root.as_deref(),
-                name.as_deref(),
-            )?;
+            let source =
+                add_source_with_cli_kind(catalog, *kind, root.as_deref(), name.as_deref())?;
             if source.kind == SourceKind::Reminders {
                 eprintln!("{}", everyindex::connector::reminders::PRIVACY_NOTE);
             }

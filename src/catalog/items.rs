@@ -174,6 +174,15 @@ impl Catalog {
         item_id: Option<i64>,
         segment_id: Option<i64>,
     ) -> Result<(super::PeekResult, Option<super::Segment>)> {
+        // Exact locator match takes precedence over `#<start_ms>-<end_ms>` segment splitting
+        // so Maildir filenames or Thunderbird folder names ending in `#1-2` still resolve.
+        if item_id.is_none()
+            && segment_id.is_none()
+            && let Some(exact) = self.load_item_for_peek(locator)?
+        {
+            return Ok((exact, None));
+        }
+
         let (base_locator, parsed_range) = parse_segment_locator(locator);
         let effective_item_id = item_id.or_else(|| parse_item_id_locator(base_locator));
 

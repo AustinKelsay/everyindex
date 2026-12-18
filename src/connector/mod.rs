@@ -22,7 +22,8 @@ pub mod rclone;
 mod sqlite_ro;
 
 pub use apple_mail::{
-    AppleMailConnector, MAIL_SCHEME, is_mail_message_locator, parse_rfc5322_message_id,
+    AppleMailConnector, DiscoveredMailProfile, MAIL_SCHEME, is_mail_message_locator,
+    parse_rfc5322_message_id,
 };
 pub use apple_messages::{AppleMessagesConnector, MESSAGES_SCHEME};
 pub use apple_notes::{AppleNotesConnector, NOTES_SCHEME};
@@ -88,7 +89,9 @@ impl SourceKind {
             "calendar" | "apple_calendar" | "ics" => Some(SourceKind::Calendar),
             "reminders" | "apple_reminders" | "vtodo" => Some(SourceKind::Reminders),
             "contacts" | "apple_contacts" | "vcard" => Some(SourceKind::Contacts),
-            "apple_mail" | "mail" => Some(SourceKind::AppleMail),
+            "apple_mail" | "mail" | "thunderbird" | "mbox" | "maildir" => {
+                Some(SourceKind::AppleMail)
+            }
             "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
             "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),
             "browser" | "safari" | "ardia" | "arc" | "dia" | "chrome" | "google_chrome"

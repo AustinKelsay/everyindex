@@ -13,9 +13,41 @@ use super::MAIL_SCHEME;
 /// and of the canonical `<id-left@id-right>` result.
 pub const MAX_MESSAGE_ID_BYTES: usize = 512;
 
-/// True iff `locator` identifies a local Apple Mail message Item (`mail://<root>/msg/<rel>`)
-/// with a normal relative path ending in `.eml` or `.emlx`, excluding attachments (`att/`, `side/`),
-/// traversal segments, and peer-prefixed locators (`peer://`).
+/// Parses a canonical `<offset>:<len>` byte span used by Mbox locators.
+/// Requires strict ASCII digits, no leading zeroes (except `"0"`), `offset >= 6`
+/// (room for a preceding `From ` envelope line), and `len > 0`.
+pub(super) fn parse_mbox_span(span: &str) -> Option<(u64, u64)> {
+    let (offset_s, len_s) = span.split_once(':')?;
+    let parse_canonical = |s: &str| -> Option<u64> {
+        if s.is_empty()
+            || !s.bytes().all(|b| b.is_ascii_digit())
+            || (s.len() > 1 && s.starts_with('0'))
+        {
+            return None;
+        }
+        s.parse::<u64>().ok()
+    };
+    let offset = parse_canonical(offset_s)?;
+    let len = parse_canonical(len_s)?;
+    (offset >= 6 && len > 0).then_some((offset, len))
+}
+
+fn is_valid_relative_locator_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains('\\')
+        && !rel.chars().any(char::is_control)
+        && !rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+}
+
+/// True iff `locator` identifies a local Mail message Item:
+/// - Apple Mail: `mail://<root>/msg/<rel>` ending in `.eml` or `.emlx`,
+/// - Maildir: `mail://<root>/maildir/<rel>` with parent `cur` or `new` and non-hidden filename,
+/// - Mbox: `mail://<root>/mbox/<offset>:<len>/<rel>` with canonical non-zero span.
+///
+/// Excludes attachments (`att/`, `maildir-att/`, `mbox-att/`, `side/`), traversal segments,
+/// control characters, and peer-prefixed locators (`peer://`).
 pub fn is_mail_message_locator(locator: &str) -> bool {
     let Some(rest) = locator.strip_prefix(MAIL_SCHEME) else {
         return false;
@@ -31,22 +63,37 @@ pub fn is_mail_message_locator(locator: &str) -> bool {
     {
         return false;
     }
-    let Some(rel) = suffix.strip_prefix("msg/") else {
-        return false;
-    };
-    if rel.is_empty() || rel.contains('\\') || rel.chars().any(char::is_control) {
-        return false;
+    if let Some(rel) = suffix.strip_prefix("msg/") {
+        if !is_valid_relative_locator_path(rel) {
+            return false;
+        }
+        return Path::new(rel)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("eml") || ext.eq_ignore_ascii_case("emlx")
+            });
     }
-    if rel
-        .split('/')
-        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
-    {
-        return false;
+    if let Some(rel) = suffix.strip_prefix("maildir/") {
+        if !is_valid_relative_locator_path(rel) {
+            return false;
+        }
+        let segs: Vec<&str> = rel.split('/').collect();
+        if segs.len() < 2 {
+            return false;
+        }
+        let parent = segs[segs.len() - 2];
+        let file = segs[segs.len() - 1];
+        return (parent == "cur" || parent == "new")
+            && !super::maildir::is_maildir_metadata_filename(file);
     }
-    Path::new(rel)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("eml") || ext.eq_ignore_ascii_case("emlx"))
+    if let Some(mbox_rest) = suffix.strip_prefix("mbox/") {
+        let Some((span, rel)) = mbox_rest.split_once('/') else {
+            return false;
+        };
+        return parse_mbox_span(span).is_some() && is_valid_relative_locator_path(rel);
+    }
+    false
 }
 
 /// Splits optional Apple Mail `.emlx` leading byte-count framing from `bytes`.

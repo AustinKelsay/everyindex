@@ -54,7 +54,12 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
         explicit(SourceKind::Rclone, "rclone (remote:path)"),
         explicit(SourceKind::Calendar, "Calendar (.ics file or directory)"),
         explicit(SourceKind::Reminders, "Reminders (.ics file or directory)"),
+        explicit(
+            SourceKind::AppleMail,
+            "Mail (Thunderbird, Maildir, or .mbox)",
+        ),
     ];
+    choices.extend(super::doctor::thunderbird_stores());
     choices.extend(super::doctor::reminders_authorization().map(Store::apple_reminders));
     choices.extend(super::doctor::calendar_authorization().map(Store::apple_calendar));
     choices.extend(super::doctor::contacts_authorization().map(Store::apple_contacts));

@@ -28,6 +28,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0021](0021-multi-browser-and-gecko-profile-discovery.md) | Accepted | Expand `BrowserConnector` with read-only Firefox/Zen `places.sqlite` support and cross-platform multi-profile discovery across 11 major desktop browsers. | `src/connector/browser.rs`, `src/cli/doctor.rs`, `src/cli/setup.rs` |
 | [0022](0022-mail-message-id-provenance.md) | Accepted | Store verified RFC 5322 outer-header Mail `Message-ID`s in Catalog v7 `mail_metadata` and expose `PeekResult.message_id`, while flattening decoded newlines in rendered Mail headers. | `src/connector/apple_mail/message_id.rs`, `src/catalog/schema.rs`, `src/catalog/peek.rs`, `src/peer/client.rs` |
 | [0023](0023-scanned-pdf-ocr-fallback.md) | Accepted | Bounded `pdftoppm` + `OcrInterpreter` fallback (`InterpreterStage::Ocr` + `pdf-ocr-v1`) for image-only PDFs with empty `pdftotext` output and zero-rework backfill for digital PDFs. | `src/interpreter/pdf.rs`, `src/catalog/sync.rs`, `src/catalog/backfill.rs`, `src/cli/doctor.rs` |
+| [0024](0024-cross-platform-mail-thunderbird-mbox-maildir.md) | Accepted | Expand `AppleMailConnector` (`apple_mail`) with read-only Maildir, streaming Mbox (`.mbox` & Thunderbird `.msf` folders), and hardened cross-platform Thunderbird profile discovery. | `src/connector/apple_mail/`, `src/cli/doctor.rs`, `src/cli/setup.rs`, `src/cli/source.rs` |
 
 ✎ = has an Amendments / Current State section.
 

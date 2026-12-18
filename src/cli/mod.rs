@@ -198,6 +198,12 @@ pub enum CliSourceKind {
     AppleMessages,
     #[value(name = "apple-mail", alias = "apple_mail", alias = "mail")]
     AppleMail,
+    #[value(name = "thunderbird", hide = true)]
+    Thunderbird,
+    #[value(name = "mbox", hide = true)]
+    Mbox,
+    #[value(name = "maildir", hide = true)]
+    Maildir,
     #[value(
         name = "contacts",
         alias = "apple-contacts",
@@ -297,7 +303,10 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::Calendar => SourceKind::Calendar,
             CliSourceKind::Reminders => SourceKind::Reminders,
             CliSourceKind::Contacts => SourceKind::Contacts,
-            CliSourceKind::AppleMail => SourceKind::AppleMail,
+            CliSourceKind::AppleMail
+            | CliSourceKind::Thunderbird
+            | CliSourceKind::Mbox
+            | CliSourceKind::Maildir => SourceKind::AppleMail,
             CliSourceKind::AppleNotes => SourceKind::AppleNotes,
             CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
             CliSourceKind::Browser

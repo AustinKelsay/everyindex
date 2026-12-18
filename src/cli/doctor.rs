@@ -605,6 +605,50 @@ pub(super) fn browser_stores() -> Vec<Store> {
     stores
 }
 
+pub(super) fn thunderbird_stores() -> Vec<Store> {
+    AppleMailConnector::discover_thunderbird_profiles()
+        .into_iter()
+        .map(|profile| Store {
+            kind: SourceKind::AppleMail,
+            label: profile.diagnostic_label(),
+            root: Some(profile.root),
+            readiness: if profile.access_denied {
+                Readiness::Denied
+            } else {
+                Readiness::Readable
+            },
+        })
+        .collect()
+}
+
+fn check_mail_profiles() -> DoctorCheck {
+    let stores = thunderbird_stores();
+    if stores.is_empty() {
+        return DoctorCheck {
+            name: "mail_profiles".into(),
+            status: CheckStatus::Ok,
+            detail: "not present".into(),
+            hint: None,
+        };
+    }
+    let denied = stores.iter().any(|s| s.readiness == Readiness::Denied);
+    let detail = stores
+        .iter()
+        .map(|s| format!("{} {}", s.label, s.readiness.description()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    DoctorCheck {
+        name: "mail_profiles".into(),
+        status: if denied {
+            CheckStatus::Warn
+        } else {
+            CheckStatus::Ok
+        },
+        detail,
+        hint: denied.then(|| "Check local file permissions on your Thunderbird profile.".into()),
+    }
+}
+
 pub(super) fn native_stores() -> [(&'static str, Vec<Store>); 6] {
     fn group(
         name: &'static str,
@@ -804,6 +848,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         tailnet_peers(&cli.catalog_path()),
     ];
     checks.extend(native_checks());
+    checks.push(check_mail_profiles());
     checks.extend(reminders_authorization().map(check_apple_reminders));
     checks.extend(calendar_authorization().map(check_apple_calendar));
     checks.extend(contacts_authorization().map(check_apple_contacts));
