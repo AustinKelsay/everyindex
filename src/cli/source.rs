@@ -181,6 +181,24 @@ pub(super) fn launchd_config<'a>(
         };
         program_arguments.push(resolved_bin.to_string_lossy().into_owned());
     }
+    if let Some(tesseract_bin) = cli
+        .tesseract_bin
+        .as_ref()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        program_arguments.push("--tesseract-bin".to_string());
+        let resolved_bin = if tesseract_bin.components().count() > 1 {
+            absolutize_path(tesseract_bin)
+        } else {
+            tesseract_bin.clone()
+        };
+        program_arguments.push(resolved_bin.to_string_lossy().into_owned());
+        if let Some(lang) = cli.tesseract_lang.as_deref().filter(|s| !s.is_empty()) {
+            everyindex::interpreter::validate_tesseract_lang(lang)?;
+            program_arguments.push("--tesseract-lang".to_string());
+            program_arguments.push(lang.to_string());
+        }
+    }
 
     program_arguments.push("sync".to_string());
     if let Some(src) = source {

@@ -34,7 +34,7 @@ flowchart TB
     subgraph L2["2 · Interpreters (local models and extractors)"]
         TXT[PlainTextInterpreter]
         PDF[PdftotextInterpreter]
-        OCR[AppleVisionOcrInterpreter]
+        OCR[AppleVision / Tesseract OCR]
         VIS[ClipstralSubprocessInterpreter]
         SPK[WhisperCliSpeechInterpreter]
         TXE[OllamaTextEmbeddingInterpreter]
@@ -132,12 +132,12 @@ flowchart TB
 
 ### Interpreter (`src/interpreter/`)
 
-- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_pdf_page_renderer`, `with_visual`, `with_speech`, `with_text_embedding`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The Sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`, and the opt-in `TextEmbeddingInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
+- **Interface:** `InterpreterSuite` (`native()`, `new(ocr, pdf)`, `with_ocr`, `with_pdf_page_renderer`, `with_visual`, `with_speech`, `with_text_embedding`, `with_video_segment_window_ms`, `interpret(path, media_kind)`), the `Interpretation` value, and `InterpreterError`. The Sync/backfill Interpreter traits (`OcrInterpreter`, `PdfInterpreter`, `VisualEmbeddingInterpreter`, `SpeechInterpreter`, and the opt-in `TextEmbeddingInterpreter`) report `name()` + `version()`, which gates re-running and replacing stale `interpreter_runs` markers. `DecisionInterpreter` runs separately at triage time and versions persisted **Decisions** by `model_id()` and `schema_version` (`decisions` unique key).
 - **Seams and Adapters:**
 
   | Seam (trait) | Production Adapter | Runtime |
   | --- | --- | --- |
-  | `OcrInterpreter` | `AppleVisionOcrInterpreter` | Native Objective-C (`native/apple_vision_ocr.m`, built by `build.rs`) |
+  | `OcrInterpreter` | `AppleVisionOcrInterpreter`, `TesseractOcrInterpreter` | Native macOS Apple Vision (`native/apple_vision_ocr.m`, default on macOS) and bounded `tesseract` CLI (`tesseract-cli-v1:<lang>`, default on non-macOS and opt-in on macOS via `--tesseract-bin` / `EIDX_TESSERACT_BIN`, ADR 0025) |
   | `PdfInterpreter` | `PdftotextInterpreter` | Poppler `pdftotext` |
   | `PdfPageRenderer` | `PdftoppmRenderer` | Poppler `pdftoppm` (`-png -scale-to 2048 -f 1 -l 20`), scanned-PDF OCR fallback (`pdf-ocr-v1`, ADR 0023) |
   | `VisualEmbeddingInterpreter` | `ClipstralSubprocessInterpreter` | `uv` + `mlx-vlm` helper (`helpers/clipstral/`), 1024-d, default preset `8bit` |
@@ -152,7 +152,7 @@ flowchart TB
   - Clipstral keeps its 180-second deadline. The Reranker has 120 seconds for the first model request, then 3 seconds for text and 8 for images. A socket ping reports whether the shared model has loaded. Both Reranker inference and Clipstral Search force Hugging Face and uv offline. The transport leaves embedding versions and ranking unchanged.
   - `eidx helper status` and `eidx helper stop` run before the Catalog opens. Stop tries NDJSON shutdown first. On macOS and Linux its SIGTERM fallback checks the peer PID with the kernel. Tests in `warm_helper_e2e.rs` cover the socket protocol, cross-process reuse, competing launchers, isolation, crash recovery, idle expiry, permissions and management.
 - **Video helpers** (`video/`, all re-exported as `interpreter::video::*`): Segment planning in `mod.rs` (`slice_video_segments`, default 15 s, max 60 s); `ffprobe` metadata in `probe.rs`; frame sampling in `frames.rs`; bounded JPEG keyframes and Decision images in `image.rs`.
-- **Tests:** `document_interpreters_e2e.rs`, `pdf_ocr_e2e.rs`, `markdown_e2e.rs`, `external_connectors_e2e.rs`, `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`, `semantic_search_e2e.rs` (fake text-embedding Adapter), `semantic_default_cli_e2e.rs` (default-on CLI behaviour against a mock Ollama), plus unit tests in `semantic.rs`.
+- **Tests:** `document_interpreters_e2e.rs`, `pdf_ocr_e2e.rs`, `tesseract_ocr_e2e.rs`, `markdown_e2e.rs`, `external_connectors_e2e.rs`, `apple_vision_ocr.rs`, `clipstral_helper_and_cli.rs`, `speech_cli_and_runners.rs`, `decision_triage_e2e.rs`, `semantic_search_e2e.rs` (fake text-embedding Adapter), `semantic_default_cli_e2e.rs` (default-on CLI behaviour against a mock Ollama), plus unit tests in `semantic.rs`.
 
 ### Peer (`src/peer/`)
 

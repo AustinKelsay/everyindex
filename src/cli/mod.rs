@@ -177,6 +177,14 @@ pub struct Cli {
     #[arg(long, global = true, env = "EIDX_RCLONE_BIN")]
     pub rclone_bin: Option<PathBuf>,
 
+    /// Path or executable name for local `tesseract` binary (default OCR on non-macOS; opt-in on macOS)
+    #[arg(long, global = true, env = "EIDX_TESSERACT_BIN")]
+    pub tesseract_bin: Option<PathBuf>,
+
+    /// Tesseract OCR language tag (e.g. `eng`, `eng+deu`, `chi_sim`; default `eng`)
+    #[arg(long, global = true, env = "EIDX_TESSERACT_LANG")]
+    pub tesseract_lang: Option<String>,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -1028,6 +1036,26 @@ pub(crate) fn build_sync_interpreters(
     segment_window_secs: Option<u64>,
 ) -> CliResult<InterpreterSuite> {
     let mut interpreters = InterpreterSuite::native();
+    let explicit_tess_bin = cli
+        .tesseract_bin
+        .as_ref()
+        .filter(|p| !p.as_os_str().is_empty());
+    let explicit_tess_lang = cli.tesseract_lang.as_deref().filter(|s| !s.is_empty());
+    if !cfg!(target_os = "macos") || explicit_tess_bin.is_some() {
+        let mut tess = everyindex::interpreter::TesseractOcrInterpreter::new();
+        if let Some(bin) = explicit_tess_bin {
+            tess = tess.with_binary(bin);
+        }
+        if let Some(lang) = explicit_tess_lang {
+            everyindex::interpreter::validate_tesseract_lang(lang)?;
+            tess = tess.with_lang(lang);
+        }
+        interpreters = interpreters.with_ocr(Box::new(tess));
+    } else if explicit_tess_lang.is_some() {
+        eprintln!(
+            "note: --tesseract-lang is ignored on macOS without --tesseract-bin (using Apple Vision OCR)."
+        );
+    }
     if let Some(secs) = segment_window_secs {
         let window_ms = (secs as i64).saturating_mul(1000);
         interpreters = interpreters.with_video_segment_window_ms(window_ms);

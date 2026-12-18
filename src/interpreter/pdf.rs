@@ -137,7 +137,7 @@ impl Default for PdftoppmRenderer {
 
 impl PdfPageRenderer for PdftoppmRenderer {
     fn available(&self) -> bool {
-        binary_is_available(&self.binary)
+        crate::subprocess::binary_is_available(&self.binary)
     }
 
     fn render_pages(
@@ -289,37 +289,10 @@ fn parse_rendered_page_number(file_name: &str) -> Option<usize> {
     digits.parse::<usize>().ok()
 }
 
-fn binary_is_available(binary: &Path) -> bool {
-    if binary.components().count() > 1 {
-        return is_executable_file(binary);
-    }
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path_var).any(|dir| is_executable_file(&dir.join(binary)))
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        (meta.permissions().mode() & 0o111) != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::subprocess::binary_is_available;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct StubRenderer {

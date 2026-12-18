@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) const PDF_EXTRACT_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const OCR_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const MEDIA_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MEDIA_EXTRACT_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const SPEECH_TIMEOUT: Duration = Duration::from_secs(600);
@@ -61,7 +62,11 @@ unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn poll(fds: *mut PollFd, nfds: NfdsT, timeout: i32) -> i32;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    fn access(pathname: *const std::os::raw::c_char, mode: i32) -> i32;
 }
+
+#[cfg(unix)]
+const X_OK: i32 = 1;
 
 #[cfg(unix)]
 #[repr(C)]
@@ -495,6 +500,87 @@ pub(crate) fn read_line_with_deadline(
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => return Err(SubprocessError::Io(err)),
         }
+    }
+}
+
+/// Outcome of a bounded diagnostic binary probe (`--version` / `-v` / `--help`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryProbeOutcome {
+    Available,
+    NonZero(Option<i32>),
+    NotFound,
+    TimedOut,
+    IoError(io::ErrorKind),
+}
+
+/// Runs a diagnostic command with a hard wall-clock timeout, Unix process-group cleanup,
+/// stdin closed, and zero retained stdout bytes so hung or noisy tools cannot stall or OOM `doctor`.
+pub fn probe_binary_with_timeout(
+    bin: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> BinaryProbeOutcome {
+    let mut cmd = Command::new(bin);
+    cmd.args(args);
+    match run_command_with_timeout_and_stdout_cap(&mut cmd, timeout, 0) {
+        Ok(out) if out.status.success() => BinaryProbeOutcome::Available,
+        Ok(out) => BinaryProbeOutcome::NonZero(out.status.code()),
+        Err(SubprocessError::TimedOut(_)) => BinaryProbeOutcome::TimedOut,
+        Err(SubprocessError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
+            BinaryProbeOutcome::NotFound
+        }
+        Err(SubprocessError::Io(err)) => BinaryProbeOutcome::IoError(err.kind()),
+    }
+}
+
+/// True iff `path` contains a platform path separator (matching POSIX `execvp` lookup rules).
+pub(crate) fn has_path_separator(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().contains(&b'/')
+    }
+    #[cfg(not(unix))]
+    {
+        path.to_string_lossy().chars().any(std::path::is_separator)
+    }
+}
+
+/// Checks whether `binary` resolves to an executable file for the current user
+/// (directly if it contains a path separator, or via `PATH` lookup) without spawning a subprocess.
+pub(crate) fn binary_is_available(binary: &Path) -> bool {
+    if binary.as_os_str().is_empty() {
+        return false;
+    }
+    if has_path_separator(binary) {
+        return is_executable_file(binary);
+    }
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path_var).any(|dir| is_executable_file(&dir.join(binary)))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: `c_path` is a valid NUL-terminated path passed to POSIX `access(2)` with `X_OK`.
+        unsafe { access(c_path.as_ptr(), X_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }
 

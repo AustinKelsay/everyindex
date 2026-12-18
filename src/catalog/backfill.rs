@@ -1007,10 +1007,17 @@ impl Catalog {
                 }
                 let any_ocr = self.count_item_interpretations(item_id, "ocr", false)?;
                 let has_any_ocr_run = runs_cache.has_any(item_id, InterpreterStage::Ocr);
-                // Legacy Catalog safeguard: if an Apple Photos image had empty OCR and fell back
-                // to a connector summary before `interpreter_runs` existed, record its marker
-                // without re-running OCR unless an older OCR run/interpretation existed.
-                if scanned.metadata_note.is_some() && any_ocr == 0 && !has_any_ocr_run {
+                // Legacy Catalog safeguard: if an Apple Photos image had empty Apple Vision OCR
+                // and fell back to a connector summary before `interpreter_runs` existed, record
+                // its marker without re-running OCR unless an older OCR run/interpretation existed.
+                // Scoped strictly to Apple Photos + Apple Vision so Mail/Messages/Notes attachments
+                // synced before Tesseract was installed still backfill cleanly once OCR becomes available.
+                if ocr.name() == "apple_vision_ocr"
+                    && scanned.locator.starts_with(crate::connector::PHOTOS_SCHEME)
+                    && scanned.metadata_note.is_some()
+                    && any_ocr == 0
+                    && !has_any_ocr_run
+                {
                     runs_cache.queue_marker(
                         item_id,
                         InterpreterStage::Ocr,
