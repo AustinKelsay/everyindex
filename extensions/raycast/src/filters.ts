@@ -19,6 +19,42 @@ interface Token {
   value?: string;
 }
 
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[a-z0-9]/i.test(ch);
+}
+
+function findFilterClosingQuote(input: string, valueStart: number, quote: string): number {
+  if (quote === '"') {
+    return input.indexOf('"', valueStart + 1);
+  }
+  // For single-quoted filter values, skip internal word apostrophes like O'Brien
+  // while stopping at the first real closing quote (e.g. before whitespace or punctuation).
+  for (let j = valueStart + 1; j < input.length; j++) {
+    if (input[j] === "'" && !(isWordChar(input[j - 1]) && isWordChar(input[j + 1]))) {
+      return j;
+    }
+  }
+  return -1;
+}
+
+function findLiteralPhraseClose(input: string, start: number, quote: string): number {
+  if (quote === '"') {
+    return input.indexOf('"', start + 1);
+  }
+  // Preserve leading-apostrophe words like `'tis` by requiring a closing `'` at a phrase boundary.
+  for (let j = start + 1; j < input.length; j++) {
+    if (
+      input[j] === "'" &&
+      !isWordChar(input[j + 1]) &&
+      (j + 1 === input.length || /[\s,.;:!?)]/.test(input[j + 1])) &&
+      !/\s/.test(input[j - 1])
+    ) {
+      return j;
+    }
+  }
+  return -1;
+}
+
 function scanTokens(input: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
@@ -28,7 +64,22 @@ function scanTokens(input: string): Token[] {
     if (i >= input.length) break;
 
     const start = i;
-    let end = i;
+    const lead = input[start];
+
+    // Preserve balanced quoted search phrases as a single literal token so text inside
+    // quotes (like `"tutorial kind:audio examples"`) is never parsed as an inline filter.
+    if (lead === '"' || lead === "'") {
+      const close = findLiteralPhraseClose(input, start, lead);
+      if (close > start) {
+        let tokenEnd = close + 1;
+        while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
+        tokens.push({ raw: input.slice(start, tokenEnd) });
+        i = tokenEnd;
+        continue;
+      }
+    }
+
+    let end = start;
     while (end < input.length && !/\s/.test(input[end])) end++;
     const word = input.slice(start, end);
     const colon = word.indexOf(":");
@@ -39,25 +90,25 @@ function scanTokens(input: string): Token[] {
         const valueStart = start + colon + 1;
         const first = input[valueStart];
         if (first === '"' || first === "'") {
-          // Match a closing quote only when it ends the token (whitespace or EOF),
-          // so internal apostrophes like from:'O'Brien, Pat' stay inside the value.
-          let close = -1;
-          for (let j = valueStart + 1; j < input.length; j++) {
-            if (input[j] === first && (j + 1 === input.length || /\s/.test(input[j + 1]))) {
-              close = j;
-              break;
-            }
+          const close = findFilterClosingQuote(input, valueStart, first);
+          if (close === -1) {
+            tokens.push({ raw: word });
+            i = end;
+            continue;
           }
-          if (close > valueStart) {
+          if (close + 1 === input.length || /\s/.test(input[close + 1])) {
             const inner = input.slice(valueStart + 1, close).trim();
             const raw = input.slice(start, close + 1);
             i = close + 1;
             tokens.push(inner.length > 0 ? { raw, key, value: inner } : { raw });
             continue;
           }
-          // Unclosed or malformed quoted filter token: keep the single word verbatim.
-          tokens.push({ raw: word });
-          i = end;
+          // Trailing punctuation or text after the closing quote (e.g. `after:"last month",`):
+          // keep the malformed token verbatim as text and resume at the next token.
+          let tokenEnd = close + 1;
+          while (tokenEnd < input.length && !/\s/.test(input[tokenEnd])) tokenEnd++;
+          tokens.push({ raw: input.slice(start, tokenEnd) });
+          i = tokenEnd;
           continue;
         }
         const value = word.slice(colon + 1).trim();

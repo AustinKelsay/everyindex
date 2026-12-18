@@ -59,4 +59,25 @@ test("supports filter-only queries, leading-dot formats, and preserves apostroph
   const doubleQuotedApostrophe = parseQueryFilters('from:"O\'Brien, Pat" invoice');
   assert.equal(doubleQuotedApostrophe.from, "O'Brien, Pat");
   assert.equal(doubleQuotedApostrophe.text, "invoice");
+
+  // Balanced quoted search phrases stay literal text instead of activating filters inside them.
+  const quotedDoublePhrase = parseQueryFilters('"tutorial kind:audio examples"');
+  assert.equal(hasFilters(quotedDoublePhrase), false);
+  assert.equal(quotedDoublePhrase.text, '"tutorial kind:audio examples"');
+
+  const quotedSinglePhrase = parseQueryFilters("'tutorial kind:audio examples' from:Sarah");
+  assert.equal(quotedSinglePhrase.from, "Sarah");
+  assert.deepEqual(quotedSinglePhrase.kinds, []);
+  assert.equal(quotedSinglePhrase.text, "'tutorial kind:audio examples'");
+
+  // Trailing punctuation after a quoted filter value keeps that token literal and preserves later filters.
+  const trailingCommaDouble = parseQueryFilters('after:"last month", before:"2025-04-01" workshop');
+  assert.equal(trailingCommaDouble.after, undefined);
+  assert.equal(trailingCommaDouble.before, "2025-04-01");
+  assert.equal(trailingCommaDouble.text, 'after:"last month", workshop');
+
+  const trailingCommaSingle = parseQueryFilters("after:'last month', before:'2025-04-01' workshop");
+  assert.equal(trailingCommaSingle.after, undefined);
+  assert.equal(trailingCommaSingle.before, "2025-04-01");
+  assert.equal(trailingCommaSingle.text, "after:'last month', workshop");
 });
