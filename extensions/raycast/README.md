@@ -19,7 +19,7 @@ Search a synced **Catalog** from Raycast on macOS. The extension calls your inst
 
 Type a phrase and optionally select a Source kind or inline filter. **All** includes all registered kinds, including iCloud Drive and rclone. **Local** filters to local folders on the machines being searched. The peer badge identifies the remote machine. **Closest matches** signals low confidence. A peer warning leaves the other Matches available.
 
-Inline filters work right in the search bar (quoted or unquoted, including filter-only chronological listings):
+Inline filters work right in the search bar (unquoted or double-quoted `"…"`, including filter-only chronological listings; single quotes stay ordinary characters):
 
 - `from:Sarah` or `from:"Sarah Chen"` — filter by sender or Calendar organizer
 - `with:Alex` — filter by sender, recipient, chat member, or meeting attendee
