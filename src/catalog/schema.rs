@@ -310,7 +310,12 @@ pub(super) fn initialize_schema_if_needed(conn: &Connection) -> rusqlite::Result
         [],
         |row| row.get(0),
     )?;
-    if version >= CURRENT_SCHEMA_VERSION && has_items_table {
+    let has_mail_metadata_coverage: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_metadata_coverage')",
+        [],
+        |row| row.get(0),
+    )?;
+    if version >= CURRENT_SCHEMA_VERSION && has_items_table && has_mail_metadata_coverage {
         return Ok(());
     }
     conn.execute_batch(SCHEMA_SQL)?;

@@ -521,7 +521,10 @@ impl Peer {
             .or_else(|| crate::catalog::items::parse_item_id_locator(req_base));
         let item_matches = match req_item_id {
             Some(id) => result.item_id == id,
-            None => result.locator == req_base,
+            None if req_base.contains("://") => result.locator == req_base,
+            // Filesystem paths on a peer can resolve through symlinks or normalized whitespace
+            // to another canonical filesystem path, never to an opaque connector scheme locator.
+            None => !result.locator.contains("://"),
         };
         let segment_valid = match &result.segment {
             Some(seg) => {
@@ -531,8 +534,12 @@ impl Peer {
                         seg.start_ms,
                         seg.end_ms,
                     )
-                    && req.segment_id.is_none_or(|id| seg.id == id)
-                    && req_range.is_none_or(|(s, e)| seg.start_ms == s && seg.end_ms == e)
+                    && match (req.segment_id, req_range) {
+                        // Explicit `segment_id` takes precedence over `#start-end` on the server.
+                        (Some(id), _) => seg.id == id,
+                        (None, Some((s, e))) => seg.start_ms == s && seg.end_ms == e,
+                        (None, None) => true,
+                    }
             }
             None => req.segment_id.is_none() && req_range.is_none(),
         };

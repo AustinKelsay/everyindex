@@ -242,15 +242,16 @@ pub(crate) fn sanitize_rendered_mail_text(
     verified_message_id: Option<&str>,
     mail_metadata_covered: bool,
 ) -> String {
-    let (header_block, body_suffix) = match content.find("\n\n") {
-        Some(idx) => (&content[..idx], Some(&content[idx..])),
-        None => (content, None),
-    };
-    let lines: Vec<&str> = header_block.split('\n').collect();
-    if lines.is_empty() || !lines[0].starts_with("Mailbox: ") {
+    if !content.starts_with("Mailbox: ") {
         return content.to_owned();
     }
-
+    let (header_block, body_suffix) = split_legacy_mail_header_block(
+        content,
+        item_modified_ns,
+        verified_message_id,
+        mail_metadata_covered,
+    );
+    let lines: Vec<&str> = header_block.split('\n').collect();
     let ranks: Vec<Option<usize>> = lines
         .iter()
         .map(|line| rendered_header_rank(line))
@@ -277,33 +278,24 @@ pub(crate) fn sanitize_rendered_mail_text(
         };
         if !is_injected && ranks[idx] == Some(6) {
             // A terminal `Message-ID:` line can still be synthetic if a legacy v6 `Date:`
-            // decoded with `\nMessage-ID: ...` (causing v6 RFC 2822 Date parsing to fail ->
-            // `modified_ns == 0` even though the `Date:` line itself is valid RFC 2822), or
-            // if v7 `mail_metadata` proved no matching outer `Message-ID` exists.
+            // decoded with `\nMessage-ID: ...` or `\n\nMessage-ID: ...` (causing v6 RFC 2822
+            // Date parsing to fail -> `modified_ns == 0`), or if v7 `mail_metadata` proved no
+            // matching outer `Message-ID` exists.
             let id_value = cleaned.strip_prefix("Message-ID: ").unwrap_or("");
             let matches_verified = verified_message_id.is_some_and(|canonical| {
                 parse_rfc5322_message_id(id_value.as_bytes()).as_deref() == Some(canonical)
             });
-            let prev_is_unparsed_valid_date = !matches_verified
+            let prev_is_unparsed_date = !matches_verified
                 && item_modified_ns == 0
                 && out_lines
                     .last()
-                    .and_then(|prev| prev.strip_prefix("Date: "))
-                    .is_some_and(|date_str| {
-                        time::OffsetDateTime::parse(
-                            date_str,
-                            &time::format_description::well_known::Rfc2822,
-                        )
-                        .ok()
-                        .and_then(|dt| i64::try_from(dt.unix_timestamp_nanos()).ok())
-                        .is_some_and(|ns| ns != 0)
-                    });
+                    .is_some_and(|prev| is_unparsed_rfc2822_date_line(prev));
             let contradicts_v7_provenance = mail_metadata_covered
                 && match verified_message_id {
                     Some(_) => !matches_verified,
                     None => parse_rfc5322_message_id(id_value.as_bytes()).is_some(),
                 };
-            if prev_is_unparsed_valid_date || contradicts_v7_provenance {
+            if prev_is_unparsed_date || contradicts_v7_provenance {
                 is_injected = true;
             }
         }
@@ -326,6 +318,87 @@ pub(crate) fn sanitize_rendered_mail_text(
         rendered.push_str(body);
     }
     rendered
+}
+
+/// Finds the true end of a rendered Mail header block, absorbing blank lines that were
+/// injected inside a decoded legacy v6 header (e.g., `Date: Thu, ...\n\nMessage-ID: <...>`
+/// or `Subject: ...\n\nFrom: ...`) before the real `\n\n` body separator.
+fn split_legacy_mail_header_block<'a>(
+    content: &'a str,
+    item_modified_ns: i64,
+    verified_message_id: Option<&str>,
+    mail_metadata_covered: bool,
+) -> (&'a str, Option<&'a str>) {
+    let Some(mut header_end) = content.find("\n\n") else {
+        return (content, None);
+    };
+
+    loop {
+        if header_end >= content.len() {
+            return (content, None);
+        }
+        let rest = &content[header_end + 2..];
+        let (para, next_end) = match rest.find("\n\n") {
+            Some(rel) => (&rest[..rel], header_end + 2 + rel),
+            None => (rest, content.len()),
+        };
+        if para.is_empty() {
+            break;
+        }
+        let current_block = &content[..header_end];
+        let max_seen_rank = current_block
+            .split('\n')
+            .filter_map(rendered_header_rank)
+            .max()
+            .unwrap_or(0);
+        let para_has_later_core_header = para
+            .split('\n')
+            .filter_map(rendered_header_rank)
+            .any(|rank| rank > max_seen_rank && rank < 6);
+        let para_has_verified_msg_id = verified_message_id.is_some_and(|canonical| {
+            para.split('\n').any(|line| {
+                line.strip_prefix("Message-ID: ").is_some_and(|val| {
+                    parse_rfc5322_message_id(val.as_bytes()).as_deref() == Some(canonical)
+                })
+            })
+        });
+        let last_nonempty_header = current_block
+            .split('\n')
+            .rfind(|line| !line.trim().is_empty())
+            .unwrap_or("");
+        let leaked_after_unparsed_date = item_modified_ns == 0
+            && (is_unparsed_rfc2822_date_line(last_nonempty_header)
+                || (mail_metadata_covered
+                    && verified_message_id.is_none()
+                    && last_nonempty_header.starts_with("Date: ")))
+            && para.split('\n').any(|line| {
+                line.strip_prefix("Message-ID: ").is_some_and(|val| {
+                    verified_message_id.is_none()
+                        || parse_rfc5322_message_id(val.as_bytes()).as_deref()
+                            != verified_message_id
+                })
+            });
+
+        if para_has_later_core_header || para_has_verified_msg_id || leaked_after_unparsed_date {
+            header_end = next_end;
+            continue;
+        }
+        break;
+    }
+
+    (&content[..header_end], Some(&content[header_end..]))
+}
+
+fn is_unparsed_rfc2822_date_line(line: &str) -> bool {
+    line.strip_prefix("Date: ").is_some_and(|date_str| {
+        time::OffsetDateTime::parse(
+            date_str.trim(),
+            &time::format_description::well_known::Rfc2822,
+        )
+        .ok()
+        .and_then(|dt| i64::try_from(dt.unix_timestamp_nanos()).ok())
+        .is_some_and(|ns| ns != 0)
+    })
 }
 
 fn rendered_header_rank(line: &str) -> Option<usize> {
@@ -668,6 +741,12 @@ mod tests {
         let sanitized_v6 = sanitize_rendered_mail_text(legacy_date, 0, None, false);
         assert_eq!(
             sanitized_v6,
+            "Mailbox: Mail\nSubject: Synthetic\nFrom: a@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000 Message-ID: <unrelated@example.org>\n\nBody\n"
+        );
+        let legacy_double_break = "Mailbox: Mail\nSubject: Synthetic\nFrom: a@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\n\nMessage-ID: <unrelated@example.org>\n\nBody\n";
+        let sanitized_double = sanitize_rendered_mail_text(legacy_double_break, 0, None, false);
+        assert_eq!(
+            sanitized_double,
             "Mailbox: Mail\nSubject: Synthetic\nFrom: a@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000 Message-ID: <unrelated@example.org>\n\nBody\n"
         );
     }

@@ -467,6 +467,18 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         ],
         "Sardonyx date summary",
     );
+    let encoded_double_break_date =
+        b64.encode("Thu, 17 Dec 2026 17:00:00 +0000\n\nMessage-ID: <double-break@example.org>");
+    write_eml(
+        &mail_root,
+        "legacy-double-break.eml",
+        &[
+            "From: alice@example.org",
+            "Subject: LegacyDoubleBreak",
+            &format!("Date: =?UTF-8?B?{encoded_double_break_date}?="),
+        ],
+        "Lapis double break summary",
+    );
 
     let db_path = tmp.path().join("catalog.sqlite");
     let mut catalog = Catalog::open(&db_path).unwrap();
@@ -495,6 +507,11 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         .unwrap()
         .remove(0)
         .locator;
+    let double_break_locator = catalog
+        .search(&SearchQuery::new("Lapis"))
+        .unwrap()
+        .remove(0)
+        .locator;
     drop(catalog);
 
     // Simulate an actual v6 Catalog built before header sanitization (raw `\n` in Subject/Date +
@@ -502,11 +519,13 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
     let legacy_text = "Mailbox: Mail\nSubject: Order\nMessage-ID: <decoded@example.org>\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <qplan-9@example.org>\n\nMalachite quarterly summary\n";
     let legacy_date_text = "Mailbox: Mail\nSubject: LegacyDate\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\nMessage-ID: <unrelated@example.org>\n\nRhodonite date summary\n";
     let legacy_trimmed_text = "Mailbox: Mail\nSubject: LegacyTrimmedDate\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\n\nMessage-ID: <trimmed-date@example.org>\n\nSardonyx date summary\n";
+    let legacy_double_break_text = "Mailbox: Mail\nSubject: LegacyDoubleBreak\nFrom: alice@example.org\nDate: Thu, 17 Dec 2026 17:00:00 +0000\n\nMessage-ID: <double-break@example.org>\n\nLapis double break summary\n";
     let raw = Connection::open(&db_path).unwrap();
     for (loc, text, reset_mtime) in [
         (&locator, legacy_text, false),
         (&date_locator, legacy_date_text, true),
         (&trimmed_date_locator, legacy_trimmed_text, true),
+        (&double_break_locator, legacy_double_break_text, true),
     ] {
         let hash = everyindex::connector::LocalFolderConnector::hash_str(text);
         if reset_mtime {
@@ -563,6 +582,16 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         "synthetic Date Message-ID survived read-only v6 Peek:\n{}",
         v6_date_peek.excerpts[0].text
     );
+    let v6_double_peek = ro.peek(&PeekRequest::new(&double_break_locator)).unwrap();
+    assert_eq!(v6_double_peek.message_id, None);
+    assert!(
+        !v6_double_peek.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line.starts_with("Message-ID:")),
+        "double-break Date Message-ID survived read-only v6 Peek:\n{}",
+        v6_double_peek.excerpts[0].text
+    );
     drop(ro);
 
     // Opening read-write migrates v6 -> v7, and normal Sync backfills message_id without replacing interpretations.
@@ -572,7 +601,7 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         .unwrap();
     assert_eq!(report.indexed, 0);
     assert_eq!(report.updated, 0);
-    assert_eq!(report.skipped, 3);
+    assert_eq!(report.skipped, 4);
 
     let after_peek = upgraded.peek(&PeekRequest::new(&locator)).unwrap();
     assert_eq!(
@@ -602,7 +631,33 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         after_trimmed_peek.message_id.as_deref(),
         Some("<trimmed-date@example.org>")
     );
+    let after_double_peek = upgraded
+        .peek(&PeekRequest::new(&double_break_locator))
+        .unwrap();
+    assert_eq!(after_double_peek.message_id, None);
+    assert!(
+        !after_double_peek.excerpts[0]
+            .text
+            .lines()
+            .any(|line| line.starts_with("Message-ID:")),
+        "double-break Date Message-ID survived v7 Peek:\n{}",
+        after_double_peek.excerpts[0].text
+    );
     drop(upgraded);
+
+    // Verify an early v7 Catalog lacking `mail_metadata_coverage` self-heals on open + Sync (S9).
+    let raw = Connection::open(&db_path).unwrap();
+    raw.execute_batch("DROP TABLE mail_metadata_coverage;")
+        .unwrap();
+    drop(raw);
+    let mut healed = Catalog::open(&db_path).unwrap();
+    let healed_report = healed
+        .sync_source(&source.name, &InterpreterSuite::native())
+        .unwrap();
+    assert_eq!(healed_report.indexed, 0);
+    assert_eq!(healed_report.updated, 0);
+    assert_eq!(healed_report.skipped, 4);
+    drop(healed);
 
     let raw = Connection::open(&db_path).unwrap();
     let uv: i64 = raw
@@ -646,7 +701,7 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
         .unwrap();
     assert_eq!(idle_report.indexed, 0);
     assert_eq!(idle_report.updated, 0);
-    assert_eq!(idle_report.skipped, 3);
+    assert_eq!(idle_report.skipped, 4);
     drop(idle_cat);
 
     let raw = Connection::open(&db_path).unwrap();
@@ -816,6 +871,39 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
             "excerpts": []
         })
         .to_string(),
+        // 12. Symlink filesystem path resolving to canonical path -> accepted.
+        json!({
+            "item_id": 12,
+            "locator": "/private/tmp/files/plain.txt",
+            "relative_path": "plain.txt",
+            "source_name": "files",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 18,
+            "modified_ms": 0,
+            "excerpts": []
+        })
+        .to_string(),
+        // 13. Explicit `segment_id` overriding `#0-1000` range -> accepted.
+        json!({
+            "item_id": 12,
+            "locator": "/private/tmp/files/plain.txt",
+            "relative_path": "plain.txt",
+            "source_name": "files",
+            "media_kind": "text",
+            "status": "active",
+            "size_bytes": 18,
+            "modified_ms": 0,
+            "segment": {
+                "id": 99,
+                "segment_index": 1,
+                "start_ms": 1000,
+                "end_ms": 2000,
+                "timestamp_locator": "/private/tmp/files/plain.txt#1000-2000"
+            },
+            "excerpts": []
+        })
+        .to_string(),
     ];
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -880,6 +968,26 @@ fn peer_peek_rejects_malformed_or_non_mail_message_id_from_untrusted_peer() {
     assert_eq!(by_item_id.item_id, 1);
     assert_eq!(by_item_id.message_id.as_deref(), Some("<ok-1@example.org>"));
     assert_eq!(by_item_id.locator, "peer://desk/mail://root123/msg/ok.eml");
+
+    // Canonical symlink path resolution on a peer succeeds.
+    let canonical = peer::peek(&catalog, &PeekRequest::new("peer://desk//tmp/alias.txt")).unwrap();
+    assert_eq!(canonical.item_id, 12);
+    assert_eq!(
+        canonical.locator,
+        "peer://desk//private/tmp/files/plain.txt"
+    );
+
+    // Explicit `segment_id` takes precedence over `#0-1000` range, matching server semantics.
+    let explicit_seg = peer::peek(
+        &catalog,
+        &PeekRequest::new("peer://desk//private/tmp/files/plain.txt#0-1000").with_segment_id(99),
+    )
+    .unwrap();
+    assert_eq!(explicit_seg.segment.as_ref().unwrap().id, 99);
+    assert_eq!(
+        explicit_seg.segment.as_ref().unwrap().timestamp_locator,
+        "peer://desk//private/tmp/files/plain.txt#1000-2000"
+    );
 
     server.join().unwrap();
 }
