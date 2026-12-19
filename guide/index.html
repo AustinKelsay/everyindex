@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Everyindex · Visual Guide · v0.7.0</title>
+<title>Everyindex · Visual Guide · v0.8.0</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNjMGZmNDciLz4KICA8ZyBmaWxsPSIjMGEwYzBiIj4KICAgIDxwYXRoIGQ9Ik0xMyAxM2g0MWwtNiAxMEg3em0wIDE0aDMzbC02IDEwSDd6bTAgMTRoMjNsLTYgMTBIN3oiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDYiIHI9IjYiLz4KICA8L2c+Cjwvc3ZnPgo=">
 <script>
   const themeKey = 'everyindex.guide.theme';
@@ -256,7 +256,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
 </header>
 <section class="hero" id="top">
   <div class="hero-inner">
-    <div class="eyebrow">Visual Guide · v0.7.0</div>
+    <div class="eyebrow">Visual Guide · v0.8.0</div>
     <h1>Everyindex</h1>
     <p>Find last week’s meeting, a reminder about taxes or a slide in a recording. Search 12 read-only sources across Mac and Linux.</p>
     <div class="actions">
@@ -483,7 +483,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
         <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
     </section>
-  <p class="captured">Captured with <code>eidx 0.7.0</code> on 2026-12-18. Two temporary Catalogs use the synthetic <code>evals/corpus/</code> and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.</p>
+  <p class="captured">Captured with <code>eidx 0.8.0</code> on 2026-12-19. Two temporary Catalogs use the synthetic <code>evals/corpus/</code> and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.</p>
 
     <section class="part" id="part-1">
       <div class="part-kicker">Part 01 &nbsp; / &nbsp; 03</div>
@@ -520,7 +520,7 @@ eidx setup</code></pre>
       <article class="card" id="step-2">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="2. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
-            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 29 ms with 0 files copied and 0 files modified.">
+            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 28 ms with 0 files copied and 0 files modified.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
@@ -528,7 +528,7 @@ eidx setup</code></pre>
           <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 6</div>
           <h3>Register Sources, then sync</h3>
           <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 9.0 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 29 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.3 MB.</span></li></ul>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 9.9 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 28 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.3 MB.</span></li></ul>
           <div class="note"><strong>More Sources:</strong> Alongside local folders, use <code>--kind icloud-drive</code> for iCloud Drive, <code>--kind apple-photos</code> for Apple Photos or <code>--kind rclone</code> for Google Drive.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
@@ -964,7 +964,7 @@ eidx search --decision is_throwaway_clutter=yes --min-confidence 0.80</code></pr
         <div class="card-copy">
           <div class="kicker"><span class="num">17</span> Part 3 · Step 1 of 3</div>
           <h3>Keep the Catalog fresh on its own</h3>
-          <p>On macOS, <code>eidx watch</code> listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.</p><p>Here it runs in the background while a screenshot is copied in. <code>--max-runs</code> bounds the loop, <code>--debounce-ms</code> tunes the quiet period, and <code>--poll --interval-secs N</code> keeps the old timed loop.</p><p><code>eidx launchd install</code> writes a LaunchAgent that syncs on <code>WatchPaths</code> changes with a 300 s <code>StartInterval</code> fallback. <code>--no-load</code> only writes the plist. <code>launchd status</code> and <code>uninstall</code> manage it.</p>
+          <p>On macOS, <code>eidx watch</code> listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.</p><p>Here it runs in the background while a screenshot is copied in. <code>--max-runs</code> bounds the loop, <code>--debounce-ms</code> tunes the quiet period, and <code>--poll --interval-secs N</code> keeps the old timed loop.</p><p><code>eidx launchd install</code> (macOS) writes a LaunchAgent (<code>WatchPaths</code> + 300 s fallback); <code>eidx systemd install</code> (Linux) writes <code>everyindex-sync.{service,timer}</code>. Both support <code>print</code>, <code>--no-load</code>, <code>status</code>, and <code>uninstall</code>.</p>
           <ul class="facts"><li><strong>Listening</strong><span>4 Source roots, an <code>initial</code> tick skips all 25 Items</span></li><li><strong>New file</strong><span>The <code>events</code> tick synced only <code>screens</code>: indexed=1</span></li><li><strong>LaunchAgent</strong><span><code>com.everyindex.sync</code> watches all 4 Source folders</span></li></ul>
 
           <div class="cli">
@@ -992,7 +992,7 @@ eidx --visual launchd install --no-load</code></pre>
           <div class="kicker"><span class="num">18</span> Part 3 · Step 2 of 3</div>
           <h3>Remove a Source, compact the Catalog, add completions</h3>
           <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
-          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>28.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.7.0</code></span></li></ul>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>28.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.8.0</code></span></li></ul>
           <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch
@@ -1030,7 +1030,7 @@ eidx mcp serve</code></pre>
         <h3>Always-on and MCP at a glance</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Piece</th><th>What it does</th></tr></thead>
-          <tbody><tr><td><code>eidx watch</code></td><td>Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. <code>--poll</code>, <code>--debounce-ms</code>, and <code>--max-runs</code> tune it.</td></tr><tr><td><code>eidx launchd install</code></td><td>A LaunchAgent with WatchPaths and a timed fallback. Also <code>status</code> and <code>uninstall</code>.</td></tr><tr><td><code>eidx doctor</code>, <code>eidx status</code></td><td>Environment and Catalog health, then totals per Source. Both read-only.</td></tr><tr><td><code>eidx source remove &lt;NAME&gt;</code></td><td>Drops a Source from the Catalog. Files on disk stay.</td></tr><tr><td><code>eidx compact</code>, <code>eidx completions &lt;shell&gt;</code></td><td>Reclaim Catalog space, or print a shell completion script</td></tr><tr><td><code>eidx mcp setup</code></td><td>The Privacy boundary warning plus a copy-paste client config</td></tr><tr><td><code>eidx mcp serve</code></td><td>Search, Peek and Triage by default. The opt-in Query log adds mark.</td></tr><tr><td><strong>Source Items</strong></td><td>Indexed in place. Never copied, moved, renamed, or modified.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. Enabled peers receive text queries and filters. Agent providers see tool results.</td></tr></tbody>
+          <tbody><tr><td><code>eidx watch</code></td><td>Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. <code>--poll</code>, <code>--debounce-ms</code>, and <code>--max-runs</code> tune it.</td></tr><tr><td><code>eidx launchd</code> / <code>eidx systemd</code></td><td>Background Sync via macOS LaunchAgent or Linux <code>systemd --user</code> timer (<code>print</code>, <code>install</code>, <code>status</code>, <code>uninstall</code>).</td></tr><tr><td><code>eidx source exclude &lt;NAME&gt;</code></td><td>Add, remove, or clear per-Source <code>--exclude</code> globs (alongside <code>.eidxignore</code> and automatic cache skips).</td></tr><tr><td><code>eidx doctor</code>, <code>eidx status</code></td><td>Environment and Catalog health, then totals per Source. Both read-only.</td></tr><tr><td><code>eidx source remove &lt;NAME&gt;</code></td><td>Drops a Source from the Catalog. Files on disk stay.</td></tr><tr><td><code>eidx compact</code>, <code>eidx completions &lt;shell&gt;</code></td><td>Reclaim Catalog space, or print a shell completion script</td></tr><tr><td><code>eidx mcp setup</code></td><td>The Privacy boundary warning plus a copy-paste client config</td></tr><tr><td><code>eidx mcp serve</code></td><td>Search, Peek and Triage by default. The opt-in Query log adds mark.</td></tr><tr><td><strong>Source Items</strong></td><td>Indexed in place. Never copied, moved, renamed, or modified.</td></tr><tr><td><strong>Privacy boundary</strong></td><td>Indexing stays local. Enabled peers receive text queries and filters. Agent providers see tool results.</td></tr></tbody>
         </table></div>
         <p class="ref-foot">MCP tools: search, peek, triage. No tool changes a file.</p>
       </div>

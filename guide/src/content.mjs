@@ -420,7 +420,7 @@ export function guideSpec(session, video) {
             paragraphs: [
               'On macOS, `eidx watch` listens for filesystem events (FSEvents) and syncs only the changed Source about 2 s later. A full pass every 300 s covers app Sources and rclone.',
               'Here it runs in the background while a screenshot is copied in. `--max-runs` bounds the loop, `--debounce-ms` tunes the quiet period, and `--poll --interval-secs N` keeps the old timed loop.',
-              '`eidx launchd install` writes a LaunchAgent that syncs on `WatchPaths` changes with a 300 s `StartInterval` fallback. `--no-load` only writes the plist. `launchd status` and `uninstall` manage it.',
+              '`eidx launchd install` (macOS) writes a LaunchAgent (`WatchPaths` + 300 s fallback); `eidx systemd install` (Linux) writes `everyindex-sync.{service,timer}`. Both support `print`, `--no-load`, `status`, and `uninstall`.',
             ],
             bullets: [
               { label: 'Listening', desc: `${f.sources} Source roots, an \`initial\` tick skips all ${f.idleSkipped} Items` },
@@ -464,7 +464,8 @@ export function guideSpec(session, video) {
           headers: ['Piece', 'What it does'],
           rows: [
             ['`eidx watch`', 'Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. `--poll`, `--debounce-ms`, and `--max-runs` tune it.'],
-            ['`eidx launchd install`', 'A LaunchAgent with WatchPaths and a timed fallback. Also `status` and `uninstall`.'],
+            ['`eidx launchd` / `eidx systemd`', 'Background Sync via macOS LaunchAgent or Linux `systemd --user` timer (`print`, `install`, `status`, `uninstall`).'],
+            ['`eidx source exclude <NAME>`', 'Add, remove, or clear per-Source `--exclude` globs (alongside `.eidxignore` and automatic cache skips).'],
             ['`eidx doctor`, `eidx status`', 'Environment and Catalog health, then totals per Source. Both read-only.'],
             ['`eidx source remove <NAME>`', 'Drops a Source from the Catalog. Files on disk stay.'],
             ['`eidx compact`, `eidx completions <shell>`', 'Reclaim Catalog space, or print a shell completion script'],
