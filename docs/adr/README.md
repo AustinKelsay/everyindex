@@ -33,6 +33,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0026](0026-linux-systemd-background-sync-timer.md) | Accepted | Linux `systemd --user` background Sync timer (`everyindex-sync.service` + `.timer`), `eidx systemd` CLI, and `eidx setup` parity with macOS `launchd`. | `src/systemd.rs`, `src/cli/source.rs`, `src/cli/setup.rs`, `src/cli/service.rs` |
 | [0027](0027-cross-platform-http-rerank-and-embeddings.md) | Accepted | Optional loopback HTTP text reranking and OpenAI-compatible 1,024-dimensional embeddings on all platforms. | `src/interpreter/local_http.rs`, `src/interpreter/rerank/http.rs`, `src/interpreter/semantic.rs` |
 | [0028](0028-source-ignore-rules-and-excludes.md) | Accepted | `.eidxignore`, built-in cache skips (`node_modules`, `__pycache__`, `CACHEDIR.TAG`), and per-Source `--exclude` globs (Catalog v8). | `src/connector/ignore.rs`, `src/catalog/schema.rs`, `src/cli/source.rs` |
+| [0029](0029-pure-rust-opendocument-interpreters.md) | Accepted | Pure-Rust, bounded OpenDocument Interpreters (`.odt`, `.ods`, `.odp`) reusing `BoundedZip` and strict `quick-xml` streaming under `ItemMediaKind::Text`. | `src/interpreter/document/odf.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs` |
 
 ✎ = has an Amendments / Current State section.
 

@@ -1,6 +1,7 @@
-//! Pure-Rust Office and ebook **Interpreter** (`.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`).
+//! Pure-Rust Office and ebook **Interpreter** (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`).
 
 mod epub;
+mod odf;
 mod ooxml;
 mod rtf;
 mod xml;
@@ -24,7 +25,7 @@ pub const VERSION: &str = "1";
 /// Maximum compressed/raw document size accepted by the built-in document Interpreter (128 MiB).
 pub const MAX_DOCUMENT_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Maximum ZIP entries scanned inside a single OOXML or EPUB archive.
+/// Maximum ZIP entries scanned inside a single OOXML, ODF, or EPUB archive.
 pub const MAX_ZIP_ENTRIES: usize = 2_048;
 
 /// Maximum uncompressed bytes read from a single ZIP entry (16 MiB).
@@ -126,6 +127,9 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
                 return Some(DocumentFormat::Pptx);
             }
         }
+        if let Some(odf_fmt) = odf::sniff_odf_format(&mut zip, path) {
+            return Some(odf_fmt);
+        }
     }
     None
 }
@@ -201,6 +205,9 @@ impl DocumentInterpreter {
             DocumentFormat::Docx => ooxml::extract_docx(path, limits)?,
             DocumentFormat::Xlsx => ooxml::extract_xlsx(path, limits)?,
             DocumentFormat::Pptx => ooxml::extract_pptx(path, limits)?,
+            DocumentFormat::Odt => odf::extract_odt(path, limits)?,
+            DocumentFormat::Ods => odf::extract_ods(path, limits)?,
+            DocumentFormat::Odp => odf::extract_odp(path, limits)?,
             DocumentFormat::Epub => epub::extract_epub(path, limits)?,
             DocumentFormat::Rtf => rtf::extract_rtf(path, limits)?,
         };

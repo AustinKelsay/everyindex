@@ -169,12 +169,15 @@ impl fmt::Display for ItemMediaKind {
     }
 }
 
-/// Rich structured Office and ebook formats classified under [`ItemMediaKind::Text`] (ADR 0020).
+/// Rich structured Office and ebook formats classified under [`ItemMediaKind::Text`] (ADRs 0020, 0029).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentFormat {
     Docx,
     Xlsx,
     Pptx,
+    Odt,
+    Ods,
+    Odp,
     Epub,
     Rtf,
 }
@@ -185,6 +188,9 @@ impl DocumentFormat {
             "docx" => Some(Self::Docx),
             "xlsx" => Some(Self::Xlsx),
             "pptx" => Some(Self::Pptx),
+            "odt" => Some(Self::Odt),
+            "ods" => Some(Self::Ods),
+            "odp" => Some(Self::Odp),
             "epub" => Some(Self::Epub),
             "rtf" => Some(Self::Rtf),
             _ => None,
@@ -207,6 +213,9 @@ impl DocumentFormat {
             "application/vnd.openxmlformats-officedocument.presentationml.presentation" => {
                 Some(Self::Pptx)
             }
+            "application/vnd.oasis.opendocument.text" => Some(Self::Odt),
+            "application/vnd.oasis.opendocument.spreadsheet" => Some(Self::Ods),
+            "application/vnd.oasis.opendocument.presentation" => Some(Self::Odp),
             "application/epub+zip" => Some(Self::Epub),
             "application/rtf" | "text/rtf" => Some(Self::Rtf),
             _ => None,
@@ -218,6 +227,9 @@ impl DocumentFormat {
             Self::Docx => "docx",
             Self::Xlsx => "xlsx",
             Self::Pptx => "pptx",
+            Self::Odt => "odt",
+            Self::Ods => "ods",
+            Self::Odp => "odp",
             Self::Epub => "epub",
             Self::Rtf => "rtf",
         }
