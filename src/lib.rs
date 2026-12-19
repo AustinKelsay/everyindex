@@ -27,6 +27,7 @@
 //! - [`query_log`] — the opt-in, local-only log of the Owner's searches and peeks (query text
 //!   and result ids; ADR 0015) that future evals can be built from.
 //! - [`launchd`] — macOS LaunchAgent helpers for background Catalog sync.
+//! - [`systemd`] — Linux `systemd --user` timer helpers for background Catalog sync (ADR 0026).
 //!
 //! The `eidx` binary (`src/main.rs`) is the Owner/Agent CLI over these modules and
 //! `eidx-eval` (`src/bin/eidx_eval.rs`) drives the Eval harness.
@@ -41,4 +42,5 @@ pub mod mcp;
 pub mod peer;
 pub mod query_log;
 pub(crate) mod subprocess;
+pub mod systemd;
 pub mod watch;

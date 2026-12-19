@@ -3,12 +3,23 @@ use super::CliResult;
 use everyindex::{
     launchd::{self, LaunchdConfig},
     peer::service,
+    systemd::{self, SystemdSyncConfig},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) enum Job {
     Launchd(Box<LaunchdConfig>),
-    Systemd { unit: String, content: String },
+    Systemd {
+        unit: String,
+        content: String,
+    },
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    SystemdTimer {
+        config: Box<SystemdSyncConfig>,
+        unit_dir: PathBuf,
+        service_content: String,
+        timer_content: String,
+    },
 }
 
 impl Job {
@@ -16,6 +27,16 @@ impl Job {
         match self {
             Self::Launchd(config) => launchd::render_launchd_plist(config),
             Self::Systemd { content, .. } => content.clone(),
+            Self::SystemdTimer { timer_content, .. } => timer_content.clone(),
+        }
+    }
+
+    pub fn render_secondary(&self) -> Option<&str> {
+        match self {
+            Self::SystemdTimer {
+                service_content, ..
+            } => Some(service_content.as_str()),
+            _ => None,
         }
     }
 
@@ -28,6 +49,11 @@ impl Job {
                 }
             }
             Self::Systemd { unit, content } => service::install_unit(unit, path, content, load)?,
+            Self::SystemdTimer {
+                config, unit_dir, ..
+            } => {
+                systemd::install_sync_units(unit_dir, config, load)?;
+            }
         }
         Ok(())
     }
@@ -43,6 +69,14 @@ impl Job {
             Self::Systemd { unit, .. } => {
                 if reload || !service::unit_active(unit)? {
                     service::load_unit(unit, path, reload)?;
+                }
+            }
+            Self::SystemdTimer {
+                config, unit_dir, ..
+            } => {
+                let timer_unit = config.timer_unit_name();
+                if reload || !systemd::unit_active(&timer_unit)? {
+                    systemd::load_sync_timer(unit_dir, &config.unit_prefix, reload)?;
                 }
             }
         }

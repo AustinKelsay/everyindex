@@ -30,6 +30,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0023](0023-scanned-pdf-ocr-fallback.md) | Accepted | Bounded `pdftoppm` + `OcrInterpreter` fallback (`InterpreterStage::Ocr` + `pdf-ocr-v1`) for image-only PDFs with empty `pdftotext` output and zero-rework backfill for digital PDFs. | `src/interpreter/pdf.rs`, `src/catalog/sync.rs`, `src/catalog/backfill.rs`, `src/cli/doctor.rs` |
 | [0024](0024-cross-platform-mail-thunderbird-mbox-maildir.md) | Accepted | Expand `AppleMailConnector` (`apple_mail`) with read-only Maildir, streaming Mbox (`.mbox` & Thunderbird `.msf` folders), and hardened cross-platform Thunderbird profile discovery. | `src/connector/apple_mail/`, `src/cli/doctor.rs`, `src/cli/setup.rs`, `src/cli/source.rs` |
 | [0025](0025-cross-platform-tesseract-ocr.md) | Accepted | Portable, timeout- and output-bounded `TesseractOcrInterpreter` (`tesseract` CLI) on non-macOS (and opt-in on macOS) for images, video keyframes, and scanned PDFs. | `src/interpreter/ocr.rs`, `src/interpreter/mod.rs`, `src/cli/doctor.rs`, `src/cli/mod.rs` |
+| [0026](0026-linux-systemd-background-sync-timer.md) | Accepted | Linux `systemd --user` background Sync timer (`everyindex-sync.service` + `.timer`), `eidx systemd` CLI, and `eidx setup` parity with macOS `launchd`. | `src/systemd.rs`, `src/cli/source.rs`, `src/cli/setup.rs`, `src/cli/service.rs` |
 
 ✎ = has an Amendments / Current State section.
 

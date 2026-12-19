@@ -99,7 +99,8 @@ fn dry_run_is_offline_redacted_and_read_only_with_or_without_a_catalog() {
         assert_eq!(choices.len(), 6);
         assert!(choices.iter().any(|c| c["kind"] == "apple_mail"));
         assert_eq!(blank["peer_manager"], "systemd --user");
-        assert!(blank["plan"].get("background_sync").is_none());
+        assert_eq!(blank["plan"]["background_sync"], false);
+        assert_eq!(blank["background_installed"], false);
     }
     assert!(preview(false).contains("No changes"));
     assert_eq!(home.read_dir().unwrap().count(), 0);
