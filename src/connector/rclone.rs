@@ -32,6 +32,7 @@ pub struct RcloneConnector {
     root: String,
     binary: PathBuf,
     max_materialize_bytes: u64,
+    excludes: Vec<String>,
     known_sizes: Arc<Mutex<HashMap<String, u64>>>,
 }
 
@@ -62,8 +63,14 @@ impl RcloneConnector {
             root: root.into(),
             binary: Self::default_binary(),
             max_materialize_bytes,
+            excludes: Vec::new(),
             known_sizes: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn with_excludes(mut self, excludes: Vec<String>) -> Self {
+        self.excludes = excludes;
+        self
     }
 
     pub fn with_binary(mut self, binary: impl Into<PathBuf>) -> Self {
@@ -269,18 +276,31 @@ impl Connector for RcloneConnector {
                 }
             })?;
 
+        let matcher = crate::connector::IgnoreMatcher::new(&self.excludes);
         let mut items = Vec::new();
         for entry in entries {
             if entry.is_dir {
                 continue;
             }
-            let rel_path = entry
-                .path
-                .replace('\\', "/")
-                .trim_start_matches('/')
-                .to_string();
+            let raw_rel = entry.path.replace('\\', "/");
+            let mut norm_parts = Vec::new();
+            let mut has_traversal = false;
+            for part in raw_rel.split('/') {
+                if part.is_empty() || part == "." {
+                    continue;
+                }
+                if part == ".." {
+                    has_traversal = true;
+                    break;
+                }
+                norm_parts.push(part);
+            }
+            if has_traversal || norm_parts.is_empty() {
+                continue;
+            }
+            let rel_path = norm_parts.join("/");
             // Unlike the local walkers, lsjson also lists hidden vault internals.
-            if rel_path.is_empty() || rel_path.split('/').any(|part| part == ".obsidian") {
+            if norm_parts.contains(&".obsidian") || matcher.is_ignored(&rel_path, false) {
                 continue;
             }
             let rel_path_obj = Path::new(&rel_path);

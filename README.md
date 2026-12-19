@@ -107,6 +107,10 @@ Choose the Sources you want to search. For protected app data, macOS may require
 # Index local folders in place (never copied, never modified)
 eidx source add ~/Desktop/Screens --name screens
 eidx source add ~/Downloads --name downloads
+# Exclude noisy folders or globs per Source (local, icloud-drive, rclone);
+# `node_modules`, `__pycache__`, `CACHEDIR.TAG` caches (e.g. Cargo `target/`), and `.eidxignore` files are honored automatically
+eidx source add ~/Projects --name projects --exclude 'dist/' --exclude '*.log'
+eidx source exclude projects --add 'tmp/**' --remove '*.log'
 
 # Optional app Sources. Comments show --kind aliases.
 eidx source add --kind apple-notes --name notes           # notes

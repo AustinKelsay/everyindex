@@ -43,6 +43,12 @@ pub enum CatalogError {
     UnknownItemStatus(String),
     #[error("source not found: {0}")]
     SourceNotFound(String),
+    #[error("invalid exclude pattern: {0}")]
+    InvalidExcludePattern(String),
+    #[error(
+        "exclude patterns are only supported for local, icloud-drive, and rclone Sources (got {0})"
+    )]
+    ExcludesUnsupported(SourceKind),
     #[error(
         "source name '{name}' is already registered for '{existing_root}'; choose a different --name or remove it first with `eidx source remove {name}`"
     )]

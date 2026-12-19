@@ -111,7 +111,10 @@ fn unchanged_notes_upgrade_once_and_only_changed_output_invalidates_vectors() {
         report
     };
     assert_eq!(sync(&mut cat).indexed, 2);
-    assert_eq!(cat.stats().unwrap().schema_version, 7);
+    assert_eq!(
+        cat.stats().unwrap().schema_version,
+        everyindex::catalog::CURRENT_SCHEMA_VERSION
+    );
     let fallback = &cat.search(&SearchQuery::new("FallbackText")).unwrap()[0];
     assert_eq!(
         cat.peek(&PeekRequest::new(&fallback.locator))

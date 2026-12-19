@@ -309,7 +309,10 @@ fn only_complete_authorized_live_snapshots_reconcile() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(catalog.stats().unwrap().schema_version, 7);
+    assert_eq!(
+        catalog.stats().unwrap().schema_version,
+        everyindex::catalog::CURRENT_SCHEMA_VERSION
+    );
 }
 
 #[cfg(target_os = "macos")]

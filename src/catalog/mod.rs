@@ -41,6 +41,7 @@ mod triage;
 mod types;
 
 pub use maintenance::{CompactReport, SourceStats};
+pub use schema::CURRENT_SCHEMA_VERSION;
 pub use search::time_place::parse_date_bound;
 pub use triage::triage_texts;
 pub use types::*;
@@ -48,7 +49,8 @@ pub use types::*;
 use schema::initialize_schema_if_needed;
 
 use crate::connector::{
-    ApplePhotosConnector, RcloneConnector, Source, SourceKind, calendar, contacts, ical, reminders,
+    ApplePhotosConnector, MAX_EXCLUDE_PATTERNS_PER_SOURCE, RcloneConnector, Source, SourceKind,
+    calendar, contacts, ical, reminders, validate_exclude_pattern,
 };
 use crate::interpreter::{TextEmbeddingInterpreter, VisualEmbeddingInterpreter};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -447,6 +449,7 @@ impl Catalog {
             root_locator,
             created_at_ms: now,
             last_synced_at_ms: None,
+            exclude_patterns: Vec::new(),
         })
     }
 
@@ -481,7 +484,150 @@ impl Catalog {
             root_locator: normalized,
             created_at_ms: now,
             last_synced_at_ms: None,
+            exclude_patterns: Vec::new(),
         })
+    }
+
+    /// Registers a Source with optional validated `--exclude` patterns (supported on
+    /// `local_folder`, `icloud_drive`, and `rclone`).
+    pub fn register_source_with_excludes(
+        &mut self,
+        kind: SourceKind,
+        root: &str,
+        name: Option<&str>,
+        excludes: &[String],
+    ) -> Result<Source> {
+        let validated = validate_exclude_list(kind, excludes)?;
+        let _lock = self.acquire_mutation_lock()?;
+        let mut source = self.register_source(kind, root, name)?;
+        if !validated.is_empty() {
+            if !source.kind.supports_excludes() {
+                return Err(CatalogError::ExcludesUnsupported(source.kind));
+            }
+            let mut merged = source.exclude_patterns.clone();
+            for pat in validated {
+                if !merged.contains(&pat) {
+                    merged.push(pat);
+                }
+            }
+            source.exclude_patterns =
+                self.replace_source_excludes_locked(source.id, source.kind, &merged)?;
+        }
+        Ok(source)
+    }
+
+    /// Returns the stored `--exclude` patterns for a registered Source.
+    pub fn get_source_excludes(&self, source_name: &str) -> Result<Vec<String>> {
+        let source = self
+            .find_source_by_name(source_name)?
+            .ok_or_else(|| CatalogError::SourceNotFound(source_name.to_string()))?;
+        Ok(source.exclude_patterns)
+    }
+
+    fn replace_source_excludes_locked(
+        &mut self,
+        source_id: i64,
+        kind: SourceKind,
+        patterns: &[String],
+    ) -> Result<Vec<String>> {
+        let validated = validate_exclude_list(kind, patterns)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM source_excludes WHERE source_id = ?1",
+            params![source_id],
+        )?;
+        for (pos, pat) in validated.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO source_excludes (source_id, position, pattern) VALUES (?1, ?2, ?3)",
+                params![source_id, pos as i64, pat],
+            )?;
+        }
+        tx.commit()?;
+        Ok(validated)
+    }
+
+    /// Replaces the stored `--exclude` patterns for a registered tree Source.
+    pub fn set_source_excludes(
+        &mut self,
+        source_name: &str,
+        patterns: &[String],
+    ) -> Result<Vec<String>> {
+        let _lock = self.acquire_mutation_lock()?;
+        let source = self
+            .find_source_by_name(source_name)?
+            .ok_or_else(|| CatalogError::SourceNotFound(source_name.to_string()))?;
+        self.replace_source_excludes_locked(source.id, source.kind, patterns)
+    }
+
+    /// Atomically removes matching patterns then appends validated patterns under one lock
+    /// and transaction (so swapping a pattern at the 256-pattern cap succeeds cleanly).
+    pub fn update_source_excludes(
+        &mut self,
+        source_name: &str,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<Vec<String>> {
+        let _lock = self.acquire_mutation_lock()?;
+        let source = self
+            .find_source_by_name(source_name)?
+            .ok_or_else(|| CatalogError::SourceNotFound(source_name.to_string()))?;
+        if !source.kind.supports_excludes() {
+            return Err(CatalogError::ExcludesUnsupported(source.kind));
+        }
+        // Validate all additions upfront before modifying anything.
+        let mut to_add = Vec::with_capacity(add.len());
+        for raw in add {
+            let clean =
+                validate_exclude_pattern(raw).map_err(CatalogError::InvalidExcludePattern)?;
+            if !to_add.contains(&clean) {
+                to_add.push(clean);
+            }
+        }
+        let to_remove: Vec<String> = remove
+            .iter()
+            .map(|p| validate_exclude_pattern(p).unwrap_or_else(|_| p.trim().to_string()))
+            .collect();
+        let mut updated: Vec<String> = source
+            .exclude_patterns
+            .into_iter()
+            .filter(|existing| !to_remove.contains(existing))
+            .collect();
+        for pat in to_add {
+            if !updated.contains(&pat) {
+                updated.push(pat);
+            }
+        }
+        self.replace_source_excludes_locked(source.id, source.kind, &updated)
+    }
+
+    /// Appends validated `--exclude` patterns to a registered tree Source (deduplicating exact matches).
+    pub fn add_source_excludes(
+        &mut self,
+        source_name: &str,
+        patterns: &[String],
+    ) -> Result<Vec<String>> {
+        self.update_source_excludes(source_name, patterns, &[])
+    }
+
+    /// Removes matching `--exclude` patterns from a registered tree Source.
+    pub fn remove_source_excludes(
+        &mut self,
+        source_name: &str,
+        patterns: &[String],
+    ) -> Result<Vec<String>> {
+        self.update_source_excludes(source_name, &[], patterns)
+    }
+
+    /// Clears all stored `--exclude` patterns for a registered tree Source.
+    pub fn clear_source_excludes(&mut self, source_name: &str) -> Result<Vec<String>> {
+        let _lock = self.acquire_mutation_lock()?;
+        let source = self
+            .find_source_by_name(source_name)?
+            .ok_or_else(|| CatalogError::SourceNotFound(source_name.to_string()))?;
+        if !source.kind.supports_excludes() {
+            return Err(CatalogError::ExcludesUnsupported(source.kind));
+        }
+        self.replace_source_excludes_locked(source.id, source.kind, &[])
     }
 
     pub fn register_source(
@@ -667,6 +813,7 @@ impl Catalog {
             root_locator,
             created_at_ms: now,
             last_synced_at_ms: None,
+            exclude_patterns: Vec::new(),
         })
     }
 
@@ -709,6 +856,8 @@ impl Catalog {
         for row in rows {
             sources.push(row?);
         }
+        drop(stmt);
+        hydrate_sources_excludes(conn, &mut sources)?;
         Ok(sources)
     }
 
@@ -906,7 +1055,8 @@ impl Catalog {
     }
 
     fn find_source_by_root(&self, root_locator: &str) -> Result<Option<Source>> {
-        self.conn
+        let mut found = self
+            .conn
             .query_row(
                 "SELECT id, name, kind, root_locator, created_at_ms, last_synced_at_ms
                  FROM sources
@@ -914,12 +1064,16 @@ impl Catalog {
                 params![root_locator],
                 row_to_source,
             )
-            .optional()
-            .map_err(CatalogError::from)
+            .optional()?;
+        if let Some(ref mut src) = found {
+            src.exclude_patterns = load_source_excludes(&self.conn, src.id)?;
+        }
+        Ok(found)
     }
 
     fn find_source_by_name(&self, name: &str) -> Result<Option<Source>> {
-        self.conn
+        let mut found = self
+            .conn
             .query_row(
                 "SELECT id, name, kind, root_locator, created_at_ms, last_synced_at_ms
                  FROM sources
@@ -927,12 +1081,16 @@ impl Catalog {
                 params![name],
                 row_to_source,
             )
-            .optional()
-            .map_err(CatalogError::from)
+            .optional()?;
+        if let Some(ref mut src) = found {
+            src.exclude_patterns = load_source_excludes(&self.conn, src.id)?;
+        }
+        Ok(found)
     }
 
     pub(super) fn find_source_by_id(&self, id: i64) -> Result<Option<Source>> {
-        self.conn
+        let mut found = self
+            .conn
             .query_row(
                 "SELECT id, name, kind, root_locator, created_at_ms, last_synced_at_ms
                  FROM sources
@@ -940,9 +1098,85 @@ impl Catalog {
                 params![id],
                 row_to_source,
             )
-            .optional()
-            .map_err(CatalogError::from)
+            .optional()?;
+        if let Some(ref mut src) = found {
+            src.exclude_patterns = load_source_excludes(&self.conn, src.id)?;
+        }
+        Ok(found)
     }
+}
+
+fn validate_exclude_list(kind: SourceKind, patterns: &[String]) -> Result<Vec<String>> {
+    if patterns.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !kind.supports_excludes() {
+        return Err(CatalogError::ExcludesUnsupported(kind));
+    }
+    let mut out = Vec::with_capacity(patterns.len());
+    for raw in patterns {
+        let clean = validate_exclude_pattern(raw).map_err(CatalogError::InvalidExcludePattern)?;
+        if !out.contains(&clean) {
+            out.push(clean);
+        }
+    }
+    if out.len() > MAX_EXCLUDE_PATTERNS_PER_SOURCE {
+        return Err(CatalogError::InvalidExcludePattern(format!(
+            "at most {MAX_EXCLUDE_PATTERNS_PER_SOURCE} exclude patterns are allowed per Source"
+        )));
+    }
+    Ok(out)
+}
+
+pub(super) fn has_source_excludes_table(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'source_excludes')",
+        [],
+        |r| r.get(0),
+    )
+}
+
+fn load_source_excludes(conn: &Connection, source_id: i64) -> rusqlite::Result<Vec<String>> {
+    if !has_source_excludes_table(conn)? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT pattern FROM source_excludes WHERE source_id = ?1 ORDER BY position ASC",
+    )?;
+    let rows = stmt.query_map(params![source_id], |r| r.get::<_, String>(0))?;
+    rows.collect()
+}
+
+pub(super) fn load_all_source_excludes(
+    conn: &Connection,
+) -> rusqlite::Result<std::collections::HashMap<i64, Vec<String>>> {
+    let mut by_source: std::collections::HashMap<i64, Vec<String>> =
+        std::collections::HashMap::new();
+    if !has_source_excludes_table(conn)? {
+        return Ok(by_source);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT source_id, pattern FROM source_excludes ORDER BY source_id ASC, position ASC",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (source_id, pattern) = row?;
+        by_source.entry(source_id).or_default().push(pattern);
+    }
+    Ok(by_source)
+}
+
+fn hydrate_sources_excludes(conn: &Connection, sources: &mut [Source]) -> rusqlite::Result<()> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let mut by_source = load_all_source_excludes(conn)?;
+    for src in sources {
+        if let Some(pats) = by_source.remove(&src.id) {
+            src.exclude_patterns = pats;
+        }
+    }
+    Ok(())
 }
 
 fn file_size_mtime(path: &Path) -> Option<(u64, std::time::SystemTime)> {
@@ -998,6 +1232,7 @@ fn row_to_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<Source> {
         root_locator: row.get(3)?,
         created_at_ms: row.get(4)?,
         last_synced_at_ms: row.get(5)?,
+        exclude_patterns: Vec::new(),
     })
 }
 

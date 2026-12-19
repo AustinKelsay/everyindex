@@ -67,8 +67,14 @@ impl Catalog {
 
     fn build_connector(&self, source: &Source) -> Box<dyn Connector> {
         match source.kind {
-            SourceKind::LocalFolder => Box::new(LocalFolderConnector::new(&source.root_locator)),
-            SourceKind::IcloudDrive => Box::new(IcloudDriveConnector::new(&source.root_locator)),
+            SourceKind::LocalFolder => Box::new(
+                LocalFolderConnector::new(&source.root_locator)
+                    .with_excludes(source.exclude_patterns.clone()),
+            ),
+            SourceKind::IcloudDrive => Box::new(
+                IcloudDriveConnector::new(&source.root_locator)
+                    .with_excludes(source.exclude_patterns.clone()),
+            ),
             SourceKind::ApplePhotos => Box::new(ApplePhotosConnector::new(&source.root_locator)),
             SourceKind::AppleMessages => {
                 Box::new(AppleMessagesConnector::new(&source.root_locator))
@@ -103,9 +109,11 @@ impl Catalog {
                 Box::new(AppleVoiceMemosConnector::new(&source.root_locator))
             }
             SourceKind::Browser => Box::new(BrowserConnector::new(&source.root_locator)),
-            SourceKind::Rclone => {
-                Box::new(RcloneConnector::new(&source.root_locator).with_binary(self.rclone_bin()))
-            }
+            SourceKind::Rclone => Box::new(
+                RcloneConnector::new(&source.root_locator)
+                    .with_binary(self.rclone_bin())
+                    .with_excludes(source.exclude_patterns.clone()),
+            ),
         }
     }
 
