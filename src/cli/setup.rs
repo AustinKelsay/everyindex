@@ -365,9 +365,15 @@ impl SetupPlan {
 
     fn review_models(cli: &Cli, ui: &mut dyn Adapter) -> CliResult {
         if cli.semantic_enabled() {
-            ui.show("Semantic Sync uses the configured Ollama embedding model. Pull it separately if missing. Default Sync skips unavailable embeddings.")?;
+            if cli.semantic_url().is_some() {
+                ui.show("Semantic Sync sends stored text to the configured local HTTP embedding server. Default Sync skips unavailable embeddings.")?;
+            } else {
+                ui.show("Semantic Sync uses the configured Ollama embedding model. Pull it separately if missing. Default Sync skips unavailable embeddings.")?;
+            }
         }
         if cli.rerank_enabled()
+            && cli.rerank_url().is_none()
+            && !std::env::var_os("EIDX_RERANK_CMD").is_some_and(|v| !v.is_empty())
             && everyindex::interpreter::helper_platform_supported(
                 std::env::consts::OS,
                 std::env::consts::ARCH,

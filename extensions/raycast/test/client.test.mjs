@@ -66,7 +66,8 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     `
     const env = process.env;
     require("node:fs").appendFileSync(__dirname + "/env", JSON.stringify([
-      process.argv[3], env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK
+      process.argv[3], env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK,
+      env.EIDX_SEMANTIC_URL, env.EIDX_SEMANTIC_MODEL, env.EIDX_RERANK_URL, env.EIDX_RERANK_MODEL
     ]) + "\\n");
     console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
       item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
@@ -74,6 +75,17 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     }));
   `,
   );
+  const original = process.env;
+  process.env = {
+    ...original,
+    EIDX_SEMANTIC_URL: "http://localhost:8001",
+    EIDX_SEMANTIC_MODEL: "embed",
+    EIDX_RERANK_URL: "http://localhost:8002",
+    EIDX_RERANK_MODEL: "rank",
+  };
+  t.after(() => {
+    process.env = original;
+  });
   const prefs = { eidxPath, enableSemantic: true, enableRerank: true };
   await search(prefs, "workshop");
   await peek(prefs, { locator: "contacts://abc", segment_id: null });
@@ -82,8 +94,8 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.deepEqual(calls, [
-    ["search", "0", "1", "1"],
-    ["peek", "0", "0", "0"],
+    ["search", "0", "1", "1", "http://localhost:8001", "embed", "http://localhost:8002", "rank"],
+    ["peek", "0", "0", "0", null, null, null, null],
   ]);
 });
 

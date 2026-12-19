@@ -31,6 +31,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0024](0024-cross-platform-mail-thunderbird-mbox-maildir.md) | Accepted | Expand `AppleMailConnector` (`apple_mail`) with read-only Maildir, streaming Mbox (`.mbox` & Thunderbird `.msf` folders), and hardened cross-platform Thunderbird profile discovery. | `src/connector/apple_mail/`, `src/cli/doctor.rs`, `src/cli/setup.rs`, `src/cli/source.rs` |
 | [0025](0025-cross-platform-tesseract-ocr.md) | Accepted | Portable, timeout- and output-bounded `TesseractOcrInterpreter` (`tesseract` CLI) on non-macOS (and opt-in on macOS) for images, video keyframes, and scanned PDFs. | `src/interpreter/ocr.rs`, `src/interpreter/mod.rs`, `src/cli/doctor.rs`, `src/cli/mod.rs` |
 | [0026](0026-linux-systemd-background-sync-timer.md) | Accepted | Linux `systemd --user` background Sync timer (`everyindex-sync.service` + `.timer`), `eidx systemd` CLI, and `eidx setup` parity with macOS `launchd`. | `src/systemd.rs`, `src/cli/source.rs`, `src/cli/setup.rs`, `src/cli/service.rs` |
+| [0027](0027-cross-platform-http-rerank-and-embeddings.md) | Accepted | Optional loopback HTTP text reranking and OpenAI-compatible 1,024-dimensional embeddings on all platforms. | `src/interpreter/local_http.rs`, `src/interpreter/rerank/http.rs`, `src/interpreter/semantic.rs` |
 
 ✎ = has an Amendments / Current State section.
 

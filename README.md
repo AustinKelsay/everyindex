@@ -69,7 +69,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` documents. Apple Vision (macOS) and bounded Tesseract CLI (Linux, or opt-in on macOS via `--tesseract-bin`) OCR screenshots, photos, video slides, attachments, and scanned PDFs (`pdftoppm` fallback when `pdftotext` returns empty text). Whisper transcribes speech and Clipstral embeds images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
-| **Search and Peek** | Search combines text, semantic and visual Matches. One local 1.8 GB model can rerank them on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
+| **Search and Peek** | Search combines text, semantic and visual Matches. Use local HTTP text reranking on any platform or the 1.8 GB multimodal model on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
 | **Triage** | Clef answers yes/no, choice or score questions. Decisions stay in the Catalog. |
 
 ## Build from Source (macOS Apple Silicon)
@@ -92,7 +92,7 @@ eidx doctor
 
 Optional local models:
 - **Speech transcription:** `brew install whisper-cpp` + download a Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`) and pass `--whisper-model`.
-- **Semantic search (on by default):** Ollama with `ollama pull qwen3-embedding:0.6b` (see below). Without it, search stays lexical + visual.
+- **Semantic search (on by default):** Ollama with `ollama pull qwen3-embedding:0.6b` or a [local HTTP embedding server](#local-http-models-on-linux-and-macos). Without a model, search stays lexical + visual.
 - **Decision triage:** Ollama with `ollama pull clef-flash` (9B default) or `ollama pull clef` (27B).
 
 The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Override it with `--catalog <PATH>` or `EIDX_CATALOG`.
@@ -295,6 +295,22 @@ Without Ollama or the model, `sync` prints one note and skips the step, and `sea
 
 `--semantic-model` (or `EIDX_SEMANTIC_MODEL`) swaps the Ollama embedding model (1,024-dimensional output required) and `--ollama-url` points at a non-default Ollama host. Changing the model re-embeds once on the next Sync.
 
+#### Local HTTP models on Linux and macOS
+
+You can use either server independently. Start trusted on-host servers, then set the URLs and the model names they serve. The embedding model must return 1,024 numbers per input.
+
+```sh
+export EIDX_SEMANTIC_URL=http://127.0.0.1:8080/v1/embeddings
+export EIDX_SEMANTIC_MODEL=Qwen/Qwen3-Embedding-0.6B
+export EIDX_RERANK_URL=http://127.0.0.1:8081/v1/rerank
+export EIDX_RERANK_MODEL=local-reranker
+eidx doctor
+eidx sync
+eidx search "that letter about the overdue bill"
+```
+
+`--semantic-url` selects OpenAI-compatible embeddings. `--rerank-url` selects text-only reranking and skips MLX downloads. Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model. Other paths send `documents`. Both URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md) for response formats and timeouts.
+
 ### 2. Two-Stage Search & Peek
 
 ```bash
@@ -417,7 +433,7 @@ A fact Everyindex could not check is unknown and matches no filter (when capture
 
 ## Search across your Tailnet
 
-Query local and remote Catalogs in parallel over Tailscale. Semantic text, visual and reference-image searches use compatible embeddings. Requests without a topic, such as `recent emails`, merge by date. For ranked queries, an Apple Silicon caller can rerank local and remote Matches together.
+Query local and remote Catalogs in parallel over Tailscale. Semantic text, visual and reference-image searches use compatible embeddings. Requests without a topic, such as `recent emails`, merge by date. For ranked queries, a caller with a local Reranker can rerank local and remote Matches together.
 
 Your machine embeds the query once. Each peer searches its own Catalog with SQLite and sqlite-vec, skipping missing or incompatible embeddings. Serving searches requires neither MLX nor Ollama. Remote Matches carry the peer name. If a machine is asleep, you get a warning and the other results.
 

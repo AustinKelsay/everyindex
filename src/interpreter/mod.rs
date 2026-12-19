@@ -3,13 +3,15 @@
 pub mod clipstral;
 pub mod decision;
 pub mod document;
+mod local_http;
+pub use local_http::{local_model_url, probe_ollama_models};
 pub(crate) mod markdown;
 pub mod ocr;
 pub mod pdf;
 pub mod rerank;
 pub mod semantic;
 pub use rerank::{
-    DEFAULT_RERANK_MODEL, DEFAULT_VISUAL_RERANK_MODEL, RERANK_FETCH_TIMEOUT,
+    DEFAULT_RERANK_MODEL, DEFAULT_VISUAL_RERANK_MODEL, HttpRerankInterpreter, RERANK_FETCH_TIMEOUT,
     RERANK_MODEL_DOWNLOAD_MB, RERANK_MODEL_REVISION, RerankInterpreter,
     RerankSubprocessInterpreter, VISUAL_RERANK_MODEL_DOWNLOAD_MB, VISUAL_RERANK_MODEL_REVISION,
     fetch_rerank_model, fetch_rerank_model_with_timeout, fetch_visual_rerank_model,
@@ -39,8 +41,9 @@ pub use ocr::{
 pub use pdf::{MAX_PDF_OCR_PAGES, PdfPageRenderer, PdftoppmRenderer, PdftotextInterpreter};
 pub use semantic::{
     CHUNK_CHARS, CHUNK_OVERLAP_CHARS, DEFAULT_SEMANTIC_MODEL, HEAD_TEXT_CHARS, MAX_CHUNKS_PER_ITEM,
-    OllamaTextEmbeddingInterpreter, TEXT_CHUNKING_VERSION, TEXT_EMBEDDING_DIM,
-    TextEmbeddingInterpreter, chunk_text_for_embedding, head_entry_text, normalize_text_embedding,
+    OllamaTextEmbeddingInterpreter, OpenAiTextEmbeddingInterpreter, TEXT_CHUNKING_VERSION,
+    TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter, chunk_text_for_embedding, head_entry_text,
+    normalize_text_embedding,
 };
 pub use speech::{
     AlignedSegmentTranscript, CommandSpeechInterpreter, DEFAULT_WHISPER_BIN, ExtractedAudio,

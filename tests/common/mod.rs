@@ -40,6 +40,10 @@ pub fn eidx_bin() -> Command {
     cmd.env("EIDX_RERANK", "0");
     // The query log is opt-in (ADR 0015); a developer's own setting must not leak into tests.
     cmd.env_remove("EIDX_QUERY_LOG");
+    cmd.env_remove("EIDX_SEMANTIC_URL");
+    cmd.env_remove("EIDX_SEMANTIC_MODEL");
+    cmd.env_remove("EIDX_RERANK_URL");
+    cmd.env_remove("EIDX_RERANK_MODEL");
     cmd
 }
 
@@ -157,12 +161,14 @@ pub struct MockHttpRequest {
 pub struct MockHttpResponse {
     pub status_code: u16,
     pub body: String,
+    pub location: Option<String>,
 }
 
 impl MockHttpResponse {
     pub fn ok_json(body: &Value) -> Self {
         Self {
             status_code: 200,
+            location: None,
             body: body.to_string(),
         }
     }
@@ -170,6 +176,7 @@ impl MockHttpResponse {
     pub fn status(status_code: u16, body: impl Into<String>) -> Self {
         Self {
             status_code,
+            location: None,
             body: body.into(),
         }
     }
@@ -279,8 +286,12 @@ where
                 500 => "Internal Server Error",
                 _ => "Status",
             };
+            let location = resp
+                .location
+                .map(|url| format!("Location: {url}\r\n"))
+                .unwrap_or_default();
             let payload = format!(
-                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {} {}\r\n{location}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 resp.status_code,
                 reason,
                 resp.body.len(),

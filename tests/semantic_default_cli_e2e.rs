@@ -16,6 +16,10 @@ use tempfile::TempDir;
 fn eidx_default(catalog: &Path, ollama_url: &str, args: &[&str]) -> Output {
     Command::new(common::eidx_bin_path())
         .env_remove("EIDX_SEMANTIC")
+        .env_remove("EIDX_SEMANTIC_URL")
+        .env_remove("EIDX_SEMANTIC_MODEL")
+        .env_remove("EIDX_RERANK_URL")
+        .env_remove("EIDX_RERANK_MODEL")
         .env("EIDX_RERANK", "0")
         .args([
             "--catalog",

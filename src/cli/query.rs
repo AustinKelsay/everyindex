@@ -96,7 +96,7 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
     if let Some(visual) = build_visual_interpreter(cli)? {
         catalog.set_visual_interpreter(Some(visual));
     }
-    catalog.set_text_interpreter(build_text_interpreter(cli));
+    catalog.set_text_interpreter(build_text_interpreter(cli)?);
     if cli.rerank_enabled() {
         catalog.set_reranker(super::build_reranker(cli)?, true);
     }
@@ -386,7 +386,7 @@ pub(crate) fn run_triage_catalog(cli: &Cli, catalog: &mut Catalog, args: &Triage
     if let Some(visual) = build_visual_interpreter(cli)? {
         catalog.set_visual_interpreter(Some(visual));
     }
-    catalog.set_text_interpreter(build_text_interpreter(cli));
+    catalog.set_text_interpreter(build_text_interpreter(cli)?);
     let q = build_cli_decision_question(
         &args.question,
         &args.instructions,
