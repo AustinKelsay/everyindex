@@ -76,11 +76,18 @@ fn cancel_and_eof_at_every_prompt_leave_no_state() {
     }
     let tmp = tempdir().unwrap();
     let cli = options(tmp.path());
-    let mut answers = vec!["1", tmp.path().to_str().unwrap(), "demo", "", "yes"];
-    if cfg!(target_os = "macos") {
-        answers.push("yes");
-    }
-    answers.extend(["yes", "", "yes", "no"]);
+    let answers = vec![
+        "1",
+        tmp.path().to_str().unwrap(),
+        "demo",
+        "",
+        "yes",
+        "yes",
+        "yes",
+        "",
+        "yes",
+        "no",
+    ];
     for end in 0..=answers.len() {
         let mut script = Script::new(&answers[..end]);
         wizard(&cli, &mut script).unwrap();
@@ -161,11 +168,18 @@ fn confirmed_sync_indexes_only_chosen_sources_and_prints_config() {
     let folder = home.path().join("notes");
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("memo.txt"), "springtime").unwrap();
-    let mut answers = vec!["1", folder.to_str().unwrap(), "docs", "", "yes"];
-    if cfg!(target_os = "macos") {
-        answers.push("");
-    }
-    answers.extend(["", "", "y", "yes"]);
+    let answers = vec![
+        "1",
+        folder.to_str().unwrap(),
+        "docs",
+        "",
+        "yes",
+        "",
+        "",
+        "",
+        "y",
+        "yes",
+    ];
     let mut script = Script::new(&answers);
     wizard(&cli, &mut script).unwrap();
     let text = script.transcript;
@@ -197,8 +211,8 @@ esac"#,
         (
             "systemctl",
             r#"case "$2" in
-is-active) test -f "$HOME/loaded" || exit 3 ;;
-enable) echo "$*" >> "$HOME/calls"; test ! -f "$HOME/fail" && echo loaded > "$HOME/loaded" ;;
+is-active) test -f "$HOME/loaded-$3" || exit 3 ;;
+enable) echo "$*" >> "$HOME/calls"; test ! -f "$HOME/fail" && echo loaded > "$HOME/loaded-$4" ;;
 daemon-reload|restart) echo "$*" >> "$HOME/calls" ;;
 *) exit 1 ;;
 esac"#,
@@ -229,7 +243,7 @@ fn services_resume_after_partial_failure_and_rerun_without_rewriting() {
         "BEGIN:VCARD\nVERSION:3.0\nFN:Example\nEMAIL:example@example.com\nEND:VCARD\n",
     )
     .unwrap();
-    let mut first = vec![
+    let first = vec![
         "1",
         docs.to_str().unwrap(),
         "docs",
@@ -238,21 +252,25 @@ fn services_resume_after_partial_failure_and_rerun_without_rewriting() {
         "friends",
         "",
         "y",
+        "y",
+        "y",
+        "",
+        "y",
+        "yes",
     ];
-    let mut again = vec![
+    let again = vec![
         "1",
         docs.to_str().unwrap(),
         "2",
         cards.to_str().unwrap(),
         "",
         "y",
+        "y",
+        "y",
+        "",
+        "y",
+        "yes",
     ];
-    if cfg!(target_os = "macos") {
-        first.push("y");
-        again.push("y");
-    }
-    first.extend(["y", "", "y", "yes"]);
-    again.extend(["y", "", "y", "yes"]);
     let fail = home.join("fail");
     fs::write(&fail, "").unwrap();
     let mut script = Script::new(&first);
@@ -283,7 +301,25 @@ fn services_resume_after_partial_failure_and_rerun_without_rewriting() {
     assert!(!contents.contains(secret.trim()) && contents.contains("--token-file"));
     let snapshot = || {
         #[cfg(not(target_os = "macos"))]
-        let files = [&token, &peer];
+        let sync_service = home.join(".config/systemd/user/everyindex-sync.service");
+        #[cfg(not(target_os = "macos"))]
+        let sync_timer = home.join(".config/systemd/user/everyindex-sync.timer");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let svc_body = fs::read_to_string(&sync_service).unwrap();
+            assert!(
+                svc_body.contains("ExecStart=") && svc_body.contains("--catalog"),
+                "{svc_body}"
+            );
+            let timer_body = fs::read_to_string(&sync_timer).unwrap();
+            assert!(
+                timer_body.contains("OnUnitInactiveSec=300s")
+                    && timer_body.contains("Unit=everyindex-sync.service"),
+                "{timer_body}"
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        let files = [&token, &peer, &sync_service, &sync_timer];
         #[cfg(target_os = "macos")]
         let sync = home.join("Library/LaunchAgents/com.everyindex.sync.plist");
         #[cfg(target_os = "macos")]
@@ -369,11 +405,7 @@ fn sync_side_effects_are_visible_before_confirmation() {
     cli.no_rerank = false;
     cli.no_semantic = false;
     cli.visual = true;
-    let mut answers = vec!["3", "demo:folder", "", "", "yes"];
-    if cfg!(target_os = "macos") {
-        answers.push("");
-    }
-    answers.extend(["", "", "", "no"]);
+    let answers = vec!["3", "demo:folder", "", "", "yes", "", "", "", "", "no"];
     let mut script = Script::new(&answers);
     wizard(&cli, &mut script).unwrap();
     let (review, _) = script.transcript.split_once("Apply").unwrap();

@@ -1,8 +1,8 @@
-//! `eidx source`, `eidx sync`, `eidx watch`, and `eidx launchd` subcommand handlers.
+//! `eidx source`, `eidx sync`, `eidx watch`, `eidx launchd`, and `eidx systemd` subcommand handlers.
 
 use super::{
-    Cli, CliResult, LaunchdCommands, LaunchdSyncArgs, SourceCommands, absolutize_path,
-    build_sync_interpreters, resolve_default_helper_script,
+    Cli, CliResult, LaunchdCommands, LaunchdSyncArgs, SourceCommands, SystemdCommands,
+    SystemdSyncArgs, absolutize_path, build_sync_interpreters, resolve_default_helper_script,
 };
 use everyindex::catalog::Catalog;
 use everyindex::connector::{
@@ -19,6 +19,11 @@ use everyindex::launchd::{
     default_log_paths_for_catalog, default_plist_path, launchd_load, launchd_status,
     launchd_unload, remove_launchd_plist, render_launchd_plist, validate_launchd_label,
     write_launchd_plist,
+};
+use everyindex::systemd::{
+    DEFAULT_SYSTEMD_ENV_PATH, DEFAULT_SYSTEMD_UNIT_PREFIX, SystemdSyncConfig, default_unit_dir,
+    install_sync_units, render_sync_service, render_sync_timer, sync_timer_status,
+    uninstall_sync_units, validate_unit_prefix,
 };
 use everyindex::watch::{WatchLoopOptions, WatchPass, run_watch_loop};
 use std::path::{Path, PathBuf};
@@ -70,36 +75,13 @@ fn build_launchd_config_from_cli(
     )
 }
 
-pub(super) fn launchd_config<'a>(
+fn sync_program_arguments(
     cli: &Cli,
-    catalog_path: &Path,
-    args: &LaunchdSyncArgs,
-    sources: impl Iterator<Item = (SourceKind, &'a str)>,
-) -> CliResult<LaunchdConfig> {
-    let source = args.source.as_deref();
-    let segment_window_secs = args.segment_window_secs;
-    let label = resolve_launchd_label(args.label.as_deref())?;
-    let no_watch_paths = args.no_watch_paths;
-
-    let watch_paths: Vec<String> = sources
-        .filter(|(kind, _)| {
-            !no_watch_paths && matches!(kind, SourceKind::LocalFolder | SourceKind::IcloudDrive)
-        })
-        .map(|(_, root)| root.to_owned())
-        .collect();
-
-    let start_interval_secs = if args.interval_secs == 0 {
-        if watch_paths.is_empty() {
-            return Err(
-                "LaunchAgent requires either WatchPaths or a positive --interval-secs".into(),
-            );
-        }
-        0
-    } else {
-        args.interval_secs
-    };
-
-    let resolved_catalog = absolutize_path(catalog_path);
+    resolved_catalog: &Path,
+    source: Option<&str>,
+    segment_window_secs: Option<u64>,
+    forward_tesseract_lang_without_bin: bool,
+) -> CliResult<Vec<String>> {
     let exe_path = std::env::current_exe()
         .map(|p| absolutize_path(&p).to_string_lossy().into_owned())
         .unwrap_or_else(|_| "eidx".to_string());
@@ -181,6 +163,11 @@ pub(super) fn launchd_config<'a>(
         };
         program_arguments.push(resolved_bin.to_string_lossy().into_owned());
     }
+    let has_tesseract_bin = cli
+        .tesseract_bin
+        .as_ref()
+        .filter(|p| !p.as_os_str().is_empty())
+        .is_some();
     if let Some(tesseract_bin) = cli
         .tesseract_bin
         .as_ref()
@@ -193,11 +180,13 @@ pub(super) fn launchd_config<'a>(
             tesseract_bin.clone()
         };
         program_arguments.push(resolved_bin.to_string_lossy().into_owned());
-        if let Some(lang) = cli.tesseract_lang.as_deref().filter(|s| !s.is_empty()) {
-            everyindex::interpreter::validate_tesseract_lang(lang)?;
-            program_arguments.push("--tesseract-lang".to_string());
-            program_arguments.push(lang.to_string());
-        }
+    }
+    if (has_tesseract_bin || forward_tesseract_lang_without_bin)
+        && let Some(lang) = cli.tesseract_lang.as_deref().filter(|s| !s.is_empty())
+    {
+        everyindex::interpreter::validate_tesseract_lang(lang)?;
+        program_arguments.push("--tesseract-lang".to_string());
+        program_arguments.push(lang.to_string());
     }
 
     program_arguments.push("sync".to_string());
@@ -209,6 +198,41 @@ pub(super) fn launchd_config<'a>(
         program_arguments.push("--segment-window-secs".to_string());
         program_arguments.push(secs.to_string());
     }
+    Ok(program_arguments)
+}
+
+pub(super) fn launchd_config<'a>(
+    cli: &Cli,
+    catalog_path: &Path,
+    args: &LaunchdSyncArgs,
+    sources: impl Iterator<Item = (SourceKind, &'a str)>,
+) -> CliResult<LaunchdConfig> {
+    let source = args.source.as_deref();
+    let segment_window_secs = args.segment_window_secs;
+    let label = resolve_launchd_label(args.label.as_deref())?;
+    let no_watch_paths = args.no_watch_paths;
+
+    let watch_paths: Vec<String> = sources
+        .filter(|(kind, _)| {
+            !no_watch_paths && matches!(kind, SourceKind::LocalFolder | SourceKind::IcloudDrive)
+        })
+        .map(|(_, root)| root.to_owned())
+        .collect();
+
+    let start_interval_secs = if args.interval_secs == 0 {
+        if watch_paths.is_empty() {
+            return Err(
+                "LaunchAgent requires either WatchPaths or a positive --interval-secs".into(),
+            );
+        }
+        0
+    } else {
+        args.interval_secs
+    };
+
+    let resolved_catalog = absolutize_path(catalog_path);
+    let program_arguments =
+        sync_program_arguments(cli, &resolved_catalog, source, segment_window_secs, false)?;
 
     let working_directory = std::env::current_dir().ok().map(|p| absolutize_path(&p));
     let (stdout_log_path, stderr_log_path) =
@@ -778,6 +802,198 @@ pub(crate) fn run_launchd_with_catalog(
                     "Logs: {} | {}",
                     cfg.stdout_log_path.display(),
                     cfg.stderr_log_path.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_systemd_unit_prefix(prefix: Option<&str>) -> CliResult<String> {
+    match prefix {
+        None => Ok(DEFAULT_SYSTEMD_UNIT_PREFIX.to_string()),
+        Some(raw) => Ok(validate_unit_prefix(raw)?.to_string()),
+    }
+}
+
+fn resolve_systemd_unit_dir(unit_dir: Option<&Path>) -> CliResult<PathBuf> {
+    match unit_dir {
+        Some(dir) => Ok(absolutize_path(dir)),
+        None => Ok(default_unit_dir()?),
+    }
+}
+
+pub(super) fn systemd_sync_config(
+    cli: &Cli,
+    catalog_path: &Path,
+    args: &SystemdSyncArgs,
+) -> CliResult<SystemdSyncConfig> {
+    let unit_prefix = resolve_systemd_unit_prefix(args.unit_prefix.as_deref())?;
+    if args.interval_secs == 0 {
+        return Err("systemd sync --interval-secs must be at least 1".into());
+    }
+    let resolved_catalog = absolutize_path(catalog_path);
+    let program_arguments = sync_program_arguments(
+        cli,
+        &resolved_catalog,
+        args.source.as_deref(),
+        args.segment_window_secs,
+        true,
+    )?;
+    Ok(SystemdSyncConfig {
+        unit_prefix,
+        program_arguments,
+        interval_secs: args.interval_secs,
+        env_path: DEFAULT_SYSTEMD_ENV_PATH.to_string(),
+    })
+}
+
+fn ensure_registered_source_if_specified(
+    catalog_path: &Path,
+    source: Option<&str>,
+) -> CliResult<()> {
+    let Some(target_source) = source else {
+        return Ok(());
+    };
+    if !catalog_path.try_exists()? {
+        return Err(format!(
+            "Catalog '{}' does not exist yet; register source '{target_source}' before installing a source-scoped timer",
+            catalog_path.display()
+        )
+        .into());
+    }
+    let sources = Catalog::inspect_sources(catalog_path)?;
+    if !sources.iter().any(|s| s.name == target_source) {
+        return Err(format!("source '{target_source}' is not registered in this Catalog").into());
+    }
+    Ok(())
+}
+
+pub(crate) fn run_systemd(cli: &Cli, command: &SystemdCommands) -> CliResult {
+    match command {
+        SystemdCommands::Print { sync } => {
+            let catalog_path = cli.catalog_path();
+            ensure_registered_source_if_specified(&catalog_path, sync.source.as_deref())?;
+            let cfg = systemd_sync_config(cli, &catalog_path, sync)?;
+            let service_unit = render_sync_service(&cfg)?;
+            let timer_unit = render_sync_timer(&cfg)?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "unit_prefix": cfg.unit_prefix,
+                        "service_name": cfg.service_unit_name(),
+                        "timer_name": cfg.timer_unit_name(),
+                        "program_arguments": cfg.program_arguments,
+                        "interval_secs": cfg.interval_secs,
+                        "service_unit": service_unit,
+                        "timer_unit": timer_unit,
+                    }))?
+                );
+            } else {
+                println!("# {}", cfg.service_unit_name());
+                print!("{service_unit}");
+                println!("\n# {}", cfg.timer_unit_name());
+                print!("{timer_unit}");
+            }
+        }
+        SystemdCommands::Install {
+            sync,
+            unit_dir,
+            no_load,
+        } => {
+            let catalog_path = cli.catalog_path();
+            ensure_registered_source_if_specified(&catalog_path, sync.source.as_deref())?;
+            let cfg = systemd_sync_config(cli, &catalog_path, sync)?;
+            let dir = resolve_systemd_unit_dir(unit_dir.as_deref())?;
+            let (planned_service, planned_timer) =
+                everyindex::systemd::unit_paths(&dir, &cfg.unit_prefix)?;
+            let resolved_catalog = absolutize_path(&catalog_path);
+            if absolutize_path(&planned_service) == resolved_catalog
+                || absolutize_path(&planned_timer) == resolved_catalog
+            {
+                return Err("Catalog and systemd unit file must have distinct paths".into());
+            }
+            let (service_path, timer_path) = install_sync_units(&dir, &cfg, !*no_load)?;
+            let loaded = !*no_load;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "unit_prefix": cfg.unit_prefix,
+                        "service_path": service_path.display().to_string(),
+                        "timer_path": timer_path.display().to_string(),
+                        "interval_secs": cfg.interval_secs,
+                        "loaded": loaded,
+                    }))?
+                );
+            } else {
+                println!(
+                    "Installed systemd Sync timer '{}' -> {} and {} (loaded={})",
+                    cfg.unit_prefix,
+                    service_path.display(),
+                    timer_path.display(),
+                    loaded
+                );
+            }
+        }
+        SystemdCommands::Status {
+            unit_prefix,
+            unit_dir,
+        } => {
+            let prefix = resolve_systemd_unit_prefix(unit_prefix.as_deref())?;
+            let dir = resolve_systemd_unit_dir(unit_dir.as_deref())?;
+            let status = sync_timer_status(&dir, &prefix)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            } else {
+                println!("systemd Sync timer '{}':", status.unit_prefix);
+                println!(
+                    "  service: {} (installed={})",
+                    status.service_path.display(),
+                    status.service_installed
+                );
+                println!(
+                    "  timer:   {} (installed={})",
+                    status.timer_path.display(),
+                    status.timer_installed
+                );
+                println!("  enabled: {}", status.enabled);
+                println!("  active:  {}", status.active);
+                if let Some(ref detail) = status.detail {
+                    println!("  detail:  {detail}");
+                }
+            }
+        }
+        SystemdCommands::Uninstall {
+            unit_prefix,
+            unit_dir,
+            no_unload,
+        } => {
+            let prefix = resolve_systemd_unit_prefix(unit_prefix.as_deref())?;
+            let dir = resolve_systemd_unit_dir(unit_dir.as_deref())?;
+            let result = uninstall_sync_units(&dir, &prefix, !*no_unload)?;
+            if cli.json {
+                let (service_path, timer_path) = everyindex::systemd::unit_paths(&dir, &prefix)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "unit_prefix": prefix,
+                        "service_path": service_path.display().to_string(),
+                        "timer_path": timer_path.display().to_string(),
+                        "unloaded": result.unloaded,
+                        "removed": result.removed(),
+                        "removed_service": result.removed_service,
+                        "removed_timer": result.removed_timer,
+                    }))?
+                );
+            } else {
+                println!(
+                    "Uninstalled systemd Sync timer '{}' from {} (unloaded={}, removed={})",
+                    prefix,
+                    dir.display(),
+                    result.unloaded,
+                    result.removed()
                 );
             }
         }
