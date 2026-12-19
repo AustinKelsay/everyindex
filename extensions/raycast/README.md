@@ -37,8 +37,8 @@ Press **Return** to **Inspect**. This requests up to 1,000 characters per stored
 | --- | --- |
 | **eidx Binary** | Optional absolute path or `~/…`. With no override, lookup checks `~/.local/bin/eidx`, `/opt/homebrew/bin/eidx`, `/usr/local/bin/eidx`, then absolute entries in Raycast’s `PATH`. |
 | **Catalog** | Optional path to an existing Catalog for `--catalog`. Otherwise the CLI uses `EIDX_CATALOG` or `~/.local/share/everyindex/catalog.sqlite`. |
-| **Semantic Search** | Off by default. Sets `EIDX_SEMANTIC=1` on searches to blend local Ollama dense text embeddings into ranking. |
-| **Warm MLX Reranking** | Off by default. Sets `EIDX_RERANK=1` on searches to rerank top Matches with the cached local Qwen3 MLX helper (~34 ms warm after the first search). Never downloads models. |
+| **Semantic Search** | Off by default. Sets `EIDX_SEMANTIC=1` on searches to blend dense text embeddings into ranking. Uses local Ollama by default or the inherited `EIDX_SEMANTIC_URL` and `EIDX_SEMANTIC_MODEL` settings. |
+| **Warm MLX Reranking** | Off by default. Sets `EIDX_RERANK=1` on searches to rerank top Matches with the cached local Qwen3 MLX helper (~34 ms warm after the first search). An inherited `EIDX_RERANK_URL` selects the local HTTP text reranker with optional `EIDX_RERANK_MODEL`. Never downloads models. |
 | **Visual Search** | Off by default. Enables `--visual` for text queries using the warm local Clipstral helper (~18 ms warm after the first search). |
 | **Tailnet Peers** | Off by default. Enabling this sends partial queries, filters and optional visual embeddings to [registered peers](../../README.md#search-across-your-tailnet) after a 200 ms typing pause. Raycast needs access to any configured token environment variables. The CLI still respects `EIDX_LOCAL_ONLY=1`. |
 

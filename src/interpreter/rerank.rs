@@ -1,9 +1,11 @@
-//! Persistent, locked NDJSON bridge to the disposable local reranking helper.
+//! Local HTTP and persistent NDJSON reranking Adapters.
+mod http;
 use crate::interpreter::InterpreterError;
 use crate::subprocess::{
     configure_process_group, graceful_shutdown_child, read_line_with_deadline,
     write_all_with_deadline,
 };
+pub use http::HttpRerankInterpreter;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};

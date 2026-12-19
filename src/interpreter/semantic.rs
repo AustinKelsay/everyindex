@@ -2,10 +2,11 @@
 //!
 //! A [`TextEmbeddingInterpreter`] maps stored text (PDF text, plain text, OCR, and
 //! speech transcripts) and natural-language queries into one L2-normalized vector
-//! space. The shipped Adapter, [`OllamaTextEmbeddingInterpreter`], calls a local
-//! Ollama embedding model (`qwen3-embedding:0.6b` by default); nothing leaves the
-//! host (ADR 0006). This space is separate from the Clipstral visual space.
+//! space. The default [`OllamaTextEmbeddingInterpreter`] calls a local
+//! Ollama embedding model (`qwen3-embedding:0.6b` by default). [`OpenAiTextEmbeddingInterpreter`]
+//! supports other on-host servers (ADR 0027). This space is separate from the Clipstral visual space.
 
+use super::local_http::{Endpoint, PROBE_TIMEOUT, RequestError, ordered};
 use crate::interpreter::InterpreterError;
 use serde::Deserialize;
 use serde_json::json;
@@ -111,9 +112,9 @@ pub fn normalize_text_embedding(
             message: "embedding has zero L2 norm".to_string(),
         });
     }
-    let inv = (1.0 / norm_sq.sqrt()) as f32;
+    let inv = 1.0 / norm_sq.sqrt();
     for v in &mut vec {
-        *v *= inv;
+        *v = (f64::from(*v) * inv) as f32;
     }
     Ok(vec)
 }
@@ -270,6 +271,98 @@ impl TextEmbeddingInterpreter for OllamaTextEmbeddingInterpreter {
         vecs.pop().ok_or_else(|| InterpreterError::TextEmbedding {
             message: "Ollama returned no query embedding".to_string(),
         })
+    }
+}
+
+#[derive(Deserialize)]
+struct EmbeddingResponse {
+    data: Vec<EmbeddingRow>,
+}
+
+#[derive(Deserialize)]
+struct EmbeddingRow {
+    index: usize,
+    embedding: Vec<f32>,
+}
+
+/// Local OpenAI-compatible float embeddings. A root URL selects `/v1/embeddings`.
+pub struct OpenAiTextEmbeddingInterpreter {
+    endpoint: Endpoint,
+    model: String,
+    version: String,
+}
+
+impl OpenAiTextEmbeddingInterpreter {
+    pub fn new(url: &str, model: &str) -> Result<Self, InterpreterError> {
+        let endpoint = Endpoint::new(url, "/v1/embeddings").map_err(|message| {
+            InterpreterError::TextEmbedding {
+                message: format!("--semantic-url: {message}"),
+            }
+        })?;
+        Ok(Self {
+            endpoint,
+            model: model.to_owned(),
+            version: format!("v1:{model}+{TEXT_CHUNKING_VERSION}"),
+        })
+    }
+
+    /// Validate a synthetic embedding without accessing the Catalog.
+    pub fn probe(url: &str, model: &str) -> Result<(), InterpreterError> {
+        Self::new(url, model)?
+            .embed_batch(&["everyindex".into()], PROBE_TIMEOUT)
+            .map(|_| ())
+    }
+
+    fn embed_batch(
+        &self,
+        inputs: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        let body = json!({"model": self.model, "input": inputs});
+        let rows = self
+            .endpoint
+            .post::<EmbeddingResponse>(body, 4 * 1024 * 1024, timeout)
+            .and_then(|response| ordered(response.data, inputs.len(), |row| row.index))
+            .map_err(|err| {
+                let message = format!("OpenAI-compatible embeddings: {err}");
+                match err {
+                    RequestError::Unavailable | RequestError::Status(404 | 500..=599) => {
+                        InterpreterError::TextEmbeddingUnavailable { message }
+                    }
+                    _ => InterpreterError::TextEmbedding { message },
+                }
+            })?;
+        rows.into_iter()
+            .map(|row| normalize_text_embedding(row.embedding, TEXT_EMBEDDING_DIM))
+            .collect()
+    }
+}
+
+impl TextEmbeddingInterpreter for OpenAiTextEmbeddingInterpreter {
+    fn name(&self) -> &str {
+        "openai_embed"
+    }
+
+    fn version(&self) -> &str {
+        &self.version
+    }
+
+    fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, InterpreterError> {
+        let mut out = Vec::with_capacity(texts.len());
+        for batch in texts.chunks(DOCUMENT_BATCH) {
+            out.extend(self.embed_batch(batch, Duration::from_secs(120))?);
+        }
+        Ok(out)
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>, InterpreterError> {
+        let input = if self.model.to_ascii_lowercase().contains("qwen3-embedding") {
+            format!("{QUERY_INSTRUCTION_PREFIX}{query}")
+        } else {
+            query.to_owned()
+        };
+        let mut vectors = self.embed_batch(&[input], Duration::from_secs(5))?;
+        Ok(vectors.remove(0)) // embed_batch checked the exact input count.
     }
 }
 

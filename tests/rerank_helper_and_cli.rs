@@ -87,7 +87,11 @@ fn mcp_setup_args(env: &[(&str, &str)], extra: &[&std::ffi::OsStr]) -> Vec<Value
     let tmp = TempDir::new().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_eidx"));
     cmd.env_remove("EIDX_RERANK")
-        .env_remove("EIDX_RERANK_HELPER");
+        .env_remove("EIDX_RERANK_HELPER")
+        .env_remove("EIDX_RERANK_URL")
+        .env_remove("EIDX_RERANK_MODEL")
+        .env_remove("EIDX_SEMANTIC_URL")
+        .env_remove("EIDX_SEMANTIC_MODEL");
     for (k, v) in env {
         cmd.env(k, v);
     }

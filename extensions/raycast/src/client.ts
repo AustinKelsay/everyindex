@@ -116,7 +116,13 @@ async function run(
       }
     }
   }
+  if (!enableSemantic) {
+    delete env.EIDX_SEMANTIC_URL;
+    delete env.EIDX_SEMANTIC_MODEL;
+  }
   if (!enableRerank) {
+    delete env.EIDX_RERANK_URL;
+    delete env.EIDX_RERANK_MODEL;
     delete env.EIDX_RERANK_CMD;
     delete env.EIDX_RERANK_HELPER;
     delete env.EIDX_RERANK_MODEL_PATH;

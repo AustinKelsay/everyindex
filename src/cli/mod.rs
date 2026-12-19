@@ -24,8 +24,9 @@ use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
     DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterError,
-    InterpreterSuite, OllamaTextEmbeddingInterpreter, SpeechInterpreter, TextEmbeddingInterpreter,
-    VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
+    InterpreterSuite, OllamaTextEmbeddingInterpreter, OpenAiTextEmbeddingInterpreter,
+    SpeechInterpreter, TextEmbeddingInterpreter, VisualEmbeddingInterpreter,
+    WhisperCliSpeechInterpreter,
 };
 use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
 use everyindex::systemd::DEFAULT_SYSTEMD_INTERVAL_SECS;
@@ -123,9 +124,8 @@ pub struct Cli {
     )]
     pub semantic: Option<bool>,
 
-    /// Local Qwen3 reranking of the top text Matches, on by default once its 335 MB model is
-    /// cached (`eidx sync` fetches it; `eidx fetch-rerank-model` does too). Search never
-    /// downloads it, and without it, or off Apple Silicon, search stays un-reranked.
+    /// Rerank top Matches with --rerank-url, EIDX_RERANK_CMD, or the cached Apple Silicon
+    /// MLX model, in that order. Search never downloads a model.
     /// Turn it off with --no-rerank, --rerank=false, or EIDX_RERANK=0.
     #[arg(
         long,
@@ -157,6 +157,15 @@ pub struct Cli {
     )]
     pub query_log: Option<bool>,
 
+    /// Local HTTP text reranker (loopback only). Root URLs use /v1/rerank with documents.
+    /// Use /rerank for TEI with texts. Skips all MLX reranker downloads.
+    #[arg(long, global = true, env = "EIDX_RERANK_URL", hide_env_values = true)]
+    pub rerank_url: Option<String>,
+
+    /// Optional model name sent to --rerank-url
+    #[arg(long, global = true, env = "EIDX_RERANK_MODEL", hide_env_values = true)]
+    pub rerank_model: Option<String>,
+
     /// Path to the disposable local reranking Python helper
     #[arg(long, global = true, env = "EIDX_RERANK_HELPER")]
     pub rerank_helper: Option<PathBuf>,
@@ -165,11 +174,17 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_semantic: bool,
 
-    /// Ollama embedding model used by --semantic
+    /// Local OpenAI-compatible embeddings URL (loopback only, default path /v1/embeddings).
+    /// Overrides Ollama for semantic search. Requires a 1024-dimensional model.
+    #[arg(long, global = true, env = "EIDX_SEMANTIC_URL", hide_env_values = true)]
+    pub semantic_url: Option<String>,
+
+    /// Embedding model used by --semantic with Ollama or --semantic-url
     #[arg(
         long,
         global = true,
         env = "EIDX_SEMANTIC_MODEL",
+        hide_env_values = true,
         default_value = DEFAULT_SEMANTIC_MODEL
     )]
     pub semantic_model: String,
@@ -428,10 +443,9 @@ pub enum Commands {
     },
     /// Mark which Match of your last logged search was the right one (`eidx mark 3`), or that none was (`eidx mark none`); needs the query log (ADR 0015)
     Mark(MarkArgs),
-    /// Download the local reranker model (335 MB; pass `--visual` to also download the 1.8 GB visual photo reranker)
-    /// Download the pinned local reranking model (pass --deep for 4B text escalation, --visual for 2B visual reranking)
+    /// Download the unified Apple Silicon MLX reranker (1.8 GB). Skipped with --rerank-url.
     FetchRerankModel {
-        /// Also download the optional 2.2 GB Qwen3-Reranker-4B escalator for vague/ambiguous text queries
+        /// Legacy flag retained for compatibility with the unified model
         #[arg(long)]
         deep: bool,
     },
@@ -885,7 +899,14 @@ pub(crate) fn resolve_rerank_helper_script() -> PathBuf {
 pub(crate) fn build_reranker(
     cli: &Cli,
 ) -> CliResult<Box<dyn everyindex::interpreter::RerankInterpreter>> {
-    if let Ok(cmd) = std::env::var("EIDX_RERANK_CMD") {
+    if let Some(url) = cli.rerank_url() {
+        return Ok(Box::new(
+            everyindex::interpreter::HttpRerankInterpreter::new(url, cli.rerank_model())?,
+        ));
+    }
+    if let Ok(cmd) = std::env::var("EIDX_RERANK_CMD")
+        && !cmd.trim().is_empty()
+    {
         return Ok(Box::new(
             everyindex::interpreter::RerankSubprocessInterpreter::from_command_line(&cmd)?,
         ));
@@ -907,7 +928,8 @@ pub(crate) fn prefetch_rerank_model(cli: &Cli) {
     };
     let helper = cli.rerank_helper_path();
     if !cli.rerank_enabled()
-        || std::env::var_os("EIDX_RERANK_CMD").is_some()
+        || cli.rerank_url().is_some()
+        || std::env::var_os("EIDX_RERANK_CMD").is_some_and(|v| !v.is_empty())
         || !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH)
         || !helper.is_file()
         || rerank_model_cached()
@@ -933,6 +955,10 @@ pub(crate) fn run_fetch_rerank_model(cli: &Cli, deep: bool) -> CliResult {
         RERANK_MODEL_DOWNLOAD_MB, fetch_rerank_model, helper_platform_supported,
         rerank_model_cached,
     };
+    if cli.rerank_url().is_some() {
+        println!("Using a local HTTP reranker. No MLX model download needed.");
+        return Ok(());
+    }
     if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
         return Err("local reranking needs macOS on Apple Silicon".into());
     }
@@ -1049,6 +1075,58 @@ impl Cli {
         })
     }
 
+    pub(crate) fn rerank_url(&self) -> Option<&str> {
+        self.rerank_url.as_deref().filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn rerank_model(&self) -> Option<&str> {
+        self.rerank_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn semantic_url(&self) -> Option<&str> {
+        self.semantic_url.as_deref().filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn semantic_model(&self) -> &str {
+        let trimmed = self.semantic_model.trim();
+        if trimmed.is_empty() {
+            DEFAULT_SEMANTIC_MODEL
+        } else {
+            trimmed
+        }
+    }
+
+    /// Keep generated MCP and background Sync commands in the same embedding space.
+    fn append_model_args(&self, args: &mut Vec<String>) {
+        if !self.rerank_enabled() {
+            args.push("--no-rerank".into());
+        }
+        // An MCP request can opt back into reranking even when it defaults to off.
+        if let Some(url) = self.rerank_url() {
+            args.extend(["--rerank-url".into(), url.to_string()]);
+            if let Some(model) = self.rerank_model() {
+                args.extend(["--rerank-model".into(), model.to_string()]);
+            }
+        }
+        if !self.semantic_enabled() {
+            args.push("--no-semantic".into());
+        } else {
+            if let Some(url) = self.semantic_url() {
+                args.extend(["--semantic-url".into(), url.to_string()]);
+            }
+            let model = self.semantic_model();
+            if model != DEFAULT_SEMANTIC_MODEL {
+                args.extend(["--semantic-model".into(), model.to_string()]);
+            }
+        }
+        if self.ollama_url != DEFAULT_OLLAMA_URL {
+            args.extend(["--ollama-url".into(), self.ollama_url.clone()]);
+        }
+    }
+
     /// Reranking is on unless --no-rerank, --rerank=false, or EIDX_RERANK=0.
     pub(crate) fn rerank_enabled(&self) -> bool {
         !self.no_rerank && self.rerank.unwrap_or(true)
@@ -1073,13 +1151,22 @@ impl Cli {
     }
 }
 
-pub(crate) fn build_text_interpreter(cli: &Cli) -> Option<Box<dyn TextEmbeddingInterpreter>> {
-    cli.semantic_enabled().then(|| {
-        Box::new(OllamaTextEmbeddingInterpreter::new(
-            &cli.ollama_url,
-            &cli.semantic_model,
-        )) as Box<dyn TextEmbeddingInterpreter>
-    })
+pub(crate) fn build_text_interpreter(
+    cli: &Cli,
+) -> CliResult<Option<Box<dyn TextEmbeddingInterpreter>>> {
+    if !cli.semantic_enabled() {
+        return Ok(None);
+    }
+    if let Some(url) = cli.semantic_url() {
+        return Ok(Some(Box::new(OpenAiTextEmbeddingInterpreter::new(
+            url,
+            cli.semantic_model(),
+        )?)));
+    }
+    Ok(Some(Box::new(OllamaTextEmbeddingInterpreter::new(
+        &cli.ollama_url,
+        cli.semantic_model(),
+    ))))
 }
 
 pub(crate) fn build_speech_interpreter(cli: &Cli) -> CliResult<Option<Box<dyn SpeechInterpreter>>> {
@@ -1131,11 +1218,11 @@ pub(crate) fn build_sync_interpreters(
     if let Some(speech) = build_speech_interpreter(cli)? {
         interpreters = interpreters.with_speech(speech);
     }
-    if let Some(text) = build_text_interpreter(cli) {
+    if let Some(text) = build_text_interpreter(cli)? {
         if cli.semantic_requested() {
             interpreters = interpreters.with_text_embedding(text);
         } else {
-            // On by default: probe once so a Mac without Ollama or the model gets one note
+            // On by default: probe once so an unavailable backend produces one note
             // per Sync instead of a per-Source error.
             match text.embed_query("everyindex") {
                 Err(InterpreterError::TextEmbeddingUnavailable { message }) => eprintln!(
@@ -1176,6 +1263,19 @@ pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
 }
 
 pub fn run(cli: Cli) -> CliResult {
+    // Validate before writing configuration or opening a Catalog. Doctor reports bad
+    // settings in its redacted checks instead of failing before it can produce a report.
+    if !matches!(cli.command, Commands::Doctor) {
+        for (flag, url) in [
+            ("--semantic-url", cli.semantic_url()),
+            ("--rerank-url", cli.rerank_url()),
+        ] {
+            if let Some(url) = url {
+                everyindex::interpreter::local_model_url(url)
+                    .map_err(|err| format!("{flag}: {err}"))?;
+            }
+        }
+    }
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
         Commands::Helper { command } => return run_helper(command, cli.json),

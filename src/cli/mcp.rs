@@ -5,10 +5,7 @@ use super::{
     resolve_default_helper_script,
 };
 use everyindex::catalog::Catalog;
-use everyindex::interpreter::{
-    DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL, DEFAULT_OLLAMA_URL, DEFAULT_SEMANTIC_MODEL,
-    OllamaClefInterpreter,
-};
+use everyindex::interpreter::{DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL, OllamaClefInterpreter};
 use everyindex::mcp::{McpServer, build_mcp_client_config_with_args, privacy_boundary_notice};
 
 fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
@@ -58,22 +55,12 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         }
         args.push("--query-log".to_string());
     }
-    if !cli.rerank_enabled() {
-        args.push("--no-rerank".into());
-    }
-    if let Some(ref helper) = cli.rerank_helper {
+    cli.append_model_args(&mut args);
+    if cli.rerank_url().is_none()
+        && let Some(ref helper) = cli.rerank_helper
+    {
         args.push("--rerank-helper".into());
         args.push(absolutize_path(helper).to_string_lossy().into_owned());
-    }
-    if !cli.semantic_enabled() {
-        args.push("--no-semantic".to_string());
-    } else if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
-        args.push("--semantic-model".to_string());
-        args.push(cli.semantic_model.clone());
-    }
-    if cli.ollama_url != DEFAULT_OLLAMA_URL {
-        args.push("--ollama-url".to_string());
-        args.push(cli.ollama_url.clone());
     }
     if cli.clef_model != DEFAULT_CLEF_MODEL {
         args.push("--clef-model".to_string());
@@ -129,7 +116,7 @@ pub(crate) fn run_mcp_with_catalog(
             if let Some(visual) = build_visual_interpreter(cli)? {
                 catalog.set_visual_interpreter(Some(visual));
             }
-            catalog.set_text_interpreter(build_text_interpreter(cli));
+            catalog.set_text_interpreter(build_text_interpreter(cli)?);
             catalog.set_reranker(super::build_reranker(cli)?, cli.rerank_enabled());
             let decision_interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
 

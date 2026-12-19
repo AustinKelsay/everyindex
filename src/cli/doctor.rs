@@ -12,6 +12,9 @@ use everyindex::connector::{
     AppleVoiceMemosConnector, BrowserConnector, BrowserFamily, SourceKind,
 };
 use everyindex::connector::{calendar, reminders};
+use everyindex::interpreter::{
+    HttpRerankInterpreter, OpenAiTextEmbeddingInterpreter, probe_ollama_models,
+};
 use everyindex::peer::{Registry, service};
 use everyindex::query_log::{query_log_path, query_log_size};
 use serde::Serialize;
@@ -275,14 +278,74 @@ fn check_query_log(cli: &Cli) -> DoctorCheck {
     }
 }
 
+fn http_model_check(name: String, label: &str, ready: bool, hint: &str) -> DoctorCheck {
+    DoctorCheck {
+        name,
+        status: if ready {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warn
+        },
+        detail: format!(
+            "local HTTP {label} {}",
+            if ready {
+                "ready"
+            } else {
+                "unavailable or invalid response"
+            }
+        ),
+        hint: (!ready).then(|| hint.to_owned()),
+    }
+}
+
 fn check_rerank_helper(cli: &Cli) -> DoctorCheck {
+    if !cli.rerank_enabled() {
+        let helper = cli.rerank_helper_path();
+        let present = helper.is_file();
+        return DoctorCheck {
+            name: "rerank_helper".into(),
+            status: CheckStatus::Ok,
+            detail: format!(
+                "{} (reranking off (--no-rerank or EIDX_RERANK=0))",
+                if present { "available" } else { "not found" }
+            ),
+            hint: None,
+        };
+    }
+    if cli.rerank_url().is_some() {
+        return DoctorCheck {
+            name: "rerank_helper".into(),
+            status: CheckStatus::Ok,
+            detail: "MLX helper unused with local HTTP reranking".into(),
+            hint: None,
+        };
+    }
+    if std::env::var_os("EIDX_RERANK_CMD").is_some_and(|v| !v.is_empty()) {
+        return DoctorCheck {
+            name: "rerank_helper".into(),
+            status: CheckStatus::Ok,
+            detail: "MLX helper unused with custom EIDX_RERANK_CMD".into(),
+            hint: None,
+        };
+    }
+    if !everyindex::interpreter::helper_platform_supported(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    ) {
+        return DoctorCheck {
+            name: "rerank_helper".into(),
+            status: CheckStatus::Ok,
+            detail: "MLX helper needs Apple Silicon; configure --rerank-url for local HTTP text reranking".into(),
+            hint: None,
+        };
+    }
     let helper = cli.rerank_helper_path();
     let present = helper.is_file();
     DoctorCheck {
         name: "rerank_helper".into(),
-        status: if present || !cli.rerank_enabled() { CheckStatus::Ok } else { CheckStatus::Warn },
-        detail: format!("{} (reranking {})", if present {"available"} else {"not found"}, if cli.rerank_enabled() { "on" } else { "off (--no-rerank or EIDX_RERANK=0)" }),
-        hint: (!present && cli.rerank_enabled()).then(|| "Pass --rerank-helper <PATH>; install uv for the local helper. Search falls back if it is unavailable.".into()),
+        status: if present { CheckStatus::Ok } else { CheckStatus::Warn },
+        detail: format!("{} (reranking on)", if present { "available" } else { "not found" }),
+        hint: (!present).then(|| "Pass --rerank-helper <PATH>; install uv for the local helper. Search falls back if it is unavailable.".into()),
     }
 }
 
@@ -299,12 +362,29 @@ fn check_rerank_model(cli: &Cli) -> DoctorCheck {
             hint: None,
         };
     }
+    if let Some(url) = cli.rerank_url() {
+        return http_model_check(
+            name,
+            "text reranker",
+            HttpRerankInterpreter::probe(url, cli.rerank_model()).is_ok(),
+            "Check the loopback --rerank-url and --rerank-model. Use /rerank for TEI or /v1/rerank for documents.",
+        );
+    }
+    if std::env::var_os("EIDX_RERANK_CMD").is_some_and(|v| !v.is_empty()) {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "custom EIDX_RERANK_CMD configured".into(),
+            hint: None,
+        };
+    }
     if !helper_platform_supported(std::env::consts::OS, std::env::consts::ARCH) {
         return DoctorCheck {
             name,
             status: CheckStatus::Ok,
-            detail: "unavailable: reranking needs macOS on Apple Silicon; search is not reranked"
-                .into(),
+            detail:
+                "MLX needs Apple Silicon. Configure --rerank-url for local HTTP text reranking."
+                    .into(),
             hint: None,
         };
     }
@@ -323,39 +403,6 @@ fn check_rerank_model(cli: &Cli) -> DoctorCheck {
             hint: Some("Run `eidx fetch-rerank-model` (also happens during `eidx sync`), or pass --no-rerank.".into()),
         }
     }
-}
-
-/// Lists the model names a local Ollama serves, or `None` when it is not reachable.
-fn ollama_models(base: &str) -> Option<Vec<String>> {
-    // Do not follow redirects or contact a remote model endpoint during local diagnostics.
-    match url::Url::parse(base).ok()?.host()? {
-        url::Host::Ipv4(ip) if ip.is_loopback() => (),
-        url::Host::Ipv6(ip) if ip.is_loopback() => (),
-        url::Host::Domain("localhost") => (),
-        _ => return None,
-    }
-    let config = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(2)))
-        .build();
-    let agent: ureq::Agent = config.into();
-    let mut resp = agent.get(&format!("{base}/api/tags")).call().ok()?;
-    let body: serde_json::Value = resp
-        .body_mut()
-        .read_json()
-        .unwrap_or_else(|_| serde_json::json!({}));
-    Some(
-        body.get("models")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| m.get("name").and_then(|n| n.as_str()))
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    )
 }
 
 /// `qwen3-embedding:0.6b` matches itself; a bare `clef-flash` also matches `clef-flash:<tag>`.
@@ -404,7 +451,7 @@ fn check_ollama_and_clef(models: Option<&[String]>, clef_model: &str) -> DoctorC
 }
 
 fn check_semantic_model(cli: &Cli, models: Option<&[String]>) -> DoctorCheck {
-    let model = &cli.semantic_model;
+    let model = cli.semantic_model();
     let name = "semantic_search".to_string();
     if !cli.semantic_enabled() {
         return DoctorCheck {
@@ -413,6 +460,14 @@ fn check_semantic_model(cli: &Cli, models: Option<&[String]>) -> DoctorCheck {
             detail: "off (--no-semantic, --semantic=false, or EIDX_SEMANTIC=0)".to_string(),
             hint: None,
         };
+    }
+    if let Some(url) = cli.semantic_url() {
+        return http_model_check(
+            name,
+            "OpenAI-compatible embeddings",
+            OpenAiTextEmbeddingInterpreter::probe(url, model).is_ok(),
+            "Check the loopback --semantic-url and use a 1024-dimensional --semantic-model.",
+        );
     }
     let display = if model == everyindex::interpreter::DEFAULT_SEMANTIC_MODEL {
         model
@@ -836,7 +891,7 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         .unwrap_or_else(|| Path::new("rclone").to_path_buf());
 
     let ollama_base = cli.ollama_url.trim_end_matches('/');
-    let ollama = ollama_models(ollama_base);
+    let ollama = probe_ollama_models(ollama_base);
     let mut checks = check_ocr(cli);
     checks.extend([
         check_binary(

@@ -11,9 +11,7 @@ use everyindex::connector::{
     SourceKind,
 };
 use everyindex::interpreter::InterpreterSuite;
-use everyindex::interpreter::{
-    DEFAULT_CLIPSTRAL_MODEL, DEFAULT_SEMANTIC_MODEL, DEFAULT_WHISPER_BIN,
-};
+use everyindex::interpreter::{DEFAULT_CLIPSTRAL_MODEL, DEFAULT_WHISPER_BIN};
 use everyindex::launchd::{
     DEFAULT_LAUNCHD_LABEL, DEFAULT_LAUNCHD_THROTTLE_SECS, LaunchdConfig, default_launchd_path_env,
     default_log_paths_for_catalog, default_plist_path, launchd_load, launchd_status,
@@ -124,15 +122,7 @@ fn sync_program_arguments(
         program_arguments.push("--clipstral-preset".to_string());
         program_arguments.push(preset.clone());
     }
-    if !cli.semantic_enabled() {
-        program_arguments.push("--no-semantic".to_string());
-    } else if cli.semantic_model != DEFAULT_SEMANTIC_MODEL {
-        program_arguments.push("--semantic-model".to_string());
-        program_arguments.push(cli.semantic_model.clone());
-    }
-    if !cli.rerank_enabled() {
-        program_arguments.push("--no-rerank".to_string());
-    }
+    cli.append_model_args(&mut program_arguments);
     if let Some(ref speech_cmd) = cli.speech_cmd {
         program_arguments.push("--speech-cmd".to_string());
         program_arguments.push(speech_cmd.clone());
