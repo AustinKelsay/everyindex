@@ -1,10 +1,10 @@
-# Everyindex, Visually · v0.7.0
+# Everyindex, Visually · v0.8.0
 
 **Find last week’s meeting, a reminder about taxes or a slide in a recording. Search 12 read-only sources across Mac and Linux.**
 
 Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).
 
-> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.7.0` on 2026-12-18. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
+> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.8.0` on 2026-12-19. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
 
 ## Walkthrough video
 
@@ -55,14 +55,14 @@ eidx setup
 
 ### 2. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 29 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 28 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
 `eidx sync` runs local **Interpreters** on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.
 
-- **First pass:** 25 Items across 4 Sources in 9.0 s
-- **Idle pass:** 25 skipped, updated=0, in 29 ms
+- **First pass:** 25 Items across 4 Sources in 9.9 s
+- **Idle pass:** 25 skipped, updated=0, in 28 ms
 - **Your files:** 0 copied, 0 modified. One Catalog file of 8.3 MB.
 
 > **More Sources:** Alongside local folders, use `--kind icloud-drive` for iCloud Drive, `--kind apple-photos` for Apple Photos or `--kind rclone` for Google Drive.
@@ -431,7 +431,7 @@ On macOS, `eidx watch` listens for filesystem events (FSEvents) and syncs only t
 
 Here it runs in the background while a screenshot is copied in. `--max-runs` bounds the loop, `--debounce-ms` tunes the quiet period, and `--poll --interval-secs N` keeps the old timed loop.
 
-`eidx launchd install` writes a LaunchAgent that syncs on `WatchPaths` changes with a 300 s `StartInterval` fallback. `--no-load` only writes the plist. `launchd status` and `uninstall` manage it.
+`eidx launchd install` (macOS) writes a LaunchAgent (`WatchPaths` + 300 s fallback); `eidx systemd install` (Linux) writes `everyindex-sync.{service,timer}`. Both support `print`, `--no-load`, `status`, and `uninstall`.
 
 - **Listening:** 4 Source roots, an `initial` tick skips all 25 Items
 - **New file:** The `events` tick synced only `screens`: indexed=1
@@ -455,7 +455,7 @@ eidx --visual launchd install --no-load
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
 - **Reclaimed:** 28.0 KB (8.3 MB to 8.3 MB)
-- **Version:** `eidx --version` prints `0.7.0`
+- **Version:** `eidx --version` prints `0.8.0`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 
@@ -488,7 +488,8 @@ eidx mcp serve
 | Piece | What it does |
 | --- | --- |
 | `eidx watch` | Syncs only the changed Source about 2 s after a filesystem event, with a 300 s full pass. `--poll`, `--debounce-ms`, and `--max-runs` tune it. |
-| `eidx launchd install` | A LaunchAgent with WatchPaths and a timed fallback. Also `status` and `uninstall`. |
+| `eidx launchd` / `eidx systemd` | Background Sync via macOS LaunchAgent or Linux `systemd --user` timer (`print`, `install`, `status`, `uninstall`). |
+| `eidx source exclude <NAME>` | Add, remove, or clear per-Source `--exclude` globs (alongside `.eidxignore` and automatic cache skips). |
 | `eidx doctor`, `eidx status` | Environment and Catalog health, then totals per Source. Both read-only. |
 | `eidx source remove <NAME>` | Drops a Source from the Catalog. Files on disk stay. |
 | `eidx compact`, `eidx completions <shell>` | Reclaim Catalog space, or print a shell completion script |

@@ -7,13 +7,13 @@ eidx search "meetings with Sarah last week"
 eidx search "in my reminders about taxes"
 ```
 
-In **v0.7.0**, Everyindex reaches cross-platform parity on macOS and Linux: **scanned PDFs** automatically fall back to bounded page rendering (`pdftoppm`) plus local OCR, **Mail** expands beyond Apple Mail to read **Thunderbird profiles, `.mbox` exports (like Gmail Takeout), and Maildir / Maildir++** with verified RFC 5322 `Message-ID` provenance, and a bounded **Tesseract OCR** backend brings local screenshot, slide, attachment, and scanned-PDF OCR to Linux (while macOS keeps Apple Vision by default).
+In **v0.8.0**, Everyindex rounds out cross-platform background Sync, local model flexibility, and workspace hygiene across macOS and Linux: Linux gets native **`systemd --user` background Sync timers** (`eidx systemd` + `eidx setup` parity with macOS `launchd`), **local HTTP text reranking and OpenAI-compatible embeddings** (`--rerank-url` / `--semantic-url`) let Linux and non-MLX hosts plug in any loopback llama.cpp, vLLM, TEI, Infinity, or LM Studio server, and **`.eidxignore`, built-in cache skips (`node_modules`, `__pycache__`, `CACHEDIR.TAG`), and per-Source `--exclude` globs** keep noisy build trees out of your Catalog.
 
-On a Mac, connect Calendar and Reminders through EventKit, Mail through Apple Mail or Thunderbird, and live Contacts through Contacts.framework. On macOS or Linux, use Thunderbird, Maildir, `.mbox`, `.ics`, and `.vcf` stores, plus pure-Rust `.docx`, `.xlsx`, `.pptx`, `.epub`, and `.rtf` Interpreters and multi-profile discovery across **11 browsers**. Each Source is a separate opt-in.
+On a Mac, connect Calendar and Reminders through EventKit, Mail through Apple Mail or Thunderbird, and live Contacts through Contacts.framework. On macOS or Linux, use Thunderbird, Maildir, `.mbox`, `.ics`, and `.vcf` stores, plus pure-Rust `.docx`, `.xlsx`, `.pptx`, `.epub`, and `.rtf` Interpreters, scanned-PDF OCR fallback (`tesseract` on Linux, Apple Vision on macOS), and multi-profile discovery across **11 browsers**. Each Source is a separate opt-in.
 
 [Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
 
-[![Everyindex v0.7.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+[![Everyindex v0.8.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
 
 [78-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
 
@@ -49,9 +49,9 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 `eidx setup --dry-run` shows local readiness without prompts, writes, or network checks. Neither dry-run format runs Tailscale or includes machine names, addresses, peer registrations, Source names, roots, or credentials. Add `--json` for a script-friendly report. For scripted changes use `eidx source add`, `eidx sync`, and `eidx peer service install`. `eidx mcp config` prints a snippet and the Privacy boundary notice without editing client files.
 
-On macOS, setup also offers background Sync with launchd. Terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses launchd on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
+Setup also offers background Sync (`launchd` on macOS and `systemd --user` on Linux). On macOS, terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses `launchd` on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading from v0.6.0?** Version 0.7.0 keeps Catalog **v7** with zero schema migration. Existing digital PDFs backfill zero-work markers on the next `eidx sync`, while scanned PDFs automatically run bounded OCR fallback; Linux hosts with `tesseract` installed automatically backfill OCR across images, video slides, Mail attachments, and scanned PDFs. Check local tools and Thunderbird profiles with `eidx doctor`.
+**Upgrading from v0.7.0?** Version 0.8.0 upgrades the Catalog cleanly to **v8** (adding `source_excludes` for per-Source `--exclude` rules) with zero reindexing and full read-only v7 compatibility. Existing tree Sources automatically skip `node_modules/`, `__pycache__/`, and `CACHEDIR.TAG` caches on the next `eidx sync` (marking previously indexed cache files stale without touching disk). Check local tools and endpoints with `eidx doctor`.
 
 ### Quick search in Raycast
 
@@ -486,28 +486,32 @@ When the local reranker is available, it ranks results across machines together,
 
 **Privacy boundary.** Registered peers receive text, filters and optional semantic or visual query embeddings. A reference image’s bytes and path stay on the caller. Reranking can bring back up to 2,000 characters of evidence per Match and fetch 384 px JPEG previews for up to five visual slots. It skips rclone previews. Authorized callers can search the entire served Catalog and page through excerpts. Restrict Tailnet access. HTTP relies on the Tailnet for encryption. The server detects its address with `tailscale ip -4` or accepts `--bind <ip>:7742`. Prefer `--token-file` or environment variables to command-line secrets. Client `--token` stores a secret in `peers.json` (mode 0600) beside the Catalog. See [ADR 0016](docs/adr/0016-federated-tailnet-peer-search.md) for limits and trust assumptions.
 
-## Always-On Background Sync (`watch` & macOS `launchd`)
+## Always-On Background Sync (`watch`, macOS `launchd` & Linux `systemd`)
 
 Keep the local **Catalog** automatically fresh as new screenshots, PDFs, or recordings land:
 
 ```bash
-# Foreground, event-driven: FSEvents syncs only the changed Source ~2 s after a change,
+# Foreground, event-driven: FSEvents/inotify syncs only the changed Source ~2 s after a change,
 # with a full fallback pass every 5 min (covers Mac apps, Apple Photos and rclone). Clipstral starts on demand.
 eidx --visual watch
 
 # Or the old fixed-interval loop
 eidx --visual watch --poll --interval-secs 60
 
-# Or install a macOS LaunchAgent (WatchPaths + StartInterval + Homebrew PATH)
+# macOS: install a LaunchAgent (WatchPaths + StartInterval + Homebrew PATH)
 eidx --visual \
   --whisper-model ~/.local/share/everyindex/models/ggml-large-v3-turbo-q5_0.bin \
   launchd install --interval-secs 300
-
 eidx launchd status
 eidx launchd uninstall
+
+# Linux: install a systemd --user oneshot service + monotonic timer (`everyindex-sync.{service,timer}`)
+eidx systemd install --interval-secs 300
+eidx systemd status
+eidx systemd uninstall
 ```
 
-The LaunchAgent label is `com.everyindex.sync` (plist at `~/Library/LaunchAgents/com.everyindex.sync.plist`); use `eidx launchd print` to preview it without installing.
+On macOS, the LaunchAgent label is `com.everyindex.sync` (`~/Library/LaunchAgents/com.everyindex.sync.plist`; preview with `eidx launchd print`). On Linux, `eidx systemd` writes `~/.config/systemd/user/everyindex-sync.{service,timer}` (`Nice=10`, `IOSchedulingClass=idle`, non-overlapping `OnUnitInactiveSec`; preview with `eidx systemd print`). Both share the exact same Interpreter and local HTTP model flag forwarding.
 
 ---
 
