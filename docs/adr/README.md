@@ -34,6 +34,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0027](0027-cross-platform-http-rerank-and-embeddings.md) | Accepted | Optional loopback HTTP text reranking and OpenAI-compatible 1,024-dimensional embeddings on all platforms. | `src/interpreter/local_http.rs`, `src/interpreter/rerank/http.rs`, `src/interpreter/semantic.rs` |
 | [0028](0028-source-ignore-rules-and-excludes.md) | Accepted | `.eidxignore`, built-in cache skips (`node_modules`, `__pycache__`, `CACHEDIR.TAG`), and per-Source `--exclude` globs (Catalog v8). | `src/connector/ignore.rs`, `src/catalog/schema.rs`, `src/cli/source.rs` |
 | [0029](0029-pure-rust-opendocument-interpreters.md) | Accepted | Pure-Rust, bounded OpenDocument Interpreters (`.odt`, `.ods`, `.odp`) reusing `BoundedZip` and strict `quick-xml` streaming under `ItemMediaKind::Text`. | `src/interpreter/document/odf.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs` |
+| [0030](0030-cross-platform-http-visual-embeddings.md) | Accepted | Optional loopback HTTP multimodal visual embeddings (`--visual-url`, `--visual-model`) with bounded image data URLs and per-model visual vector isolation on all platforms. | `src/interpreter/visual.rs`, `src/catalog/search/visual.rs`, `src/cli/mod.rs` |
 
 ✎ = has an Amendments / Current State section.
 

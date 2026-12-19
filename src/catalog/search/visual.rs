@@ -10,6 +10,56 @@ use crate::interpreter::embedding_to_le_bytes;
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use std::collections::HashSet;
 
+const HTTP_VISUAL_INTERPRETER_NAME: &str = "http_visual";
+
+#[derive(Clone, Copy)]
+pub(super) enum VisualModelFilter<'a> {
+    /// Wire-compatible remote peer query with no visual model metadata.
+    Any,
+    /// Strict `(interpreter_name, interpreter_version)` match (including `+video-frames-v2`),
+    /// used for `http_visual` so switching `--visual-model` or backends never mixes vector spaces.
+    Exact { name: &'a str, version: &'a str },
+    /// Non-`http_visual` local interpreter (such as `clipstral_mlx` across presets): never mix
+    /// with `http_visual` embeddings while keeping Clipstral preset compatibility intact.
+    ExcludeHttpVisual,
+}
+
+impl<'a> VisualModelFilter<'a> {
+    pub(super) fn from_model(model: Option<(&'a str, &'a str)>) -> Self {
+        match model {
+            Some((name, version)) if name == HTTP_VISUAL_INTERPRETER_NAME => {
+                Self::Exact { name, version }
+            }
+            Some(_) => Self::ExcludeHttpVisual,
+            None => Self::Any,
+        }
+    }
+
+    fn append_predicate(self, predicate: &mut String, bound: &mut Vec<rusqlite::types::Value>) {
+        match self {
+            Self::Any => {}
+            Self::Exact { name, version } => {
+                predicate.push_str(
+                    " AND embeddings.interpreter_name = ? AND embeddings.interpreter_version IN (?, ?)",
+                );
+                bound.push(name.to_owned().into());
+                bound.push(version.to_owned().into());
+                bound.push(
+                    format!(
+                        "{version}+{}",
+                        crate::catalog::sync::VIDEO_VISUAL_PIPELINE_TAG
+                    )
+                    .into(),
+                );
+            }
+            Self::ExcludeHttpVisual => {
+                predicate.push_str(" AND embeddings.interpreter_name <> ?");
+                bound.push(HTTP_VISUAL_INTERPRETER_NAME.to_owned().into());
+            }
+        }
+    }
+}
+
 impl Catalog {
     // vec0 has one fixed dimension per table. An empty table cannot answer a query.
     pub(super) fn compatible_visual(&self, vector: &[f32]) -> Result<bool> {
@@ -32,15 +82,20 @@ impl Catalog {
         Ok(count.max(0) as usize)
     }
 
-    pub(super) fn active_embedding_count(&self, scope: SearchScope<'_>) -> Result<usize> {
+    pub(super) fn active_embedding_count(
+        &self,
+        scope: SearchScope<'_>,
+        model: Option<(&str, &str)>,
+    ) -> Result<usize> {
         let mut bound = Vec::new();
-        let scope = scope.predicate(&mut bound);
+        let mut predicate = scope.predicate(&mut bound);
+        VisualModelFilter::from_model(model).append_predicate(&mut predicate, &mut bound);
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT COUNT(*)
              FROM embeddings
              JOIN items ON items.id = embeddings.item_id
              JOIN sources ON sources.id = items.source_id
-             WHERE {scope}",
+             WHERE {predicate}",
         ))?;
         let count: i64 = stmt.query_row(params_from_iter(bound), |row| row.get(0))?;
         Ok(count.max(0) as usize)
@@ -50,6 +105,7 @@ impl Catalog {
         &self,
         normalized_query: &[f32],
         scope: SearchScope<'_>,
+        model: Option<(&str, &str)>,
         limit: usize,
         max_snippet_chars: usize,
         min_visual_similarity: f32,
@@ -62,7 +118,7 @@ impl Catalog {
         // newly replaced Interpretations.
         let _snapshot = ReadSnapshotGuard::begin(&self.conn)?;
 
-        let active = self.active_embedding_count(scope)?;
+        let active = self.active_embedding_count(scope, model)?;
         if active == 0 {
             return Ok(Vec::new());
         }
@@ -75,7 +131,8 @@ impl Catalog {
         let floor = f64::from(min_visual_similarity);
 
         let mut bound = vec![query_blob.into(), 0.into()];
-        let predicate = scope.predicate(&mut bound);
+        let mut predicate = scope.predicate(&mut bound);
+        VisualModelFilter::from_model(model).append_predicate(&mut predicate, &mut bound);
         let knn_sql = format!(
             r#"
             WITH knn AS (

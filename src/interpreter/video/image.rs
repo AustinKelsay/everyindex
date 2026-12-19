@@ -4,8 +4,10 @@
 use crate::interpreter::InterpreterError;
 #[cfg(target_os = "macos")]
 use crate::subprocess::MEDIA_PROBE_TIMEOUT;
-use crate::subprocess::{MEDIA_EXTRACT_TIMEOUT, run_command_with_timeout};
-use std::path::Path;
+use crate::subprocess::{
+    MEDIA_EXTRACT_TIMEOUT, run_command_with_timeout, run_command_with_timeout_and_stdout_cap,
+};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Default maximum width/height in pixels for bounded keyframe previews returned by `peek`.
@@ -133,16 +135,30 @@ pub fn render_bounded_image_jpeg(
     }
 }
 
+/// Prevents relative paths starting with `-` or containing `:` from being parsed as CLI flags
+/// or protocol prefixes by `ffmpeg -i` or `sips`.
+fn safe_media_input_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    Path::new(".").join(path)
+}
+
 fn render_bounded_image_jpeg_via_ffmpeg(
     path: &Path,
     clamped_dim: u32,
 ) -> Result<ExtractedKeyframe, InterpreterError> {
+    const MAX_RENDERED_JPEG_BYTES: usize = 4 * 1024 * 1024;
+    let safe_path = safe_media_input_path(path);
     let vf = format!(
         "scale='min({clamped_dim},iw)':'min({clamped_dim},ih)':force_original_aspect_ratio=decrease"
     );
 
     let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-v", "error", "-i"]).arg(path).args([
+    cmd.args(["-v", "error", "-i"]).arg(&safe_path).args([
         "-vf",
         &vf,
         "-frames:v",
@@ -155,15 +171,25 @@ fn render_bounded_image_jpeg_via_ffmpeg(
         "mjpeg",
         "pipe:1",
     ]);
-    let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
-        InterpreterError::VideoProcessing {
-            path: path.display().to_string(),
-            message: format!(
-                "failed to invoke ffmpeg for bounded image rendering: {}",
-                err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
-            ),
-        }
+    let output = run_command_with_timeout_and_stdout_cap(
+        &mut cmd,
+        MEDIA_EXTRACT_TIMEOUT,
+        MAX_RENDERED_JPEG_BYTES + 1,
+    )
+    .map_err(|err| InterpreterError::VideoProcessing {
+        path: path.display().to_string(),
+        message: format!(
+            "failed to invoke ffmpeg for bounded image rendering: {}",
+            err.with_missing_hint("install FFmpeg with `brew install ffmpeg`")
+        ),
     })?;
+
+    if output.stdout.len() > MAX_RENDERED_JPEG_BYTES {
+        return Err(InterpreterError::VideoProcessing {
+            path: path.display().to_string(),
+            message: format!("rendered JPEG image exceeds {MAX_RENDERED_JPEG_BYTES}-byte limit"),
+        });
+    }
 
     if !output.status.success() || output.stdout.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -205,11 +231,12 @@ fn render_bounded_image_jpeg_via_sips(
         .tempdir()?;
     let out_path = temp_dir.path().join("bounded.jpg");
 
+    let safe_path = safe_media_input_path(path);
     // Probe native dimensions first so we never upscale images smaller than clamped_dim.
     let mut probe_cmd = Command::new("sips");
     probe_cmd
         .args(["-g", "pixelWidth", "-g", "pixelHeight"])
-        .arg(path);
+        .arg(&safe_path);
     let should_downscale = run_command_with_timeout(&mut probe_cmd, MEDIA_PROBE_TIMEOUT)
         .ok()
         .filter(|o| o.status.success())
@@ -234,7 +261,7 @@ fn render_bounded_image_jpeg_via_sips(
     if should_downscale {
         cmd.args(["-Z", &clamped_dim.to_string()]);
     }
-    cmd.arg(path).arg("--out").arg(&out_path);
+    cmd.arg(&safe_path).arg("--out").arg(&out_path);
 
     let output = run_command_with_timeout(&mut cmd, MEDIA_EXTRACT_TIMEOUT).map_err(|err| {
         InterpreterError::VideoProcessing {

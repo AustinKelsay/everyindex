@@ -11,7 +11,7 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Parse once and send only the canonical serialization, avoiding differences between URL parsers.
 pub fn local_model_url(raw: &str) -> Result<Url, &'static str> {
     const INVALID: &str = "expected an HTTP(S) loopback URL (127.0.0.1, [::1] or localhost) without credentials or a fragment";
-    if raw.bytes().any(|b| b <= 0x20 || b == 0x7f)
+    if raw.chars().any(|c| c.is_control() || c.is_whitespace())
         || raw
             .split_once("://")
             .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())

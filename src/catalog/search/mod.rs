@@ -82,6 +82,8 @@ pub(crate) struct QueryVectors {
     pub semantic_embedding: Option<Vec<f32>>,
     pub semantic_model: Option<String>,
     pub visual_embedding: Option<Vec<f32>>,
+    // Catalog-local visual model identity (length-prefixed `name` + `version`). Never serialized.
+    pub visual_model: Option<String>,
     pub visual_only: bool,
     // Catalog-local identity. Never serialized.
     pub exclude: Option<i64>,
@@ -242,10 +244,15 @@ impl Catalog {
             if matches!(source, Embeddings::Provided(_)) && !self.compatible_visual(embedding)? {
                 return confident(Ok(Vec::new()));
             }
+            let visual_model = match source {
+                Embeddings::Local(visual) => visual.map(|v| (v.name(), v.version())),
+                Embeddings::Provided(v) => v.visual_scope(),
+            };
             let knn_limit = fetch_limit.saturating_add(usize::from(vectors.exclude.is_some()));
             let mut hits = self.search_visual_knn(
                 embedding,
                 query.scope(),
+                visual_model,
                 knn_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,
@@ -295,6 +302,12 @@ impl Catalog {
         let raw = visual.embed_query_image(prepared.embed_path())?;
         Ok(QueryVectors {
             visual_embedding: Some(l2_normalize_embedding(raw, visual.dimension())?),
+            visual_model: Some(format!(
+                "{}:{}{}",
+                visual.name().len(),
+                visual.name(),
+                visual.version()
+            )),
             visual_only: true,
             exclude,
             ..Default::default()

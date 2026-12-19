@@ -110,6 +110,8 @@ async function run(
   };
   if (!enableVisual) {
     delete env.EIDX_VISUAL;
+    delete env.EIDX_VISUAL_URL;
+    delete env.EIDX_VISUAL_MODEL;
     for (const key of Object.keys(env)) {
       if (key === "EIDX_CLIPSTRAL" || key.startsWith("EIDX_CLIPSTRAL_")) {
         delete env[key];

@@ -61,8 +61,9 @@ pub use video::{
     render_bounded_image_jpeg, sample_segment_frames, slice_video_segments,
 };
 pub use visual::{
-    CLIPSTRAL_EMBEDDING_DIM, VisualEmbeddingInterpreter, embedding_to_le_bytes,
-    l2_normalize_embedding,
+    CLIPSTRAL_EMBEDDING_DIM, HttpVisualEmbeddingInterpreter, MAX_VIDEO_BATCH_IMAGE_BYTES,
+    MAX_VISUAL_IMAGE_BYTES, VisualEmbeddingInterpreter, embedding_to_le_bytes,
+    l2_normalize_embedding, validate_visual_model,
 };
 
 use crate::connector::ItemMediaKind;

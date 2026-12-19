@@ -216,6 +216,14 @@ fn check_apple_contacts(access: Authorization) -> DoctorCheck {
 }
 
 fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
+    if cli.visual_url().is_some() {
+        return DoctorCheck {
+            name: "clipstral_helper".to_string(),
+            status: CheckStatus::Ok,
+            detail: "MLX helper unused with local HTTP visual embeddings".into(),
+            hint: None,
+        };
+    }
     let helper = cli
         .clipstral_helper
         .clone()
@@ -245,6 +253,81 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
             ),
         }
     }
+}
+
+fn check_visual_search(cli: &Cli) -> DoctorCheck {
+    let name = "visual_search".to_string();
+    if let Some(url) = cli.visual_url() {
+        return http_model_check(
+            name,
+            "visual embeddings",
+            everyindex::interpreter::HttpVisualEmbeddingInterpreter::probe(url, cli.visual_model())
+                .is_ok(),
+            "Check the loopback --visual-url and use a 1024-dimensional --visual-model.",
+        );
+    }
+    if cli.clipstral_cmd.is_some() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "custom EIDX_CLIPSTRAL_CMD configured".into(),
+            hint: None,
+        };
+    }
+    if cli.visual || cli.clipstral_helper.is_some() {
+        if !everyindex::interpreter::helper_platform_supported(
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        ) {
+            return DoctorCheck {
+                name,
+                status: CheckStatus::Warn,
+                detail: "Clipstral MLX needs Apple Silicon".into(),
+                hint: Some(
+                    "Configure --visual-url for local HTTP multimodal visual embeddings on this host."
+                        .into(),
+                ),
+            };
+        }
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "Clipstral MLX enabled".into(),
+            hint: None,
+        };
+    }
+    DoctorCheck {
+        name,
+        status: CheckStatus::Ok,
+        detail: "off (pass --visual or --visual-url to enable)".into(),
+        hint: None,
+    }
+}
+
+fn check_uv_binary(cli: &Cli) -> DoctorCheck {
+    let mlx_supported = everyindex::interpreter::helper_platform_supported(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    let mlx_unused = !mlx_supported
+        || (cli.visual_url().is_some()
+            && (!cli.rerank_enabled()
+                || cli.rerank_url().is_some()
+                || std::env::var_os("EIDX_RERANK_CMD").is_some_and(|v| !v.is_empty())));
+    if mlx_unused {
+        return DoctorCheck {
+            name: "uv".to_string(),
+            status: CheckStatus::Ok,
+            detail: "unused without MLX helpers".into(),
+            hint: None,
+        };
+    }
+    check_binary(
+        "uv",
+        Path::new("uv"),
+        &["--version"],
+        "Install uv for the local Clipstral MLX visual helper: `brew install uv`.",
+    )
 }
 
 fn check_query_log(cli: &Cli) -> DoctorCheck {
@@ -918,13 +1001,9 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
             &["-version"],
             "Install FFmpeg (includes ffprobe) for video duration probing: `brew install ffmpeg`.",
         ),
-        check_binary(
-            "uv",
-            Path::new("uv"),
-            &["--version"],
-            "Install uv for the local Clipstral MLX visual helper: `brew install uv`.",
-        ),
+        check_uv_binary(cli),
         check_clipstral_helper(cli),
+        check_visual_search(cli),
         check_rerank_helper(cli),
         check_rerank_model(cli),
         check_query_log(cli),

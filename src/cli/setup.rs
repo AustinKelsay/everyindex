@@ -384,7 +384,9 @@ impl SetupPlan {
                 everyindex::interpreter::RERANK_MODEL_DOWNLOAD_MB
             ))?;
         }
-        if cli.visual || cli.clipstral_cmd.is_some() || cli.clipstral_helper.is_some() {
+        if cli.visual_url().is_some() {
+            ui.show("Visual Sync sends bounded images and video frames to the configured local HTTP visual embedding server.")?;
+        } else if cli.visual || cli.clipstral_cmd.is_some() || cli.clipstral_helper.is_some() {
             ui.show("First visual Sync may download helper dependencies and model weights.")?;
         }
         Ok(())

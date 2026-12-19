@@ -113,6 +113,7 @@ impl Search {
         }
         let vectors = QueryVectors {
             visual_embedding: validate(self.visual_embedding)?,
+            visual_model: None,
             semantic_embedding: validate(self.semantic_embedding)?,
             semantic_model: self.semantic_model,
             visual_only: self.visual_only,
