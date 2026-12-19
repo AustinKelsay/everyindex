@@ -2,8 +2,9 @@
 //! extension, hashes content for change detection. Strictly read-only.
 
 use crate::connector::{
-    Connector, ConnectorError, DocumentFormat, ItemMediaKind, MaterializedItem, ScanError,
-    ScannedItem, SourceKind, is_explicit_plain_text_extension,
+    Connector, ConnectorError, DocumentFormat, EIDXIGNORE_FILE_NAME, IgnoreMatcher, ItemMediaKind,
+    MaterializedItem, ScanError, ScannedItem, SourceKind, has_valid_cachedir_tag,
+    is_explicit_plain_text_extension,
 };
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -14,11 +15,20 @@ use walkdir::{DirEntry, WalkDir};
 
 pub struct LocalFolderConnector {
     root: PathBuf,
+    excludes: Vec<String>,
 }
 
 impl LocalFolderConnector {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            excludes: Vec::new(),
+        }
+    }
+
+    pub fn with_excludes(mut self, excludes: Vec<String>) -> Self {
+        self.excludes = excludes;
+        self
     }
 
     pub fn classify_extension(path: &Path) -> Option<ItemMediaKind> {
@@ -74,14 +84,14 @@ impl Connector for LocalFolderConnector {
             return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
         }
         let canonical_root = std::fs::canonicalize(&self.root)?;
+        let mut matcher = IgnoreMatcher::new(&self.excludes);
         let mut items = Vec::new();
         let mut errors = Vec::new();
 
-        for entry_res in WalkDir::new(&canonical_root)
+        let mut iter = WalkDir::new(&canonical_root)
             .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !is_hidden(e))
-        {
+            .into_iter();
+        while let Some(entry_res) = iter.next() {
             let entry = match entry_res {
                 Ok(e) => e,
                 Err(err) => {
@@ -96,10 +106,63 @@ impl Connector for LocalFolderConnector {
                     continue;
                 }
             };
-            if !entry.file_type().is_file() {
+            if entry.depth() == 0 {
+                if let Err(err) = matcher.load_eidxignore_in(entry.path(), "") {
+                    errors.push(ScanError {
+                        locator: entry
+                            .path()
+                            .join(EIDXIGNORE_FILE_NAME)
+                            .to_string_lossy()
+                            .into_owned(),
+                        message: format!("failed to read {EIDXIGNORE_FILE_NAME}: {err}"),
+                    });
+                }
+                continue;
+            }
+            if is_hidden(&entry) {
+                if entry.file_type().is_dir() {
+                    iter.skip_current_dir();
+                }
                 continue;
             }
             let path = entry.path();
+            let relative_path = path
+                .strip_prefix(&canonical_root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            if entry.file_type().is_dir() {
+                matcher.enter_dir(&relative_path);
+                if has_valid_cachedir_tag(path) {
+                    matcher.mark_cachedir(&relative_path);
+                }
+                if matcher.can_prune_dir(&relative_path) {
+                    iter.skip_current_dir();
+                    continue;
+                }
+                if let Err(err) = matcher.load_eidxignore_in(path, &relative_path) {
+                    errors.push(ScanError {
+                        locator: path
+                            .join(EIDXIGNORE_FILE_NAME)
+                            .to_string_lossy()
+                            .into_owned(),
+                        message: format!("failed to read {EIDXIGNORE_FILE_NAME}: {err}"),
+                    });
+                }
+                continue;
+            }
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            if let Some(parent_rel) = relative_path.rsplit_once('/').map(|(p, _)| p) {
+                matcher.enter_dir(parent_rel);
+            } else {
+                matcher.enter_dir("");
+            }
+            if matcher.is_ignored(&relative_path, false) {
+                continue;
+            }
             let Some(media_kind) = Self::classify_extension(path) else {
                 continue;
             };
@@ -120,12 +183,6 @@ impl Connector for LocalFolderConnector {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_nanos() as i64)
                 .unwrap_or(0);
-
-            let relative_path = path
-                .strip_prefix(&canonical_root)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .replace('\\', "/");
 
             items.push(ScannedItem {
                 locator: path.to_string_lossy().into_owned(),

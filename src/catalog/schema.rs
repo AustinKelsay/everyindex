@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 7;
+pub const CURRENT_SCHEMA_VERSION: i64 = 8;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS sources (
     root_locator TEXT NOT NULL UNIQUE,
     created_at_ms INTEGER NOT NULL,
     last_synced_at_ms INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS source_excludes (
+    source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    pattern TEXT NOT NULL,
+    PRIMARY KEY (source_id, position)
 );
 
 CREATE TABLE IF NOT EXISTS items (
@@ -315,7 +322,16 @@ pub(super) fn initialize_schema_if_needed(conn: &Connection) -> rusqlite::Result
         [],
         |row| row.get(0),
     )?;
-    if version >= CURRENT_SCHEMA_VERSION && has_items_table && has_mail_metadata_coverage {
+    let has_source_excludes: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'source_excludes')",
+        [],
+        |row| row.get(0),
+    )?;
+    if version >= CURRENT_SCHEMA_VERSION
+        && has_items_table
+        && has_mail_metadata_coverage
+        && has_source_excludes
+    {
         return Ok(());
     }
     conn.execute_batch(SCHEMA_SQL)?;

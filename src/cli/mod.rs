@@ -858,6 +858,23 @@ pub enum SourceCommands {
         /// Source connector kind (default: local)
         #[arg(long, value_enum, default_value_t = CliSourceKind::Local)]
         kind: CliSourceKind,
+        /// Repeatable gitignore-style glob pattern to exclude during Sync (local, icloud-drive, rclone)
+        #[arg(long = "exclude", value_name = "GLOB")]
+        exclude: Vec<String>,
+    },
+    /// Inspect or update per-Source --exclude glob patterns (never touches files on disk)
+    Exclude {
+        /// Registered Source name
+        name: String,
+        /// Add one or more gitignore-style exclude patterns
+        #[arg(long = "add", value_name = "GLOB", conflicts_with = "clear")]
+        add: Vec<String>,
+        /// Remove one or more stored exclude patterns
+        #[arg(long = "remove", value_name = "GLOB", conflicts_with = "clear")]
+        remove: Vec<String>,
+        /// Clear all stored exclude patterns for this Source
+        #[arg(long, default_value_t = false)]
+        clear: bool,
     },
     /// List registered Sources
     List,

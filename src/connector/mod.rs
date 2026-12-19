@@ -12,6 +12,7 @@ pub mod contacts;
 mod eventkit;
 pub(crate) mod ical;
 pub mod icloud;
+pub mod ignore;
 pub mod local;
 mod native;
 mod participants;
@@ -33,6 +34,11 @@ pub use browser::{BROWSER_SCHEME, BrowserConnector, BrowserFamily, DiscoveredBro
 pub use calendar::{CALENDAR_SCHEME, CalendarConnector};
 pub use contacts::{CONTACTS_SCHEME, ContactsConnector};
 pub use icloud::IcloudDriveConnector;
+pub use ignore::{
+    CACHEDIR_TAG_FILE_NAME, CACHEDIR_TAG_SIGNATURE, DEFAULT_IGNORED_DIRS, EIDXIGNORE_FILE_NAME,
+    IgnoreMatcher, MAX_EXCLUDE_PATTERNS_PER_SOURCE, has_valid_cachedir_tag,
+    validate_exclude_pattern,
+};
 pub use local::LocalFolderConnector;
 pub use rclone::{RCLONE_SCHEME, RcloneConnector};
 pub use reminders::{REMINDERS_SCHEME, RemindersConnector};
@@ -77,6 +83,13 @@ impl SourceKind {
             SourceKind::Browser => "browser",
             SourceKind::Rclone => "rclone",
         }
+    }
+
+    pub fn supports_excludes(&self) -> bool {
+        matches!(
+            self,
+            SourceKind::LocalFolder | SourceKind::IcloudDrive | SourceKind::Rclone
+        )
     }
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -261,6 +274,8 @@ pub struct Source {
     pub root_locator: String,
     pub created_at_ms: i64,
     pub last_synced_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_patterns: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

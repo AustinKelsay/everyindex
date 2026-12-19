@@ -663,7 +663,7 @@ fn v6_catalog_with_decoded_controls_backfills_without_rewriting_interpretations_
     let uv: i64 = raw
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(uv, 7);
+    assert_eq!(uv, everyindex::catalog::CURRENT_SCHEMA_VERSION);
     let after_interps: Vec<(i64, String, String, i64)> = raw
         .prepare("SELECT id, kind, content, created_at_ms FROM interpretations ORDER BY id")
         .unwrap()

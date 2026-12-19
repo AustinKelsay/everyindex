@@ -73,8 +73,19 @@ pub(super) fn query_source_stats(conn: &Connection) -> Result<Vec<SourceStats>> 
             decisions: count(12)?,
         })
     })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(CatalogError::from)
+    let mut stats = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(CatalogError::from)?;
+    drop(stmt);
+    if !stats.is_empty() {
+        let mut by_source = super::load_all_source_excludes(conn)?;
+        for row in &mut stats {
+            if let Some(pats) = by_source.remove(&row.source.id) {
+                row.source.exclude_patterns = pats;
+            }
+        }
+    }
+    Ok(stats)
 }
 
 fn wal_path_for(db: &Path) -> PathBuf {

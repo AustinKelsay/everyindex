@@ -6,8 +6,8 @@
 //! iCloud downloads (ADR 0002).
 
 use crate::connector::{
-    Connector, ConnectorError, LocalFolderConnector, MaterializedItem, ScanError, ScannedItem,
-    SourceKind,
+    Connector, ConnectorError, EIDXIGNORE_FILE_NAME, IgnoreMatcher, LocalFolderConnector,
+    MaterializedItem, ScanError, ScannedItem, SourceKind, has_valid_cachedir_tag,
 };
 use std::collections::HashMap;
 use std::fs::Metadata;
@@ -22,11 +22,20 @@ pub const SF_DATALESS: u32 = 0x4000_0000;
 
 pub struct IcloudDriveConnector {
     root: PathBuf,
+    excludes: Vec<String>,
 }
 
 impl IcloudDriveConnector {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            excludes: Vec::new(),
+        }
+    }
+
+    pub fn with_excludes(mut self, excludes: Vec<String>) -> Self {
+        self.excludes = excludes;
+        self
     }
 
     /// Default macOS iCloud Drive root (`~/Library/Mobile Documents/com~apple~CloudDocs`).
@@ -132,14 +141,14 @@ impl Connector for IcloudDriveConnector {
             return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
         }
         let canonical_root = std::fs::canonicalize(&self.root)?;
+        let mut matcher = IgnoreMatcher::new(&self.excludes);
         let mut by_locator: HashMap<String, ScannedItem> = HashMap::new();
         let mut errors = Vec::new();
 
-        for entry_res in WalkDir::new(&canonical_root)
+        let mut iter = WalkDir::new(&canonical_root)
             .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| e.depth() == 0 || should_visit_entry(e))
-        {
+            .into_iter();
+        while let Some(entry_res) = iter.next() {
             let entry = match entry_res {
                 Ok(e) => e,
                 Err(err) => {
@@ -154,10 +163,54 @@ impl Connector for IcloudDriveConnector {
                     continue;
                 }
             };
-            if !entry.file_type().is_file() {
+            if entry.depth() == 0 {
+                if let Err(err) = matcher.load_eidxignore_in(entry.path(), "") {
+                    errors.push(ScanError {
+                        locator: entry
+                            .path()
+                            .join(EIDXIGNORE_FILE_NAME)
+                            .to_string_lossy()
+                            .into_owned(),
+                        message: format!("failed to read {EIDXIGNORE_FILE_NAME}: {err}"),
+                    });
+                }
+                continue;
+            }
+            if !should_visit_entry(&entry) {
+                if entry.file_type().is_dir() {
+                    iter.skip_current_dir();
+                }
                 continue;
             }
             let path = entry.path();
+            if entry.file_type().is_dir() {
+                let rel_dir = path
+                    .strip_prefix(&canonical_root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                matcher.enter_dir(&rel_dir);
+                if has_valid_cachedir_tag(path) {
+                    matcher.mark_cachedir(&rel_dir);
+                }
+                if matcher.can_prune_dir(&rel_dir) {
+                    iter.skip_current_dir();
+                    continue;
+                }
+                if let Err(err) = matcher.load_eidxignore_in(path, &rel_dir) {
+                    errors.push(ScanError {
+                        locator: path
+                            .join(EIDXIGNORE_FILE_NAME)
+                            .to_string_lossy()
+                            .into_owned(),
+                        message: format!("failed to read {EIDXIGNORE_FILE_NAME}: {err}"),
+                    });
+                }
+                continue;
+            }
+            if !entry.file_type().is_file() {
+                continue;
+            }
             let file_name = entry.file_name().to_string_lossy();
             let metadata = match entry.metadata() {
                 Ok(m) => m,
@@ -195,6 +248,10 @@ impl Connector for IcloudDriveConnector {
                 } else {
                     format!("{rel_parent}/{logical_name}")
                 };
+                matcher.enter_dir(&rel_parent);
+                if matcher.is_ignored(&relative_path, false) {
+                    continue;
+                }
                 // Use the logical file path as the stable locator so eviction/download cycles
                 // preserve item_id and stored Decisions instead of minting duplicate items.
                 let locator = logical_path.to_string_lossy().into_owned();
@@ -219,14 +276,22 @@ impl Connector for IcloudDriveConnector {
                 continue;
             }
 
-            let Some(media_kind) = LocalFolderConnector::classify_extension(path) else {
-                continue;
-            };
             let relative_path = path
                 .strip_prefix(&canonical_root)
                 .unwrap_or(path)
                 .to_string_lossy()
                 .replace('\\', "/");
+            if let Some(parent_rel) = relative_path.rsplit_once('/').map(|(p, _)| p) {
+                matcher.enter_dir(parent_rel);
+            } else {
+                matcher.enter_dir("");
+            }
+            if matcher.is_ignored(&relative_path, false) {
+                continue;
+            }
+            let Some(media_kind) = LocalFolderConnector::classify_extension(path) else {
+                continue;
+            };
             let locator = path.to_string_lossy().into_owned();
 
             let scanned = if Self::is_dataless_metadata(&metadata) {

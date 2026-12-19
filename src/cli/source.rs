@@ -457,9 +457,49 @@ fn add_source_with_cli_kind(
 
 pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceCommands) -> CliResult {
     match command {
-        SourceCommands::Add { root, name, kind } => {
-            let source =
+        SourceCommands::Add {
+            root,
+            name,
+            kind,
+            exclude,
+        } => {
+            let source_kind: SourceKind = (*kind).into();
+            if !exclude.is_empty() {
+                if !source_kind.supports_excludes() {
+                    return Err(format!(
+                        "--exclude is only supported for local, icloud-drive, and rclone Sources (got {source_kind})"
+                    )
+                    .into());
+                }
+                let mut deduped = Vec::with_capacity(exclude.len());
+                for pat in exclude {
+                    let clean = everyindex::connector::validate_exclude_pattern(pat)?;
+                    if !deduped.contains(&clean) {
+                        deduped.push(clean);
+                    }
+                }
+                if deduped.len() > everyindex::connector::MAX_EXCLUDE_PATTERNS_PER_SOURCE {
+                    return Err(format!(
+                        "at most {} --exclude patterns are allowed per Source",
+                        everyindex::connector::MAX_EXCLUDE_PATTERNS_PER_SOURCE
+                    )
+                    .into());
+                }
+            }
+            let existing_before = catalog.list_sources()?;
+            let mut source =
                 add_source_with_cli_kind(catalog, *kind, root.as_deref(), name.as_deref())?;
+            if !exclude.is_empty() {
+                let already_existed = existing_before.iter().any(|s| s.id == source.id);
+                if already_existed {
+                    return Err(format!(
+                        "source '{}' is already registered; update its excludes with `eidx source exclude {} --add ...`",
+                        source.name, source.name
+                    )
+                    .into());
+                }
+                source.exclude_patterns = catalog.add_source_excludes(&source.name, exclude)?;
+            }
             if source.kind == SourceKind::Reminders {
                 eprintln!("{}", everyindex::connector::reminders::PRIVACY_NOTE);
             }
@@ -478,6 +518,9 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                     "Registered source '{}' ({}) -> {}",
                     source.name, source.kind, source.root_locator
                 );
+                if !source.exclude_patterns.is_empty() {
+                    println!("Excludes: {}", source.exclude_patterns.join(", "));
+                }
                 if !matches!(
                     source.kind,
                     SourceKind::Contacts | SourceKind::Calendar | SourceKind::Reminders
@@ -489,6 +532,36 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                 }
             }
         }
+        SourceCommands::Exclude {
+            name,
+            add,
+            remove,
+            clear,
+        } => {
+            let patterns = if *clear {
+                catalog.clear_source_excludes(name)?
+            } else if !add.is_empty() || !remove.is_empty() {
+                catalog.update_source_excludes(name, add, remove)?
+            } else {
+                catalog.get_source_excludes(name)?
+            };
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "source": name,
+                        "exclude_patterns": patterns,
+                    }))?
+                );
+            } else if patterns.is_empty() {
+                println!("Source '{name}' has no custom --exclude patterns.");
+            } else {
+                println!("Excludes for '{name}':");
+                for pat in &patterns {
+                    println!("  {pat}");
+                }
+            }
+        }
         SourceCommands::List => {
             let sources = catalog.list_sources()?;
             if cli.json {
@@ -497,7 +570,17 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                 println!("No sources registered.");
             } else {
                 for s in sources {
-                    println!("{} [{}] {}", s.name, s.kind, s.root_locator);
+                    if s.exclude_patterns.is_empty() {
+                        println!("{} [{}] {}", s.name, s.kind, s.root_locator);
+                    } else {
+                        println!(
+                            "{} [{}] {} (excludes: {})",
+                            s.name,
+                            s.kind,
+                            s.root_locator,
+                            s.exclude_patterns.join(", ")
+                        );
+                    }
                 }
             }
         }
