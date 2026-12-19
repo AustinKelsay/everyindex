@@ -47,7 +47,7 @@ flowchart TB
         CLI["eidx CLI (src/main.rs)"]
         MCP["Mcp: eidx mcp serve"]
         PEER["Peer HTTP (src/peer/)"]
-        BG["eidx watch / Launchd"]
+        BG["eidx watch / Launchd / systemd"]
         EVAL["eidx-eval (src/bin/eidx_eval.rs)"]
     end
     L1 -- "scan · materialize" --> CAT
@@ -60,7 +60,7 @@ flowchart TB
     EVAL -- "temporary Catalog + live Agent runs" --> MCP
 ```
 
-`src/main.rs` + `src/cli/` (`mod.rs`, `setup.rs`, `setup/`, `service.rs`, `source.rs`, `query.rs`, `peer.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the eight always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `peer`, `query_log`, `launchd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
+`src/main.rs` + `src/cli/` (`mod.rs`, `setup.rs`, `setup/`, `service.rs`, `source.rs`, `query.rs`, `peer.rs`, `query_log.rs`, `mcp.rs`, `doctor.rs`, `maintenance.rs`) form a thin CLI shell: they parse flags, build an `InterpreterSuite` (and an `OllamaClefInterpreter` for `triage` and `mcp serve`), and call the Modules below. Behaviour belongs in a Module, never in `src/cli/`. `src/lib.rs` (crate `everyindex`) declares the nine always-compiled public Modules (`catalog`, `connector`, `interpreter`, `mcp`, `peer`, `query_log`, `launchd`, `systemd`, `watch`), the feature-gated `eval` Module (`--features eval`, keeping `cargo build --bin eidx` fast and lean), plus the crate-private `subprocess` timeout/process-group helper.
 
 `eidx setup` dispatches before the CLI opens a writable Catalog. Discovery shares Doctor’s fixed-store checks and uses `Catalog::inspect_sources` to read registrations without updating SQLite shared memory. A prompt Adapter drives Source selection and review. Only the interactive connection prompt reads peer registrations and Tailscale status. Dry runs skip both, keeping machine identities out of diagnostics. The wizard stages environment-variable names and normalized origins in a `RegistrationPlan`. It previews only new entries and checks the original registry under the write lock before one atomic replacement. Selecting peers alone creates no Catalog. Only confirmation allows registration, Sync, or service installation. The wizard uses the same job renderers and MCP configuration output as the explicit commands. Tests in `src/cli/setup/tests.rs` and `tests/setup_e2e.rs` cover scripted prompts, service recovery, and read-only subprocess behavior.
 
@@ -191,14 +191,16 @@ Only `peer discover --check` runs parallel health requests against online candid
 - **Consumer:** `evals/hillclimb/from_query_log.py` (tests: `evals/hillclimb/test_from_query_log.py`).
 - **Tests:** `query_log_e2e.rs`.
 
-### Launchd (`src/launchd.rs`) and `eidx watch`
+### Background Sync (`src/launchd.rs`, `src/systemd.rs`) and `eidx watch`
 
-- **Interface:** `LaunchdConfig`, `validate_launchd_label`, `render_launchd_plist`, `write_launchd_plist` / `remove_launchd_plist`, `launchd_load` / `launchd_unload` / `launchd_status` (`LaunchdStatus`), `default_plist_path`, `default_log_paths_for_catalog`, `default_launchd_path_env`. Defaults: label `com.everyindex.sync` (`DEFAULT_LAUNCHD_LABEL`), `StartInterval` 300 s, `ThrottleInterval` 30 s.
+- **Interface (`launchd`):** `LaunchdConfig`, `validate_launchd_label`, `render_launchd_plist`, `write_launchd_plist` / `remove_launchd_plist`, `launchd_load` / `launchd_unload` / `launchd_status` (`LaunchdStatus`), `default_plist_path`, `default_log_paths_for_catalog`, `default_launchd_path_env`. Defaults: label `com.everyindex.sync` (`DEFAULT_LAUNCHD_LABEL`), `StartInterval` 300 s, `ThrottleInterval` 30 s.
+- **Interface (`systemd`):** `SystemdSyncConfig`, `SystemdSyncStatus`, `SystemdUninstallResult`, `validate_unit_prefix`, `quote_systemd_args`, `render_sync_service`, `render_sync_timer`, `default_unit_dir`, `unit_paths`, `default_sync_installed`, `install_sync_units`, `uninstall_sync_units`, `sync_timer_status`, `load_sync_timer`, `unit_active`. Defaults: unit prefix `everyindex-sync` (`DEFAULT_SYSTEMD_UNIT_PREFIX`), monotonic `OnBootSec=2min`, `OnUnitInactiveSec` 300 s (ADR 0026).
 - **Implementation:**
-  - The plist uses `WatchPaths` for local/iCloud Sources and `StartInterval` as a fallback. Arguments are strictly XML-escaped and forward the Owner's Interpreter flags. Logs go to `<catalog_dir>/logs/`.
+  - On macOS, `eidx launchd` writes a `WatchPaths` + `StartInterval` LaunchAgent plist with XML-escaped arguments and `<catalog_dir>/logs/`.
+  - On Linux, `eidx systemd` (and `eidx setup`) writes a paired `Type=oneshot` `.service` (`Nice=10`, `IOSchedulingClass=idle`, double-quoted `Environment="PATH=..."`, directive-safe quoted `ExecStart`) and monotonic `.timer` (`OnBootSec=2min`, `OnUnitInactiveSec=<interval>s`) under `~/.config/systemd/user/` so Sync runs never overlap and logs stream cleanly to `journalctl --user`.
   - `eidx watch` runs the same incremental Sync, triggered by filesystem events. `src/watch.rs` holds the pure `WatchScheduler`: it maps changed paths to Sources (the longest root wins), ignores the Catalog file, its sidecars, and its `logs/`, and debounces (default 2 s, capped at `max_delay` so files that keep changing still sync). It also fires a fallback full pass (default 300 s) that covers Apple Photos, `rclone`, and missed events. `FsEventWatcher` is the thin `notify` Adapter (FSEvents on macOS); a root that cannot be watched is skipped with a notice. `run_watch_loop` owns the orchestration (initial pass, event and fallback passes, polling fallback), and `src/cli/source.rs` only runs and prints each `WatchPass`. `--poll` keeps the fixed-interval loop (default 60 s), and `eidx watch` falls back to polling when no Source root can emit events. It builds the `InterpreterSuite` once and reconnects to Clipstral on demand after idle expiry. There is no separate pipeline. Each `--json` tick carries `trigger` (`initial`, `events`, or `interval`).
-- **Test seams:** `--plist-path` + `--no-load`, `eidx watch --max-runs N` (with `--poll --interval-secs 0`, or `--debounce-ms` for short event windows), and `WatchScheduler`'s injected `Instant`s.
-- **Tests:** `watch_and_launchd.rs`, `wave6_watch_events_e2e.rs`, `cli_e2e.rs`, `watch::tests`.
+- **Test seams:** `--plist-path` + `--no-load`, `--unit-dir` + `--no-load` / `--no-unload`, `eidx watch --max-runs N` (with `--poll --interval-secs 0`, or `--debounce-ms` for short event windows), and `WatchScheduler`'s injected `Instant`s.
+- **Tests:** `watch_and_launchd.rs`, `systemd_sync_e2e.rs`, `wave6_watch_events_e2e.rs`, `cli_e2e.rs`, `watch::tests`, `systemd::tests`.
 
 ### Eval (`src/eval/`, binary `src/bin/eidx_eval.rs`, feature `eval`)
 

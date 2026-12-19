@@ -93,7 +93,7 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
                 .is_file(),
         ),
         #[cfg(not(target_os = "macos"))]
-        background_installed: None,
+        background_installed: Some(everyindex::systemd::default_sync_installed()),
     })
 }
 
@@ -152,7 +152,7 @@ impl Discovery {
         if let Some(background) = self.background_installed {
             writeln!(
                 text,
-                "Background Sync (launchd) — {}",
+                "Background Sync ({MANAGER}) — {}",
                 installed(background)
             )
             .unwrap();
@@ -265,8 +265,7 @@ impl SetupPlan {
         plan.choose_sources(discovery, ui)?;
         if !plan.additions.is_empty() || !discovery.existing.is_empty() {
             plan.sync = ui.confirm("Run Sync now for all Sources?")?;
-            #[cfg(target_os = "macos")]
-            if ui.confirm("Set up background Sync with launchd?")? {
+            if ui.confirm(&format!("Set up background Sync with {MANAGER}?"))? {
                 let job = PlannedJob::background(
                     cli,
                     plan.sources(discovery).map(|(kind, root, _)| (kind, root)),

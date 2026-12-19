@@ -28,6 +28,7 @@ use everyindex::interpreter::{
     VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
 use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
+use everyindex::systemd::DEFAULT_SYSTEMD_INTERVAL_SECS;
 use std::path::{Path, PathBuf};
 
 pub type CliResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -402,6 +403,11 @@ pub enum Commands {
         #[command(subcommand)]
         command: LaunchdCommands,
     },
+    /// Generate and manage a Linux systemd --user timer for automatic background Catalog sync
+    Systemd {
+        #[command(subcommand)]
+        command: SystemdCommands,
+    },
     /// Search the Catalog and return compact Matches (lexical, hybrid RRF visual, reference image, or Decision filters)
     Search(SearchArgs),
     /// Inspect a single Match locator (or locator#start_ms-end_ms) with bounded excerpts, keyframe, or Decisions
@@ -690,6 +696,63 @@ pub enum LaunchdCommands {
         /// Remove the plist file without calling launchctl bootout
         #[arg(long, default_value_t = false)]
         no_load: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct SystemdSyncArgs {
+    /// Sync only the named Source
+    #[arg(long)]
+    pub source: Option<String>,
+    /// Periodic sync interval in seconds after the previous run finishes (default: 300)
+    #[arg(long, default_value_t = DEFAULT_SYSTEMD_INTERVAL_SECS)]
+    pub interval_secs: u64,
+    /// Video Segment window duration in seconds
+    #[arg(long)]
+    pub segment_window_secs: Option<u64>,
+    /// Systemd unit prefix without .service/.timer (default: everyindex-sync)
+    #[arg(long)]
+    pub unit_prefix: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SystemdCommands {
+    /// Print the generated systemd --user .service and .timer units without installing them
+    Print {
+        #[command(flatten)]
+        sync: SystemdSyncArgs,
+    },
+    /// Write the systemd --user .service and .timer units and enable the timer (unless --no-load)
+    Install {
+        #[command(flatten)]
+        sync: SystemdSyncArgs,
+        /// Override destination unit directory (default: ~/.config/systemd/user)
+        #[arg(long)]
+        unit_dir: Option<PathBuf>,
+        /// Write the unit files without calling systemctl --user
+        #[arg(long, default_value_t = false)]
+        no_load: bool,
+    },
+    /// Check whether the systemd --user Sync timer is installed, enabled, and active
+    Status {
+        /// Systemd unit prefix without .service/.timer (default: everyindex-sync)
+        #[arg(long)]
+        unit_prefix: Option<String>,
+        /// Override unit directory (default: ~/.config/systemd/user)
+        #[arg(long)]
+        unit_dir: Option<PathBuf>,
+    },
+    /// Disable the systemd --user timer (unless --no-unload) and remove both unit files
+    Uninstall {
+        /// Systemd unit prefix without .service/.timer (default: everyindex-sync)
+        #[arg(long)]
+        unit_prefix: Option<String>,
+        /// Override unit directory (default: ~/.config/systemd/user)
+        #[arg(long)]
+        unit_dir: Option<PathBuf>,
+        /// Remove the unit files without calling systemctl --user
+        #[arg(long, alias = "no-load", default_value_t = false)]
+        no_unload: bool,
     },
 }
 
@@ -1157,6 +1220,7 @@ pub fn run(cli: Cli) -> CliResult {
                 *no_load,
             );
         }
+        Commands::Systemd { command } => return source::run_systemd(&cli, command),
         Commands::Triage(args) => {
             if let Some(msg_source) = args.messages.as_deref() {
                 return query::run_triage_messages(&cli, args, msg_source);
@@ -1215,6 +1279,7 @@ pub fn run(cli: Cli) -> CliResult {
         | Commands::Helper { .. }
         | Commands::Doctor
         | Commands::Peer { .. }
+        | Commands::Systemd { .. }
         | Commands::QueryLog { .. }
         | Commands::Mark(_)
         | Commands::FetchRerankModel { .. }
