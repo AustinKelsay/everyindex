@@ -390,6 +390,29 @@ fn add_source_with_cli_kind(
                     "chat export source requires an export file or directory <ROOT> path".into(),
                 );
             }
+            crate::cli::CliSourceKind::AppleBooks => {
+                everyindex::connector::reading::default_apple_books_root()
+                    .ok_or(
+                        "could not resolve default macOS Apple Books directory; pass <ROOT> explicitly",
+                    )?
+                    .to_string_lossy()
+                    .into_owned()
+            }
+            crate::cli::CliSourceKind::Kindle | crate::cli::CliSourceKind::Highlights => {
+                return Err(
+                    "reading highlights source requires a Kindle clippings file or export directory <ROOT> path"
+                        .into(),
+                );
+            }
+            crate::cli::CliSourceKind::Bookmarks
+            | crate::cli::CliSourceKind::Raindrop
+            | crate::cli::CliSourceKind::Pocket
+            | crate::cli::CliSourceKind::Instapaper => {
+                return Err(
+                    "bookmarks export source requires an .html/.csv file or directory <ROOT> path"
+                        .into(),
+                );
+            }
             _ => match source_kind {
                 SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
                     .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
@@ -495,10 +518,112 @@ fn add_source_with_cli_kind(
             .into());
         }
     }
+    let reading_platform = match cli_kind {
+        crate::cli::CliSourceKind::Kindle => {
+            Some(everyindex::connector::reading::ReadingPlatform::Kindle)
+        }
+        crate::cli::CliSourceKind::AppleBooks => {
+            Some(everyindex::connector::reading::ReadingPlatform::AppleBooks)
+        }
+        _ => None,
+    };
+    if let Some(platform) = reading_platform {
+        let canonical = std::fs::canonicalize(Path::new(&resolved_root)).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                format!(
+                    "permission denied reading {} path '{}': grant Full Disk Access (or read permissions) to the terminal/app running `eidx`",
+                    platform.display_name(),
+                    resolved_root
+                )
+            } else {
+                format!(
+                    "invalid {} path '{}': path does not exist",
+                    platform.display_name(),
+                    resolved_root
+                )
+            }
+        })?;
+        if !everyindex::connector::reading::matches_reading_platform(platform, &canonical) {
+            if matches!(
+                std::fs::read_dir(&canonical),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied
+            ) {
+                return Err(format!(
+                    "permission denied reading {} path '{}': grant Full Disk Access to the terminal/app running `eidx`",
+                    platform.display_name(),
+                    resolved_root
+                )
+                .into());
+            }
+            return Err(format!(
+                "invalid {} path '{}': no {} highlights found at that path",
+                platform.display_name(),
+                resolved_root,
+                platform.display_name()
+            )
+            .into());
+        }
+    } else if cli_kind == crate::cli::CliSourceKind::Highlights {
+        let canonical = std::fs::canonicalize(Path::new(&resolved_root)).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                format!("permission denied reading highlights path '{resolved_root}'")
+            } else {
+                format!("invalid highlights path '{resolved_root}': path does not exist")
+            }
+        })?;
+        if !everyindex::connector::reading::is_reading_root(&canonical) {
+            return Err(format!(
+                "invalid highlights path '{resolved_root}': no Apple Books or Kindle highlights found at that path"
+            )
+            .into());
+        }
+    }
+    let bookmark_format = match cli_kind {
+        crate::cli::CliSourceKind::Raindrop => {
+            Some(everyindex::connector::reading::BookmarkFormat::RaindropCsv)
+        }
+        crate::cli::CliSourceKind::Pocket => {
+            Some(everyindex::connector::reading::BookmarkFormat::PocketCsv)
+        }
+        crate::cli::CliSourceKind::Instapaper => {
+            Some(everyindex::connector::reading::BookmarkFormat::InstapaperCsv)
+        }
+        _ => None,
+    };
+    if let Some(fmt) = bookmark_format {
+        let canonical = std::fs::canonicalize(Path::new(&resolved_root)).map_err(|_| {
+            format!(
+                "invalid {} export path '{}': path does not exist",
+                fmt.display_name(),
+                resolved_root
+            )
+        })?;
+        if !everyindex::connector::reading::matches_bookmark_format(fmt, &canonical) {
+            return Err(format!(
+                "invalid {} export path '{}': no {} bookmark export found at that path",
+                fmt.display_name(),
+                resolved_root,
+                fmt.display_name()
+            )
+            .into());
+        }
+    } else if cli_kind == crate::cli::CliSourceKind::Bookmarks {
+        let canonical = std::fs::canonicalize(Path::new(&resolved_root)).map_err(|_| {
+            format!("invalid bookmarks export path '{resolved_root}': path does not exist")
+        })?;
+        if !everyindex::connector::reading::is_bookmark_export_root(&canonical) {
+            return Err(format!(
+                "invalid bookmarks export path '{resolved_root}': no Netscape HTML or bookmark CSV export found"
+            )
+            .into());
+        }
+    }
     let effective_name = name.or_else(|| {
         if explicit_root.is_none() {
             if used_thunderbird_default {
                 Some("thunderbird")
+            } else if cli_kind == crate::cli::CliSourceKind::AppleBooks {
+                Some("apple-books")
             } else {
                 browser_family.map(BrowserFamily::slug)
             }

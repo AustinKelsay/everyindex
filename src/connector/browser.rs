@@ -1150,6 +1150,22 @@ impl NativeSource for BrowserConnector {
     }
 
     fn load(&self) -> Result<Inventory, ConnectorError> {
+        let root_meta = fs::symlink_metadata(&self.root)?;
+        if root_meta.file_type().is_symlink() {
+            return Err(ConnectorError::Io(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "refusing to follow symlinked Browser root",
+            )));
+        }
+        let prefix = format!("{BROWSER_SCHEME}{}", native::root_id(&self.root)?);
+        if root_meta.is_file() {
+            if super::reading::is_bookmark_export_root(&self.root) {
+                return super::reading::load_bookmark_inventory(&self.root, prefix);
+            }
+            return Err(ConnectorError::InvalidRoot(
+                "no local bookmarks, history, or portable bookmark exports found".into(),
+            ));
+        }
         let mut pages = Pages::default();
         let mut found = false;
         for name in [
@@ -1200,11 +1216,13 @@ impl NativeSource for BrowserConnector {
             }
         }
         if !found {
+            if super::reading::is_bookmark_export_root(&self.root) {
+                return super::reading::load_bookmark_inventory(&self.root, prefix);
+            }
             return Err(ConnectorError::InvalidRoot(
                 "no local bookmarks or history in browser profile".into(),
             ));
         }
-        let prefix = format!("{BROWSER_SCHEME}{}", native::root_id(&self.root)?);
         let mut inventory = Inventory::default();
         for (url, page) in pages.0 {
             let domain = url.host_str().unwrap();

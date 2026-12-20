@@ -21,6 +21,7 @@ pub mod reminders;
 pub use participants::{Participant, ParticipantRole, Participants};
 pub(crate) use participants::{name_key, normalize_handle};
 pub mod rclone;
+pub mod reading;
 mod sqlite_ro;
 
 pub use apple_mail::{
@@ -107,12 +108,13 @@ impl SourceKind {
             "apple_mail" | "mail" | "thunderbird" | "mbox" | "maildir" => {
                 Some(SourceKind::AppleMail)
             }
-            "apple_notes" | "notes" => Some(SourceKind::AppleNotes),
+            "apple_notes" | "notes" | "kindle" | "apple_books" | "books" | "highlights" => {
+                Some(SourceKind::AppleNotes)
+            }
             "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),
             "browser" | "safari" | "ardia" | "arc" | "dia" | "chrome" | "google_chrome"
-            | "brave" | "edge" | "microsoft_edge" | "vivaldi" | "chromium" | "firefox" | "zen" => {
-                Some(SourceKind::Browser)
-            }
+            | "brave" | "edge" | "microsoft_edge" | "vivaldi" | "chromium" | "firefox" | "zen"
+            | "bookmarks" | "raindrop" | "pocket" | "instapaper" => Some(SourceKind::Browser),
             "rclone" => Some(SourceKind::Rclone),
             _ => None,
         }
