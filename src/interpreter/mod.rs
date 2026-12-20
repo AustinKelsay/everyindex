@@ -31,7 +31,8 @@ pub use clipstral::{
 pub use decision::{
     DEFAULT_CLEF_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL, DecisionImage,
     DecisionInput, DecisionInterpreter, DecisionQuestion, DecisionQuestionKind, DecisionResult,
-    OllamaClefInterpreter, validate_decision_results,
+    HttpDecisionInterpreter, MAX_DECISION_IMAGE_BYTES, OllamaClefInterpreter,
+    validate_decision_results, validate_triage_model,
 };
 pub use document::{DocumentFormat, DocumentInterpreter};
 pub use ocr::{

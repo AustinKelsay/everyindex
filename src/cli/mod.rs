@@ -24,7 +24,8 @@ use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
     DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN,
-    HttpSpeechInterpreter, HttpVisualEmbeddingInterpreter, InterpreterError, InterpreterSuite,
+    DecisionInterpreter, HttpDecisionInterpreter, HttpSpeechInterpreter,
+    HttpVisualEmbeddingInterpreter, InterpreterError, InterpreterSuite, OllamaClefInterpreter,
     OllamaTextEmbeddingInterpreter, OpenAiTextEmbeddingInterpreter, SpeechInterpreter,
     TextEmbeddingInterpreter, VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
@@ -127,6 +128,16 @@ pub struct Cli {
         default_value = DEFAULT_CLEF_MODEL
     )]
     pub clef_model: String,
+
+    /// Local OpenAI-compatible triage / Decision server URL (loopback only; root defaults to
+    /// /v1/chat/completions; /v1/systemone uses System One JSON). Overrides Ollama Clef for
+    /// `eidx triage` and MCP triage.
+    #[arg(long, global = true, env = "EIDX_TRIAGE_URL", hide_env_values = true)]
+    pub triage_url: Option<String>,
+
+    /// Optional model name sent to --triage-url
+    #[arg(long, global = true, env = "EIDX_TRIAGE_MODEL", hide_env_values = true)]
+    pub triage_model: Option<String>,
 
     /// Local semantic (dense text) search, on by default: Sync embeds stored text with a local
     /// Ollama model (`ollama pull qwen3-embedding:0.6b`) and `search` fuses dense matches in.
@@ -1128,6 +1139,17 @@ impl Cli {
             .filter(|s| !s.is_empty())
     }
 
+    pub(crate) fn triage_url(&self) -> Option<&str> {
+        self.triage_url.as_deref().filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn triage_model(&self) -> Option<&str> {
+        self.triage_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     pub(crate) fn visual_url(&self) -> Option<&str> {
         self.visual_url.as_deref().filter(|s| !s.is_empty())
     }
@@ -1219,6 +1241,19 @@ impl Cli {
     pub(crate) fn semantic_requested(&self) -> bool {
         !self.no_semantic && self.semantic == Some(true)
     }
+}
+
+pub(crate) fn build_decision_interpreter(cli: &Cli) -> CliResult<Box<dyn DecisionInterpreter>> {
+    if let Some(url) = cli.triage_url() {
+        return Ok(Box::new(HttpDecisionInterpreter::new(
+            url,
+            cli.triage_model.as_deref(),
+        )?));
+    }
+    Ok(Box::new(OllamaClefInterpreter::new(
+        &cli.ollama_url,
+        &cli.clef_model,
+    )))
 }
 
 pub(crate) fn build_text_interpreter(
@@ -1343,6 +1378,7 @@ pub fn run(cli: Cli) -> CliResult {
     // settings in its redacted checks instead of failing before it can produce a report.
     if !matches!(cli.command, Commands::Doctor) {
         for (flag, url) in [
+            ("--triage-url", cli.triage_url()),
             ("--speech-url", cli.speech_url()),
             ("--visual-url", cli.visual_url()),
             ("--semantic-url", cli.semantic_url()),
@@ -1352,6 +1388,10 @@ pub fn run(cli: Cli) -> CliResult {
                 everyindex::interpreter::local_model_url(url)
                     .map_err(|err| format!("{flag}: {err}"))?;
             }
+        }
+        if let Some(ref model) = cli.triage_model {
+            everyindex::interpreter::validate_triage_model(model)
+                .map_err(|err| format!("--triage-model: {err}"))?;
         }
         if let Some(ref model) = cli.speech_model {
             everyindex::interpreter::validate_speech_model(model)

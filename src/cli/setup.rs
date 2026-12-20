@@ -354,6 +354,9 @@ impl SetupPlan {
         }
         if self.mcp {
             ui.show("Print MCP config and the Privacy boundary notice only. No client files will change.")?;
+            if cli.triage_url().is_some() {
+                ui.show("MCP triage sends bounded text and keyframes to the configured local HTTP decision server.")?;
+            }
             if cli.query_log_enabled() {
                 ui.show(
                     "Your existing Query log opt-in will also be included in the MCP snippet.",

@@ -465,6 +465,25 @@ fn http_speech_sync_review_mentions_local_http_server_without_leaking_url() {
 }
 
 #[test]
+fn http_triage_mcp_review_mentions_local_http_server_without_leaking_url() {
+    if isolated("http_triage_mcp_review_mentions_local_http_server_without_leaking_url") {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let mut cli = options(tmp.path());
+    cli.triage_url = Some("http://127.0.0.1:8084".into());
+    cli.triage_model = Some("secret-triage-model".into());
+    let answers = vec!["3", "demo:folder", "", "", "yes", "", "", "", "yes", "no"];
+    let mut script = Script::new(&answers);
+    wizard(&cli, &mut script).unwrap();
+    let (review, _) = script.transcript.split_once("Apply").unwrap();
+    assert!(review.contains("local HTTP decision server"), "{review}");
+    assert!(!review.contains("127.0.0.1:8084"), "{review}");
+    assert!(!review.contains("secret-triage-model"), "{review}");
+    assert!(!cli.catalog_path().exists());
+}
+
+#[test]
 fn accepting_the_defaults_keeps_even_readable_stores_unselected() {
     if isolated("accepting_the_defaults_keeps_even_readable_stores_unselected") {
         return;

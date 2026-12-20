@@ -1,14 +1,14 @@
 //! `eidx search`, `eidx peek`, and `eidx triage` subcommand handlers.
 
 use super::{
-    Cli, CliDecisionKind, CliResult, PeekArgs, SearchArgs, TriageArgs, build_text_interpreter,
-    build_visual_interpreter,
+    Cli, CliDecisionKind, CliResult, PeekArgs, SearchArgs, TriageArgs, build_decision_interpreter,
+    build_text_interpreter, build_visual_interpreter,
 };
 use everyindex::catalog::{
     Catalog, DecisionFilter, MediaFilter, PeekRequest, SearchQuery, TriageCandidates,
     TriageOptions, TriageTextInput, parse_date_bound, triage_texts,
 };
-use everyindex::interpreter::{DecisionQuestion, OllamaClefInterpreter};
+use everyindex::interpreter::DecisionQuestion;
 use everyindex::query_log::QuerySurface;
 use std::io::Read;
 
@@ -342,7 +342,7 @@ pub(crate) fn run_triage_messages(cli: &Cli, args: &TriageArgs, msg_source: &str
         &args.schema_version,
     )?;
     let msgs = load_triage_messages(msg_source)?;
-    let interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
+    let interpreter = build_decision_interpreter(cli)?;
     let mut opts = TriageOptions::default().with_persist(false);
     if let Some(ref exp) = args.expect {
         opts = opts.with_expected_outcome(exp);
@@ -357,7 +357,7 @@ pub(crate) fn run_triage_messages(cli: &Cli, args: &TriageArgs, msg_source: &str
         opts = opts.with_top_k(k);
     }
 
-    let report = triage_texts(&msgs, std::slice::from_ref(&q), &interpreter, &opts)?;
+    let report = triage_texts(&msgs, std::slice::from_ref(&q), interpreter.as_ref(), &opts)?;
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -417,7 +417,7 @@ pub(crate) fn run_triage_catalog(cli: &Cli, catalog: &mut Catalog, args: &Triage
         );
     };
 
-    let interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
+    let interpreter = build_decision_interpreter(cli)?;
     let mut opts = TriageOptions::default().with_persist(!args.no_persist);
     if let Some(ref exp) = args.expect {
         opts = opts.with_expected_outcome(exp);
@@ -432,7 +432,12 @@ pub(crate) fn run_triage_catalog(cli: &Cli, catalog: &mut Catalog, args: &Triage
         opts = opts.with_top_k(k);
     }
 
-    let report = catalog.triage(&candidates, std::slice::from_ref(&q), &interpreter, &opts)?;
+    let report = catalog.triage(
+        &candidates,
+        std::slice::from_ref(&q),
+        interpreter.as_ref(),
+        &opts,
+    )?;
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
