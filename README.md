@@ -7,13 +7,13 @@ eidx search "meetings with Sarah last week"
 eidx search "in my reminders about taxes"
 ```
 
-In **v0.8.0**, Everyindex rounds out cross-platform background Sync, local model flexibility, and workspace hygiene across macOS and Linux: Linux gets native **`systemd --user` background Sync timers** (`eidx systemd` + `eidx setup` parity with macOS `launchd`), **local HTTP text reranking and OpenAI-compatible embeddings** (`--rerank-url` / `--semantic-url`) let Linux and non-MLX hosts plug in any loopback llama.cpp, vLLM, TEI, Infinity, or LM Studio server, and **`.eidxignore`, built-in cache skips (`node_modules`, `__pycache__`, `CACHEDIR.TAG`), and per-Source `--exclude` globs** keep noisy build trees out of your Catalog.
+In **v0.9.0**, Everyindex completes its cross-platform local HTTP model suite and expands pure-Rust document indexing across macOS and Linux: **local HTTP visual embeddings** (`--visual-url`) and **local HTTP speech-to-text** (`--speech-url`) join text embeddings and reranking so Linux and Intel/Apple Silicon Macs can plug in any loopback OpenAI-compatible or `whisper.cpp` server, while pure-Rust Interpreters now read **OpenDocument** (`.odt`, `.ods`, `.odp`) and **saved web pages and archives** (`.html`/`.htm`, `.mhtml`/`.mht`, Safari `.webarchive`) directly in place.
 
 On a Mac, connect Calendar and Reminders through EventKit, Mail through Apple Mail or Thunderbird, and live Contacts through Contacts.framework. On macOS or Linux, use Thunderbird, Maildir, `.mbox`, `.ics`, and `.vcf` stores, plus pure-Rust `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` Interpreters, scanned-PDF OCR fallback (`tesseract` on Linux, Apple Vision on macOS), and multi-profile discovery across **11 browsers**. Each Source is a separate opt-in.
 
 [Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
 
-[![Everyindex v0.8.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+[![Everyindex v0.9.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
 
 [78-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
 
@@ -51,7 +51,7 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 Setup also offers background Sync (`launchd` on macOS and `systemd --user` on Linux). On macOS, terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses `launchd` on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading from v0.7.0?** Version 0.8.0 upgrades the Catalog cleanly to **v8** (adding `source_excludes` for per-Source `--exclude` rules) with zero reindexing and full read-only v7 compatibility. Existing tree Sources automatically skip `node_modules/`, `__pycache__/`, and `CACHEDIR.TAG` caches on the next `eidx sync` (marking previously indexed cache files stale without touching disk). Check local tools and endpoints with `eidx doctor`.
+**Upgrading from v0.8.0?** Version 0.9.0 keeps **Catalog schema v8** and Tailnet peer protocols unchanged with zero migration needed. Existing tree Sources automatically index newly supported `.odt`, `.ods`, `.odp`, `.html`/`.htm`, `.mhtml`/`.mht`, and `.webarchive` files on the next `eidx sync`. Check local tools and HTTP model endpoints with `eidx doctor`.
 
 ### Quick search in Raycast
 

@@ -3,7 +3,7 @@
   "width": 1920,
   "height": 1080,
   "duration": 78,
-  "title": "Everyindex v0.8.0 | Find it the way you remember it.",
+  "title": "Everyindex v0.9.0 | Find it the way you remember it.",
   "scenes": [
     { "id": "lost", "kind": "card", "start": 0, "end": 5 },
     { "id": "people", "kind": "beat", "start": 5, "end": 15,

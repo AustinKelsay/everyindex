@@ -1,10 +1,10 @@
-# Everyindex, Visually · v0.8.0
+# Everyindex, Visually · v0.9.0
 
 **Find last week’s meeting, a reminder about taxes or a slide in a recording. Search 12 read-only sources across Mac and Linux.**
 
 Open the interactive version at [`index.html`](index.html) or the widescreen PDF, which ships as a [GitHub release asset](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf).
 
-> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.8.0` on 2026-12-19. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
+> For people using macOS or Linux and their AI Agents. Captured with `eidx 0.9.0` on 2026-12-20. Two temporary Catalogs use the synthetic `evals/corpus/` and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.
 
 ## Walkthrough video
 
@@ -55,14 +55,14 @@ eidx setup
 
 ### 2. Register Sources, then sync
 
-![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 28 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 36 ms with 0 files copied and 0 files modified.](annotated/01-sources-and-sync.png)
 
 `eidx source add` registers a folder as a **Source**. Your files stay exactly where they are. The Catalog records where each **Item** lives and what it contains.
 
 `eidx sync` runs local **Interpreters** on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.
 
-- **First pass:** 25 Items across 4 Sources in 9.9 s
-- **Idle pass:** 25 skipped, updated=0, in 28 ms
+- **First pass:** 25 Items across 4 Sources in 8.1 s
+- **Idle pass:** 25 skipped, updated=0, in 36 ms
 - **Your files:** 0 copied, 0 modified. One Catalog file of 8.3 MB.
 
 > **More Sources:** Alongside local folders, use `--kind icloud-drive` for iCloud Drive, `--kind apple-photos` for Apple Photos or `--kind rclone` for Google Drive.
@@ -123,7 +123,7 @@ eidx peek ~/Documents/Vault/trip.md
 
 ![Pure-Rust Interpreters index .docx and .rtf files with zero external tools, and eidx peek surfaces the verified RFC 5322 outer-header message_id for Apple Mail messages.](annotated/19-office-and-mail.png)
 
-Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` directly. Image-only scanned PDFs fall back to bounded `pdftoppm` rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).
+Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` files directly. Image-only scanned PDFs fall back to bounded `pdftoppm` rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).
 
 Mail indexes Apple Mail, Thunderbird, Maildir, and `.mbox` across macOS and Linux. Catalog v7 stores verified outer `Message-ID` headers in `mail_metadata` for `eidx peek` and MCP.
 
@@ -166,10 +166,10 @@ eidx status
 | Local tool | Reads | Gives your Agent |
 | --- | --- | --- |
 | **Local OCR** (Apple Vision / Tesseract) | Images, scanned PDFs, and up to 3 frames per video Segment | Cross-platform text with repeated lines removed |
-| **Documents** (pure Rust + `pdftotext`) | PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf` | Page, scanned-PDF OCR, and Office/ebook text |
-| **Semantic text** (`qwen3-embedding:0.6b`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search, on by default via Ollama |
-| **Clipstral MLX** | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
-| **Whisper** (`whisper-cli`) | Speech in audio and video | Timestamped transcripts |
+| **Documents** (pure Rust + `pdftotext`) | PDFs, Office, ODF, `.epub`, `.rtf`, `.html`/`.mhtml`/`.webarchive` | Page, scanned-PDF OCR, Office/ODF, ebook, and web text |
+| **Semantic text** (Ollama or `--semantic-url`) | Stored text, OCR, PDFs, transcripts | Meaning-based text search via Ollama or local HTTP |
+| **Visual** (Clipstral MLX or `--visual-url`) | Images and 15 s video Segments | Visual meaning, so a scene query finds a picture with no words |
+| **Speech** (`whisper-cli` or `--speech-url`) | Speech in audio and video | Timestamped transcripts via CLI or local HTTP |
 | **Media facts** (`ffprobe` / EXIF / Photos) | Images, video, audio | Size, duration, sound, dates (`--after`/`--before`), and offline places (`--place`) |
 | **Unified multimodal reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`) | Top 10 distinct text Items (Stage 1) + top 5 images/video frames (Stage 2) | Batched text-only pass (90/10) + joint `(image + OCR/transcript)` screenshots/video & 384 px photos (70/30) |
 | **Clef** via Ollama | Items you choose to triage | Calibrated Decisions (Part 2) |
@@ -455,7 +455,7 @@ eidx --visual launchd install --no-load
 
 - **Removed:** 14 Items cleared from the Catalog, and the scratch file was still on disk afterward
 - **Reclaimed:** 28.0 KB (8.3 MB to 8.3 MB)
-- **Version:** `eidx --version` prints `0.8.0`
+- **Version:** `eidx --version` prints `0.9.0`
 
 > **Install completions:** Pipe the script to a file on your shell path, for example `eidx completions zsh > ~/.zfunc/_eidx`.
 

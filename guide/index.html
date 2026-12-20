@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Everyindex · Visual Guide · v0.8.0</title>
+<title>Everyindex · Visual Guide · v0.9.0</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiNjMGZmNDciLz4KICA8ZyBmaWxsPSIjMGEwYzBiIj4KICAgIDxwYXRoIGQ9Ik0xMyAxM2g0MWwtNiAxMEg3em0wIDE0aDMzbC02IDEwSDd6bTAgMTRoMjNsLTYgMTBIN3oiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDYiIHI9IjYiLz4KICA8L2c+Cjwvc3ZnPgo=">
 <script>
   const themeKey = 'everyindex.guide.theme';
@@ -256,7 +256,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
 </header>
 <section class="hero" id="top">
   <div class="hero-inner">
-    <div class="eyebrow">Visual Guide · v0.8.0</div>
+    <div class="eyebrow">Visual Guide · v0.9.0</div>
     <h1>Everyindex</h1>
     <p>Find last week’s meeting, a reminder about taxes or a slide in a recording. Search 12 read-only sources across Mac and Linux.</p>
     <div class="actions">
@@ -483,7 +483,7 @@ dialog img { display: block; max-width: calc(96vw - 26px); max-height: 80vh; bor
         <div class="video-links"><a href="../marketing/out/video-contact-sheet.png">Video contact sheet</a><span>·</span><a href="../marketing/out/poster.png">Poster</a><span>·</span><span>MP4 generated locally with <code>bun marketing/render.ts</code></span></div>
       </div>
     </section>
-  <p class="captured">Captured with <code>eidx 0.8.0</code> on 2026-12-19. Two temporary Catalogs use the synthetic <code>evals/corpus/</code> and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.</p>
+  <p class="captured">Captured with <code>eidx 0.9.0</code> on 2026-12-20. Two temporary Catalogs use the synthetic <code>evals/corpus/</code> and sample app data. Discovery uses a simulated Tailnet. Peer searches run on loopback.</p>
 
     <section class="part" id="part-1">
       <div class="part-kicker">Part 01 &nbsp; / &nbsp; 03</div>
@@ -520,7 +520,7 @@ eidx setup</code></pre>
       <article class="card" id="step-2">
         <div class="card-media">
           <button class="zoom" type="button" data-src="annotated/01-sources-and-sync.png" data-cap="2. Register Sources, then sync" aria-label="Enlarge Register Sources, then sync">
-            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 28 ms with 0 files copied and 0 files modified.">
+            <img src="annotated/01-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, a first sync indexes 25 Items, and an idle sync skips all 25 in 36 ms with 0 files copied and 0 files modified.">
             <span class="zoom-tag">Enlarge</span>
           </button>
         </div>
@@ -528,7 +528,7 @@ eidx setup</code></pre>
           <div class="kicker"><span class="num">02</span> Part 1 · Step 2 of 6</div>
           <h3>Register Sources, then sync</h3>
           <p><code>eidx source add</code> registers a folder as a <strong>Source</strong>. Your files stay exactly where they are. The Catalog records where each <strong>Item</strong> lives and what it contains.</p><p><code>eidx sync</code> runs local <strong>Interpreters</strong> on new or changed Items. Version 0.6.0 upgrades cleanly to Catalog v7 and backfills verified Mail Message-IDs without re-running Interpreters on unchanged messages. Once up to date, unchanged Items are skipped.</p>
-          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 9.9 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 28 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.3 MB.</span></li></ul>
+          <ul class="facts"><li><strong>First pass</strong><span>25 Items across 4 Sources in 8.1 s</span></li><li><strong>Idle pass</strong><span>25 skipped, updated=0, in 36 ms</span></li><li><strong>Your files</strong><span>0 copied, 0 modified. One Catalog file of 8.3 MB.</span></li></ul>
           <div class="note"><strong>More Sources:</strong> Alongside local folders, use <code>--kind icloud-drive</code> for iCloud Drive, <code>--kind apple-photos</code> for Apple Photos or <code>--kind rclone</code> for Google Drive.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
@@ -608,7 +608,7 @@ eidx peek ~/Documents/Vault/trip.md</code></pre>
         <div class="card-copy">
           <div class="kicker"><span class="num">05</span> Part 1 · Step 5 of 6</div>
           <h3>Office docs, scanned PDFs and cross-platform Mail</h3>
-          <p>Built-in Rust Interpreters read <code>.docx</code>, <code>.xlsx</code>, <code>.pptx</code>, <code>.epub</code> and <code>.rtf</code> directly. Image-only scanned PDFs fall back to bounded <code>pdftoppm</code> rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).</p><p>Mail indexes Apple Mail, Thunderbird, Maildir, and <code>.mbox</code> across macOS and Linux. Catalog v7 stores verified outer <code>Message-ID</code> headers in <code>mail_metadata</code> for <code>eidx peek</code> and MCP.</p>
+          <p>Built-in Rust Interpreters read <code>.docx</code>, <code>.xlsx</code>, <code>.pptx</code>, <code>.odt</code>, <code>.ods</code>, <code>.odp</code>, <code>.epub</code>, <code>.rtf</code>, <code>.html</code>/<code>.htm</code>, <code>.mhtml</code>/<code>.mht</code>, and Safari <code>.webarchive</code> files directly. Image-only scanned PDFs fall back to bounded <code>pdftoppm</code> rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).</p><p>Mail indexes Apple Mail, Thunderbird, Maildir, and <code>.mbox</code> across macOS and Linux. Catalog v7 stores verified outer <code>Message-ID</code> headers in <code>mail_metadata</code> for <code>eidx peek</code> and MCP.</p>
           <ul class="facts"><li><strong>Bounded</strong><span>Single-pass ZIP/XML readers, streaming Mbox slices, and 20-page scanned-PDF OCR cap.</span></li><li><strong>Linux OCR</strong><span>Bounded Tesseract CLI (<code>--tesseract-bin</code>, <code>--tesseract-lang</code>) across images, slides and scans.</span></li><li><strong>Provenance</strong><span>Flattened headers prevent <code>Message-ID</code> spoofing; Thunderbird expunged mail is skipped.</span></li></ul>
 
           <div class="cli">
@@ -657,7 +657,7 @@ eidx status</code></pre>
         <h3>Interpreters and the local reranker</h3>
         <div class="ref-scroll"><table>
           <thead><tr><th>Local tool</th><th>Reads</th><th>Gives your Agent</th></tr></thead>
-          <tbody><tr><td><strong>Local OCR</strong> (Apple Vision / Tesseract)</td><td>Images, scanned PDFs, and up to 3 frames per video Segment</td><td>Cross-platform text with repeated lines removed</td></tr><tr><td><strong>Documents</strong> (pure Rust + <code>pdftotext</code>)</td><td>PDFs, <code>.docx</code>, <code>.xlsx</code>, <code>.pptx</code>, <code>.epub</code>, <code>.rtf</code></td><td>Page, scanned-PDF OCR, and Office/ebook text</td></tr><tr><td><strong>Semantic text</strong> (<code>qwen3-embedding:0.6b</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search, on by default via Ollama</td></tr><tr><td><strong>Clipstral MLX</strong></td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Whisper</strong> (<code>whisper-cli</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / EXIF / Photos)</td><td>Images, video, audio</td><td>Size, duration, sound, dates (<code>--after</code>/<code>--before</code>), and offline places (<code>--place</code>)</td></tr><tr><td><strong>Unified multimodal reranker</strong> (<code>arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit</code>)</td><td>Top 10 distinct text Items (Stage 1) + top 5 images/video frames (Stage 2)</td><td>Batched text-only pass (90/10) + joint <code>(image + OCR/transcript)</code> screenshots/video &amp; 384 px photos (70/30)</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
+          <tbody><tr><td><strong>Local OCR</strong> (Apple Vision / Tesseract)</td><td>Images, scanned PDFs, and up to 3 frames per video Segment</td><td>Cross-platform text with repeated lines removed</td></tr><tr><td><strong>Documents</strong> (pure Rust + <code>pdftotext</code>)</td><td>PDFs, Office, ODF, <code>.epub</code>, <code>.rtf</code>, <code>.html</code>/<code>.mhtml</code>/<code>.webarchive</code></td><td>Page, scanned-PDF OCR, Office/ODF, ebook, and web text</td></tr><tr><td><strong>Semantic text</strong> (Ollama or <code>--semantic-url</code>)</td><td>Stored text, OCR, PDFs, transcripts</td><td>Meaning-based text search via Ollama or local HTTP</td></tr><tr><td><strong>Visual</strong> (Clipstral MLX or <code>--visual-url</code>)</td><td>Images and 15 s video Segments</td><td>Visual meaning, so a scene query finds a picture with no words</td></tr><tr><td><strong>Speech</strong> (<code>whisper-cli</code> or <code>--speech-url</code>)</td><td>Speech in audio and video</td><td>Timestamped transcripts via CLI or local HTTP</td></tr><tr><td><strong>Media facts</strong> (<code>ffprobe</code> / EXIF / Photos)</td><td>Images, video, audio</td><td>Size, duration, sound, dates (<code>--after</code>/<code>--before</code>), and offline places (<code>--place</code>)</td></tr><tr><td><strong>Unified multimodal reranker</strong> (<code>arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit</code>)</td><td>Top 10 distinct text Items (Stage 1) + top 5 images/video frames (Stage 2)</td><td>Batched text-only pass (90/10) + joint <code>(image + OCR/transcript)</code> screenshots/video &amp; 384 px photos (70/30)</td></tr><tr><td><strong>Clef</strong> via Ollama</td><td>Items you choose to triage</td><td>Calibrated Decisions (Part 2)</td></tr></tbody>
         </table></div>
         <p class="ref-foot">One local Apache-2.0 reranker (<code>1.8 GB</code>) runs on Apple Silicon and skips remote rclone Items to avoid downloads.</p>
       </div>
@@ -992,7 +992,7 @@ eidx --visual launchd install --no-load</code></pre>
           <div class="kicker"><span class="num">18</span> Part 3 · Step 2 of 3</div>
           <h3>Remove a Source, compact the Catalog, add completions</h3>
           <p><code>eidx source remove &lt;NAME&gt;</code> drops a Source and its Catalog entries. Your files are never touched. Here a throwaway <code>scratch</code> Source was added just for this step.</p><p><code>eidx compact</code> runs an FTS5 optimize, a VACUUM, and a WAL truncate, then reports the bytes it reclaimed. <code>eidx completions &lt;shell&gt;</code> prints a completion script for bash, elvish, fish, powershell, or zsh.</p>
-          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>28.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.8.0</code></span></li></ul>
+          <ul class="facts"><li><strong>Removed</strong><span>14 Items cleared from the Catalog, and the scratch file was still on disk afterward</span></li><li><strong>Reclaimed</strong><span>28.0 KB (8.3 MB to 8.3 MB)</span></li><li><strong>Version</strong><span><code>eidx --version</code> prints <code>0.9.0</code></span></li></ul>
           <div class="note"><strong>Install completions:</strong> Pipe the script to a file on your shell path, for example <code>eidx completions zsh &gt; ~/.zfunc/_eidx</code>.</div>
           <div class="cli">
             <div class="cli-head"><span>Run it</span><button class="copy" type="button" data-copy="eidx source remove scratch
