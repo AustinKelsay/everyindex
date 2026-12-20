@@ -5,7 +5,7 @@ How contributors and engineering agents should use Everyindex's domain documenta
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root — canonical terms (`Catalog`, `Source`, `Item`, `Segment`, `Interpretation`, `Match`, `Peek`, `Decision`, `Privacy boundary`) and terms to avoid.
-- **`docs/adr/README.md`** — one-line index of all architectural decisions (`0001`–`0015`). Read the ADRs that touch the area you are editing; each ADR's `## Amendments / Current State` section records how the shipped code evolved.
+- **`docs/adr/README.md`** — one-line index of all architectural decisions (`0001`–`0038`). Read the ADRs that touch the area you are editing; each ADR's `## Amendments / Current State` section records how the shipped code evolved.
 
 ## File structure
 
@@ -16,7 +16,7 @@ How contributors and engineering agents should use Everyindex's domain documenta
 │   ├── architecture.md
 │   └── adr/
 │       ├── 0001-agent-first-local-interface-over-human-gui.md
-│       ├── 0002-in-place-catalog-not-managed-vault.md
+│       ├── 0002-index-in-place-catalog-not-file-store.md
 │       └── 0011-everyindex-read-only-multimodal-index.md
 └── src/
 ```
