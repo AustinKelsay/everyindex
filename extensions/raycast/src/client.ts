@@ -130,6 +130,12 @@ async function run(
     delete env.EIDX_RERANK_MODEL_PATH;
     delete env.EIDX_VISUAL_RERANK_MODEL_PATH;
   }
+  // Raycast only runs read-only search and peek; speech transcription is Sync-only.
+  delete env.EIDX_SPEECH_URL;
+  delete env.EIDX_SPEECH_MODEL;
+  delete env.EIDX_SPEECH_CMD;
+  delete env.EIDX_WHISPER_MODEL;
+  delete env.EIDX_WHISPER_BIN;
   try {
     return await execute(binary, args, {
       env,

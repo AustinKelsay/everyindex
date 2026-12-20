@@ -44,6 +44,10 @@ pub fn eidx_bin() -> Command {
     cmd.env_remove("EIDX_SEMANTIC_MODEL");
     cmd.env_remove("EIDX_RERANK_URL");
     cmd.env_remove("EIDX_RERANK_MODEL");
+    cmd.env_remove("EIDX_VISUAL_URL");
+    cmd.env_remove("EIDX_VISUAL_MODEL");
+    cmd.env_remove("EIDX_SPEECH_URL");
+    cmd.env_remove("EIDX_SPEECH_MODEL");
     cmd
 }
 

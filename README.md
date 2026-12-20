@@ -67,7 +67,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 | --- | --- |
 | **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia, Safari, Arc, Dia, Chrome, Brave, Edge, Vivaldi, Chromium, Firefox, and Zen across macOS and Linux), Apple Messages (iMessage and SMS), Mail (Apple Mail `.eml`/`.emlx`, Thunderbird profiles, Maildir / Maildir++, and streaming `.mbox` exports across macOS and Linux), Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
-| **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` documents. Apple Vision (macOS) and bounded Tesseract CLI (Linux, or opt-in on macOS via `--tesseract-bin`) OCR screenshots, photos, video slides, attachments, and scanned PDFs (`pdftoppm` fallback when `pdftotext` returns empty text). Whisper transcribes speech and Clipstral MLX or local HTTP visual servers embed images and video Segments. Sync caches completed work. |
+| **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` documents. Apple Vision (macOS) and bounded Tesseract CLI (Linux, or opt-in on macOS via `--tesseract-bin`) OCR screenshots, photos, video slides, attachments, and scanned PDFs (`pdftoppm` fallback when `pdftotext` returns empty text). Whisper or local HTTP speech servers transcribe speech and Clipstral MLX or local HTTP visual servers embed images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
 | **Search and Peek** | Search combines text, semantic and visual Matches. Use local HTTP text reranking on any platform or the 1.8 GB multimodal model on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
 | **Triage** | Clef answers yes/no, choice or score questions. Decisions stay in the Catalog. |
@@ -91,7 +91,7 @@ eidx doctor
 ```
 
 Optional local models:
-- **Speech transcription:** `brew install whisper-cpp` + download a Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`) and pass `--whisper-model`.
+- **Speech transcription:** `brew install whisper-cpp` + download a Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`) and pass `--whisper-model`, or use a [local HTTP speech server](#local-http-models-on-linux-and-macos) (`--speech-url`).
 - **Semantic search (on by default):** Ollama with `ollama pull qwen3-embedding:0.6b` or a [local HTTP embedding server](#local-http-models-on-linux-and-macos). Without a model, search stays lexical + visual.
 - **Decision triage:** Ollama with `ollama pull clef-flash` (9B default) or `ollama pull clef` (27B).
 
@@ -310,12 +310,14 @@ export EIDX_RERANK_URL=http://127.0.0.1:8081/v1/rerank
 export EIDX_RERANK_MODEL=local-reranker
 export EIDX_VISUAL_URL=http://127.0.0.1:8082/v1/embeddings
 export EIDX_VISUAL_MODEL=local-vision-embed
+export EIDX_SPEECH_URL=http://127.0.0.1:8083/v1/audio/transcriptions
+export EIDX_SPEECH_MODEL=whisper-1
 eidx doctor
 eidx sync
 eidx search "that letter about the overdue bill"
 ```
 
-`--semantic-url` selects OpenAI-compatible text embeddings, `--rerank-url` selects text-only reranking (skipping MLX downloads), and `--visual-url` selects multimodal visual embeddings for photos and video frames (skipping the Apple Silicon MLX helper). Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model; other rerank paths send `documents`. All three URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text and bounded images, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md) and [ADR 0030](docs/adr/0030-cross-platform-http-visual-embeddings.md) for response formats and timeouts.
+`--semantic-url` selects OpenAI-compatible text embeddings, `--rerank-url` selects text-only reranking (skipping MLX downloads), `--visual-url` selects multimodal visual embeddings for photos and video frames (skipping the Apple Silicon MLX helper), and `--speech-url` selects OpenAI-compatible speech-to-text transcription (e.g. `whisper.cpp` `whisper-server` at `/inference` or `faster-whisper-server` at `/v1/audio/transcriptions`; bounded to 64 MiB WAV payloads, ~34 minutes at 16 kHz mono). Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model; other rerank paths send `documents`. All four URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text, bounded images, and WAV audio, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md), [ADR 0030](docs/adr/0030-cross-platform-http-visual-embeddings.md), and [ADR 0032](docs/adr/0032-cross-platform-http-speech-transcription.md) for response formats and timeouts.
 
 ### 2. Two-Stage Search & Peek
 
@@ -578,7 +580,7 @@ The **26-page guide** includes 19 annotated examples. Go straight to [Office doc
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0022)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0032)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

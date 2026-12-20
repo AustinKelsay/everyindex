@@ -443,6 +443,28 @@ fn http_visual_sync_review_mentions_local_http_server_without_mlx_download() {
 }
 
 #[test]
+fn http_speech_sync_review_mentions_local_http_server_without_leaking_url() {
+    if isolated("http_speech_sync_review_mentions_local_http_server_without_leaking_url") {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let mut cli = options(tmp.path());
+    cli.speech_url = Some("http://127.0.0.1:8083".into());
+    cli.speech_model = Some("secret-stt-model".into());
+    let answers = vec!["3", "demo:folder", "", "", "yes", "", "", "", "", "no"];
+    let mut script = Script::new(&answers);
+    wizard(&cli, &mut script).unwrap();
+    let (review, _) = script.transcript.split_once("Apply").unwrap();
+    assert!(
+        review.contains("local HTTP transcription server"),
+        "{review}"
+    );
+    assert!(!review.contains("127.0.0.1:8083"), "{review}");
+    assert!(!review.contains("secret-stt-model"), "{review}");
+    assert!(!cli.catalog_path().exists());
+}
+
+#[test]
 fn accepting_the_defaults_keeps_even_readable_stores_unselected() {
     if isolated("accepting_the_defaults_keeps_even_readable_stores_unselected") {
         return;
