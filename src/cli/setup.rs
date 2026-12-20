@@ -62,6 +62,14 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
             SourceKind::AppleMessages,
             "Chat exports (WhatsApp, Telegram, Slack, Signal)",
         ),
+        explicit(
+            SourceKind::AppleNotes,
+            "Reading highlights (Apple Books, Kindle)",
+        ),
+        explicit(
+            SourceKind::Browser,
+            "Bookmark exports (HTML, Raindrop, Pocket, Instapaper)",
+        ),
     ];
     choices.extend(super::doctor::thunderbird_stores());
     choices.extend(super::doctor::reminders_authorization().map(Store::apple_reminders));

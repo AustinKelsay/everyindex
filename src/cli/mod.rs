@@ -342,6 +342,17 @@ pub enum CliSourceKind {
     Reminders,
     #[value(name = "apple-notes", alias = "apple_notes", alias = "notes")]
     AppleNotes,
+    #[value(name = "kindle", hide = true)]
+    Kindle,
+    #[value(
+        name = "apple-books",
+        alias = "apple_books",
+        alias = "books",
+        hide = true
+    )]
+    AppleBooks,
+    #[value(name = "highlights", hide = true)]
+    Highlights,
     #[value(
         name = "apple-voice-memos",
         alias = "apple_voice_memos",
@@ -352,6 +363,14 @@ pub enum CliSourceKind {
     AppleVoiceMemos,
     #[value(name = "browser")]
     Browser,
+    #[value(name = "bookmarks", hide = true)]
+    Bookmarks,
+    #[value(name = "raindrop", hide = true)]
+    Raindrop,
+    #[value(name = "pocket", hide = true)]
+    Pocket,
+    #[value(name = "instapaper", hide = true)]
+    Instapaper,
     #[value(name = "safari", hide = true)]
     Safari,
     #[value(name = "ardia", hide = true)]
@@ -427,9 +446,16 @@ impl From<CliSourceKind> for SourceKind {
             | CliSourceKind::Thunderbird
             | CliSourceKind::Mbox
             | CliSourceKind::Maildir => SourceKind::AppleMail,
-            CliSourceKind::AppleNotes => SourceKind::AppleNotes,
+            CliSourceKind::AppleNotes
+            | CliSourceKind::Kindle
+            | CliSourceKind::AppleBooks
+            | CliSourceKind::Highlights => SourceKind::AppleNotes,
             CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
             CliSourceKind::Browser
+            | CliSourceKind::Bookmarks
+            | CliSourceKind::Raindrop
+            | CliSourceKind::Pocket
+            | CliSourceKind::Instapaper
             | CliSourceKind::Safari
             | CliSourceKind::Ardia
             | CliSourceKind::Arc

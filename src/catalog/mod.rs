@@ -711,10 +711,14 @@ impl Catalog {
         let mut canonical = std::fs::canonicalize(raw_path)?;
         let is_chat_export = kind == SourceKind::AppleMessages
             && crate::connector::chat_exports::is_chat_export_root(&canonical);
+        let is_reading_export = kind == SourceKind::AppleNotes
+            && crate::connector::reading::is_reading_root(&canonical);
+        let is_bookmark_export = kind == SourceKind::Browser
+            && crate::connector::reading::is_bookmark_export_root(&canonical);
         let database = match kind {
-            SourceKind::AppleNotes => Some((
+            SourceKind::AppleNotes if !is_reading_export => Some((
                 "NoteStore.sqlite",
-                "expected a Notes container or NoteStore.sqlite",
+                "expected a Notes container, NoteStore.sqlite, or reading highlights (Apple Books, Kindle)",
             )),
             SourceKind::AppleMessages if !is_chat_export => Some((
                 "chat.db",
@@ -738,6 +742,8 @@ impl Catalog {
             SourceKind::Calendar | SourceKind::Reminders => ical::is_ics(&canonical),
             SourceKind::AppleMail => crate::connector::apple_mail::is_mbox_path(&canonical),
             SourceKind::AppleMessages => is_chat_export,
+            SourceKind::AppleNotes => is_reading_export,
+            SourceKind::Browser => is_bookmark_export,
             _ => false,
         };
         if !canonical.is_dir() && !(export && canonical.is_file()) {
@@ -753,6 +759,12 @@ impl Catalog {
                     }
                     SourceKind::AppleMessages => {
                         "expected a Messages directory, chat.db, or supported chat export (WhatsApp, Telegram, Slack, Signal)"
+                    }
+                    SourceKind::AppleNotes => {
+                        "expected a Notes container, NoteStore.sqlite, or reading highlights (Apple Books, Kindle)"
+                    }
+                    SourceKind::Browser => {
+                        "expected a browser profile directory or bookmark export (.html, .csv)"
                     }
                     _ => "path is not a directory",
                 }

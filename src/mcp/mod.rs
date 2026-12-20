@@ -963,7 +963,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "source_kinds": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Match any of these Source kinds across registered Sources. Accepts local, icloud, photos, messages, mail (apple-mail, thunderbird, mbox, maildir), contacts, calendar (apple-calendar, apple_calendar, ics), reminders (apple-reminders, apple_reminders, vtodo), notes, voicememos, browser (ardia, safari, arc, dia, chrome, brave, edge, vivaldi, chromium, firefox, zen), rclone and canonical names such as apple_mail. Intersects with source, media and Decision filters."
+                        "description": "Match any of these Source kinds across registered Sources. Accepts local, icloud, photos, messages (whatsapp, telegram, slack, signal, chat), mail (apple-mail, thunderbird, mbox, maildir), contacts, calendar (apple-calendar, apple_calendar, ics), reminders (apple-reminders, apple_reminders, vtodo), notes (apple-books, kindle, books, highlights), voicememos, browser (ardia, safari, arc, dia, chrome, brave, edge, vivaldi, chromium, firefox, zen, bookmarks, raindrop, pocket, instapaper), rclone and canonical names such as apple_mail. Intersects with source, media and Decision filters."
                     },
                     "decisions": {
                         "type": "array",

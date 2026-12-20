@@ -42,6 +42,32 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
                     .into(),
             );
         }
+        if kind == SourceKind::AppleNotes
+            && !path.join("NoteStore.sqlite").is_file()
+            && !everyindex::connector::reading::is_reading_root(&path)
+        {
+            return Err(
+                "Expected a Notes container (NoteStore.sqlite) or reading highlights (Apple Books, Kindle)"
+                    .into(),
+            );
+        }
+        if kind == SourceKind::Browser
+            && !everyindex::connector::reading::is_bookmark_export_root(&path)
+            && ![
+                "History",
+                "History.db",
+                "Bookmarks",
+                "AccountBookmarks",
+                "Bookmarks.plist",
+                "places.sqlite",
+            ]
+            .iter()
+            .any(|f| path.join(f).is_file())
+        {
+            return Err(
+                "Expected a browser profile directory or bookmark export (.html, .csv)".into(),
+            );
+        }
     } else {
         let valid_ext = match kind {
             SourceKind::Contacts => path
@@ -56,6 +82,8 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
             SourceKind::AppleMessages => {
                 everyindex::connector::chat_exports::is_chat_export_root(&path)
             }
+            SourceKind::AppleNotes => everyindex::connector::reading::is_reading_root(&path),
+            SourceKind::Browser => everyindex::connector::reading::is_bookmark_export_root(&path),
             _ => return Err("Expected a directory".into()),
         };
         if !path.is_file() || !valid_ext {
@@ -68,6 +96,12 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
                 }
                 SourceKind::AppleMessages => {
                     "Expected a supported chat export directory or file (WhatsApp, Telegram, Slack, Signal)"
+                }
+                SourceKind::AppleNotes => {
+                    "Expected Apple Books highlights or a Kindle My Clippings.txt file"
+                }
+                SourceKind::Browser => {
+                    "Expected a Netscape HTML or Raindrop/Pocket/Instapaper CSV bookmark export"
                 }
                 _ => "Expected a directory",
             };

@@ -189,6 +189,17 @@ impl Inventory {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn text_values(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter_map(|item| match self.content.get(&item.locator) {
+                Some(Content::Text(s)) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         match self.content.get(locator) {
             Some(Content::Text(text)) => temporary("item.txt", text.as_bytes()),

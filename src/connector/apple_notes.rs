@@ -202,8 +202,28 @@ impl AppleNotesConnector {
     }
 
     fn inventory(&self, include_text: bool) -> Result<Inventory, ConnectorError> {
-        let db = snapshot(&self.root.join("NoteStore.sqlite"))?;
+        let root_meta = std::fs::symlink_metadata(&self.root)?;
+        if root_meta.file_type().is_symlink() {
+            return Err(ConnectorError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to follow symlinked Notes root",
+            )));
+        }
         let prefix = format!("{NOTES_SCHEME}{}", native::root_id(&self.root)?);
+        let note_store = self.root.join("NoteStore.sqlite");
+        let has_note_store = !root_meta.is_file()
+            && std::fs::symlink_metadata(&note_store)
+                .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file());
+        if !has_note_store {
+            if super::reading::is_reading_root(&self.root) {
+                return super::reading::load_reading_inventory(&self.root, prefix, include_text);
+            }
+            return Err(ConnectorError::Database(format!(
+                "no Apple Notes NoteStore.sqlite or supported reading highlights (Apple Books, Kindle) found at {}",
+                self.root.display()
+            )));
+        }
+        let db = snapshot(&note_store)?;
         let objects = objects(&db)?;
         let data_cols = table_columns(&db, "ZICNOTEDATA")?;
         let by_note = data_cols.contains("ZNOTE")

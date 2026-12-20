@@ -207,6 +207,16 @@ test("provides local macOS app links and suppresses links for remote peer matche
     url: "x-apple-reminderkit://",
   });
   assert.deepEqual(deepLink(makeMatch("notes://a/note/1")), { title: "Open in Notes", url: "notes://" });
+  assert.deepEqual(deepLink(makeMatch("notes://a/attachment/abc")), { title: "Open in Notes", url: "notes://" });
+  for (const reading of [
+    "notes://a/reading/kindle/1234",
+    "notes://a/reading/apple-books/abcd",
+    "notes://a/note/1/extra",
+    "notes://a/note/1?x=1",
+    "notes://a/./note/1",
+  ]) {
+    assert.equal(deepLink(makeMatch(reading)), undefined, reading);
+  }
   assert.deepEqual(deepLink(makeMatch("messages://a/chat/1")), { title: "Open in Messages", url: "imessage://" });
   assert.deepEqual(deepLink(makeMatch("messages://a/attachment/1/2/3")), {
     title: "Open in Messages",

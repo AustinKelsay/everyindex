@@ -35,6 +35,18 @@ function isMailMessageLocator(locator: string): boolean {
   return ext === "eml" || ext === "emlx";
 }
 
+function isLiveAppleNotesLocator(locator: string): boolean {
+  if (!locator.startsWith("notes://")) return false;
+  if (locator.includes("?") || locator.includes("#") || locator.includes("\\") || CONTROL_CHAR.test(locator)) {
+    return false;
+  }
+  const rest = locator.slice("notes://".length);
+  const segments = rest.split("/");
+  if (segments.length !== 3) return false;
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) return false;
+  return segments[1] === "note" || segments[1] === "attachment";
+}
+
 function isLiveAppleMessagesLocator(locator: string): boolean {
   if (!locator.startsWith("messages://")) return false;
   if (locator.includes("?") || locator.includes("#") || locator.includes("\\") || CONTROL_CHAR.test(locator)) {
@@ -124,7 +136,7 @@ export function deepLink(match: Match, detail?: PeekResult): DeepLink | undefine
   if (match.locator.startsWith("reminders://")) {
     return { title: "Open in Reminders", url: "x-apple-reminderkit://" };
   }
-  if (match.locator.startsWith("notes://")) {
+  if (isLiveAppleNotesLocator(match.locator)) {
     return { title: "Open in Notes", url: "notes://" };
   }
   if (isLiveAppleMessagesLocator(match.locator)) {
