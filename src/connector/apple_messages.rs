@@ -216,8 +216,28 @@ impl AppleMessagesConnector {
     }
 
     fn inventory(&self, include_text: bool) -> Result<Inventory, ConnectorError> {
-        let db = snapshot(&self.root.join("chat.db"))?;
+        let root_meta = std::fs::symlink_metadata(&self.root)?;
+        if root_meta.file_type().is_symlink() {
+            return Err(ConnectorError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to follow symlinked Messages root",
+            )));
+        }
         let prefix = format!("{MESSAGES_SCHEME}{}", native::root_id(&self.root)?);
+        let chat_db = self.root.join("chat.db");
+        let has_chat_db = !root_meta.is_file()
+            && std::fs::symlink_metadata(&chat_db)
+                .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file());
+        if !has_chat_db {
+            if super::chat_exports::is_chat_export_root(&self.root) {
+                return super::chat_exports::load_inventory(&self.root, prefix, include_text);
+            }
+            return Err(ConnectorError::Database(format!(
+                "no Apple Messages chat.db or supported chat export (WhatsApp, Telegram, Slack, Signal) found at {}",
+                self.root.display()
+            )));
+        }
+        let db = snapshot(&chat_db)?;
         let mut handles = HashMap::new();
         if table_columns(&db, "handle")?.contains("ID") {
             let mut stmt = db.prepare("SELECT rowid,id FROM handle")?;

@@ -208,6 +208,20 @@ test("provides local macOS app links and suppresses links for remote peer matche
   });
   assert.deepEqual(deepLink(makeMatch("notes://a/note/1")), { title: "Open in Notes", url: "notes://" });
   assert.deepEqual(deepLink(makeMatch("messages://a/chat/1")), { title: "Open in Messages", url: "imessage://" });
+  assert.deepEqual(deepLink(makeMatch("messages://a/attachment/1/2/3")), {
+    title: "Open in Messages",
+    url: "imessage://",
+  });
+  for (const nonLive of [
+    "messages://a/export/whatsapp/1234/2025-01-01",
+    "messages://a/export-attachment/telegram/1234/abcd",
+    "messages://a/Export/whatsapp/1234/2025-01-01",
+    "messages://a//export/whatsapp/1234",
+    "messages://a/./chat/1",
+    "messages://a/chat/1?x=1",
+  ]) {
+    assert.equal(deepLink(makeMatch(nonLive)), undefined, nonLive);
+  }
   assert.deepEqual(deepLink(makeMatch("photos://a/1")), { title: "Open in Photos", url: "photos://" });
   assert.equal(deepLink(makeMatch("voicememos://a/1")), undefined);
   assert.equal(deepLink(makeMatch("/Users/test/doc.pdf")), undefined);

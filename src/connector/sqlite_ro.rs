@@ -44,7 +44,55 @@ pub(super) fn local_file(path: &Path) -> io::Result<fs::File> {
             "expected a local regular file",
         ));
     }
-    fs::File::open(path)
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path)?;
+    let fmeta = file.metadata()?;
+    if !fmeta.is_file() || IcloudDriveConnector::is_dataless_metadata(&fmeta) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a local regular file",
+        ));
+    }
+    Ok(file)
+}
+
+/// Open a local regular SQLite file read-only with `immutable=1` for fast, zero-copy schema sniffing.
+pub(super) fn open_immutable_bounded(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Option<Connection>, ConnectorError> {
+    let file = match local_file(path) {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    let len = file.metadata().map_err(ConnectorError::Io)?.len();
+    if len > max_bytes {
+        return Ok(None);
+    }
+    drop(file);
+    let Some(path_str) = path.to_str() else {
+        return Ok(None);
+    };
+    let encoded =
+        percent_encoding::utf8_percent_encode(path_str, percent_encoding::NON_ALPHANUMERIC)
+            .to_string()
+            .replace("%2F", "/")
+            .replace("%3A", ":");
+    let uri = format!("file:{encoded}?immutable=1");
+    let conn = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    Ok(Some(conn))
 }
 
 // Concurrent appends are fine. A checkpoint or a WAL reset during the copy
@@ -62,16 +110,41 @@ fn wal_header(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub(super) fn snapshot(path: &Path) -> Result<Snapshot, ConnectorError> {
+    snapshot_inner(path, None)
+}
+
+pub(super) fn snapshot_bounded(path: &Path, max_bytes: u64) -> Result<Snapshot, ConnectorError> {
+    snapshot_inner(path, Some(max_bytes))
+}
+
+fn snapshot_inner(path: &Path, max_bytes: Option<u64>) -> Result<Snapshot, ConnectorError> {
     let mut wal = path.as_os_str().to_owned();
     wal.push("-wal");
     let wal = Path::new(&wal);
     let dir = super::native::private_dir()?;
     let copy = dir.path().join("store");
     for _ in 0..3 {
-        let mut db = local_file(path)?;
+        let db = local_file(path)?;
         let before = db.metadata()?;
+        if let Some(cap) = max_bytes
+            && before.len() > cap
+        {
+            return Err(ConnectorError::Database(format!(
+                "SQLite export exceeds maximum size ({cap} bytes)"
+            )));
+        }
         let header = wal_header(wal)?;
-        io::copy(&mut db, &mut fs::File::create(&copy)?)?;
+        if let Some(cap) = max_bytes {
+            let copied = io::copy(&mut db.take(cap + 1), &mut fs::File::create(&copy)?)?;
+            if copied > cap {
+                return Err(ConnectorError::Database(format!(
+                    "SQLite export exceeds maximum size ({cap} bytes)"
+                )));
+            }
+        } else {
+            let mut db = db;
+            io::copy(&mut db, &mut fs::File::create(&copy)?)?;
+        }
         // Never copy -shm. SQLite rebuilds it in the private writable directory.
         if !header.is_empty() {
             let file = match local_file(wal) {
@@ -79,6 +152,13 @@ pub(super) fn snapshot(path: &Path) -> Result<Snapshot, ConnectorError> {
                 result => result?,
             };
             let len = file.metadata()?.len();
+            if let Some(cap) = max_bytes
+                && before.len().saturating_add(len) > cap
+            {
+                return Err(ConnectorError::Database(format!(
+                    "SQLite export (with WAL) exceeds maximum size ({cap} bytes)"
+                )));
+            }
             io::copy(
                 &mut file.take(len),
                 &mut fs::File::create(dir.path().join("store-wal"))?,
@@ -86,7 +166,7 @@ pub(super) fn snapshot(path: &Path) -> Result<Snapshot, ConnectorError> {
         } else if dir.path().join("store-wal").try_exists()? {
             fs::remove_file(dir.path().join("store-wal"))?;
         }
-        let after = fs::metadata(path)?;
+        let after = fs::symlink_metadata(path)?;
         if before.modified()? == after.modified()?
             && before.len() == after.len()
             && header == wal_header(wal)?
@@ -112,6 +192,25 @@ pub(super) fn table_columns(
         })?
         .collect::<rusqlite::Result<HashSet<_>>>()?;
     Ok(cols)
+}
+
+/// Like [`table_columns`], but requires `table` to be a real `type = 'table'` in `sqlite_master`
+/// (never a `VIEW`, preventing recursive-CTE DoS from untrusted SQLite exports).
+pub(super) fn table_columns_only(
+    conn: &Connection,
+    table: &str,
+) -> Result<HashSet<String>, ConnectorError> {
+    let is_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND lower(name) = lower(?1))",
+            [table],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|n| n != 0)?;
+    if !is_table {
+        return Ok(HashSet::new());
+    }
+    table_columns(conn, table)
 }
 
 pub(super) fn core_data_secs_to_unix_ns(secs: f64) -> i64 {

@@ -8,6 +8,7 @@ pub mod apple_photos;
 pub mod apple_voice_memos;
 pub mod browser;
 pub mod calendar;
+pub mod chat_exports;
 pub mod contacts;
 mod eventkit;
 pub(crate) mod ical;
@@ -98,7 +99,8 @@ impl SourceKind {
             "local" | "local_folder" => Some(SourceKind::LocalFolder),
             "icloud" | "icloud_drive" => Some(SourceKind::IcloudDrive),
             "photos" | "apple_photos" => Some(SourceKind::ApplePhotos),
-            "apple_messages" | "messages" | "imessage" => Some(SourceKind::AppleMessages),
+            "apple_messages" | "messages" | "imessage" | "chat" | "whatsapp" | "telegram"
+            | "slack" | "signal" => Some(SourceKind::AppleMessages),
             "calendar" | "apple_calendar" | "ics" => Some(SourceKind::Calendar),
             "reminders" | "apple_reminders" | "vtodo" => Some(SourceKind::Reminders),
             "contacts" | "apple_contacts" | "vcard" => Some(SourceKind::Contacts),
