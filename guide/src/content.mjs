@@ -177,7 +177,7 @@ export function guideSpec(session, video) {
             plate: '19-office-and-mail',
             title: 'Office docs, scanned PDFs and cross-platform Mail',
             paragraphs: [
-              'Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.epub` and `.rtf` directly. Image-only scanned PDFs fall back to bounded `pdftoppm` rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).',
+              'Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` files directly. Image-only scanned PDFs fall back to bounded `pdftoppm` rendering and local OCR (Apple Vision on macOS, Tesseract on Linux).',
               'Mail indexes Apple Mail, Thunderbird, Maildir, and `.mbox` across macOS and Linux. Catalog v7 stores verified outer `Message-ID` headers in `mail_metadata` for `eidx peek` and MCP.',
             ],
             bullets: [
@@ -208,10 +208,10 @@ export function guideSpec(session, video) {
           headers: ['Local tool', 'Reads', 'Gives your Agent'],
           rows: [
             ['**Local OCR** (Apple Vision / Tesseract)', 'Images, scanned PDFs, and up to 3 frames per video Segment', 'Cross-platform text with repeated lines removed'],
-            ['**Documents** (pure Rust + `pdftotext`)', 'PDFs, `.docx`, `.xlsx`, `.pptx`, `.epub`, `.rtf`', 'Page, scanned-PDF OCR, and Office/ebook text'],
-            ['**Semantic text** (`qwen3-embedding:0.6b`)', 'Stored text, OCR, PDFs, transcripts', 'Meaning-based text search, on by default via Ollama'],
-            ['**Clipstral MLX**', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
-            ['**Whisper** (`whisper-cli`)', 'Speech in audio and video', 'Timestamped transcripts'],
+            ['**Documents** (pure Rust + `pdftotext`)', 'PDFs, Office, ODF, `.epub`, `.rtf`, `.html`/`.mhtml`/`.webarchive`', 'Page, scanned-PDF OCR, Office/ODF, ebook, and web text'],
+            ['**Semantic text** (Ollama or `--semantic-url`)', 'Stored text, OCR, PDFs, transcripts', 'Meaning-based text search via Ollama or local HTTP'],
+            ['**Visual** (Clipstral MLX or `--visual-url`)', 'Images and 15 s video Segments', 'Visual meaning, so a scene query finds a picture with no words'],
+            ['**Speech** (`whisper-cli` or `--speech-url`)', 'Speech in audio and video', 'Timestamped transcripts via CLI or local HTTP'],
             ['**Media facts** (`ffprobe` / EXIF / Photos)', 'Images, video, audio', 'Size, duration, sound, dates (`--after`/`--before`), and offline places (`--place`)'],
             ['**Unified multimodal reranker** (`arthurcollet/Qwen3-VL-Reranker-2B-mlx-4bit`)', 'Top 10 distinct text Items (Stage 1) + top 5 images/video frames (Stage 2)', 'Batched text-only pass (90/10) + joint `(image + OCR/transcript)` screenshots/video & 384 px photos (70/30)'],
             ['**Clef** via Ollama', 'Items you choose to triage', 'Calibrated Decisions (Part 2)'],
