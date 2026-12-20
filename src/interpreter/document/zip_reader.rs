@@ -1,4 +1,4 @@
-//! Single-pass, strictly bounded pure-Rust ZIP reader for OOXML and EPUB containers.
+//! Single-pass, strictly bounded pure-Rust ZIP reader for OOXML, ODF, Apple iWork, and EPUB containers.
 //!
 //! Enforces compressed file size, central-directory size, raw entry count (before deduplication or
 //! metadata allocation), per-entry decompression, total decompression, and CRC-32 integrity using
@@ -9,7 +9,7 @@ use crate::interpreter::InterpreterError;
 use flate2::read::DeflateDecoder;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// OLE2 Compound File Binary signature (encrypted OOXML wrappers and legacy binary Office files).
@@ -33,8 +33,8 @@ struct ZipEntryMeta {
 
 /// Safe ZIP reader enforcing entry-count, compressed-byte, per-entry, and total decompression
 /// budgets in one pass.
-pub(crate) struct BoundedZip {
-    file: File,
+pub(crate) struct BoundedZip<R = File> {
+    file: R,
     cd_offset: u64,
     limits: ExtractionLimits,
     total_read: usize,
@@ -43,10 +43,32 @@ pub(crate) struct BoundedZip {
     by_name: HashMap<String, usize>,
 }
 
-impl BoundedZip {
+impl BoundedZip<File> {
     pub(crate) fn open(path: &Path, limits: ExtractionLimits) -> Result<Self, InterpreterError> {
-        let mut file = File::open(path)?;
+        let file = File::open(path)?;
         let file_len = file.metadata()?.len();
+        Self::open_reader(file, file_len, path, limits)
+    }
+}
+
+impl BoundedZip<Cursor<Vec<u8>>> {
+    pub(crate) fn open_bytes(
+        bytes: Vec<u8>,
+        path: &Path,
+        limits: ExtractionLimits,
+    ) -> Result<Self, InterpreterError> {
+        let file_len = bytes.len() as u64;
+        Self::open_reader(Cursor::new(bytes), file_len, path, limits)
+    }
+}
+
+impl<R: Read + Seek> BoundedZip<R> {
+    fn open_reader(
+        mut file: R,
+        file_len: u64,
+        path: &Path,
+        limits: ExtractionLimits,
+    ) -> Result<Self, InterpreterError> {
         if file_len > limits.max_file_bytes {
             return Err(doc_err(
                 path,
@@ -77,6 +99,12 @@ impl BoundedZip {
             entries,
             by_name,
         })
+    }
+
+    pub(crate) fn remaining_decompressed_budget(&self) -> usize {
+        self.limits
+            .max_total_decompressed_bytes
+            .saturating_sub(self.total_read)
     }
 
     pub(crate) fn entry_names(&self) -> Vec<String> {
@@ -330,8 +358,8 @@ fn has_zip64_extra(extra: &[u8]) -> bool {
     false
 }
 
-fn validate_data_descriptor(
-    file: &mut File,
+fn validate_data_descriptor<R: Read + Seek>(
+    file: &mut R,
     data_end: u64,
     cd_offset: u64,
     meta: &ZipEntryMeta,
@@ -399,8 +427,8 @@ struct FramedCandidate {
 /// Locates the authoritative outer EOCD (and optional ZIP64 EOCD) in O(64 KiB) tail time,
 /// validating footer framing against comment decoys and enforcing `max_entries` and
 /// `MAX_CENTRAL_DIRECTORY_BYTES` before allocating any central-directory metadata.
-fn locate_central_directory(
-    file: &mut File,
+fn locate_central_directory<R: Read + Seek>(
+    file: &mut R,
     file_len: u64,
     doc_path: &Path,
     max_entries: usize,
@@ -485,8 +513,8 @@ fn locate_central_directory(
     })
 }
 
-fn try_frame_eocd_candidate(
-    file: &mut File,
+fn try_frame_eocd_candidate<R: Read + Seek>(
+    file: &mut R,
     tail: &[u8],
     tail_start: u64,
     pos: usize,
@@ -609,8 +637,8 @@ struct Zip64Eocd {
     cd_offset: u64,
 }
 
-fn read_zip64_eocd_if_present(
-    file: &mut File,
+fn read_zip64_eocd_if_present<R: Read + Seek>(
+    file: &mut R,
     tail: &[u8],
     tail_start: u64,
     eocd_pos: usize,
@@ -672,8 +700,8 @@ fn read_zip64_eocd_if_present(
     }))
 }
 
-fn parse_central_directory(
-    file: &mut File,
+fn parse_central_directory<R: Read + Seek>(
+    file: &mut R,
     dir: &CentralDirLocation,
     doc_path: &Path,
 ) -> Result<(Vec<ZipEntryMeta>, HashMap<String, usize>), InterpreterError> {

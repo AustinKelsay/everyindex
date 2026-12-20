@@ -306,6 +306,12 @@ impl AppleNotesConnector {
             }) else {
                 continue;
             };
+            if crate::connector::DocumentFormat::from_path(&file)
+                == Some(crate::connector::DocumentFormat::Keynote)
+                && crate::connector::is_pem_key_file(&file)
+            {
+                continue;
+            }
             let rel = file.strip_prefix(&self.root).expect("walked under root");
             let mut parts = rel.iter();
             let directory = if parts.next() == Some(std::ffi::OsStr::new("Accounts")) {

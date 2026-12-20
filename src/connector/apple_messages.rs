@@ -317,6 +317,12 @@ impl AppleMessagesConnector {
                     let Some(path) = native::local_path(&self.root, relative)? else {
                         continue;
                     };
+                    if crate::connector::DocumentFormat::from_path(&path)
+                        == Some(crate::connector::DocumentFormat::Keynote)
+                        && crate::connector::is_pem_key_file(&path)
+                    {
+                        continue;
+                    }
                     if include_text {
                         with_local_media.insert((chat_id, message_id));
                     }

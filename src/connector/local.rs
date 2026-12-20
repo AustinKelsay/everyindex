@@ -166,6 +166,13 @@ impl Connector for LocalFolderConnector {
             let Some(media_kind) = Self::classify_extension(path) else {
                 continue;
             };
+            // Skip PEM-armored cryptographic keys (`server.key`, etc.) so TLS/SSH private keys
+            // in local folders are never indexed or reported as corrupt Keynote presentations.
+            if DocumentFormat::from_path(path) == Some(DocumentFormat::Keynote)
+                && crate::connector::is_pem_key_file(path)
+            {
+                continue;
+            }
             let metadata = match entry.metadata() {
                 Ok(m) => m,
                 Err(err) => {

@@ -38,6 +38,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0031](0031-pure-rust-web-page-and-archive-interpreters.md) | Accepted | Pure-Rust, bounded saved web page and archive Interpreters (`.html`, `.htm`, `.mhtml`, `.mht`, Safari `.webarchive`) with zero new dependencies under `ItemMediaKind::Text`. | `src/interpreter/document/web.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs`, `src/connector/apple_mail/media.rs` |
 | [0032](0032-cross-platform-http-speech-transcription.md) | Accepted | Optional loopback HTTP speech-to-text (`--speech-url`, `--speech-model`) via OpenAI-compatible `/v1/audio/transcriptions` multipart requests on all platforms. | `src/interpreter/speech.rs`, `src/interpreter/local_http.rs`, `src/cli/mod.rs` |
 | [0033](0033-cross-platform-http-triage-decisions.md) | Accepted | Optional loopback HTTP triage / Decision Interpreter (`--triage-url`, `--triage-model`) via OpenAI `/v1/chat/completions` JSON mode or loopback `/v1/systemone` on all platforms. | `src/interpreter/decision.rs`, `src/cli/mod.rs`, `src/cli/mcp.rs`, `src/cli/doctor.rs` |
+| [0034](0034-pure-rust-apple-iwork-interpreters.md) | Accepted | Pure-Rust, bounded Apple iWork Interpreters (`.pages`, `.numbers`, `.key`) supporting modern IWA (Snappy + Protobuf) and legacy iWork '09 XML with zero new dependencies. | `src/interpreter/document/iwork.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs` |
 
 ✎ = has an Amendments / Current State section.
 
