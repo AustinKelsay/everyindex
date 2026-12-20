@@ -211,6 +211,9 @@ test("provides local macOS app links and suppresses links for remote peer matche
   for (const reading of [
     "notes://a/reading/kindle/1234",
     "notes://a/reading/apple-books/abcd",
+    "notes://a/notion/page/0123456789abcdef0123456789abcdef",
+    "notes://a/notion/row/abcd1234",
+    "notes://a/notion/html/1234567890abcdef1234567890abcdef",
     "notes://a/note/1/extra",
     "notes://a/note/1?x=1",
     "notes://a/./note/1",

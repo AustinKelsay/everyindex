@@ -712,13 +712,14 @@ impl Catalog {
         let is_chat_export = kind == SourceKind::AppleMessages
             && crate::connector::chat_exports::is_chat_export_root(&canonical);
         let is_reading_export = kind == SourceKind::AppleNotes
-            && crate::connector::reading::is_reading_root(&canonical);
+            && (crate::connector::reading::is_reading_root(&canonical)
+                || crate::connector::notion::is_notion_export_root(&canonical));
         let is_bookmark_export = kind == SourceKind::Browser
             && crate::connector::reading::is_bookmark_export_root(&canonical);
         let database = match kind {
             SourceKind::AppleNotes if !is_reading_export => Some((
                 "NoteStore.sqlite",
-                "expected a Notes container, NoteStore.sqlite, or reading highlights (Apple Books, Kindle)",
+                "expected a Notes container, NoteStore.sqlite, Notion export, or reading highlights (Apple Books, Kindle)",
             )),
             SourceKind::AppleMessages if !is_chat_export => Some((
                 "chat.db",
@@ -761,7 +762,7 @@ impl Catalog {
                         "expected a Messages directory, chat.db, or supported chat export (WhatsApp, Telegram, Slack, Signal)"
                     }
                     SourceKind::AppleNotes => {
-                        "expected a Notes container, NoteStore.sqlite, or reading highlights (Apple Books, Kindle)"
+                        "expected a Notes container, NoteStore.sqlite, Notion export, or reading highlights (Apple Books, Kindle)"
                     }
                     SourceKind::Browser => {
                         "expected a browser profile directory or bookmark export (.html, .csv)"

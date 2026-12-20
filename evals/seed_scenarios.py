@@ -5,6 +5,7 @@ Generates realistic multi-source example data and evaluation scenarios covering:
 - Reading highlights: Kindle (`My Clippings.txt`) and Apple Books (`AEAnnotation` + `BKLibrary` SQLite)
 - Saved bookmarks: Netscape HTML, Raindrop CSV, Pocket CSV, and Instapaper CSV
 - Portable chat exports: WhatsApp, Telegram Desktop, Slack workspace, and Signal (JSON & JSONL)
+- Notion workspace exports: extracted Markdown/CSV/HTML workspace and nested `.zip` archive (`ExportBlock-Part-1.zip`)
 
 Usage:
     python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
@@ -14,11 +15,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import sqlite3
+import zipfile
 from pathlib import Path
 
 APPLE_EPOCH_OFFSET_SECS = 978_307_200
+FIXED_ZIP_DATE = (2025, 3, 15, 12, 0, 0)
 
 
 def core_data_ts(unix_secs: int) -> float:
@@ -419,6 +423,108 @@ def write_chat_exports(out_dir: Path) -> None:
     )
 
 
+def _zip_add_bytes(zf: zipfile.ZipFile, arcname: str, data: bytes) -> None:
+    info = zipfile.ZipInfo(filename=arcname, date_time=FIXED_ZIP_DATE)
+    info.create_system = 3
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    zf.writestr(info, data)
+
+
+def write_notion_exports(out_dir: Path) -> None:
+    # 1. Extracted Notion workspace (Markdown wiki pages, cross-links, duplicate .csv + _all.csv, HTML page).
+    ws = out_dir / "workspace"
+    eng = ws / "Engineering Wiki 11112222333344445555666677778888"
+    eng.mkdir(parents=True, exist_ok=True)
+
+    (eng / "Hybrid Search Architecture a1b2c3d4e5f60718293a4b5c6d7e8f90.md").write_text(
+        "# Hybrid Search Architecture\n"
+        "Owner: Maya Lin\n"
+        "Status: Active\n"
+        "Tags: search, bm25, rrf\n"
+        "Created: January 18, 2025 9:30 AM\n"
+        "Last Edited: March 12, 2025 4:15 PM\n\n"
+        "Everyindex fuses tiered FTS5 BM25 lexical recall with dense semantic embeddings via Reciprocal Rank Fusion.\n"
+        "See [Incident Runbook](Incident%20Runbook%209999aaaabbbbccccddddeeeeffff0000.md) for latency troubleshooting.\n",
+        encoding="utf-8",
+    )
+    (eng / "Incident Runbook 9999aaaabbbbccccddddeeeeffff0000.md").write_text(
+        "# Incident Runbook\n"
+        "Owner: Alex Rivera\n"
+        "Created: February 6, 2025 2:00 PM\n\n"
+        "If Catalog queries stall on SQLite WAL checkpoint contention, inspect busy_timeout and run `eidx compact`.\n",
+        encoding="utf-8",
+    )
+
+    # Default view CSV (should be deduplicated in favor of `_all.csv`!).
+    with (eng / "Release Roadmap f0e1d2c3b4a5968778695a4b3c2d1e0f.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as f:
+        w = csv.writer(f)
+        w.writerow(["Name", "Status"])
+        w.writerow(["Notion Export Connector", "In Progress"])
+        w.writerow(["Search Quality Hill Climb", "Planned"])
+
+    # Full `_all.csv` export with all properties and Notion relation URLs.
+    with (eng / "Release Roadmap f0e1d2c3b4a5968778695a4b3c2d1e0f_all.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as f:
+        w = csv.writer(f)
+        w.writerow(["Name", "Status", "Owner", "Target Date", "Related Spec", "Notes"])
+        w.writerow([
+            "Notion Export Connector",
+            "In Progress",
+            "Maya Lin",
+            "2025-03-20",
+            "Hybrid Search Architecture (https://www.notion.so/Hybrid-Search-Architecture-a1b2c3d4e5f60718293a4b5c6d7e8f90)",
+            "Parse Markdown, deduplicate _all.csv databases, and read nested Part ZIP archives cleanly.",
+        ])
+        w.writerow([
+            "Search Quality Hill Climb",
+            "Planned",
+            "Sarah Chen",
+            "2025-04-05 → 2025-04-19",
+            "Incident Runbook (https://everyindex.notion.site/Incident-Runbook-9999aaaabbbbccccddddeeeeffff0000)",
+            "Measure Hit@1, Recall@5, and MRR systematically across all local connectors.",
+        ])
+
+    # Notion HTML page export.
+    (ws / "Quarterly Review 1234567890abcdef1234567890abcdef.html").write_text(
+        "<!DOCTYPE html><html><head><title>Quarterly Review</title></head><body>"
+        "<article id=\"12345678-90ab-cdef-1234-567890abcdef\" class=\"page\">"
+        "<header><h1 class=\"page-title\">Q1 Local-First Architecture Review</h1></header>"
+        "<div class=\"page-body\"><p>Zero cloud lock-in and deterministic offline evaluation benchmarks "
+        "kept tail latency under 15ms across Mac and Linux nodes.</p></div>"
+        "</article></body></html>\n",
+        encoding="utf-8",
+    )
+
+    # 2. Packaged Notion nested ZIP export (`Export-seed-workspace.zip` -> `ExportBlock-seed-Part-1.zip`).
+    inner_buf = io.BytesIO()
+    with zipfile.ZipFile(inner_buf, "w") as inner_zf:
+        _zip_add_bytes(
+            inner_zf,
+            "Product Specs 22223333444455556666777788889999/Voice Memo Pipeline c1d2e3f4a5b60718293a4b5c6d7e8f90.md",
+            (
+                "# Voice Memo Pipeline\n"
+                "Owner: Elena Rostova\n"
+                "Created: March 2, 2025 11:00 AM\n\n"
+                "Whisper transcription aligns spoken timestamps to audio Segments for instant Raycast jump-to-time.\n"
+            ).encode("utf-8"),
+        )
+        _zip_add_bytes(
+            inner_zf,
+            "Product Specs 22223333444455556666777788889999/Eval Targets d2e3f4a5b6c708192a3b4c5d6e7f8091_all.csv",
+            (
+                "Name,Owner,Target Date,Metric\n"
+                "Cross-Source Disambiguation,Austin Kelsay,2025-04-12,Hit@1 >= 0.90 on multi-source entity queries\n"
+            ).encode("utf-8"),
+        )
+    outer_zip = out_dir / "Export-seed-workspace.zip"
+    with zipfile.ZipFile(outer_zip, "w") as outer_zf:
+        _zip_add_bytes(outer_zf, "ExportBlock-seed-Part-1.zip", inner_buf.getvalue())
+
+
 def write_scenarios_manifest(out_dir: Path) -> None:
     scenarios = {
         "schema": "everyindex-seed-scenarios-v1",
@@ -427,6 +533,8 @@ def write_scenarios_manifest(out_dir: Path) -> None:
             {"name": "apple-books", "kind": "apple-books", "path": "reading/apple-books"},
             {"name": "bookmarks", "kind": "bookmarks", "path": "bookmarks"},
             {"name": "chats", "kind": "chat", "path": "chats"},
+            {"name": "notion-workspace", "kind": "notion", "path": "notion/workspace"},
+            {"name": "notion-archive", "kind": "notion", "path": "notion/Export-seed-workspace.zip"},
         ],
         "queries": [
             {"query": "LSM-trees sequential appends crash recovery", "expect_source": "kindle", "expect_substring": "Kleppmann"},
@@ -443,6 +551,11 @@ def write_scenarios_manifest(out_dir: Path) -> None:
             {"query": "Hill climb rubric", "expect_source": "chats", "expect_substring": "search-quality"},
             {"query": "Tufte data-ink ratio highlight Chapter 4", "expect_source": "chats", "expect_substring": "Elena Rostova"},
             {"query": "deterministic SQLite snapshot hashing", "expect_source": "chats", "expect_substring": "Devon Park"},
+            {"query": "SQLite WAL checkpoint contention busy_timeout", "expect_source": "notion-workspace", "expect_substring": "Incident Runbook"},
+            {"query": "deduplicate _all.csv databases nested Part ZIP", "expect_source": "notion-workspace", "expect_substring": "Database: Release Roadmap"},
+            {"query": "Q1 Local-First Architecture Review tail latency", "expect_source": "notion-workspace", "expect_substring": "15ms across Mac and Linux"},
+            {"query": "Whisper transcription spoken timestamps Raycast jump-to-time", "expect_source": "notion-archive", "expect_substring": "Voice Memo Pipeline"},
+            {"query": "Cross-Source Disambiguation multi-source entity queries", "expect_source": "notion-archive", "expect_substring": "Database: Eval Targets"},
         ],
     }
     (out_dir / "scenarios.json").write_text(json.dumps(scenarios, indent=2) + "\n", encoding="utf-8")
@@ -454,6 +567,7 @@ def build_seed(out_dir: Path) -> None:
     write_apple_books(out_dir / "reading" / "apple-books")
     write_bookmark_exports(out_dir / "bookmarks")
     write_chat_exports(out_dir / "chats")
+    write_notion_exports(out_dir / "notion")
     write_scenarios_manifest(out_dir)
 
 

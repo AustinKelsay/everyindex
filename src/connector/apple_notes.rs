@@ -218,8 +218,11 @@ impl AppleNotesConnector {
             if super::reading::is_reading_root(&self.root) {
                 return super::reading::load_reading_inventory(&self.root, prefix, include_text);
             }
+            if super::notion::is_notion_export_root(&self.root) {
+                return super::notion::load_notion_inventory(&self.root, prefix, include_text);
+            }
             return Err(ConnectorError::Database(format!(
-                "no Apple Notes NoteStore.sqlite or supported reading highlights (Apple Books, Kindle) found at {}",
+                "no Apple Notes NoteStore.sqlite, reading highlights (Apple Books, Kindle), or Notion export found at {}",
                 self.root.display()
             )));
         }

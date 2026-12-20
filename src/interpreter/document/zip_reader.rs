@@ -49,6 +49,15 @@ impl BoundedZip<File> {
         let file_len = file.metadata()?.len();
         Self::open_reader(file, file_len, path, limits)
     }
+
+    pub(crate) fn open_file(
+        file: File,
+        file_len: u64,
+        path: &Path,
+        limits: ExtractionLimits,
+    ) -> Result<Self, InterpreterError> {
+        Self::open_reader(file, file_len, path, limits)
+    }
 }
 
 impl BoundedZip<Cursor<Vec<u8>>> {
@@ -116,6 +125,21 @@ impl<R: Read + Seek> BoundedZip<R> {
         doc_path: &Path,
         entry_name: &str,
     ) -> Result<Option<Vec<u8>>, InterpreterError> {
+        self.read_entry_optional_capped(
+            doc_path,
+            entry_name,
+            self.limits.max_entry_bytes,
+            usize::MAX,
+        )
+    }
+
+    pub(crate) fn read_entry_optional_capped(
+        &mut self,
+        doc_path: &Path,
+        entry_name: &str,
+        max_entry_bytes: usize,
+        max_remaining_total: usize,
+    ) -> Result<Option<Vec<u8>>, InterpreterError> {
         let normalized = normalize_zip_path(entry_name)
             .ok_or_else(|| doc_err(doc_path, format!("invalid archive path '{entry_name}'")))?;
         let Some(&idx) = self.by_name.get(&normalized) else {
@@ -128,8 +152,9 @@ impl<R: Read + Seek> BoundedZip<R> {
         }
 
         let remaining_compressed = (self.limits.max_total_decompressed_bytes as u64)
-            .saturating_sub(self.total_compressed_read);
-        let compressed_cap = (self.limits.max_entry_bytes as u64).min(remaining_compressed);
+            .saturating_sub(self.total_compressed_read)
+            .min(max_remaining_total as u64);
+        let compressed_cap = (max_entry_bytes as u64).min(remaining_compressed);
         if meta.compressed_size > compressed_cap {
             return Err(doc_err(
                 doc_path,
@@ -140,8 +165,9 @@ impl<R: Read + Seek> BoundedZip<R> {
         let remaining_total = self
             .limits
             .max_total_decompressed_bytes
-            .saturating_sub(self.total_read);
-        let cap = self.limits.max_entry_bytes.min(remaining_total);
+            .saturating_sub(self.total_read)
+            .min(max_remaining_total);
+        let cap = max_entry_bytes.min(remaining_total);
 
         if meta.uncompressed_size > cap as u64 {
             return Err(doc_err(

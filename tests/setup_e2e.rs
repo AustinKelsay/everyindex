@@ -96,7 +96,7 @@ fn dry_run_is_offline_redacted_and_read_only_with_or_without_a_catalog() {
         );
         assert_eq!(blank["peer_manager"], "launchd");
     } else {
-        assert_eq!(choices.len(), 9);
+        assert_eq!(choices.len(), 10);
         assert!(choices.iter().any(|c| c["kind"] == "apple_mail"));
         assert!(choices.iter().any(|c| c["kind"] == "apple_messages"));
         assert!(choices.iter().any(|c| c["kind"] == "apple_notes"));

@@ -544,14 +544,15 @@ No MCP tool can move, rename, copy, or delete a file. `search` and `peek` are an
 
 ---
 
-### Reading Highlights & Saved Bookmarks (Apple Books, Kindle, Netscape HTML, Raindrop, Pocket, Instapaper — ADR 0037)
+### Reading Highlights, Saved Bookmarks & Notion Exports (ADRs 0037–0038)
 
-Index book highlights, reading notes, and portable bookmark exports read-only on macOS and Linux (with Raycast **Open URL in Browser** automatically enabled for complete exported bookmark Peeks):
+Index book highlights, reading notes, portable bookmark exports, and Notion workspace exports (extracted folders or direct `.zip` / nested `Part-*.zip` archives) read-only on macOS and Linux (with Raycast **Open URL in Browser** automatically enabled for complete exported bookmark Peeks):
 
 ```bash
 eidx source add --kind apple-books                       # macOS default container (or pass <PATH>)
 eidx source add --kind kindle     ~/Kindle/My\ Clippings.txt
 eidx source add --kind highlights ~/Exports/AllReading
+eidx source add --kind notion     ~/Exports/Notion-Export.zip   # or extracted folder
 eidx source add --kind bookmarks  ~/Exports/bookmarks.html
 eidx source add --kind raindrop   ~/Exports/raindrop.csv
 eidx source add --kind pocket     ~/Exports/pocket.csv
@@ -559,7 +560,7 @@ eidx source add --kind instapaper ~/Exports/instapaper.csv
 eidx sync
 ```
 
-Need example data to try everything out? Generate a realistic synthetic seed workspace (Kindle, Apple Books, Netscape/Raindrop/Pocket/Instapaper bookmarks, plus WhatsApp/Telegram/Slack/Signal chats):
+Need example data to try everything out? Generate a realistic synthetic seed workspace (Kindle, Apple Books, Netscape/Raindrop/Pocket/Instapaper bookmarks, Notion workspace + `.zip`, plus WhatsApp/Telegram/Slack/Signal chats):
 
 ```bash
 python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
@@ -634,7 +635,7 @@ The **26-page guide** includes 19 annotated examples. Go straight to [Office doc
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0037)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0038)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

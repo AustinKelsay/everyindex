@@ -16,6 +16,7 @@ pub mod icloud;
 pub mod ignore;
 pub mod local;
 mod native;
+pub mod notion;
 mod participants;
 pub mod reminders;
 pub use participants::{Participant, ParticipantRole, Participants};
@@ -108,9 +109,8 @@ impl SourceKind {
             "apple_mail" | "mail" | "thunderbird" | "mbox" | "maildir" => {
                 Some(SourceKind::AppleMail)
             }
-            "apple_notes" | "notes" | "kindle" | "apple_books" | "books" | "highlights" => {
-                Some(SourceKind::AppleNotes)
-            }
+            "apple_notes" | "notes" | "kindle" | "apple_books" | "books" | "highlights"
+            | "notion" => Some(SourceKind::AppleNotes),
             "apple_voice_memos" | "voice_memos" | "voicememos" => Some(SourceKind::AppleVoiceMemos),
             "browser" | "safari" | "ardia" | "arc" | "dia" | "chrome" | "google_chrome"
             | "brave" | "edge" | "microsoft_edge" | "vivaldi" | "chromium" | "firefox" | "zen"

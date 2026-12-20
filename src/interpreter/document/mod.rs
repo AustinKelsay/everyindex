@@ -18,6 +18,7 @@ use crate::interpreter::text::{max_extracted_text_bytes, truncate_utf8_to_max_by
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::Path;
+pub(crate) use web::extract_html_bytes;
 pub(crate) use zip_reader::BoundedZip;
 
 /// Interpreter name stored in `interpretations` and `interpreter_runs`.

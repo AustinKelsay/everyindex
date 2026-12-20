@@ -717,13 +717,13 @@ fn parse_csv_row(line: &str) -> Vec<String> {
     CsvRows::new(line).next().unwrap_or_default()
 }
 
-struct CsvRows<'a> {
+pub(crate) struct CsvRows<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> CsvRows<'a> {
-    fn new(input: &'a str) -> Self {
+    pub(crate) fn new(input: &'a str) -> Self {
         Self {
             bytes: input.as_bytes(),
             pos: 0,
@@ -735,6 +735,7 @@ impl Iterator for CsvRows<'_> {
     type Item = Vec<String>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        const MAX_CSV_COLS: usize = 512;
         if self.pos >= self.bytes.len() {
             return None;
         }
@@ -748,19 +749,23 @@ impl Iterator for CsvRows<'_> {
             if in_quotes {
                 if b == b'"' {
                     if self.pos < self.bytes.len() && self.bytes[self.pos] == b'"' {
-                        field.push(b'"');
+                        if row.len() < MAX_CSV_COLS {
+                            field.push(b'"');
+                        }
                         self.pos += 1;
                     } else {
                         in_quotes = false;
                     }
-                } else {
+                } else if row.len() < MAX_CSV_COLS {
                     field.push(b);
                 }
             } else {
                 match b {
                     b'"' if field.is_empty() => in_quotes = true,
                     b',' => {
-                        row.push(String::from_utf8_lossy(&field).into_owned());
+                        if row.len() < MAX_CSV_COLS {
+                            row.push(String::from_utf8_lossy(&field).into_owned());
+                        }
                         field.clear();
                     }
                     b'\r' => {
@@ -770,11 +775,17 @@ impl Iterator for CsvRows<'_> {
                         break;
                     }
                     b'\n' => break,
-                    _ => field.push(b),
+                    _ => {
+                        if row.len() < MAX_CSV_COLS {
+                            field.push(b);
+                        }
+                    }
                 }
             }
         }
-        row.push(String::from_utf8_lossy(&field).into_owned());
+        if row.len() < MAX_CSV_COLS {
+            row.push(String::from_utf8_lossy(&field).into_owned());
+        }
         if row.len() == 1 && row[0].is_empty() && self.pos >= self.bytes.len() {
             return None;
         }

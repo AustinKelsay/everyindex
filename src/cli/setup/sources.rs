@@ -8,7 +8,7 @@ pub(super) struct Addition {
     pub name: String,
 }
 
-fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
+fn canonical_root(kind: SourceKind, label: &str, root: &str) -> CliResult<String> {
     if kind == SourceKind::Rclone {
         return Ok(RcloneConnector::normalize_root(root)?);
     }
@@ -42,14 +42,26 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
                     .into(),
             );
         }
-        if kind == SourceKind::AppleNotes
-            && !path.join("NoteStore.sqlite").is_file()
-            && !everyindex::connector::reading::is_reading_root(&path)
-        {
-            return Err(
-                "Expected a Notes container (NoteStore.sqlite) or reading highlights (Apple Books, Kindle)"
-                    .into(),
-            );
+        if kind == SourceKind::AppleNotes {
+            let wants_notion = label.starts_with("Notion");
+            let wants_reading = label.starts_with("Reading");
+            if wants_notion {
+                if !everyindex::connector::notion::is_notion_export_root(&path) {
+                    return Err("Expected a Notion workspace export folder or .zip archive".into());
+                }
+            } else if wants_reading {
+                if !everyindex::connector::reading::is_reading_root(&path) {
+                    return Err("Expected Apple Books or Kindle reading highlights".into());
+                }
+            } else if !path.join("NoteStore.sqlite").is_file()
+                && !everyindex::connector::reading::is_reading_root(&path)
+                && !everyindex::connector::notion::is_notion_export_root(&path)
+            {
+                return Err(
+                    "Expected a Notes container (NoteStore.sqlite), Notion export, or reading highlights (Apple Books, Kindle)"
+                        .into(),
+                );
+            }
         }
         if kind == SourceKind::Browser
             && !everyindex::connector::reading::is_bookmark_export_root(&path)
@@ -82,7 +94,16 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
             SourceKind::AppleMessages => {
                 everyindex::connector::chat_exports::is_chat_export_root(&path)
             }
-            SourceKind::AppleNotes => everyindex::connector::reading::is_reading_root(&path),
+            SourceKind::AppleNotes => {
+                if label.starts_with("Notion") {
+                    everyindex::connector::notion::is_notion_export_root(&path)
+                } else if label.starts_with("Reading") {
+                    everyindex::connector::reading::is_reading_root(&path)
+                } else {
+                    everyindex::connector::reading::is_reading_root(&path)
+                        || everyindex::connector::notion::is_notion_export_root(&path)
+                }
+            }
             SourceKind::Browser => everyindex::connector::reading::is_bookmark_export_root(&path),
             _ => return Err("Expected a directory".into()),
         };
@@ -98,7 +119,13 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
                     "Expected a supported chat export directory or file (WhatsApp, Telegram, Slack, Signal)"
                 }
                 SourceKind::AppleNotes => {
-                    "Expected Apple Books highlights or a Kindle My Clippings.txt file"
+                    if label.starts_with("Notion") {
+                        "Expected a Notion export .zip archive or folder"
+                    } else if label.starts_with("Reading") {
+                        "Expected Apple Books highlights or a Kindle My Clippings.txt file"
+                    } else {
+                        "Expected Apple Books highlights, a Kindle My Clippings.txt file, or a Notion export (.zip or folder)"
+                    }
                 }
                 SourceKind::Browser => {
                     "Expected a Netscape HTML or Raindrop/Pocket/Instapaper CSV bookmark export"
@@ -185,10 +212,11 @@ impl SetupPlan {
                     if raw.is_empty() {
                         continue;
                     }
-                    canonical_root(kind, &raw)
+                    canonical_root(kind, &store.label, &raw)
                 }
                 Readiness::Readable => canonical_root(
                     kind,
+                    &store.label,
                     store
                         .root
                         .as_deref()
