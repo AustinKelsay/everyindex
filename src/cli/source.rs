@@ -90,37 +90,39 @@ fn sync_program_arguments(
         resolved_catalog.to_string_lossy().into_owned(),
     ];
 
-    if cli.visual {
-        program_arguments.push("--visual".to_string());
-    }
-    if let Some(ref cmd) = cli.clipstral_cmd {
-        program_arguments.push("--clipstral-cmd".to_string());
-        program_arguments.push(cmd.clone());
-    } else if let Some(ref helper) = cli.clipstral_helper {
-        program_arguments.push("--clipstral-helper".to_string());
-        program_arguments.push(absolutize_path(helper).to_string_lossy().into_owned());
-    } else if cli.visual {
-        let resolved_helper = resolve_default_helper_script();
-        if resolved_helper.is_file() {
-            program_arguments.push("--clipstral-helper".to_string());
-            program_arguments.push(
-                absolutize_path(&resolved_helper)
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+    if cli.visual_url().is_none() {
+        if cli.visual {
+            program_arguments.push("--visual".to_string());
         }
-    }
-    let model_path = Path::new(&cli.clipstral_model);
-    if model_path.is_dir() {
-        program_arguments.push("--clipstral-model".to_string());
-        program_arguments.push(absolutize_path(model_path).to_string_lossy().into_owned());
-    } else if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
-        program_arguments.push("--clipstral-model".to_string());
-        program_arguments.push(cli.clipstral_model.clone());
-    }
-    if let Some(ref preset) = cli.clipstral_preset {
-        program_arguments.push("--clipstral-preset".to_string());
-        program_arguments.push(preset.clone());
+        if let Some(ref cmd) = cli.clipstral_cmd {
+            program_arguments.push("--clipstral-cmd".to_string());
+            program_arguments.push(cmd.clone());
+        } else if let Some(ref helper) = cli.clipstral_helper {
+            program_arguments.push("--clipstral-helper".to_string());
+            program_arguments.push(absolutize_path(helper).to_string_lossy().into_owned());
+        } else if cli.visual {
+            let resolved_helper = resolve_default_helper_script();
+            if resolved_helper.is_file() {
+                program_arguments.push("--clipstral-helper".to_string());
+                program_arguments.push(
+                    absolutize_path(&resolved_helper)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        let model_path = Path::new(&cli.clipstral_model);
+        if model_path.is_dir() {
+            program_arguments.push("--clipstral-model".to_string());
+            program_arguments.push(absolutize_path(model_path).to_string_lossy().into_owned());
+        } else if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
+            program_arguments.push("--clipstral-model".to_string());
+            program_arguments.push(cli.clipstral_model.clone());
+        }
+        if let Some(ref preset) = cli.clipstral_preset {
+            program_arguments.push("--clipstral-preset".to_string());
+            program_arguments.push(preset.clone());
+        }
     }
     cli.append_model_args(&mut program_arguments);
     if let Some(ref speech_cmd) = cli.speech_cmd {

@@ -69,7 +69,7 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
       process.argv[3], env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK,
       env.EIDX_SEMANTIC_URL, env.EIDX_SEMANTIC_MODEL, env.EIDX_RERANK_URL, env.EIDX_RERANK_MODEL
     ]) + "\\n");
-    console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
+    console.log(process.argv.includes("search") ? "[]" : JSON.stringify({
       item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
       media_kind: "text", status: "active", size_bytes: 5, modified_ms: 0, excerpts: []
     }));
@@ -147,8 +147,9 @@ test("both child processes disable inherited logging, previews and visual helper
     const clipstralKeys = Object.keys(env).filter((k) => k === "EIDX_CLIPSTRAL" || k.startsWith("EIDX_CLIPSTRAL_")).sort();
     require("node:fs").appendFileSync(__dirname + "/calls", JSON.stringify([
       env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL,
+      env.EIDX_VISUAL_URL ?? null, env.EIDX_VISUAL_MODEL ?? null,
       clipstralKeys, env.EIDX_RERANK_CMD, process.argv.at(-1)]) + "\\n");
-    console.log(process.argv[3] === "search" ? "[]" : JSON.stringify({
+    console.log(process.argv.includes("search") ? "[]" : JSON.stringify({
       item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
       media_kind: "text", status: "active", size_bytes: 5, modified_ms: 0, excerpts: []
     }));
@@ -159,6 +160,8 @@ test("both child processes disable inherited logging, previews and visual helper
     ...original,
     EIDX_QUERY_LOG: "1",
     EIDX_VISUAL: "true",
+    EIDX_VISUAL_URL: "http://127.0.0.1:8082",
+    EIDX_VISUAL_MODEL: "local-vision",
     EIDX_CLIPSTRAL_CMD: "cmd",
     EIDX_CLIPSTRAL_HELPER: "helper",
     EIDX_CLIPSTRAL_MODEL: "model",
@@ -172,6 +175,8 @@ test("both child processes disable inherited logging, previews and visual helper
   });
   const query = "--query-log; $(echo hi) '$HOME'";
   await search({ eidxPath }, query);
+  // Text search with enableVisual: true preserves inherited EIDX_VISUAL_URL / EIDX_VISUAL_MODEL.
+  await search({ eidxPath, enableVisual: true }, "red barn");
   // Filter-only searches and Peeks also strip visual helper env vars even when enableVisual is checked.
   await search({ eidxPath, enableVisual: true }, "kind:audio");
   await peek({ eidxPath, enableVisual: true }, { locator: "contacts://abc", segment_id: null });
@@ -180,9 +185,27 @@ test("both child processes disable inherited logging, previews and visual helper
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.deepEqual(calls, [
-    ["0", "0", "0", null, [], null, query],
-    ["0", "0", "0", null, [], null, "--kind=audio"],
-    ["0", "0", "0", null, [], null, "contacts://abc"],
+    ["0", "0", "0", null, null, null, [], null, query],
+    [
+      "0",
+      "0",
+      "0",
+      "true",
+      "http://127.0.0.1:8082",
+      "local-vision",
+      [
+        "EIDX_CLIPSTRAL_CACHE_ONLY",
+        "EIDX_CLIPSTRAL_CMD",
+        "EIDX_CLIPSTRAL_HELPER",
+        "EIDX_CLIPSTRAL_MODEL",
+        "EIDX_CLIPSTRAL_PRESET",
+        "EIDX_CLIPSTRAL_REVISION",
+      ],
+      null,
+      "red barn",
+    ],
+    ["0", "0", "0", null, null, null, [], null, "--kind=audio"],
+    ["0", "0", "0", null, null, null, [], null, "contacts://abc"],
   ]);
 });
 

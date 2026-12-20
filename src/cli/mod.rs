@@ -23,10 +23,10 @@ use everyindex::connector::SourceKind;
 use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
-    DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN, InterpreterError,
-    InterpreterSuite, OllamaTextEmbeddingInterpreter, OpenAiTextEmbeddingInterpreter,
-    SpeechInterpreter, TextEmbeddingInterpreter, VisualEmbeddingInterpreter,
-    WhisperCliSpeechInterpreter,
+    DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN,
+    HttpVisualEmbeddingInterpreter, InterpreterError, InterpreterSuite,
+    OllamaTextEmbeddingInterpreter, OpenAiTextEmbeddingInterpreter, SpeechInterpreter,
+    TextEmbeddingInterpreter, VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
 use everyindex::launchd::DEFAULT_LAUNCHD_INTERVAL_SECS;
 use everyindex::systemd::DEFAULT_SYSTEMD_INTERVAL_SECS;
@@ -52,6 +52,16 @@ pub struct Cli {
     /// Enable the local Clipstral MLX visual embedding helper for images and video Segments
     #[arg(long, global = true, env = "EIDX_VISUAL")]
     pub visual: bool,
+
+    /// Local OpenAI-compatible multimodal visual embeddings URL (loopback only, default path
+    /// /v1/embeddings). Overrides --clipstral-cmd and the Apple Silicon MLX helper. Requires a
+    /// 1024-dimensional text+image model.
+    #[arg(long, global = true, env = "EIDX_VISUAL_URL", hide_env_values = true)]
+    pub visual_url: Option<String>,
+
+    /// Optional model name sent to --visual-url
+    #[arg(long, global = true, env = "EIDX_VISUAL_MODEL", hide_env_values = true)]
+    pub visual_model: Option<String>,
 
     /// Custom command line launching a Clipstral NDJSON helper (implies --visual)
     #[arg(long, global = true, env = "EIDX_CLIPSTRAL_CMD")]
@@ -1052,6 +1062,12 @@ fn resolve_helper_script(kind: &str, script: &str) -> PathBuf {
 pub(crate) fn build_visual_interpreter(
     cli: &Cli,
 ) -> CliResult<Option<Box<dyn VisualEmbeddingInterpreter>>> {
+    if let Some(url) = cli.visual_url() {
+        return Ok(Some(Box::new(HttpVisualEmbeddingInterpreter::new(
+            url,
+            cli.visual_model(),
+        )?)));
+    }
     if let Some(ref cmd) = cli.clipstral_cmd {
         let mut interp =
             ClipstralSubprocessInterpreter::from_command_line(cmd, &cli.clipstral_model)?;
@@ -1092,6 +1108,17 @@ impl Cli {
         })
     }
 
+    pub(crate) fn visual_url(&self) -> Option<&str> {
+        self.visual_url.as_deref().filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn visual_model(&self) -> Option<&str> {
+        self.visual_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     pub(crate) fn rerank_url(&self) -> Option<&str> {
         self.rerank_url.as_deref().filter(|s| !s.is_empty())
     }
@@ -1118,6 +1145,12 @@ impl Cli {
 
     /// Keep generated MCP and background Sync commands in the same embedding space.
     fn append_model_args(&self, args: &mut Vec<String>) {
+        if let Some(url) = self.visual_url() {
+            args.extend(["--visual-url".into(), url.to_string()]);
+            if let Some(model) = self.visual_model() {
+                args.extend(["--visual-model".into(), model.to_string()]);
+            }
+        }
         if !self.rerank_enabled() {
             args.push("--no-rerank".into());
         }
@@ -1284,6 +1317,7 @@ pub fn run(cli: Cli) -> CliResult {
     // settings in its redacted checks instead of failing before it can produce a report.
     if !matches!(cli.command, Commands::Doctor) {
         for (flag, url) in [
+            ("--visual-url", cli.visual_url()),
             ("--semantic-url", cli.semantic_url()),
             ("--rerank-url", cli.rerank_url()),
         ] {
@@ -1291,6 +1325,10 @@ pub fn run(cli: Cli) -> CliResult {
                 everyindex::interpreter::local_model_url(url)
                     .map_err(|err| format!("{flag}: {err}"))?;
             }
+        }
+        if let Some(ref model) = cli.visual_model {
+            everyindex::interpreter::validate_visual_model(model)
+                .map_err(|err| format!("--visual-model: {err}"))?;
         }
     }
     // Commands that do not require or create a Catalog SQLite file.

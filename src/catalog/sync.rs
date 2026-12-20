@@ -1250,7 +1250,7 @@ fn clear_item_interpreter_runs(
 /// extraction changes (`AGENTS.md` Interpreter versioning invariant), without invalidating
 /// unchanged image items.
 const VIDEO_OCR_PIPELINE_TAG: &str = "video-ocr-v3";
-const VIDEO_VISUAL_PIPELINE_TAG: &str = "video-frames-v2";
+pub(super) const VIDEO_VISUAL_PIPELINE_TAG: &str = "video-frames-v2";
 const PDF_OCR_PIPELINE_TAG: &str = "pdf-ocr-v1";
 
 pub(super) fn effective_stage_version(

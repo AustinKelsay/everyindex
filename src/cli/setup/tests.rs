@@ -420,6 +420,29 @@ fn sync_side_effects_are_visible_before_confirmation() {
 }
 
 #[test]
+fn http_visual_sync_review_mentions_local_http_server_without_mlx_download() {
+    if isolated("http_visual_sync_review_mentions_local_http_server_without_mlx_download") {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let mut cli = options(tmp.path());
+    cli.visual_url = Some("http://127.0.0.1:8082".into());
+    cli.visual_model = Some("secret-vis-model".into());
+    let answers = vec!["3", "demo:folder", "", "", "yes", "", "", "", "", "no"];
+    let mut script = Script::new(&answers);
+    wizard(&cli, &mut script).unwrap();
+    let (review, _) = script.transcript.split_once("Apply").unwrap();
+    assert!(
+        review.contains("local HTTP visual embedding server"),
+        "{review}"
+    );
+    assert!(!review.contains("download helper dependencies"), "{review}");
+    assert!(!review.contains("127.0.0.1:8082"), "{review}");
+    assert!(!review.contains("secret-vis-model"), "{review}");
+    assert!(!cli.catalog_path().exists());
+}
+
+#[test]
 fn accepting_the_defaults_keeps_even_readable_stores_unselected() {
     if isolated("accepting_the_defaults_keeps_even_readable_stores_unselected") {
         return;

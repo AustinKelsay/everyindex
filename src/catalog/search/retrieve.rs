@@ -25,6 +25,11 @@ impl QueryVectors {
         model.split_at_checked(length.parse().ok()?)
     }
 
+    pub(super) fn visual_scope(&self) -> Option<(&str, &str)> {
+        let (length, model) = self.visual_model.as_deref()?.split_once(':')?;
+        model.split_at_checked(length.parse().ok()?)
+    }
+
     pub(super) fn embed(
         raw_text: &str,
         visual: Option<&dyn VisualEmbeddingInterpreter>,
@@ -52,6 +57,10 @@ impl QueryVectors {
             _ => None,
         };
         Ok(Self {
+            visual_model: visual_embedding
+                .as_ref()
+                .and(visual)
+                .map(|m| format!("{}:{}{}", m.name().len(), m.name(), m.version())),
             visual_embedding,
             semantic_model: query_embedding
                 .as_ref()
@@ -76,9 +85,10 @@ impl Catalog {
         let limit = query.limit.max(1);
         let max_snippet_chars = query.max_snippet_chars.max(16);
         let filtered = !query.decision_filters.is_empty() || !query.media_filter.is_empty();
-        let (visual, model) = match source {
+        let (visual, visual_model, model) = match source {
             Embeddings::Local(v) => (
                 v.is_some(),
+                v.map(|m| (m.name(), m.version())),
                 self.text_interpreter
                     .as_deref()
                     .map(|m| (m.name(), m.version())),
@@ -88,10 +98,11 @@ impl Catalog {
                     Some(e) => self.compatible_visual(e)?,
                     None => false,
                 },
+                v.visual_scope(),
                 v.semantic_scope(),
             ),
         };
-        let active_in_scope = visual && self.active_embedding_count(scope)? > 0;
+        let active_in_scope = visual && self.active_embedding_count(scope, visual_model)? > 0;
         let semantic_in_scope = match model {
             Some(model) => self.active_text_chunk_count(scope, model)? > 0,
             None => false,
@@ -149,6 +160,7 @@ impl Catalog {
             self.search_visual_knn(
                 embedding,
                 scope,
+                visual_model,
                 candidate_limit,
                 max_snippet_chars,
                 query.min_visual_similarity,

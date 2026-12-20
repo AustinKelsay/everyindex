@@ -301,19 +301,21 @@ Without Ollama or the model, `sync` prints one note and skips the step, and `sea
 
 #### Local HTTP models on Linux and macOS
 
-You can use either server independently. Start trusted on-host servers, then set the URLs and the model names they serve. The embedding model must return 1,024 numbers per input.
+You can use any of these servers independently. Start trusted on-host servers, then set the URLs and the model names they serve. Embedding models must return 1,024 numbers per input.
 
 ```sh
 export EIDX_SEMANTIC_URL=http://127.0.0.1:8080/v1/embeddings
 export EIDX_SEMANTIC_MODEL=Qwen/Qwen3-Embedding-0.6B
 export EIDX_RERANK_URL=http://127.0.0.1:8081/v1/rerank
 export EIDX_RERANK_MODEL=local-reranker
+export EIDX_VISUAL_URL=http://127.0.0.1:8082/v1/embeddings
+export EIDX_VISUAL_MODEL=local-vision-embed
 eidx doctor
 eidx sync
 eidx search "that letter about the overdue bill"
 ```
 
-`--semantic-url` selects OpenAI-compatible embeddings. `--rerank-url` selects text-only reranking and skips MLX downloads. Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model. Other paths send `documents`. Both URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md) for response formats and timeouts.
+`--semantic-url` selects OpenAI-compatible text embeddings, `--rerank-url` selects text-only reranking (skipping MLX downloads), and `--visual-url` selects multimodal visual embeddings for photos and video frames (skipping the Apple Silicon MLX helper). Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model; other rerank paths send `documents`. All three URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text and bounded images, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md) and [ADR 0030](docs/adr/0030-cross-platform-http-visual-embeddings.md) for response formats and timeouts.
 
 ### 2. Two-Stage Search & Peek
 

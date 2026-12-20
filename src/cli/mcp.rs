@@ -14,37 +14,39 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         args.push("--catalog".to_string());
         args.push(absolutize_path(catalog).to_string_lossy().into_owned());
     }
-    if cli.visual {
-        args.push("--visual".to_string());
-    }
-    if let Some(ref cmd) = cli.clipstral_cmd {
-        args.push("--clipstral-cmd".to_string());
-        args.push(cmd.clone());
-    } else if let Some(ref helper) = cli.clipstral_helper {
-        args.push("--clipstral-helper".to_string());
-        args.push(absolutize_path(helper).to_string_lossy().into_owned());
-    } else if cli.visual {
-        let resolved_helper = resolve_default_helper_script();
-        if resolved_helper.is_file() {
-            args.push("--clipstral-helper".to_string());
-            args.push(
-                absolutize_path(&resolved_helper)
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+    if cli.visual_url().is_none() {
+        if cli.visual {
+            args.push("--visual".to_string());
         }
-    }
-    let model_path = std::path::Path::new(&cli.clipstral_model);
-    if model_path.is_dir() {
-        args.push("--clipstral-model".to_string());
-        args.push(absolutize_path(model_path).to_string_lossy().into_owned());
-    } else if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
-        args.push("--clipstral-model".to_string());
-        args.push(cli.clipstral_model.clone());
-    }
-    if let Some(ref preset) = cli.clipstral_preset {
-        args.push("--clipstral-preset".to_string());
-        args.push(preset.clone());
+        if let Some(ref cmd) = cli.clipstral_cmd {
+            args.push("--clipstral-cmd".to_string());
+            args.push(cmd.clone());
+        } else if let Some(ref helper) = cli.clipstral_helper {
+            args.push("--clipstral-helper".to_string());
+            args.push(absolutize_path(helper).to_string_lossy().into_owned());
+        } else if cli.visual {
+            let resolved_helper = resolve_default_helper_script();
+            if resolved_helper.is_file() {
+                args.push("--clipstral-helper".to_string());
+                args.push(
+                    absolutize_path(&resolved_helper)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        let model_path = std::path::Path::new(&cli.clipstral_model);
+        if model_path.is_dir() {
+            args.push("--clipstral-model".to_string());
+            args.push(absolutize_path(model_path).to_string_lossy().into_owned());
+        } else if cli.clipstral_model != DEFAULT_CLIPSTRAL_MODEL {
+            args.push("--clipstral-model".to_string());
+            args.push(cli.clipstral_model.clone());
+        }
+        if let Some(ref preset) = cli.clipstral_preset {
+            args.push("--clipstral-preset".to_string());
+            args.push(preset.clone());
+        }
     }
     if cli.query_log_enabled() {
         if std::env::var_os("EIDX_QUERY_LOG").is_some() {
