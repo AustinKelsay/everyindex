@@ -1,9 +1,11 @@
-//! Pure-Rust Office and ebook **Interpreter** (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`).
+//! Pure-Rust Office, ebook, and saved web page **Interpreter** (`.docx`, `.xlsx`, `.pptx`,
+//! `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`, `.htm`, `.mhtml`, `.mht`, `.webarchive`).
 
 mod epub;
 mod odf;
 mod ooxml;
 mod rtf;
+mod web;
 mod xml;
 mod zip_reader;
 
@@ -11,7 +13,7 @@ pub use crate::connector::DocumentFormat;
 use crate::connector::{ItemMediaKind, ScannedItem, is_explicit_plain_text_extension};
 use crate::interpreter::InterpreterError;
 use crate::interpreter::text::{max_extracted_text_bytes, truncate_utf8_to_max_bytes};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::Path;
 pub(crate) use zip_reader::BoundedZip;
@@ -66,12 +68,27 @@ pub(crate) fn eligible(item: &ScannedItem) -> bool {
         || (!is_explicit_plain_text_extension(rel) && item.document_format.is_some())
 }
 
-fn sniff_format(path: &Path) -> Option<DocumentFormat> {
-    let meta = std::fs::metadata(path).ok()?;
-    if meta.len() > MAX_DOCUMENT_FILE_BYTES {
+fn open_regular_file_nonblocking(path: &Path) -> Option<(File, u64)> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() {
         return None;
     }
-    let mut file = File::open(path).ok()?;
+    Some((file, meta.len()))
+}
+
+fn sniff_format(path: &Path) -> Option<DocumentFormat> {
+    let (mut file, file_len) = open_regular_file_nonblocking(path)?;
+    if file_len > MAX_DOCUMENT_FILE_BYTES {
+        return None;
+    }
     let mut prefix = [0u8; 64];
     let n = file.read(&mut prefix).ok()?;
     let slice = &prefix[..n];
@@ -131,7 +148,7 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
             return Some(odf_fmt);
         }
     }
-    None
+    web::sniff_web_format(path, slice, trimmed, file_len, MAX_TOTAL_DECOMPRESSED_BYTES)
 }
 
 pub(crate) fn strip_utf8_bom_and_ws(mut bytes: &[u8]) -> &[u8] {
@@ -210,6 +227,9 @@ impl DocumentInterpreter {
             DocumentFormat::Odp => odf::extract_odp(path, limits)?,
             DocumentFormat::Epub => epub::extract_epub(path, limits)?,
             DocumentFormat::Rtf => rtf::extract_rtf(path, limits)?,
+            DocumentFormat::Html => web::extract_html(path, limits)?,
+            DocumentFormat::Mhtml => web::extract_mhtml(path, limits)?,
+            DocumentFormat::WebArchive => web::extract_webarchive(path, limits)?,
         };
 
         Ok(truncate_utf8_to_max_bytes(
