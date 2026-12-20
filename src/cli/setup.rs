@@ -66,6 +66,7 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
             SourceKind::AppleNotes,
             "Reading highlights (Apple Books, Kindle)",
         ),
+        explicit(SourceKind::AppleNotes, "Notion export (folder or .zip)"),
         explicit(
             SourceKind::Browser,
             "Bookmark exports (HTML, Raindrop, Pocket, Instapaper)",

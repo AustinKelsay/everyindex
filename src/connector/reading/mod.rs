@@ -6,6 +6,8 @@ mod apple_books;
 mod bookmarks;
 mod kindle;
 
+pub(crate) use bookmarks::CsvRows;
+
 use super::{ConnectorError, IcloudDriveConnector, native::Inventory};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -261,6 +263,15 @@ pub(crate) fn read_bounded_file(
 
 /// Read a bounded prefix of a regular file (capped at `MAX_READING_FILE_BYTES`) for format sniffing.
 pub(crate) fn read_file_prefix(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    read_file_prefix_bounded(path, max_bytes, MAX_READING_FILE_BYTES)
+}
+
+/// Read a bounded prefix of a regular file whose total size does not exceed `max_file_bytes`.
+pub(crate) fn read_file_prefix_bounded(
+    path: &Path,
+    max_bytes: u64,
+    max_file_bytes: u64,
+) -> Option<Vec<u8>> {
     if !is_local_regular_file(path) {
         return None;
     }
@@ -268,7 +279,7 @@ pub(crate) fn read_file_prefix(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
     let fmeta = file.metadata().ok()?;
     if !fmeta.is_file()
         || IcloudDriveConnector::is_dataless_metadata(&fmeta)
-        || fmeta.len() > MAX_READING_FILE_BYTES
+        || fmeta.len() > max_file_bytes
     {
         return None;
     }
@@ -278,7 +289,7 @@ pub(crate) fn read_file_prefix(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn open_regular_readonly_opt(path: &Path) -> Result<Option<File>, ConnectorError> {
+pub(crate) fn open_regular_readonly_opt(path: &Path) -> Result<Option<File>, ConnectorError> {
     use std::os::unix::fs::OpenOptionsExt;
     match OpenOptions::new()
         .read(true)
@@ -300,7 +311,7 @@ fn open_regular_readonly_opt(path: &Path) -> Result<Option<File>, ConnectorError
 }
 
 #[cfg(not(unix))]
-fn open_regular_readonly_opt(path: &Path) -> Result<Option<File>, ConnectorError> {
+pub(crate) fn open_regular_readonly_opt(path: &Path) -> Result<Option<File>, ConnectorError> {
     match File::open(path) {
         Ok(f) => Ok(Some(f)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),

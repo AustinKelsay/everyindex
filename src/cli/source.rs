@@ -404,6 +404,12 @@ fn add_source_with_cli_kind(
                         .into(),
                 );
             }
+            crate::cli::CliSourceKind::Notion => {
+                return Err(
+                    "notion export source requires a Notion export directory or .zip archive <ROOT> path"
+                        .into(),
+                );
+            }
             crate::cli::CliSourceKind::Bookmarks
             | crate::cli::CliSourceKind::Raindrop
             | crate::cli::CliSourceKind::Pocket
@@ -574,6 +580,20 @@ fn add_source_with_cli_kind(
         if !everyindex::connector::reading::is_reading_root(&canonical) {
             return Err(format!(
                 "invalid highlights path '{resolved_root}': no Apple Books or Kindle highlights found at that path"
+            )
+            .into());
+        }
+    } else if cli_kind == crate::cli::CliSourceKind::Notion {
+        let canonical = std::fs::canonicalize(Path::new(&resolved_root)).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                format!("permission denied reading Notion export path '{resolved_root}'")
+            } else {
+                format!("invalid Notion export path '{resolved_root}': path does not exist")
+            }
+        })?;
+        if !everyindex::connector::notion::is_notion_export_root(&canonical) {
+            return Err(format!(
+                "invalid Notion export path '{resolved_root}': no Notion export folder or .zip archive found at that path"
             )
             .into());
         }

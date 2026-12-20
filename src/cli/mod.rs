@@ -353,6 +353,8 @@ pub enum CliSourceKind {
     AppleBooks,
     #[value(name = "highlights", hide = true)]
     Highlights,
+    #[value(name = "notion", hide = true)]
+    Notion,
     #[value(
         name = "apple-voice-memos",
         alias = "apple_voice_memos",
@@ -449,7 +451,8 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::AppleNotes
             | CliSourceKind::Kindle
             | CliSourceKind::AppleBooks
-            | CliSourceKind::Highlights => SourceKind::AppleNotes,
+            | CliSourceKind::Highlights
+            | CliSourceKind::Notion => SourceKind::AppleNotes,
             CliSourceKind::AppleVoiceMemos => SourceKind::AppleVoiceMemos,
             CliSourceKind::Browser
             | CliSourceKind::Bookmarks

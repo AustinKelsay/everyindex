@@ -443,17 +443,14 @@ pub(super) fn extract_html(
     limits: ExtractionLimits,
 ) -> Result<String, InterpreterError> {
     let bytes = read_bounded_regular_file(path, limits.max_total_decompressed_bytes)?;
+    Ok(extract_html_bytes(&bytes, limits.max_output_bytes))
+}
+
+/// Extract clean text from in-memory HTML bytes using the bounded linear-time HTML5 scanner.
+pub(crate) fn extract_html_bytes(bytes: &[u8], max_output_bytes: usize) -> String {
     let mut out = String::new();
-    extract_html_from_bytes(
-        &bytes,
-        None,
-        None,
-        None,
-        true,
-        &mut out,
-        limits.max_output_bytes,
-    );
-    Ok(out)
+    extract_html_from_bytes(bytes, None, None, None, true, &mut out, max_output_bytes);
+    out
 }
 
 /// Pre-checks the outer multipart boundary occurrence count before invoking `mailparse::parse_mail`
