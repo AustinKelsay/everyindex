@@ -33,6 +33,7 @@
 //! `eidx-eval` (`src/bin/eidx_eval.rs`) drives the Eval harness.
 
 pub mod catalog;
+pub mod config;
 pub mod connector;
 #[cfg(feature = "eval")]
 pub mod eval;

@@ -127,13 +127,13 @@ test("typeahead shows the peer and warning without a Peek until Inspect, and gua
     assert.deepEqual(actions, [["reveal", file], "failure"]);
     assert.equal(local.findAllByType("Action").length, 0);
   }
-  assert.deepEqual(log(), ["--json search --source-kind apple-voice-memos -- rehearsal"]);
+  assert.deepEqual(log(), ["--json --no-visual search --source-kind apple-voice-memos -- rehearsal"]);
   const target = remote.findByType("Push").props.target;
   await act(() => tree.update(target));
   await until(() => !tree.root.findByType("Detail").props.isLoading);
   assert.deepEqual(log(), [
-    "--json search --source-kind apple-voice-memos -- rehearsal",
-    "--json peek --max-chars 1000 --transcript --segment 7 -- " + locator,
+    "--json --no-visual search --source-kind apple-voice-memos -- rehearsal",
+    "--json --no-visual peek --max-chars 1000 --transcript --segment 7 -- " + locator,
   ]);
   const copyActions = tree.root.findAllByType("Copy").map((c) => [c.props.title, c.props.content]);
   assert.deepEqual(copyActions, [

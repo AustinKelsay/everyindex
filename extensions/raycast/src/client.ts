@@ -66,6 +66,7 @@ export function searchArgs(prefs: Preferences, query: string, source = "") {
   const parsed = parseQueryFilters(query);
   const args = base(prefs);
   if (prefs.enableVisual && parsed.text) args.push("--visual");
+  else args.push("--no-visual");
   args.push("search");
   if (!prefs.enablePeers) args.push("--local-only");
   if (source) args.push("--source-kind", source);
@@ -85,7 +86,7 @@ export function peekArgs(prefs: Preferences, match: Match) {
   if (!prefs.enablePeers && (match.peer || match.locator.startsWith("peer://"))) {
     throw new Error("Enable Tailnet peers to inspect this Match.");
   }
-  const args = [...base(prefs), "peek", "--max-chars", "1000", "--transcript"];
+  const args = [...base(prefs), "--no-visual", "peek", "--max-chars", "1000", "--transcript"];
   if (match.segment_id !== null) args.push("--segment", String(match.segment_id));
   return [...args, "--", match.locator];
 }
@@ -96,12 +97,12 @@ async function run(
   prefs: Preferences,
   args: string[],
   mode: "search" | "peek",
+  enableVisual: boolean,
   signal?: AbortSignal,
 ) {
   const binary = resolveBinary(prefs.eidxPath);
   const enableSemantic = mode === "search" && Boolean(prefs.enableSemantic);
   const enableRerank = mode === "search" && Boolean(prefs.enableRerank);
-  const enableVisual = mode === "search" && Boolean(prefs.enableVisual) && args.includes("--visual");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     EIDX_QUERY_LOG: "0",
@@ -121,6 +122,7 @@ async function run(
   if (!enableSemantic) {
     delete env.EIDX_SEMANTIC_URL;
     delete env.EIDX_SEMANTIC_MODEL;
+    delete env.EIDX_OLLAMA_URL;
   }
   if (!enableRerank) {
     delete env.EIDX_RERANK_URL;
@@ -156,11 +158,14 @@ async function run(
 }
 
 export async function search(prefs: Preferences, query: string, source = "", signal?: AbortSignal) {
-  const { stdout, stderr } = await run(prefs, searchArgs(prefs, query, source), "search", signal);
+  const args = searchArgs(prefs, query, source);
+  const subcommandIdx = args.indexOf("search");
+  const enableVisual = Boolean(prefs.enableVisual) && args.slice(0, subcommandIdx).includes("--visual");
+  const { stdout, stderr } = await run(prefs, args, "search", enableVisual, signal);
   return parseSearch(stdout, stderr);
 }
 
 export async function peek(prefs: Preferences, match: Match, signal?: AbortSignal) {
-  const { stdout } = await run(prefs, peekArgs(prefs, match), "peek", signal);
+  const { stdout } = await run(prefs, peekArgs(prefs, match), "peek", false, signal);
   return parsePeek(stdout);
 }

@@ -544,6 +544,23 @@ No MCP tool can move, rename, copy, or delete a file. `search` and `peek` are an
 
 ---
 
+### One Local Config File (`eidx config`, ADR 0035)
+
+Instead of repeating local model URLs, model names, or tool paths across terminals, MCP setups, background Sync, and Raycast, save them once in `~/.config/everyindex/config.toml` (or `$XDG_CONFIG_HOME/everyindex/config.toml`, mode `0600`):
+
+```bash
+eidx config set semantic_url http://127.0.0.1:8080
+eidx config set rerank_url   http://127.0.0.1:8081
+eidx config set visual_url   http://127.0.0.1:8082
+eidx config set speech_url   http://127.0.0.1:8083
+eidx config set triage_url   http://127.0.0.1:8084
+eidx config show
+```
+
+Precedence is strictly **CLI flag > `EIDX_*` env var > `config.toml` > built-in default**. Pass `--config <PATH>` (or `EIDX_CONFIG`) to use another file, or `--no-config` (`EIDX_NO_CONFIG=1`) to ignore it. Every URL in `config.toml` is loopback-only, and shell-command hooks and peer tokens stay out of the config file.
+
+---
+
 ## Real-Model Eval Harness (`eidx-eval`)
 
 Grade real local retrieval, **Segment** localization, Clef clutter/keeper calibration, and live Pi MCP **Agent** task smoothness against the committed synthetic **Eval corpus** (`evals/corpus/`, **Answer key** `everyindex-synthetic-v1`) or an off-repo private **Answer key**. **Agent** tasks must leave every corpus file byte-identical and call only `search`, `peek`, and `triage`.
@@ -582,7 +599,7 @@ The **26-page guide** includes 19 annotated examples. Go straight to [Office doc
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0034)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0035)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

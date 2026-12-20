@@ -78,14 +78,15 @@ fn path_arg(path: &Path) -> CliResult<String> {
 }
 
 impl Config {
-    fn arguments(&self, catalog: &Path) -> CliResult<(Vec<String>, Option<PathBuf>)> {
-        let mut args = vec![
-            path_arg(&std::env::current_exe()?)?,
+    fn arguments(&self, cli: &Cli, catalog: &Path) -> CliResult<(Vec<String>, Option<PathBuf>)> {
+        let mut args = vec![path_arg(&std::env::current_exe()?)?];
+        cli.append_config_args(&mut args);
+        args.extend([
             "--catalog".into(),
             path_arg(catalog)?,
             "peer".into(),
             "serve".into(),
-        ];
+        ]);
         let mut loopback = false;
         if let Some(raw) = &self.bind {
             let addr = bind_addr(Some(raw), self.port, self.allow_non_tailnet)?;
@@ -195,7 +196,7 @@ fn status(cli: &Cli, linux: bool, label: &str, path: &Path) {
 impl Config {
     fn prepare(&self, cli: &Cli, target: &Destination<'_>) -> CliResult<(Job, Option<PathBuf>)> {
         let catalog = std::path::absolute(cli.catalog_path())?;
-        let (args, token) = self.arguments(&catalog)?;
+        let (args, token) = self.arguments(cli, &catalog)?;
         if target.path == catalog
             || token
                 .as_ref()

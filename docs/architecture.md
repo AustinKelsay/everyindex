@@ -185,6 +185,12 @@ Only `peer discover --check` runs parallel health requests against online candid
   - No tool can move, rename, copy, tag, or delete an **Item** (ADR 0011).
 - **Tests:** `mcp_server_e2e.rs`.
 
+### Local Config (`src/config.rs`, `src/cli/config.rs`)
+
+- **Interface:** `ConfigFile` (`load_optional`, `load_required`, `parse_toml`, `to_toml`, `update_at_path`, `set_from_cli_str`, `unset`), `ConfigKey` (26 typed keys covering `catalog`, feature toggles, all 5 loopback HTTP model stages, and local tool paths), `ConfigLoadStatus`, `default_config_path`, and `expand_tilde` ([ADR 0035](adr/0035-local-config-file.md)).
+- **Implementation:** pure-Rust, zero-`unsafe`, zero-dependency flat TOML 1.0 parser/serializer with a 64 KiB cap, Unix `O_NOFOLLOW | O_NONBLOCK` regular-file + world-writable checks on load, and lockfile-protected atomic `0600` writes. `cli::apply_config_defaults` checks clap `ValueSource` so explicit CLI flags and `EIDX_*` env vars always win over `config.toml`, while `eidx doctor` reports a redacted `config_file` check even if the file is invalid. Shell-command hooks (`clipstral_cmd`, `speech_cmd`, `EIDX_RERANK_CMD`) and peer credentials are intentionally excluded.
+- **Tests:** `config::tests`, `config_e2e.rs`.
+
 ### Query log (`src/query_log.rs`)
 
 - **Interface:** `QueryLog::new(path, semantic, rerank)` / `QueryLog::beside_catalog(catalog_path, semantic, rerank)`, `log_search(QuerySurface, &SearchQuery, &SearchOutcome)`, `log_peek(QuerySurface, &PeekResult)`, `log_mark(Option<usize>) -> Result<MarkRecord, MarkError>`, `query_log_path`, `query_log_size`, `clear_query_log`, and `QUERY_LOG_FILE_NAME` (`query_log.jsonl`). `McpServer::with_query_log` attaches one to the server; the CLI builds one per `search` / `peek` when `--query-log` or `EIDX_QUERY_LOG=1` is set. Without it nothing is written.

@@ -4,6 +4,7 @@
 //! Everyindex never moves, renames, copies, or deletes files; all behavior lives
 //! in the `everyindex` library.
 
+mod config;
 mod doctor;
 mod maintenance;
 mod mcp;
@@ -42,6 +43,22 @@ pub type CliResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
     about = "Everyindex: local, private, read-only, agent-first multimodal index"
 )]
 pub struct Cli {
+    /// Path to the local configuration file (default: ~/.config/everyindex/config.toml)
+    #[arg(long, global = true, env = "EIDX_CONFIG")]
+    pub config: Option<PathBuf>,
+
+    /// Ignore the local configuration file (also EIDX_NO_CONFIG=1)
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_NO_CONFIG",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub no_config: Option<bool>,
+
     /// Path to the local SQLite Catalog file
     #[arg(long, global = true, env = "EIDX_CATALOG")]
     pub catalog: Option<PathBuf>,
@@ -53,6 +70,10 @@ pub struct Cli {
     /// Enable the local Clipstral MLX visual embedding helper for images and video Segments
     #[arg(long, global = true, env = "EIDX_VISUAL")]
     pub visual: bool,
+
+    /// Turn off local visual embeddings (overrides --visual, EIDX_VISUAL, and config.toml visual settings)
+    #[arg(long, global = true)]
+    pub no_visual: bool,
 
     /// Local OpenAI-compatible multimodal visual embeddings URL (loopback only, default path
     /// /v1/embeddings). Overrides --clipstral-cmd and the Apple Silicon MLX helper. Requires a
@@ -231,6 +252,36 @@ pub struct Cli {
     #[arg(long, global = true, env = "EIDX_TESSERACT_LANG")]
     pub tesseract_lang: Option<String>,
 
+    #[arg(skip)]
+    pub config_status: Option<everyindex::config::ConfigLoadStatus>,
+
+    #[arg(skip)]
+    pub config_explicit_path: Option<PathBuf>,
+
+    #[arg(skip)]
+    pub config_target_path: Option<PathBuf>,
+
+    #[arg(skip)]
+    pub config_explicit_disabled: bool,
+
+    #[arg(skip)]
+    pub config_no_config_cli: bool,
+
+    #[arg(skip)]
+    pub visual_disabled_by_config: bool,
+
+    #[arg(skip)]
+    pub query_log_from_env: bool,
+
+    #[arg(skip)]
+    pub query_log_from_config: bool,
+
+    #[arg(skip)]
+    pub semantic_from_config: Option<bool>,
+
+    #[arg(skip)]
+    pub rerank_from_config: Option<bool>,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -389,6 +440,11 @@ pub enum CliDecisionKind {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Inspect or update the local owner-only configuration file (~/.config/everyindex/config.toml)
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommands,
+    },
     /// Inspect or stop local MLX helpers without opening the Catalog
     Helper {
         #[command(subcommand)]
@@ -808,6 +864,34 @@ pub struct MarkArgs {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ConfigCommands {
+    /// Print the resolved local configuration file path
+    Path,
+    /// List all supported configuration keys and value types
+    Keys,
+    /// Print all configured settings (canonical TOML, or JSON with --json)
+    Show,
+    /// Print a single configured setting value
+    Get {
+        /// Configuration key (e.g. semantic_url, rerank_url, visual_url, catalog)
+        key: String,
+    },
+    /// Validate and save a configuration setting (atomic mode 0600 write)
+    Set {
+        /// Configuration key (run `eidx config keys` to list supported keys)
+        key: String,
+        /// Value to store (loopback URL, path, model name, or true/false)
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
+    /// Remove a configured setting
+    Unset {
+        /// Configuration key to remove
+        key: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum HelperCommands {
     /// List running warm helpers without starting any
     Status,
@@ -1082,6 +1166,9 @@ fn resolve_helper_script(kind: &str, script: &str) -> PathBuf {
 pub(crate) fn build_visual_interpreter(
     cli: &Cli,
 ) -> CliResult<Option<Box<dyn VisualEmbeddingInterpreter>>> {
+    if cli.no_visual {
+        return Ok(None);
+    }
     if let Some(url) = cli.visual_url() {
         return Ok(Some(Box::new(HttpVisualEmbeddingInterpreter::new(
             url,
@@ -1151,6 +1238,9 @@ impl Cli {
     }
 
     pub(crate) fn visual_url(&self) -> Option<&str> {
+        if self.no_visual {
+            return None;
+        }
         self.visual_url.as_deref().filter(|s| !s.is_empty())
     }
 
@@ -1185,33 +1275,60 @@ impl Cli {
         }
     }
 
+    /// Forward explicit `--config` or CLI `--no-config` into generated background/MCP commands.
+    pub(crate) fn append_config_args(&self, args: &mut Vec<String>) {
+        if self.config_no_config_cli {
+            args.push("--no-config".into());
+        } else if let Some(ref path) = self.config_explicit_path {
+            args.extend([
+                "--config".into(),
+                absolutize_path(path).to_string_lossy().into_owned(),
+            ]);
+        }
+    }
+
     /// Keep generated MCP and background Sync commands in the same embedding space.
     fn append_model_args(&self, args: &mut Vec<String>) {
-        if let Some(url) = self.visual_url() {
+        fn push_flag(args: &mut Vec<String>, flag: &str, value: &str) {
+            if value.starts_with('-') {
+                args.push(format!("{flag}={value}"));
+            } else {
+                args.push(flag.to_string());
+                args.push(value.to_string());
+            }
+        }
+        if self.no_visual && !self.visual_disabled_by_config {
+            args.push("--no-visual".into());
+        } else if let Some(url) = self.visual_url() {
             args.extend(["--visual-url".into(), url.to_string()]);
             if let Some(model) = self.visual_model() {
-                args.extend(["--visual-model".into(), model.to_string()]);
+                push_flag(args, "--visual-model", model);
             }
         }
         if !self.rerank_enabled() {
             args.push("--no-rerank".into());
+        } else if self.rerank_from_config == Some(false) {
+            args.push("--rerank".into());
         }
         // An MCP request can opt back into reranking even when it defaults to off.
         if let Some(url) = self.rerank_url() {
             args.extend(["--rerank-url".into(), url.to_string()]);
             if let Some(model) = self.rerank_model() {
-                args.extend(["--rerank-model".into(), model.to_string()]);
+                push_flag(args, "--rerank-model", model);
             }
         }
         if !self.semantic_enabled() {
             args.push("--no-semantic".into());
         } else {
+            if self.semantic_from_config == Some(false) {
+                args.push("--semantic".into());
+            }
             if let Some(url) = self.semantic_url() {
                 args.extend(["--semantic-url".into(), url.to_string()]);
             }
             let model = self.semantic_model();
             if model != DEFAULT_SEMANTIC_MODEL {
-                args.extend(["--semantic-model".into(), model.to_string()]);
+                push_flag(args, "--semantic-model", model);
             }
         }
         if self.ollama_url != DEFAULT_OLLAMA_URL {
@@ -1373,14 +1490,274 @@ pub(crate) fn absolutize_path(path: &Path) -> PathBuf {
     normalized
 }
 
+/// Apply defaults from `config.toml` for any option not explicitly set on the CLI or via env vars.
+pub fn apply_config_defaults(cli: &mut Cli, matches: &clap::ArgMatches) -> CliResult {
+    use clap::parser::ValueSource;
+    use everyindex::config::{
+        ConfigFile, ConfigKey, ConfigLoadStatus, default_config_path, expand_tilde,
+    };
+
+    let source_of = |id: &str| matches.value_source(id);
+    let is_explicit = |id: &str| {
+        matches!(
+            source_of(id),
+            Some(ValueSource::CommandLine | ValueSource::EnvVariable)
+        )
+    };
+    let is_cli = |id: &str| source_of(id) == Some(ValueSource::CommandLine);
+
+    let config_from_cli = is_cli("config");
+    let no_config_enabled = cli.no_config.unwrap_or(false);
+    let no_config_from_cli = is_cli("no_config") && no_config_enabled;
+    if config_from_cli && no_config_from_cli {
+        return Err("--config and --no-config cannot be used together".into());
+    }
+
+    let raw_explicit = cli
+        .config
+        .as_deref()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| {
+            p.to_str()
+                .map(expand_tilde)
+                .unwrap_or_else(|| p.to_path_buf())
+        });
+    if config_from_cli && raw_explicit.is_none() {
+        return Err("--config path must not be empty".into());
+    }
+
+    // Precedence: CLI --config > CLI --no-config > EIDX_NO_CONFIG=1 > EIDX_CONFIG > default path.
+    let (effective_disabled, effective_explicit_path) = if config_from_cli {
+        (false, raw_explicit.clone())
+    } else if no_config_from_cli || no_config_enabled {
+        (true, None)
+    } else {
+        (false, raw_explicit.clone())
+    };
+
+    cli.config_explicit_disabled = effective_disabled;
+    cli.config_no_config_cli = no_config_from_cli && !config_from_cli;
+    cli.config_explicit_path = effective_explicit_path.clone();
+    cli.config_target_path = raw_explicit;
+    cli.query_log_from_env =
+        source_of("query_log") == Some(ValueSource::EnvVariable) && cli.query_log_enabled();
+
+    if matches!(
+        cli.command,
+        Commands::Config { .. } | Commands::Completions { .. }
+    ) {
+        return Ok(());
+    }
+
+    if effective_disabled {
+        cli.config_status = Some(ConfigLoadStatus::Disabled);
+        return Ok(());
+    }
+
+    let loaded = if let Some(ref explicit) = effective_explicit_path {
+        ConfigFile::load_required(explicit).map(Some)
+    } else if let Some(default_path) = default_config_path() {
+        ConfigFile::load_optional(&default_path)
+    } else {
+        Ok(None)
+    };
+
+    let cfg = match loaded {
+        Ok(Some(cfg)) => {
+            cli.config_status = Some(ConfigLoadStatus::Loaded { count: cfg.len() });
+            cfg
+        }
+        Ok(None) => {
+            cli.config_status = Some(ConfigLoadStatus::NotPresent);
+            return Ok(());
+        }
+        Err(err) => {
+            if matches!(cli.command, Commands::Doctor) {
+                cli.config_status = Some(ConfigLoadStatus::Invalid {
+                    summary: err.redacted_summary(),
+                });
+                return Ok(());
+            }
+            return Err(err.into());
+        }
+    };
+
+    cli.semantic_from_config = cfg.get_bool(ConfigKey::Semantic);
+    cli.rerank_from_config = cfg.get_bool(ConfigKey::Rerank);
+
+    if !is_explicit("catalog")
+        && let Some(path) = cfg.get_path(ConfigKey::Catalog)
+    {
+        cli.catalog = Some(path);
+    }
+
+    let explicit_visual_url = cli.visual_url.as_deref().is_some_and(|s| !s.is_empty());
+    let explicit_visual_override = (is_explicit("visual") && cli.visual)
+        || explicit_visual_url
+        || is_explicit("clipstral_cmd")
+        || is_explicit("clipstral_helper");
+    let visual_explicit_off =
+        cli.no_visual || (is_explicit("visual") && !cli.visual && !explicit_visual_override);
+    let visual_config_off = !visual_explicit_off
+        && !explicit_visual_override
+        && cfg.get_bool(ConfigKey::Visual) == Some(false);
+    if visual_explicit_off {
+        cli.no_visual = true;
+    } else if visual_config_off {
+        cli.no_visual = true;
+        cli.visual_disabled_by_config = true;
+    } else if !is_explicit("visual")
+        && let Some(v) = cfg.get_bool(ConfigKey::Visual)
+    {
+        cli.visual = v;
+    }
+
+    if !cli.no_semantic
+        && !is_explicit("semantic")
+        && let Some(v) = cfg.get_bool(ConfigKey::Semantic)
+    {
+        cli.semantic = Some(v);
+    }
+    if !cli.no_rerank
+        && !is_explicit("rerank")
+        && let Some(v) = cfg.get_bool(ConfigKey::Rerank)
+    {
+        cli.rerank = Some(v);
+    }
+    if !is_explicit("query_log")
+        && let Some(v) = cfg.get_bool(ConfigKey::QueryLog)
+    {
+        cli.query_log = Some(v);
+        cli.query_log_from_config = v;
+    }
+
+    if !is_explicit("ollama_url")
+        && let Some(s) = cfg.get_str(ConfigKey::OllamaUrl)
+    {
+        cli.ollama_url = s.to_string();
+    }
+    if !is_explicit("clef_model")
+        && let Some(s) = cfg.get_str(ConfigKey::ClefModel)
+    {
+        cli.clef_model = s.to_string();
+    }
+    if !is_explicit("semantic_url")
+        && let Some(s) = cfg.get_str(ConfigKey::SemanticUrl)
+    {
+        cli.semantic_url = Some(s.to_string());
+    }
+    if !is_explicit("semantic_model")
+        && let Some(s) = cfg.get_str(ConfigKey::SemanticModel)
+    {
+        cli.semantic_model = s.to_string();
+    }
+    if !is_explicit("rerank_url")
+        && let Some(s) = cfg.get_str(ConfigKey::RerankUrl)
+    {
+        cli.rerank_url = Some(s.to_string());
+    }
+    if !is_explicit("rerank_model")
+        && let Some(s) = cfg.get_str(ConfigKey::RerankModel)
+    {
+        cli.rerank_model = Some(s.to_string());
+    }
+    if !visual_explicit_off && !visual_config_off {
+        if !is_explicit("visual_url")
+            && let Some(s) = cfg.get_str(ConfigKey::VisualUrl)
+        {
+            cli.visual_url = Some(s.to_string());
+        }
+        if !is_explicit("visual_model")
+            && let Some(s) = cfg.get_str(ConfigKey::VisualModel)
+        {
+            cli.visual_model = Some(s.to_string());
+        }
+    }
+    if !is_explicit("speech_url")
+        && let Some(s) = cfg.get_str(ConfigKey::SpeechUrl)
+    {
+        cli.speech_url = Some(s.to_string());
+    }
+    if !is_explicit("speech_model")
+        && let Some(s) = cfg.get_str(ConfigKey::SpeechModel)
+    {
+        cli.speech_model = Some(s.to_string());
+    }
+    if !is_explicit("triage_url")
+        && let Some(s) = cfg.get_str(ConfigKey::TriageUrl)
+    {
+        cli.triage_url = Some(s.to_string());
+    }
+    if !is_explicit("triage_model")
+        && let Some(s) = cfg.get_str(ConfigKey::TriageModel)
+    {
+        cli.triage_model = Some(s.to_string());
+    }
+    if !is_explicit("whisper_model")
+        && let Some(p) = cfg.get_path(ConfigKey::WhisperModel)
+    {
+        cli.whisper_model = Some(p);
+    }
+    if !is_explicit("whisper_bin")
+        && let Some(p) = cfg.get_path(ConfigKey::WhisperBin)
+    {
+        cli.whisper_bin = p;
+    }
+    if !is_explicit("tesseract_bin")
+        && let Some(p) = cfg.get_path(ConfigKey::TesseractBin)
+    {
+        cli.tesseract_bin = Some(p);
+    }
+    if !is_explicit("tesseract_lang")
+        && let Some(s) = cfg.get_str(ConfigKey::TesseractLang)
+    {
+        cli.tesseract_lang = Some(s.to_string());
+    }
+    if !is_explicit("rclone_bin")
+        && let Some(p) = cfg.get_path(ConfigKey::RcloneBin)
+    {
+        cli.rclone_bin = Some(p);
+    }
+    if !is_explicit("clipstral_model")
+        && let Some(p) = cfg.get_path(ConfigKey::ClipstralModel)
+    {
+        cli.clipstral_model = p.to_string_lossy().into_owned();
+    }
+    if !is_explicit("clipstral_preset")
+        && let Some(s) = cfg.get_str(ConfigKey::ClipstralPreset)
+    {
+        cli.clipstral_preset = Some(s.to_string());
+    }
+    if !visual_explicit_off
+        && !visual_config_off
+        && !is_explicit("clipstral_helper")
+        && let Some(p) = cfg.get_path(ConfigKey::ClipstralHelper)
+    {
+        cli.clipstral_helper = Some(p);
+    }
+    if !is_explicit("rerank_helper")
+        && let Some(p) = cfg.get_path(ConfigKey::RerankHelper)
+    {
+        cli.rerank_helper = Some(p);
+    }
+
+    Ok(())
+}
+
 pub fn run(cli: Cli) -> CliResult {
+    if let Commands::Config { ref command } = cli.command {
+        return config::run(&cli, command);
+    }
     // Validate before writing configuration or opening a Catalog. Doctor reports bad
     // settings in its redacted checks instead of failing before it can produce a report.
     if !matches!(cli.command, Commands::Doctor) {
         for (flag, url) in [
             ("--triage-url", cli.triage_url()),
             ("--speech-url", cli.speech_url()),
-            ("--visual-url", cli.visual_url()),
+            (
+                "--visual-url",
+                cli.visual_url.as_deref().filter(|s| !s.is_empty()),
+            ),
             ("--semantic-url", cli.semantic_url()),
             ("--rerank-url", cli.rerank_url()),
         ] {
@@ -1501,7 +1878,8 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Peek(args) => query::run_peek(&cli, &catalog, args),
         Commands::Triage(args) => query::run_triage_catalog(&cli, &mut catalog, args),
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
-        Commands::Setup { .. }
+        Commands::Config { .. }
+        | Commands::Setup { .. }
         | Commands::Helper { .. }
         | Commands::Doctor
         | Commands::Peer { .. }
@@ -1538,5 +1916,122 @@ mod tests {
                 serde_json::from_value(serde_json::json!(expected.as_str())).unwrap();
             assert_eq!(wire_kind, expected);
         }
+    }
+
+    #[test]
+    fn apply_config_defaults_covers_all_26_keys_and_visual_overrides() {
+        use clap::{CommandFactory, FromArgMatches};
+        use everyindex::config::ConfigKey;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("all.toml");
+        std::fs::write(
+            &cfg_path,
+            concat!(
+                "catalog = \"/tmp/cfg-cat.sqlite\"\n",
+                "visual = true\n",
+                "semantic = false\n",
+                "rerank = false\n",
+                "query_log = true\n",
+                "ollama_url = \"http://127.0.0.1:11435\"\n",
+                "clef_model = \"clef-custom\"\n",
+                "semantic_url = \"http://127.0.0.1:8080\"\n",
+                "semantic_model = \"embed-custom\"\n",
+                "rerank_url = \"http://127.0.0.1:8081\"\n",
+                "rerank_model = \"rerank-custom\"\n",
+                "visual_url = \"http://127.0.0.1:8082\"\n",
+                "visual_model = \"visual-custom\"\n",
+                "speech_url = \"http://127.0.0.1:8083\"\n",
+                "speech_model = \"speech-custom\"\n",
+                "triage_url = \"http://127.0.0.1:8084\"\n",
+                "triage_model = \"triage-custom\"\n",
+                "whisper_model = \"/tmp/w.bin\"\n",
+                "whisper_bin = \"/tmp/whisper-cli\"\n",
+                "tesseract_bin = \"/tmp/tesseract\"\n",
+                "tesseract_lang = \"eng+deu\"\n",
+                "rclone_bin = \"/tmp/rclone\"\n",
+                "clipstral_model = \"custom-clipstral\"\n",
+                "clipstral_preset = \"4bit\"\n",
+                "clipstral_helper = \"/tmp/clip.py\"\n",
+                "rerank_helper = \"/tmp/rerank.py\"\n",
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cfg_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(ConfigKey::ALL.len(), 26);
+
+        let matches = Cli::command()
+            .try_get_matches_from(["eidx", "--config", cfg_path.to_str().unwrap(), "status"])
+            .unwrap();
+        let mut cli = Cli::from_arg_matches(&matches).unwrap();
+        apply_config_defaults(&mut cli, &matches).unwrap();
+
+        assert_eq!(cli.catalog, Some(PathBuf::from("/tmp/cfg-cat.sqlite")));
+        assert!(cli.visual && !cli.no_visual);
+        assert!(!cli.semantic_enabled());
+        assert!(!cli.rerank_enabled());
+        assert!(cli.query_log_enabled() && cli.query_log_from_config);
+        assert_eq!(cli.ollama_url, "http://127.0.0.1:11435");
+        assert_eq!(cli.clef_model, "clef-custom");
+        assert_eq!(cli.semantic_url(), Some("http://127.0.0.1:8080"));
+        assert_eq!(cli.semantic_model(), "embed-custom");
+        assert_eq!(cli.rerank_url(), Some("http://127.0.0.1:8081"));
+        assert_eq!(cli.rerank_model(), Some("rerank-custom"));
+        assert_eq!(cli.visual_url(), Some("http://127.0.0.1:8082"));
+        assert_eq!(cli.visual_model(), Some("visual-custom"));
+        assert_eq!(cli.speech_url(), Some("http://127.0.0.1:8083"));
+        assert_eq!(cli.speech_model(), Some("speech-custom"));
+        assert_eq!(cli.triage_url(), Some("http://127.0.0.1:8084"));
+        assert_eq!(cli.triage_model(), Some("triage-custom"));
+        assert_eq!(cli.whisper_model, Some(PathBuf::from("/tmp/w.bin")));
+        assert_eq!(cli.whisper_bin, PathBuf::from("/tmp/whisper-cli"));
+        assert_eq!(cli.tesseract_bin, Some(PathBuf::from("/tmp/tesseract")));
+        assert_eq!(cli.tesseract_lang.as_deref(), Some("eng+deu"));
+        assert_eq!(cli.rclone_bin, Some(PathBuf::from("/tmp/rclone")));
+        assert_eq!(cli.clipstral_model, "custom-clipstral");
+        assert_eq!(cli.clipstral_preset.as_deref(), Some("4bit"));
+        assert_eq!(cli.clipstral_helper, Some(PathBuf::from("/tmp/clip.py")));
+        assert_eq!(cli.rerank_helper, Some(PathBuf::from("/tmp/rerank.py")));
+
+        // `visual = false` in config must NOT override explicit CLI `--clipstral-cmd`.
+        let vis_off_cfg = dir.path().join("vis-off.toml");
+        std::fs::write(
+            &vis_off_cfg,
+            "visual = false\nvisual_url = \"http://127.0.0.1:8082\"\nclipstral_helper = \"/tmp/clip.py\"\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&vis_off_cfg, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let m_cmd = Cli::command()
+            .try_get_matches_from([
+                "eidx",
+                "--config",
+                vis_off_cfg.to_str().unwrap(),
+                "--clipstral-cmd",
+                "my-helper",
+                "status",
+            ])
+            .unwrap();
+        let mut cli_cmd = Cli::from_arg_matches(&m_cmd).unwrap();
+        apply_config_defaults(&mut cli_cmd, &m_cmd).unwrap();
+        assert!(!cli_cmd.no_visual);
+        assert_eq!(cli_cmd.clipstral_cmd.as_deref(), Some("my-helper"));
+
+        // Without CLI override, `visual = false` disables visual_url and clipstral_helper cleanly.
+        let m_off = Cli::command()
+            .try_get_matches_from(["eidx", "--config", vis_off_cfg.to_str().unwrap(), "status"])
+            .unwrap();
+        let mut cli_off = Cli::from_arg_matches(&m_off).unwrap();
+        apply_config_defaults(&mut cli_off, &m_off).unwrap();
+        assert!(cli_off.no_visual && cli_off.visual_disabled_by_config);
+        assert_eq!(cli_off.visual_url(), None);
+        assert_eq!(cli_off.clipstral_helper, None);
     }
 }
