@@ -19,6 +19,23 @@ pub(super) fn decode(part: &ParsedMail<'_>) -> Option<Media> {
         return None;
     }
     let disposition = part.get_content_disposition();
+    // Never emit MIME containers (`multipart/*`, including truncated `multipart/related` parts
+    // with empty subparts) or inline `text/html` / `application/xhtml+xml` email bodies (even
+    // when carrying a `filename` or `name` parameter such as `body.html`) as separate attachments.
+    if part
+        .ctype
+        .mimetype
+        .to_ascii_lowercase()
+        .starts_with("multipart/")
+    {
+        return None;
+    }
+    if crate::connector::DocumentFormat::from_mime(&part.ctype.mimetype)
+        == Some(crate::connector::DocumentFormat::Html)
+        && disposition.disposition != mailparse::DispositionType::Attachment
+    {
+        return None;
+    }
     let filename = disposition
         .params
         .get("filename")

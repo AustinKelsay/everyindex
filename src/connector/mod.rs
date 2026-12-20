@@ -169,7 +169,8 @@ impl fmt::Display for ItemMediaKind {
     }
 }
 
-/// Rich structured Office and ebook formats classified under [`ItemMediaKind::Text`] (ADRs 0020, 0029).
+/// Rich structured Office, ebook, and saved web page formats classified under
+/// [`ItemMediaKind::Text`] (ADRs 0020, 0029, 0031).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentFormat {
     Docx,
@@ -180,6 +181,9 @@ pub enum DocumentFormat {
     Odp,
     Epub,
     Rtf,
+    Html,
+    Mhtml,
+    WebArchive,
 }
 
 impl DocumentFormat {
@@ -193,6 +197,9 @@ impl DocumentFormat {
             "odp" => Some(Self::Odp),
             "epub" => Some(Self::Epub),
             "rtf" => Some(Self::Rtf),
+            "html" | "htm" => Some(Self::Html),
+            "mhtml" | "mht" => Some(Self::Mhtml),
+            "webarchive" => Some(Self::WebArchive),
             _ => None,
         }
     }
@@ -218,6 +225,9 @@ impl DocumentFormat {
             "application/vnd.oasis.opendocument.presentation" => Some(Self::Odp),
             "application/epub+zip" => Some(Self::Epub),
             "application/rtf" | "text/rtf" => Some(Self::Rtf),
+            "text/html" | "application/xhtml+xml" => Some(Self::Html),
+            "application/x-mimearchive" | "multipart/related" => Some(Self::Mhtml),
+            "application/x-webarchive" => Some(Self::WebArchive),
             _ => None,
         }
     }
@@ -232,6 +242,9 @@ impl DocumentFormat {
             Self::Odp => "odp",
             Self::Epub => "epub",
             Self::Rtf => "rtf",
+            Self::Html => "html",
+            Self::Mhtml => "mhtml",
+            Self::WebArchive => "webarchive",
         }
     }
 }

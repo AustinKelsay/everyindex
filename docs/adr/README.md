@@ -35,6 +35,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0028](0028-source-ignore-rules-and-excludes.md) | Accepted | `.eidxignore`, built-in cache skips (`node_modules`, `__pycache__`, `CACHEDIR.TAG`), and per-Source `--exclude` globs (Catalog v8). | `src/connector/ignore.rs`, `src/catalog/schema.rs`, `src/cli/source.rs` |
 | [0029](0029-pure-rust-opendocument-interpreters.md) | Accepted | Pure-Rust, bounded OpenDocument Interpreters (`.odt`, `.ods`, `.odp`) reusing `BoundedZip` and strict `quick-xml` streaming under `ItemMediaKind::Text`. | `src/interpreter/document/odf.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs` |
 | [0030](0030-cross-platform-http-visual-embeddings.md) | Accepted | Optional loopback HTTP multimodal visual embeddings (`--visual-url`, `--visual-model`) with bounded image data URLs and per-model visual vector isolation on all platforms. | `src/interpreter/visual.rs`, `src/catalog/search/visual.rs`, `src/cli/mod.rs` |
+| [0031](0031-pure-rust-web-page-and-archive-interpreters.md) | Accepted | Pure-Rust, bounded saved web page and archive Interpreters (`.html`, `.htm`, `.mhtml`, `.mht`, Safari `.webarchive`) with zero new dependencies under `ItemMediaKind::Text`. | `src/interpreter/document/web.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs`, `src/connector/apple_mail/media.rs` |
 
 ✎ = has an Amendments / Current State section.
 
