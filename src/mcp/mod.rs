@@ -1120,7 +1120,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "triage",
-            "description": "Evaluate a typed local Clef Decision question (`noul`, `choice`, or `score`) over Catalog Matches or a list of text messages. Defaults to read-only (`persist: false`).",
+            "description": "Evaluate a typed local Decision question (`noul`, `choice`, or `score`) via Clef or `--triage-url` over Catalog Matches or a list of text messages. Defaults to read-only (`persist: false`).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

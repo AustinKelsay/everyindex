@@ -1,11 +1,11 @@
 //! `eidx mcp setup` and `eidx mcp serve` subcommand handlers.
 
 use super::{
-    Cli, CliResult, McpCommands, absolutize_path, build_text_interpreter, build_visual_interpreter,
-    resolve_default_helper_script,
+    Cli, CliResult, McpCommands, absolutize_path, build_decision_interpreter,
+    build_text_interpreter, build_visual_interpreter, resolve_default_helper_script,
 };
 use everyindex::catalog::Catalog;
-use everyindex::interpreter::{DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL, OllamaClefInterpreter};
+use everyindex::interpreter::{DEFAULT_CLEF_MODEL, DEFAULT_CLIPSTRAL_MODEL};
 use everyindex::mcp::{McpServer, build_mcp_client_config_with_args, privacy_boundary_notice};
 
 fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
@@ -64,7 +64,13 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         args.push("--rerank-helper".into());
         args.push(absolutize_path(helper).to_string_lossy().into_owned());
     }
-    if cli.clef_model != DEFAULT_CLEF_MODEL {
+    if let Some(url) = cli.triage_url() {
+        args.push("--triage-url".to_string());
+        args.push(url.to_string());
+        if let Some(model) = cli.triage_model() {
+            args.push(format!("--triage-model={model}"));
+        }
+    } else if cli.clef_model != DEFAULT_CLEF_MODEL {
         args.push("--clef-model".to_string());
         args.push(cli.clef_model.clone());
     }
@@ -120,13 +126,13 @@ pub(crate) fn run_mcp_with_catalog(
             }
             catalog.set_text_interpreter(build_text_interpreter(cli)?);
             catalog.set_reranker(super::build_reranker(cli)?, cli.rerank_enabled());
-            let decision_interpreter = OllamaClefInterpreter::new(&cli.ollama_url, &cli.clef_model);
+            let decision_interpreter = build_decision_interpreter(cli)?;
 
             eprintln!("Everyindex read-only MCP server ready on stdio.");
             eprintln!("{}", privacy_boundary_notice());
 
             let mut server =
-                McpServer::new(catalog).with_decision_interpreter(Box::new(decision_interpreter));
+                McpServer::new(catalog).with_decision_interpreter(decision_interpreter);
             if let Some(log) = cli.query_log() {
                 server = server.with_query_log(log);
             }

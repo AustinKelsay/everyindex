@@ -48,6 +48,8 @@ pub fn eidx_bin() -> Command {
     cmd.env_remove("EIDX_VISUAL_MODEL");
     cmd.env_remove("EIDX_SPEECH_URL");
     cmd.env_remove("EIDX_SPEECH_MODEL");
+    cmd.env_remove("EIDX_TRIAGE_URL");
+    cmd.env_remove("EIDX_TRIAGE_MODEL");
     cmd
 }
 

@@ -70,7 +70,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 | **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` documents. Apple Vision (macOS) and bounded Tesseract CLI (Linux, or opt-in on macOS via `--tesseract-bin`) OCR screenshots, photos, video slides, attachments, and scanned PDFs (`pdftoppm` fallback when `pdftotext` returns empty text). Whisper or local HTTP speech servers transcribe speech and Clipstral MLX or local HTTP visual servers embed images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
 | **Search and Peek** | Search combines text, semantic and visual Matches. Use local HTTP text reranking on any platform or the 1.8 GB multimodal model on Apple Silicon. Peek returns a bounded excerpt, transcript or keyframe. |
-| **Triage** | Clef answers yes/no, choice or score questions. Decisions stay in the Catalog. |
+| **Triage** | Clef (via Ollama) or any local HTTP chat/System One server (`--triage-url`) answers yes/no, choice or score questions. Decisions stay in the Catalog. |
 
 ## Build from Source (macOS Apple Silicon)
 
@@ -93,7 +93,7 @@ eidx doctor
 Optional local models:
 - **Speech transcription:** `brew install whisper-cpp` + download a Whisper GGML model (e.g. `ggml-large-v3-turbo-q5_0.bin`) and pass `--whisper-model`, or use a [local HTTP speech server](#local-http-models-on-linux-and-macos) (`--speech-url`).
 - **Semantic search (on by default):** Ollama with `ollama pull qwen3-embedding:0.6b` or a [local HTTP embedding server](#local-http-models-on-linux-and-macos). Without a model, search stays lexical + visual.
-- **Decision triage:** Ollama with `ollama pull clef-flash` (9B default) or `ollama pull clef` (27B).
+- **Decision triage:** Ollama with `ollama pull clef-flash` (9B default) or `ollama pull clef` (27B), or a [local HTTP triage server](#local-http-models-on-linux-and-macos) (`--triage-url`).
 
 The default **Catalog** lives at `~/.local/share/everyindex/catalog.sqlite`. Override it with `--catalog <PATH>` or `EIDX_CATALOG`.
 
@@ -312,12 +312,14 @@ export EIDX_VISUAL_URL=http://127.0.0.1:8082/v1/embeddings
 export EIDX_VISUAL_MODEL=local-vision-embed
 export EIDX_SPEECH_URL=http://127.0.0.1:8083/v1/audio/transcriptions
 export EIDX_SPEECH_MODEL=whisper-1
+export EIDX_TRIAGE_URL=http://127.0.0.1:8084/v1/chat/completions
+export EIDX_TRIAGE_MODEL=qwen2.5-vl-7b
 eidx doctor
 eidx sync
 eidx search "that letter about the overdue bill"
 ```
 
-`--semantic-url` selects OpenAI-compatible text embeddings, `--rerank-url` selects text-only reranking (skipping MLX downloads), `--visual-url` selects multimodal visual embeddings for photos and video frames (skipping the Apple Silicon MLX helper), and `--speech-url` selects OpenAI-compatible speech-to-text transcription (e.g. `whisper.cpp` `whisper-server` at `/inference` or `faster-whisper-server` at `/v1/audio/transcriptions`; bounded to 64 MiB WAV payloads, ~34 minutes at 16 kHz mono). Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model; other rerank paths send `documents`. All four URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text, bounded images, and WAV audio, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md), [ADR 0030](docs/adr/0030-cross-platform-http-visual-embeddings.md), and [ADR 0032](docs/adr/0032-cross-platform-http-speech-transcription.md) for response formats and timeouts.
+`--semantic-url` selects OpenAI-compatible text embeddings, `--rerank-url` selects text-only reranking (skipping MLX downloads), `--visual-url` selects multimodal visual embeddings for photos and video frames (skipping the Apple Silicon MLX helper), `--speech-url` selects OpenAI-compatible speech-to-text transcription (e.g. `whisper.cpp` `whisper-server` at `/inference` or `faster-whisper-server` at `/v1/audio/transcriptions`; bounded to 64 MiB WAV payloads, ~34 minutes at 16 kHz mono), and `--triage-url` selects OpenAI-compatible JSON-mode chat completions (or loopback `/v1/systemone`) for `eidx triage` and MCP triage (skipping Ollama Clef checks). Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model; other rerank paths send `documents`. All five URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text, bounded images, and WAV audio, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md), [ADR 0030](docs/adr/0030-cross-platform-http-visual-embeddings.md), [ADR 0032](docs/adr/0032-cross-platform-http-speech-transcription.md), and [ADR 0033](docs/adr/0033-cross-platform-http-triage-decisions.md) for response formats and timeouts.
 
 ### 2. Two-Stage Search & Peek
 
@@ -580,7 +582,7 @@ The **26-page guide** includes 19 annotated examples. Go straight to [Office doc
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0032)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0033)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

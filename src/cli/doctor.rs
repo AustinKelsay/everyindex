@@ -560,7 +560,16 @@ fn has_model(models: &[String], wanted: &str) -> bool {
     })
 }
 
-fn check_ollama_and_clef(models: Option<&[String]>, clef_model: &str) -> DoctorCheck {
+fn check_ollama_and_clef(cli: &Cli, models: Option<&[String]>) -> DoctorCheck {
+    if cli.triage_url().is_some() {
+        return DoctorCheck {
+            name: "ollama_clef".to_string(),
+            status: CheckStatus::Ok,
+            detail: "unused with local HTTP triage".into(),
+            hint: None,
+        };
+    }
+    let clef_model = &cli.clef_model;
     let display = if clef_model == everyindex::interpreter::DEFAULT_CLEF_MODEL {
         clef_model
     } else {
@@ -581,7 +590,7 @@ fn check_ollama_and_clef(models: Option<&[String]>, clef_model: &str) -> DoctorC
                 models.len()
             ),
             hint: Some(format!(
-                "Pull the Clef Decision model with `ollama pull {display}` for `eidx triage`."
+                "Pull the Clef Decision model with `ollama pull {display}` for `eidx triage`, or configure --triage-url."
             )),
         },
         None => DoctorCheck {
@@ -589,9 +598,41 @@ fn check_ollama_and_clef(models: Option<&[String]>, clef_model: &str) -> DoctorC
             status: CheckStatus::Warn,
             detail: "local Ollama not reachable".into(),
             hint: Some(format!(
-                "Start Ollama (`ollama serve`) and pull `{display}` if you want `eidx triage`."
+                "Start Ollama (`ollama serve`) and pull `{display}` for `eidx triage`, or configure --triage-url."
             )),
         },
+    }
+}
+
+fn check_triage_decision(cli: &Cli) -> DoctorCheck {
+    let name = "triage_decision".to_string();
+    if let Some(url) = cli.triage_url() {
+        return http_model_check(
+            name,
+            "triage decision",
+            everyindex::interpreter::HttpDecisionInterpreter::probe(
+                url,
+                cli.triage_model.as_deref(),
+            )
+            .is_ok(),
+            "Check the loopback --triage-url and --triage-model (OpenAI /v1/chat/completions or /v1/systemone).",
+        );
+    }
+    if let Some(raw_model) = cli.triage_model.as_deref()
+        && everyindex::interpreter::validate_triage_model(raw_model).is_err()
+    {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: "invalid --triage-model value".into(),
+            hint: Some("Remove control characters from --triage-model / EIDX_TRIAGE_MODEL.".into()),
+        };
+    }
+    DoctorCheck {
+        name,
+        status: CheckStatus::Ok,
+        detail: "uses Ollama Clef (pass --triage-url for a local HTTP server)".into(),
+        hint: None,
     }
 }
 
@@ -1036,7 +1077,13 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         .unwrap_or_else(|| Path::new("rclone").to_path_buf());
 
     let ollama_base = cli.ollama_url.trim_end_matches('/');
-    let ollama = probe_ollama_models(ollama_base);
+    let need_ollama =
+        cli.triage_url().is_none() || (cli.semantic_enabled() && cli.semantic_url().is_none());
+    let ollama = if need_ollama {
+        probe_ollama_models(ollama_base)
+    } else {
+        None
+    };
     let mut checks = check_ocr(cli);
     checks.extend([
         check_binary(
@@ -1071,7 +1118,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_query_log(cli),
         check_whisper_cli(cli),
         check_speech_transcription(cli),
-        check_ollama_and_clef(ollama.as_deref(), &cli.clef_model),
+        check_ollama_and_clef(cli, ollama.as_deref()),
+        check_triage_decision(cli),
         check_semantic_model(cli, ollama.as_deref()),
         check_binary(
             "rclone",
