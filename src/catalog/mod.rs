@@ -709,14 +709,17 @@ impl Catalog {
             });
         }
         let mut canonical = std::fs::canonicalize(raw_path)?;
+        let is_chat_export = kind == SourceKind::AppleMessages
+            && crate::connector::chat_exports::is_chat_export_root(&canonical);
         let database = match kind {
             SourceKind::AppleNotes => Some((
                 "NoteStore.sqlite",
                 "expected a Notes container or NoteStore.sqlite",
             )),
-            SourceKind::AppleMessages => {
-                Some(("chat.db", "expected a Messages directory or chat.db"))
-            }
+            SourceKind::AppleMessages if !is_chat_export => Some((
+                "chat.db",
+                "expected a Messages directory, chat.db, or supported chat export (WhatsApp, Telegram, Slack, Signal)",
+            )),
             _ => None,
         };
         if let Some((filename, reason)) = database {
@@ -734,6 +737,7 @@ impl Catalog {
             SourceKind::Contacts => contacts::is_vcard(&canonical),
             SourceKind::Calendar | SourceKind::Reminders => ical::is_ics(&canonical),
             SourceKind::AppleMail => crate::connector::apple_mail::is_mbox_path(&canonical),
+            SourceKind::AppleMessages => is_chat_export,
             _ => false,
         };
         if !canonical.is_dir() && !(export && canonical.is_file()) {
@@ -746,6 +750,9 @@ impl Catalog {
                     }
                     SourceKind::AppleMail => {
                         "expected a Mail directory (Apple Mail, Thunderbird, Maildir) or an .mbox file"
+                    }
+                    SourceKind::AppleMessages => {
+                        "expected a Messages directory, chat.db, or supported chat export (WhatsApp, Telegram, Slack, Signal)"
                     }
                     _ => "path is not a directory",
                 }

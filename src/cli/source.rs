@@ -381,6 +381,15 @@ fn add_source_with_cli_kind(
             crate::cli::CliSourceKind::Maildir => {
                 return Err("maildir source requires a Maildir directory <ROOT> path".into());
             }
+            crate::cli::CliSourceKind::Chat
+            | crate::cli::CliSourceKind::WhatsApp
+            | crate::cli::CliSourceKind::Telegram
+            | crate::cli::CliSourceKind::Slack
+            | crate::cli::CliSourceKind::Signal => {
+                return Err(
+                    "chat export source requires an export file or directory <ROOT> path".into(),
+                );
+            }
             _ => match source_kind {
                 SourceKind::IcloudDrive => IcloudDriveConnector::default_root()
                     .ok_or("could not resolve default macOS iCloud Drive root; pass <ROOT> explicitly")?
@@ -452,6 +461,40 @@ fn add_source_with_cli_kind(
             },
         },
     };
+    let chat_platform = match cli_kind {
+        crate::cli::CliSourceKind::WhatsApp => {
+            Some(everyindex::connector::chat_exports::ChatPlatform::WhatsApp)
+        }
+        crate::cli::CliSourceKind::Telegram => {
+            Some(everyindex::connector::chat_exports::ChatPlatform::Telegram)
+        }
+        crate::cli::CliSourceKind::Slack => {
+            Some(everyindex::connector::chat_exports::ChatPlatform::Slack)
+        }
+        crate::cli::CliSourceKind::Signal => {
+            Some(everyindex::connector::chat_exports::ChatPlatform::Signal)
+        }
+        _ => None,
+    };
+    if let Some(platform) = chat_platform {
+        let raw_path = Path::new(&resolved_root);
+        let canonical = std::fs::canonicalize(raw_path).map_err(|_| {
+            format!(
+                "invalid {} export path '{}': path does not exist",
+                platform.display_name(),
+                resolved_root
+            )
+        })?;
+        if !everyindex::connector::chat_exports::matches_platform_root(platform, &canonical) {
+            return Err(format!(
+                "invalid {} export path '{}': no {} export found at that path",
+                platform.display_name(),
+                resolved_root,
+                platform.display_name()
+            )
+            .into());
+        }
+    }
     let effective_name = name.or_else(|| {
         if explicit_root.is_none() {
             if used_thunderbird_default {

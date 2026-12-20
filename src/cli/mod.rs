@@ -301,6 +301,16 @@ pub enum CliSourceKind {
         alias = "imessage"
     )]
     AppleMessages,
+    #[value(name = "chat", hide = true)]
+    Chat,
+    #[value(name = "whatsapp", hide = true)]
+    WhatsApp,
+    #[value(name = "telegram", hide = true)]
+    Telegram,
+    #[value(name = "slack", hide = true)]
+    Slack,
+    #[value(name = "signal", hide = true)]
+    Signal,
     #[value(name = "apple-mail", alias = "apple_mail", alias = "mail")]
     AppleMail,
     #[value(name = "thunderbird", hide = true)]
@@ -404,7 +414,12 @@ impl From<CliSourceKind> for SourceKind {
             CliSourceKind::Local => SourceKind::LocalFolder,
             CliSourceKind::IcloudDrive => SourceKind::IcloudDrive,
             CliSourceKind::ApplePhotos => SourceKind::ApplePhotos,
-            CliSourceKind::AppleMessages => SourceKind::AppleMessages,
+            CliSourceKind::AppleMessages
+            | CliSourceKind::Chat
+            | CliSourceKind::WhatsApp
+            | CliSourceKind::Telegram
+            | CliSourceKind::Slack
+            | CliSourceKind::Signal => SourceKind::AppleMessages,
             CliSourceKind::Calendar => SourceKind::Calendar,
             CliSourceKind::Reminders => SourceKind::Reminders,
             CliSourceKind::Contacts => SourceKind::Contacts,

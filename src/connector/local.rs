@@ -42,7 +42,7 @@ impl LocalFolderConnector {
                 Some(ItemMediaKind::Image)
             }
             "mov" | "mp4" | "m4v" | "mkv" | "webm" => Some(ItemMediaKind::Video),
-            "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" => Some(ItemMediaKind::Audio),
+            "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" => Some(ItemMediaKind::Audio),
             _ => None,
         }
     }

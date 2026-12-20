@@ -40,6 +40,7 @@ Every ADR below is **Accepted** except ADR 0005, which ADR 0011 **Superseded**. 
 | [0033](0033-cross-platform-http-triage-decisions.md) | Accepted | Optional loopback HTTP triage / Decision Interpreter (`--triage-url`, `--triage-model`) via OpenAI `/v1/chat/completions` JSON mode or loopback `/v1/systemone` on all platforms. | `src/interpreter/decision.rs`, `src/cli/mod.rs`, `src/cli/mcp.rs`, `src/cli/doctor.rs` |
 | [0034](0034-pure-rust-apple-iwork-interpreters.md) | Accepted | Pure-Rust, bounded Apple iWork Interpreters (`.pages`, `.numbers`, `.key`) supporting modern IWA (Snappy + Protobuf) and legacy iWork '09 XML with zero new dependencies. | `src/interpreter/document/iwork.rs`, `src/interpreter/document/mod.rs`, `src/connector/mod.rs` |
 | [0035](0035-local-config-file.md) | Accepted | Single optional owner-only local configuration file (`~/.config/everyindex/config.toml`) and `eidx config` CLI with strict `CLI > env > config > default` precedence and zero new dependencies. | `src/config.rs`, `src/cli/config.rs`, `src/cli/mod.rs`, `src/cli/doctor.rs` |
+| [0036](0036-portable-chat-exports.md) | Accepted | Read-only portable chat & messaging exports (WhatsApp, Telegram, Slack, Signal) under wire-stable `SourceKind::AppleMessages` with full Participant, date, and attachment indexing on macOS and Linux. | `src/connector/chat_exports/`, `src/connector/apple_messages.rs`, `src/cli/mod.rs`, `extensions/raycast/src/links.ts` |
 
 ✎ = has an Amendments / Current State section.
 

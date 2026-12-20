@@ -35,6 +35,18 @@ function isMailMessageLocator(locator: string): boolean {
   return ext === "eml" || ext === "emlx";
 }
 
+function isLiveAppleMessagesLocator(locator: string): boolean {
+  if (!locator.startsWith("messages://")) return false;
+  if (locator.includes("?") || locator.includes("#") || locator.includes("\\") || CONTROL_CHAR.test(locator)) {
+    return false;
+  }
+  const rest = locator.slice("messages://".length);
+  const segments = rest.split("/");
+  if (segments.length < 3) return false;
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) return false;
+  return segments[1] === "chat" || segments[1] === "attachment";
+}
+
 function isCanonicalMessageId(raw: string): boolean {
   if (raw.length < 5 || raw.length > MAX_MESSAGE_ID_BYTES) return false;
   if (!raw.startsWith("<") || !raw.endsWith(">")) return false;
@@ -115,7 +127,7 @@ export function deepLink(match: Match, detail?: PeekResult): DeepLink | undefine
   if (match.locator.startsWith("notes://")) {
     return { title: "Open in Notes", url: "notes://" };
   }
-  if (match.locator.startsWith("messages://")) {
+  if (isLiveAppleMessagesLocator(match.locator)) {
     return { title: "Open in Messages", url: "imessage://" };
   }
   if (match.locator.startsWith("photos://")) {

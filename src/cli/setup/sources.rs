@@ -27,27 +27,60 @@ fn canonical_root(kind: SourceKind, root: &str) -> CliResult<String> {
         root.into()
     };
     let path = fs::canonicalize(path)?;
+    let meta = fs::symlink_metadata(&path)?;
+    if everyindex::connector::IcloudDriveConnector::is_dataless_metadata(&meta) {
+        return Err("Source path is an evicted iCloud placeholder; download it first".into());
+    }
     if path.is_dir() {
         fs::read_dir(&path)?;
+        if kind == SourceKind::AppleMessages
+            && !path.join("chat.db").is_file()
+            && !everyindex::connector::chat_exports::is_chat_export_root(&path)
+        {
+            return Err(
+                "Expected a Messages directory (chat.db) or supported chat export (WhatsApp, Telegram, Slack, Signal)"
+                    .into(),
+            );
+        }
     } else {
-        let (extension, reason) = match kind {
-            SourceKind::Contacts => ("vcf", "Expected a directory or a .vcf file for Contacts"),
-            SourceKind::Calendar => ("ics", "Expected a directory or an .ics file for Calendar"),
-            SourceKind::Reminders => ("ics", "Expected a directory or an .ics file for Reminders"),
-            SourceKind::AppleMail => (
-                "mbox",
-                "Expected a directory (Mail, Thunderbird, Maildir) or an .mbox file for Mail",
-            ),
+        let valid_ext = match kind {
+            SourceKind::Contacts => path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("vcf")),
+            SourceKind::Calendar | SourceKind::Reminders => path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("ics")),
+            SourceKind::AppleMail => path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("mbox")),
+            SourceKind::AppleMessages => {
+                everyindex::connector::chat_exports::is_chat_export_root(&path)
+            }
             _ => return Err("Expected a directory".into()),
         };
-        if !path.is_file()
-            || !path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case(extension))
-        {
+        if !path.is_file() || !valid_ext {
+            let reason = match kind {
+                SourceKind::Contacts => "Expected a directory or a .vcf file for Contacts",
+                SourceKind::Calendar => "Expected a directory or an .ics file for Calendar",
+                SourceKind::Reminders => "Expected a directory or an .ics file for Reminders",
+                SourceKind::AppleMail => {
+                    "Expected a directory (Mail, Thunderbird, Maildir) or an .mbox file for Mail"
+                }
+                SourceKind::AppleMessages => {
+                    "Expected a supported chat export directory or file (WhatsApp, Telegram, Slack, Signal)"
+                }
+                _ => "Expected a directory",
+            };
             return Err(reason.into());
         }
-        fs::File::open(&path)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        opts.open(&path)?;
     }
     Ok(path
         .into_os_string()

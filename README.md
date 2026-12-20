@@ -544,6 +544,20 @@ No MCP tool can move, rename, copy, or delete a file. `search` and `peek` are an
 
 ---
 
+### Portable Chat Exports (WhatsApp, Telegram, Slack, Signal — ADR 0036)
+
+Index local exported chat histories read-only on both macOS and Linux — with full `--from`, `--with`, `--after`, `--before`, and local attachment indexing:
+
+```bash
+eidx source add --kind whatsapp ~/Exports/WhatsApp-Family
+eidx source add --kind telegram ~/Exports/TelegramDesktop
+eidx source add --kind slack    ~/Exports/SlackWorkspace
+eidx source add --kind signal   ~/Exports/signal_export.json
+eidx source add --kind chat     ~/Exports/AllChats   # combined folder
+eidx sync
+eidx search --source-kind messages --from "Sarah" "harbor"
+```
+
 ### One Local Config File (`eidx config`, ADR 0035)
 
 Instead of repeating local model URLs, model names, or tool paths across terminals, MCP setups, background Sync, and Raycast, save them once in `~/.config/everyindex/config.toml` (or `$XDG_CONFIG_HOME/everyindex/config.toml`, mode `0600`):
@@ -599,7 +613,7 @@ The **26-page guide** includes 19 annotated examples. Go straight to [Office doc
 - [`AGENTS.md`](./AGENTS.md) — Agent entry point, context pointers, invariants, and workflow
 - [`GLOSSARY.md`](./GLOSSARY.md) — Canonical domain vocabulary (single context)
 - [`docs/architecture.md`](./docs/architecture.md) — Deep-module map (Modules, Interfaces, Seams, Adapters, and test surfaces)
-- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0035)
+- [`docs/adr/README.md`](./docs/adr/README.md) — Index of Architectural Decision Records (ADRs 0001–0036)
 - [`docs/agents/`](./docs/agents/) — Local markdown issue tracker, triage labels, and domain doc conventions
 - [`docs/cloud-smoke-checks.md`](./docs/cloud-smoke-checks.md) — Manual smoke-check checklist for live cloud **Connectors**
 - [`evals/README.md`](./evals/README.md) — Synthetic and private **Eval corpus** workflow

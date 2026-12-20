@@ -58,6 +58,10 @@ fn discover(cli: &Cli) -> CliResult<Discovery> {
             SourceKind::AppleMail,
             "Mail (Thunderbird, Maildir, or .mbox)",
         ),
+        explicit(
+            SourceKind::AppleMessages,
+            "Chat exports (WhatsApp, Telegram, Slack, Signal)",
+        ),
     ];
     choices.extend(super::doctor::thunderbird_stores());
     choices.extend(super::doctor::reminders_authorization().map(Store::apple_reminders));
