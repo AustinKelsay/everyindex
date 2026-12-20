@@ -47,8 +47,9 @@ pub use semantic::{
 };
 pub use speech::{
     AlignedSegmentTranscript, CommandSpeechInterpreter, DEFAULT_WHISPER_BIN, ExtractedAudio,
-    SpeechInterpreter, TranscriptSpan, WhisperCliSpeechInterpreter, align_transcript_to_segments,
-    extract_audio_wav, probe_has_audio_stream,
+    HttpSpeechInterpreter, MAX_SPEECH_AUDIO_BYTES, SpeechInterpreter, TranscriptSpan,
+    WhisperCliSpeechInterpreter, align_transcript_to_segments, extract_audio_wav,
+    probe_has_audio_stream, validate_speech_model,
 };
 pub use text::PlainTextInterpreter;
 pub use video::{

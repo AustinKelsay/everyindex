@@ -67,7 +67,8 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     const env = process.env;
     require("node:fs").appendFileSync(__dirname + "/env", JSON.stringify([
       process.argv[3], env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK,
-      env.EIDX_SEMANTIC_URL, env.EIDX_SEMANTIC_MODEL, env.EIDX_RERANK_URL, env.EIDX_RERANK_MODEL
+      env.EIDX_SEMANTIC_URL, env.EIDX_SEMANTIC_MODEL, env.EIDX_RERANK_URL, env.EIDX_RERANK_MODEL,
+      env.EIDX_SPEECH_URL, env.EIDX_SPEECH_MODEL
     ]) + "\\n");
     console.log(process.argv.includes("search") ? "[]" : JSON.stringify({
       item_id: 1, locator: "contacts://abc", relative_path: "abc", source_name: "people",
@@ -82,6 +83,8 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     EIDX_SEMANTIC_MODEL: "embed",
     EIDX_RERANK_URL: "http://localhost:8002",
     EIDX_RERANK_MODEL: "rank",
+    EIDX_SPEECH_URL: "http://localhost:8003",
+    EIDX_SPEECH_MODEL: "whisper-1",
   };
   t.after(() => {
     process.env = original;
@@ -94,8 +97,8 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.deepEqual(calls, [
-    ["search", "0", "1", "1", "http://localhost:8001", "embed", "http://localhost:8002", "rank"],
-    ["peek", "0", "0", "0", null, null, null, null],
+    ["search", "0", "1", "1", "http://localhost:8001", "embed", "http://localhost:8002", "rank", null, null],
+    ["peek", "0", "0", "0", null, null, null, null, null, null],
   ]);
 });
 

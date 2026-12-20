@@ -330,6 +330,68 @@ fn check_uv_binary(cli: &Cli) -> DoctorCheck {
     )
 }
 
+fn check_whisper_cli(cli: &Cli) -> DoctorCheck {
+    if cli.speech_url().is_some() {
+        return DoctorCheck {
+            name: "whisper_cli".to_string(),
+            status: CheckStatus::Ok,
+            detail: "unused with local HTTP speech transcription".into(),
+            hint: None,
+        };
+    }
+    check_binary(
+        "whisper_cli",
+        &cli.whisper_bin,
+        &["--help"],
+        "Optional: install whisper.cpp (`brew install whisper-cpp`) and pass --whisper-model, or configure --speech-url.",
+    )
+}
+
+fn check_speech_transcription(cli: &Cli) -> DoctorCheck {
+    let name = "speech_transcription".to_string();
+    if let Some(url) = cli.speech_url() {
+        return http_model_check(
+            name,
+            "speech transcription",
+            everyindex::interpreter::HttpSpeechInterpreter::probe(url, cli.speech_model.as_deref())
+                .is_ok(),
+            "Check the loopback --speech-url and --speech-model (OpenAI /v1/audio/transcriptions or whisper-server /inference).",
+        );
+    }
+    if let Some(raw_model) = cli.speech_model.as_deref()
+        && everyindex::interpreter::validate_speech_model(raw_model).is_err()
+    {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Warn,
+            detail: "invalid --speech-model value".into(),
+            hint: Some("Remove control characters from --speech-model / EIDX_SPEECH_MODEL.".into()),
+        };
+    }
+    if cli.speech_cmd.is_some() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "custom EIDX_SPEECH_CMD configured".into(),
+            hint: None,
+        };
+    }
+    if cli.whisper_model.is_some() {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: "whisper-cli model configured".into(),
+            hint: None,
+        };
+    }
+    DoctorCheck {
+        name,
+        status: CheckStatus::Ok,
+        detail: "off (pass --speech-url, --speech-cmd, or --whisper-model to enable)".into(),
+        hint: None,
+    }
+}
+
 fn check_query_log(cli: &Cli) -> DoctorCheck {
     let path = query_log_path(&cli.catalog_path());
     let size = query_log_size(&path);
@@ -1007,12 +1069,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
         check_rerank_helper(cli),
         check_rerank_model(cli),
         check_query_log(cli),
-        check_binary(
-            "whisper_cli",
-            &cli.whisper_bin,
-            &["--help"],
-            "Optional: install whisper.cpp (`brew install whisper-cpp`) and pass --whisper-model for speech transcription.",
-        ),
+        check_whisper_cli(cli),
+        check_speech_transcription(cli),
         check_ollama_and_clef(ollama.as_deref(), &cli.clef_model),
         check_semantic_model(cli, ollama.as_deref()),
         check_binary(

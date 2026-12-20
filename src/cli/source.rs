@@ -125,26 +125,34 @@ fn sync_program_arguments(
         }
     }
     cli.append_model_args(&mut program_arguments);
-    if let Some(ref speech_cmd) = cli.speech_cmd {
-        program_arguments.push("--speech-cmd".to_string());
-        program_arguments.push(speech_cmd.clone());
-    }
-    if let Some(ref whisper_model) = cli.whisper_model {
-        program_arguments.push("--whisper-model".to_string());
-        program_arguments.push(
-            absolutize_path(whisper_model)
-                .to_string_lossy()
-                .into_owned(),
-        );
-    }
-    if cli.whisper_bin != Path::new(DEFAULT_WHISPER_BIN) {
-        program_arguments.push("--whisper-bin".to_string());
-        let resolved_bin = if cli.whisper_bin.components().count() > 1 {
-            absolutize_path(&cli.whisper_bin)
-        } else {
-            cli.whisper_bin.clone()
-        };
-        program_arguments.push(resolved_bin.to_string_lossy().into_owned());
+    if let Some(url) = cli.speech_url() {
+        program_arguments.push("--speech-url".to_string());
+        program_arguments.push(url.to_string());
+        if let Some(model) = cli.speech_model() {
+            program_arguments.push(format!("--speech-model={model}"));
+        }
+    } else {
+        if let Some(ref speech_cmd) = cli.speech_cmd {
+            program_arguments.push("--speech-cmd".to_string());
+            program_arguments.push(speech_cmd.clone());
+        }
+        if let Some(ref whisper_model) = cli.whisper_model {
+            program_arguments.push("--whisper-model".to_string());
+            program_arguments.push(
+                absolutize_path(whisper_model)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        if cli.whisper_bin != Path::new(DEFAULT_WHISPER_BIN) {
+            program_arguments.push("--whisper-bin".to_string());
+            let resolved_bin = if cli.whisper_bin.components().count() > 1 {
+                absolutize_path(&cli.whisper_bin)
+            } else {
+                cli.whisper_bin.clone()
+            };
+            program_arguments.push(resolved_bin.to_string_lossy().into_owned());
+        }
     }
     if let Some(ref rclone_bin) = cli.rclone_bin {
         program_arguments.push("--rclone-bin".to_string());

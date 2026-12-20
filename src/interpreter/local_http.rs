@@ -144,6 +144,50 @@ impl Endpoint {
             })?;
         serde_json::from_slice(&bytes).map_err(|_| RequestError::Invalid)
     }
+
+    /// Sends a bounded `multipart/form-data` payload over the same loopback-pinned, proxy-free,
+    /// redirect-free transport and returns raw response bytes capped at `limit`.
+    pub fn post_multipart_bytes(
+        &self,
+        boundary: &str,
+        body: &[u8],
+        limit: u64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, RequestError> {
+        if boundary.is_empty()
+            || boundary.len() > 70
+            || !boundary
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(RequestError::Invalid);
+        }
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        let mut response = self
+            .agent
+            .post(self.url.as_str())
+            .header("Content-Type", &content_type)
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .send(body)
+            .map_err(|err| match err {
+                ureq::Error::StatusCode(code) => RequestError::Status(code),
+                _ => RequestError::Unavailable,
+            })?;
+        if !response.status().is_success() {
+            return Err(RequestError::Status(response.status().as_u16()));
+        }
+        response
+            .body_mut()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()
+            .map_err(|err| match err {
+                ureq::Error::Timeout(_) | ureq::Error::Io(_) => RequestError::Unavailable,
+                _ => RequestError::Invalid,
+            })
+    }
 }
 
 /// Require a permutation of 0..expected before handing a batch to the Catalog.

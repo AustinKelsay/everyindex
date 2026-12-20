@@ -389,6 +389,9 @@ impl SetupPlan {
         } else if cli.visual || cli.clipstral_cmd.is_some() || cli.clipstral_helper.is_some() {
             ui.show("First visual Sync may download helper dependencies and model weights.")?;
         }
+        if cli.speech_url().is_some() {
+            ui.show("Speech Sync sends extracted 16 kHz WAV audio to the configured local HTTP transcription server.")?;
+        }
         Ok(())
     }
 

@@ -24,7 +24,7 @@ use everyindex::interpreter::{
     ClipstralSubprocessInterpreter, CommandSpeechInterpreter, DEFAULT_CLEF_MODEL,
     DEFAULT_CLIPSTRAL_MODEL, DEFAULT_DECISION_SCHEMA_VERSION, DEFAULT_OLLAMA_URL,
     DEFAULT_SEMANTIC_MODEL, DEFAULT_VIDEO_SEGMENT_WINDOW_MS, DEFAULT_WHISPER_BIN,
-    HttpVisualEmbeddingInterpreter, InterpreterError, InterpreterSuite,
+    HttpSpeechInterpreter, HttpVisualEmbeddingInterpreter, InterpreterError, InterpreterSuite,
     OllamaTextEmbeddingInterpreter, OpenAiTextEmbeddingInterpreter, SpeechInterpreter,
     TextEmbeddingInterpreter, VisualEmbeddingInterpreter, WhisperCliSpeechInterpreter,
 };
@@ -83,6 +83,15 @@ pub struct Cli {
     /// Clipstral MLX weight preset (e.g. 4bit, 6bit, 8bit, fp16)
     #[arg(long, global = true, env = "EIDX_CLIPSTRAL_PRESET")]
     pub clipstral_preset: Option<String>,
+
+    /// Local OpenAI-compatible speech-to-text URL (loopback only, default path
+    /// /v1/audio/transcriptions). Overrides --speech-cmd and --whisper-model.
+    #[arg(long, global = true, env = "EIDX_SPEECH_URL", hide_env_values = true)]
+    pub speech_url: Option<String>,
+
+    /// Optional model name sent to --speech-url
+    #[arg(long, global = true, env = "EIDX_SPEECH_MODEL", hide_env_values = true)]
+    pub speech_model: Option<String>,
 
     /// Custom local command line launching a speech-to-text transcriber emitting JSON spans on stdout
     #[arg(long, global = true, env = "EIDX_SPEECH_CMD")]
@@ -1108,6 +1117,17 @@ impl Cli {
         })
     }
 
+    pub(crate) fn speech_url(&self) -> Option<&str> {
+        self.speech_url.as_deref().filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn speech_model(&self) -> Option<&str> {
+        self.speech_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
     pub(crate) fn visual_url(&self) -> Option<&str> {
         self.visual_url.as_deref().filter(|s| !s.is_empty())
     }
@@ -1220,6 +1240,12 @@ pub(crate) fn build_text_interpreter(
 }
 
 pub(crate) fn build_speech_interpreter(cli: &Cli) -> CliResult<Option<Box<dyn SpeechInterpreter>>> {
+    if let Some(url) = cli.speech_url() {
+        return Ok(Some(Box::new(HttpSpeechInterpreter::new(
+            url,
+            cli.speech_model(),
+        )?)));
+    }
     if let Some(ref cmd) = cli.speech_cmd {
         let interp = CommandSpeechInterpreter::from_command_line(cmd)?;
         return Ok(Some(Box::new(interp)));
@@ -1317,6 +1343,7 @@ pub fn run(cli: Cli) -> CliResult {
     // settings in its redacted checks instead of failing before it can produce a report.
     if !matches!(cli.command, Commands::Doctor) {
         for (flag, url) in [
+            ("--speech-url", cli.speech_url()),
             ("--visual-url", cli.visual_url()),
             ("--semantic-url", cli.semantic_url()),
             ("--rerank-url", cli.rerank_url()),
@@ -1325,6 +1352,10 @@ pub fn run(cli: Cli) -> CliResult {
                 everyindex::interpreter::local_model_url(url)
                     .map_err(|err| format!("{flag}: {err}"))?;
             }
+        }
+        if let Some(ref model) = cli.speech_model {
+            everyindex::interpreter::validate_speech_model(model)
+                .map_err(|err| format!("--speech-model: {err}"))?;
         }
         if let Some(ref model) = cli.visual_model {
             everyindex::interpreter::validate_visual_model(model)
