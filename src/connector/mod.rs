@@ -169,8 +169,8 @@ impl fmt::Display for ItemMediaKind {
     }
 }
 
-/// Rich structured Office, ebook, and saved web page formats classified under
-/// [`ItemMediaKind::Text`] (ADRs 0020, 0029, 0031).
+/// Rich structured Office, ebook, saved web page, and Apple iWork formats classified under
+/// [`ItemMediaKind::Text`] (ADRs 0020, 0029, 0031, 0034).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DocumentFormat {
     Docx,
@@ -179,6 +179,9 @@ pub enum DocumentFormat {
     Odt,
     Ods,
     Odp,
+    Pages,
+    Numbers,
+    Keynote,
     Epub,
     Rtf,
     Html,
@@ -195,6 +198,9 @@ impl DocumentFormat {
             "odt" => Some(Self::Odt),
             "ods" => Some(Self::Ods),
             "odp" => Some(Self::Odp),
+            "pages" => Some(Self::Pages),
+            "numbers" => Some(Self::Numbers),
+            "key" => Some(Self::Keynote),
             "epub" => Some(Self::Epub),
             "rtf" => Some(Self::Rtf),
             "html" | "htm" => Some(Self::Html),
@@ -223,6 +229,15 @@ impl DocumentFormat {
             "application/vnd.oasis.opendocument.text" => Some(Self::Odt),
             "application/vnd.oasis.opendocument.spreadsheet" => Some(Self::Ods),
             "application/vnd.oasis.opendocument.presentation" => Some(Self::Odp),
+            "application/vnd.apple.pages" | "application/x-iwork-pages-sffpages" => {
+                Some(Self::Pages)
+            }
+            "application/vnd.apple.numbers" | "application/x-iwork-numbers-sffnumbers" => {
+                Some(Self::Numbers)
+            }
+            "application/vnd.apple.keynote" | "application/x-iwork-keynote-sffkey" => {
+                Some(Self::Keynote)
+            }
             "application/epub+zip" => Some(Self::Epub),
             "application/rtf" | "text/rtf" => Some(Self::Rtf),
             "text/html" | "application/xhtml+xml" => Some(Self::Html),
@@ -240,6 +255,9 @@ impl DocumentFormat {
             Self::Odt => "odt",
             Self::Ods => "ods",
             Self::Odp => "odp",
+            Self::Pages => "pages",
+            Self::Numbers => "numbers",
+            Self::Keynote => "key",
             Self::Epub => "epub",
             Self::Rtf => "rtf",
             Self::Html => "html",
@@ -247,6 +265,76 @@ impl DocumentFormat {
             Self::WebArchive => "webarchive",
         }
     }
+}
+
+/// Returns `true` when `bytes` begins with a PEM cryptographic key/certificate header
+/// (allowing UTF-8 BOM, leading whitespace, or OpenSSL `Bag Attributes` metadata lines),
+/// used to avoid indexing TLS/SSH `.key` files as Apple Keynote presentations.
+pub(crate) fn is_pem_key_bytes(bytes: &[u8]) -> bool {
+    let mut slice = bytes;
+    if let Some(rest) = slice.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        slice = rest;
+    }
+    let prefix = &slice[..slice.len().min(512)];
+    let text = String::from_utf8_lossy(prefix);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("-----BEGIN ") {
+            return true;
+        }
+        // OpenSSL PKCS#12 exports can emit `Bag Attributes`, `subject=...`, `issuer=...`, or
+        // indented key-value metadata lines before `-----BEGIN PRIVATE KEY-----`.
+        if trimmed == "Bag Attributes"
+            || trimmed.starts_with("subject=")
+            || trimmed.starts_with("issuer=")
+            || trimmed.starts_with("friendlyName:")
+            || trimmed.starts_with("localKeyID:")
+            || line.starts_with(' ')
+            || line.starts_with('\t')
+        {
+            continue;
+        }
+        return false;
+    }
+    false
+}
+
+/// Checks whether a materialized local `.key` file starts with a PEM header without following
+/// symlinks or blocking on FIFOs (`O_NONBLOCK | O_NOFOLLOW`).
+pub(crate) fn is_pem_key_file(path: &Path) -> bool {
+    use std::io::Read;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let Ok(mut file) = opts.open(path) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    is_pem_key_bytes(&buf[..n])
+}
+
+/// Returns `true` when a remote `.key` file carries a MIME type that explicitly identifies a
+/// cryptographic key or plain text rather than an Apple Keynote archive.
+pub(crate) fn is_non_keynote_key_mime(mime: &str) -> bool {
+    let lower = mime.trim().to_ascii_lowercase();
+    let base = lower.split(';').next().unwrap_or(&lower).trim();
+    matches!(
+        base,
+        "application/x-pem-file" | "application/pkcs8" | "application/pgp-keys" | "text/plain"
+    ) || base.starts_with("application/x-x509-")
 }
 
 /// Returns `true` when `path` carries an explicit plain-text extension that must always be read

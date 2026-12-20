@@ -304,6 +304,12 @@ impl Connector for RcloneConnector {
                 continue;
             }
             let rel_path_obj = Path::new(&rel_path);
+            if crate::connector::DocumentFormat::from_path(rel_path_obj)
+                == Some(crate::connector::DocumentFormat::Keynote)
+                && crate::connector::is_non_keynote_key_mime(&entry.mime_type)
+            {
+                continue;
+            }
             let media_kind = LocalFolderConnector::classify_extension(rel_path_obj)
                 .or_else(|| classify_mime_type(&entry.mime_type));
             let Some(media_kind) = media_kind else {

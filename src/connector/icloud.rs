@@ -314,6 +314,13 @@ impl Connector for IcloudDriveConnector {
                     document_format: None,
                 }
             } else {
+                // Only inspect materialized files (never open SF_DATALESS or .icloud stubs).
+                if crate::connector::DocumentFormat::from_path(path)
+                    == Some(crate::connector::DocumentFormat::Keynote)
+                    && crate::connector::is_pem_key_file(path)
+                {
+                    continue;
+                }
                 ScannedItem {
                     locator: locator.clone(),
                     relative_path,

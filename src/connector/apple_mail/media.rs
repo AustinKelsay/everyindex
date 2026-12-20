@@ -81,6 +81,9 @@ pub(super) fn decode(part: &ParsedMail<'_>) -> Option<Media> {
     if data.is_empty() {
         return None;
     }
+    if extension == "key" && crate::connector::is_pem_key_bytes(&data) {
+        return None;
+    }
     Some(Media {
         data,
         extension,
@@ -163,6 +166,12 @@ impl Message {
             let Some(kind) = native::media_kind(entry.path()) else {
                 continue;
             };
+            if crate::connector::DocumentFormat::from_path(entry.path())
+                == Some(crate::connector::DocumentFormat::Keynote)
+                && crate::connector::is_pem_key_file(entry.path())
+            {
+                continue;
+            }
             let Some(rel) = entry.path().strip_prefix(root).unwrap().to_str() else {
                 continue;
             };

@@ -1,7 +1,9 @@
-//! Pure-Rust Office, ebook, and saved web page **Interpreter** (`.docx`, `.xlsx`, `.pptx`,
-//! `.odt`, `.ods`, `.odp`, `.epub`, `.rtf`, `.html`, `.htm`, `.mhtml`, `.mht`, `.webarchive`).
+//! Pure-Rust Office, Apple iWork, ebook, and saved web page **Interpreter** (`.docx`, `.xlsx`,
+//! `.pptx`, `.odt`, `.ods`, `.odp`, `.pages`, `.numbers`, `.key`, `.epub`, `.rtf`, `.html`,
+//! `.htm`, `.mhtml`, `.mht`, `.webarchive`).
 
 mod epub;
+mod iwork;
 mod odf;
 mod ooxml;
 mod rtf;
@@ -27,7 +29,7 @@ pub const VERSION: &str = "1";
 /// Maximum compressed/raw document size accepted by the built-in document Interpreter (128 MiB).
 pub const MAX_DOCUMENT_FILE_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Maximum ZIP entries scanned inside a single OOXML, ODF, or EPUB archive.
+/// Maximum ZIP entries scanned inside a single OOXML, ODF, Apple iWork, or EPUB archive.
 pub const MAX_ZIP_ENTRIES: usize = 2_048;
 
 /// Maximum uncompressed bytes read from a single ZIP entry (16 MiB).
@@ -147,6 +149,9 @@ fn sniff_format(path: &Path) -> Option<DocumentFormat> {
         if let Some(odf_fmt) = odf::sniff_odf_format(&mut zip, path) {
             return Some(odf_fmt);
         }
+        if let Some(iwork_fmt) = iwork::sniff_iwork_format(&mut zip, path) {
+            return Some(iwork_fmt);
+        }
     }
     web::sniff_web_format(path, slice, trimmed, file_len, MAX_TOTAL_DECOMPRESSED_BYTES)
 }
@@ -225,6 +230,9 @@ impl DocumentInterpreter {
             DocumentFormat::Odt => odf::extract_odt(path, limits)?,
             DocumentFormat::Ods => odf::extract_ods(path, limits)?,
             DocumentFormat::Odp => odf::extract_odp(path, limits)?,
+            DocumentFormat::Pages => iwork::extract_pages(path, limits)?,
+            DocumentFormat::Numbers => iwork::extract_numbers(path, limits)?,
+            DocumentFormat::Keynote => iwork::extract_keynote(path, limits)?,
             DocumentFormat::Epub => epub::extract_epub(path, limits)?,
             DocumentFormat::Rtf => rtf::extract_rtf(path, limits)?,
             DocumentFormat::Html => web::extract_html(path, limits)?,

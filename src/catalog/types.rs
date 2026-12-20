@@ -314,7 +314,7 @@ impl MediaFilter {
 
 /// Normalizes a file extension or format name to the form stored in `media_facts.format`:
 /// lowercase, without a leading dot, with common aliases folded (`jpg` → `jpeg`,
-/// `tif` → `tiff`, `heif` → `heic`, `htm` → `html`, `mht` → `mhtml`).
+/// `tif` → `tiff`, `heif` → `heic`, `htm` → `html`, `mht` → `mhtml`, `keynote` → `key`).
 pub fn normalize_media_format(raw: &str) -> String {
     let lower = raw.trim().trim_start_matches('.').to_ascii_lowercase();
     match lower.as_str() {
@@ -323,6 +323,7 @@ pub fn normalize_media_format(raw: &str) -> String {
         "heif" => "heic".to_string(),
         "htm" => "html".to_string(),
         "mht" => "mhtml".to_string(),
+        "keynote" => "key".to_string(),
         _ => lower,
     }
 }
