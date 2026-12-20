@@ -118,6 +118,12 @@ each request.
   regenerated (see the ledger). Only the `rerank` Baseline entry changed; `lexical` and `semantic` are
   byte-identical and now run with `--no-rerank`.
 
+## 2026-12-15 to 2026-12-20: Unified multimodal 2B-VL reranker & cross-platform HTTP reranking
+
+- The three-model MLX stack (`0.6B` text + `4B` deep + `2B-VL` visual) was consolidated into a single unified multimodal reranker (`Qwen3-VL-Reranker-2B-mlx-4bit`, `1.8 GB`) handling text, screenshots, photos, and video keyframes over a warm Unix socket (`helpers/warm_socket.py`).
+- `src/catalog/search/rerank.rs` now returns `RerankEvidence` calibrating search confidence (rescuing low-confidence candidates clearing the cross-encoder floor and vetoing high-lexical false positives below the veto floor).
+- On Linux and macOS, optional loopback HTTP text reranking (`--rerank-url` / `EIDX_RERANK_URL` / `config.toml`, ADR 0027) provides cross-platform reranking without MLX.
+
 Real-use evidence beyond the one private corpus is still thin: gains on the held-out split
 are documents (+0.077 hit@1), one screenshot query and one audio/video query, with no
 photo or confidence change. Paired warm latency is roughly +50-60 ms p50 and +90-105 ms p95

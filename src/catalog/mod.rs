@@ -25,6 +25,7 @@
 //! | `peek` | Bounded Peek views of one Match |
 //! | `triage` | Decision model evaluation, Decision persistence, triage ranking |
 //! | `snippet` | Bounded text shaping for snippets and excerpts |
+//! | `maintenance` | Per-Source `SourceStats` (`eidx status`) and `compact` (`eidx compact`) |
 
 mod backfill;
 mod interpretations;

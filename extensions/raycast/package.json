@@ -41,8 +41,8 @@
       "type": "checkbox",
       "required": false,
       "title": "Semantic Search",
-      "label": "Use local Ollama semantic embeddings",
-      "description": "Blend local text embeddings into ranking. Requires a running local Ollama server.",
+      "label": "Use local semantic embeddings",
+      "description": "Blend local text embeddings into ranking via local Ollama or a loopback HTTP endpoint configured in config.toml / EIDX_SEMANTIC_URL.",
       "default": false
     },
     {
@@ -50,8 +50,8 @@
       "type": "checkbox",
       "required": false,
       "title": "Warm MLX Reranking",
-      "label": "Rerank top matches with the warm local MLX helper",
-      "description": "Uses the cached local Qwen3 reranker (~34 ms warm after the first search). Never downloads models.",
+      "label": "Rerank top matches locally",
+      "description": "Uses the cached local Qwen3 MLX reranker (~34 ms warm) or a loopback HTTP reranker configured in config.toml / EIDX_RERANK_URL. Never downloads models.",
       "default": false
     },
     {
@@ -59,8 +59,8 @@
       "type": "checkbox",
       "required": false,
       "title": "Visual Search",
-      "label": "Use Clipstral for visual search",
-      "description": "Embed text with the warm local Clipstral helper (~18 ms warm after the first search).",
+      "label": "Use local visual search",
+      "description": "Embed text with the warm local Clipstral helper (~18 ms warm) or a loopback HTTP visual server configured in config.toml / EIDX_VISUAL_URL.",
       "default": false
     },
     {

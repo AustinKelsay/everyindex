@@ -51,7 +51,7 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 Setup also offers background Sync (`launchd` on macOS and `systemd --user` on Linux). On macOS, terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses `launchd` on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading from v0.8.0?** Version 0.9.0 keeps **Catalog schema v8** and Tailnet peer protocols unchanged with zero migration needed. Existing tree Sources automatically index newly supported `.odt`, `.ods`, `.odp`, `.html`/`.htm`, `.mhtml`/`.mht`, and `.webarchive` files on the next `eidx sync`. Check local tools and HTTP model endpoints with `eidx doctor`.
+**Upgrading from v0.8.0?** Version 0.9.0 keeps **Catalog schema v8** and Tailnet peer protocols unchanged with zero migration needed. Existing tree Sources automatically index newly supported `.odt`, `.ods`, `.odp`, `.pages`, `.numbers`, `.key`, `.html`/`.htm`, `.mhtml`/`.mht`, and `.webarchive` files on the next `eidx sync`. Check local tools and HTTP model endpoints with `eidx doctor`.
 
 ### Quick search in Raycast
 
@@ -65,7 +65,7 @@ Each machine keeps a SQLite **Catalog** (FTS5 and sqlite-vec) of where **Items**
 
 | Layer | What it does |
 | --- | --- |
-| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes, Apple Voice Memos, Browser (Ardia, Safari, Arc, Dia, Chrome, Brave, Edge, Vivaldi, Chromium, Firefox, and Zen across macOS and Linux), Apple Messages (iMessage and SMS), Mail (Apple Mail `.eml`/`.emlx`, Thunderbird profiles, Maildir / Maildir++, and streaming `.mbox` exports across macOS and Linux), Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
+| **12 read-only Sources** | Local folders, iCloud Drive, Apple Photos, Apple Notes (live Notes, Apple Books & Kindle reading highlights, and Notion workspace exports), Apple Voice Memos, Browser (Ardia, Safari, Arc, Dia, Chrome, Brave, Edge, Vivaldi, Chromium, Firefox, Zen, plus Netscape HTML, Raindrop, Pocket, and Instapaper bookmark exports across macOS and Linux), Apple Messages (live iMessage/SMS plus WhatsApp, Telegram, Slack, and Signal exports), Mail (Apple Mail `.eml`/`.emlx`, Thunderbird profiles, Maildir / Maildir++, and streaming `.mbox` exports across macOS and Linux), Contacts (live macOS or `.vcf`), Apple Calendar (live macOS or `.ics` events), Apple Reminders (live macOS or `.ics` tasks) and `rclone` remotes such as Google Drive. |
 | **[Markdown and Obsidian](#markdown-and-obsidian-vaults)** | Sync extracts titles, aliases, tags, headings and wiki-links from Markdown in indexed folders. A vault needs no separate Connector. |
 | **Interpreters** | Built-in Rust Interpreters read `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.pages`, `.numbers`, `.key`, `.epub`, `.rtf`, `.html`/`.htm`, `.mhtml`/`.mht`, and Safari `.webarchive` documents. Apple Vision (macOS) and bounded Tesseract CLI (Linux, or opt-in on macOS via `--tesseract-bin`) OCR screenshots, photos, video slides, attachments, and scanned PDFs (`pdftoppm` fallback when `pdftotext` returns empty text). Whisper or local HTTP speech servers transcribe speech and Clipstral MLX or local HTTP visual servers embed images and video Segments. Sync caches completed work. |
 | **[Tailnet peers](#search-across-your-tailnet)** | A persistent service on macOS or Linux answers queries against its own Catalog. Remote Matches identify the machine. |
@@ -113,10 +113,10 @@ eidx source add ~/Projects --name projects --exclude 'dist/' --exclude '*.log'
 eidx source exclude projects --add 'tmp/**' --remove '*.log'
 
 # Optional app Sources. Comments show --kind aliases.
-eidx source add --kind apple-notes --name notes           # notes
+eidx source add --kind apple-notes --name notes           # notes, apple-books, books, kindle, highlights, notion
 eidx source add --kind apple-voice-memos --name memos     # voicememos
-eidx source add --kind browser --name web                 # ardia, safari, arc, dia, chrome, brave, edge, vivaldi, chromium, firefox, zen
-eidx source add --kind apple-messages --name messages     # messages, imessage
+eidx source add --kind browser --name web                 # ardia, safari, arc, dia, chrome, brave, edge, vivaldi, chromium, firefox, zen, bookmarks, raindrop, pocket, instapaper
+eidx source add --kind apple-messages --name messages     # messages, imessage, chat, whatsapp, telegram, slack, signal
 eidx source add --kind apple-mail --name mail             # mail, thunderbird, mbox, maildir
 
 # Cross-platform Mail, Contacts, Calendar, and Reminders on macOS or Linux.
@@ -527,7 +527,7 @@ Expose exactly three tools over stdio MCP to any **Agent** (Pi, Claude, Codex, e
 
 | Tool | Purpose | Bounds (hard-clamped at the server) |
 | --- | --- | --- |
-| `search` | Compact **Matches** by text, reference image, or **Decision** filter | `limit` 1–50 (default 10); `max_snippet_chars` 1–400 (default 180) |
+| `search` | Compact **Matches** by text, reference image, or **Decision** filter | `limit` 1–50 (default 10); `max_snippet_chars` 16–400 (default 180) |
 | `peek` | Bounded detail for one **Match**: excerpts, OCR, keyframe, transcript, **Decisions** | `max_chars` 1–4000 per **Interpretation** (default 1000); `keyframe_max_dim` 64–1024 px (default 512) |
 | `triage` | Clef **Decision** over **Matches** or a list of messages | `limit` 1–100 (default 50); persists **Decisions** only with `persist: true` |
 | `mark` | Only with the query log on (`eidx --query-log mcp serve`): record which result of the latest `search` was right | `{"rank": n}` (1-based) or `{"none": true}`; appends ids to the log, never touches the **Catalog** |
@@ -544,7 +544,7 @@ No MCP tool can move, rename, copy, or delete a file. `search` and `peek` are an
 
 ---
 
-### Reading Highlights, Saved Bookmarks & Notion Exports (ADRs 0037–0038)
+## Reading Highlights, Saved Bookmarks & Notion Exports (ADRs 0037–0038)
 
 Index book highlights, reading notes, portable bookmark exports, and Notion workspace exports (extracted folders or direct `.zip` / nested `Part-*.zip` archives) read-only on macOS and Linux (with Raycast **Open URL in Browser** automatically enabled for complete exported bookmark Peeks):
 
@@ -566,7 +566,7 @@ Need example data to try everything out? Generate a realistic synthetic seed wor
 python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
 ```
 
-### Portable Chat Exports (WhatsApp, Telegram, Slack, Signal — ADR 0036)
+## Portable Chat Exports (WhatsApp, Telegram, Slack, Signal — ADR 0036)
 
 Index local exported chat histories read-only on both macOS and Linux — with full `--from`, `--with`, `--after`, `--before`, and local attachment indexing:
 
@@ -580,7 +580,7 @@ eidx sync
 eidx search --source-kind messages --from "Sarah" "harbor"
 ```
 
-### One Local Config File (`eidx config`, ADR 0035)
+## One Local Config File (`eidx config`, ADR 0035)
 
 Instead of repeating local model URLs, model names, or tool paths across terminals, MCP setups, background Sync, and Raycast, save them once in `~/.config/everyindex/config.toml` (or `$XDG_CONFIG_HOME/everyindex/config.toml`, mode `0600`):
 
@@ -618,7 +618,7 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 The [78-second film](./guide/GUIDE.md#walkthrough-video) has **12 chapters**. Jump to Sarah’s meeting in Raycast at **0:05**, Tailnet discovery at **0:20**, all 12 Sources, Office docs and Markdown vaults at **0:28**, warm MLX search at **0:57** or guided setup at **1:12**. Open the HTML guide locally for playback after rendering.
 
-The **26-page guide** includes 19 annotated examples. Go straight to [Office docs and verified Mail IDs](./guide/GUIDE.md#5-index-office-docs-ebooks-and-verified-mail-ids), [Calendar and Reminders](./guide/GUIDE.md#8-where-did-we-meet-last-week), [warm helpers](./guide/GUIDE.md#11-keep-local-models-ready) or [peer discovery](./guide/GUIDE.md#13-discover-your-tailnet-in-one-step).
+The **26-page guide** includes 19 annotated examples. Go straight to [Office docs, scanned PDFs and cross-platform Mail](./guide/GUIDE.md#5-office-docs-scanned-pdfs-and-cross-platform-mail), [Calendar and Reminders](./guide/GUIDE.md#8-where-did-we-meet-last-week), [warm helpers](./guide/GUIDE.md#11-keep-local-models-ready) or [peer discovery](./guide/GUIDE.md#13-discover-your-tailnet-in-one-step).
 
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |

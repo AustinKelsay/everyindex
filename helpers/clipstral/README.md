@@ -16,7 +16,9 @@ Search runs text and reference-image queries with `EIDX_CLIPSTRAL_CACHE_ONLY=1`
 and offline settings for uv and Hugging Face. Use `--cache-only` for the same
 weight resolution when running the helper directly. Sync can populate the cache.
 
-## Protocol (NDJSON over stdin/stdout)
+## Protocol (NDJSON over stdin/stdout or warm Unix socket)
+
+Run directly over stdin/stdout, or pass `--socket <PATH>` (managed by `helpers/warm_socket.py` and `eidx helper status|stop`) for low-latency warm queries (~18 ms warm after first search).
 
 - `{"op": "ping"}` -> `{"ok": true, "model": "...", "dim": 1024}`
 - `{"op": "embed_text", "text": "..."}` -> `{"ok": true, "embedding": [1024 floats]}`

@@ -67,7 +67,7 @@ A compact search result returned to an **Agent** identifying an **Item** or **Se
 _Avoid_: Hit, result, row
 
 **Reranker**:
-A local model that refines the order of retrieved **Matches** by judging their stored text against the **Agent**’s query. It does not change whether the search is confident.
+A local cross-encoder model (unified multimodal MLX on Apple Silicon or a loopback HTTP text reranker on any platform) that refines the order of retrieved **Matches** by judging their stored text and visual previews against the **Agent**'s query, and calibrates search confidence (rescue/veto) when available.
 _Avoid_: Second search, confidence model
 
 **Peek**:

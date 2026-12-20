@@ -1,6 +1,6 @@
 # AGENTS.md
 
-**Everyindex** (`eidx`) is a local, private, read-only, agent-first multimodal index. It is a Rust core (crate `everyindex`) with three entry points: the `eidx` CLI, the `eidx mcp serve` MCP server (tools `search`, `peek`, `triage`), and the `eidx-eval` harness. It gives **Agents** bounded eyes across an **Owner**'s Mac folders and cloud **Sources** without copying, moving, or modifying a single file.
+**Everyindex** (`eidx`) is a local, private, read-only, agent-first multimodal index. It is a Rust core (crate `everyindex`) with three entry points: the `eidx` CLI, the `eidx mcp serve` MCP server (tools `search`, `peek`, `triage`, plus `mark` when `--query-log` is enabled), and the `eidx-eval` harness. It gives **Agents** bounded eyes across an **Owner**'s macOS and Linux folders, local apps, exports, and cloud **Sources** without copying, moving, or modifying a single file.
 
 ## Context pointers
 
@@ -28,4 +28,4 @@
 
 - Branch off `main` for every change.
 - Build test-first with `/tdd` through Module Interfaces. Integration tests in `tests/` exercise external behaviour and invariants using fake Adapters at the Seams.
-- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/clipstral/clipstral_embed.py evals/build_corpus.py evals/hillclimb/*.py`, `python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, `for f in install.sh scripts/*.sh; do bash -n "$f"; done`, and `cargo test --all-features --quiet` all pass. CI runs the same checks on `macos-15` plus cross-platform compile checks on `ubuntu-latest`.
+- Done means `cargo fmt --all -- --check`, `cargo check --bin eidx --no-default-features`, `cargo clippy --all-targets --all-features -- -D warnings`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --lib`, `python3 -m py_compile helpers/warm_socket.py helpers/clipstral/clipstral_embed.py helpers/rerank/rerank.py evals/build_corpus.py evals/seed_scenarios.py evals/hillclimb/*.py`, `python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'`, `node --check guide/build.mjs`, `node --check guide/src/capture.mjs`, `ruby -c Formula/eidx.rb`, `for f in install.sh scripts/*.sh; do bash -n "$f"; done`, `cargo test --all-features --quiet`, and `(cd extensions/raycast && npm run typecheck && npm test)` all pass. CI runs the same checks on `macos-15` plus cross-platform tests on `ubuntu-latest`.

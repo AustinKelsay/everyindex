@@ -10,6 +10,7 @@ Key files in this directory:
 - `evals/answer_key_semantic.json` + `evals/baseline_semantic.json` — the `everyindex-synthetic-semantic-v1` **Answer key** and **Baseline** for `--semantic` (section 8)
 - `evals/results/` — gitignored timestamped **Scorecard** JSON files (`scorecard-<timestamp>.json`)
 - `evals/build_corpus.py` — deterministic script that regenerates `evals/corpus/`
+- `evals/seed_scenarios.py` — zero-dependency deterministic seed workspace generator (ADRs 0037–0038) creating realistic non-private datasets and `scenarios.json` for Kindle, Apple Books, Netscape/Raindrop/Pocket/Instapaper bookmarks, WhatsApp/Telegram/Slack/Signal chats, and Notion workspace + nested `.zip` exports
 - `evals/hillclimb/` — the private known-item search **Hill climb** on your own Catalog, with its committed aggregate-only baseline and **Ledgers**. See [`evals/hillclimb/README.md`](hillclimb/README.md); use it for ranking and fusion changes the 25-Item synthetic corpus is too small to show.
 
 ---
@@ -256,7 +257,7 @@ python3 evals/build_corpus.py
 
 ## 8. Semantic Search Eval (`--semantic`)
 
-`--semantic` (ADR 0012) has its own **Answer key** and **Baseline** so the default run above stays exactly as it was and needs no Ollama embedding model. `evals/answer_key_semantic.json` holds six `semantic` paraphrase queries over the same corpus, worded to share no distinctive word with their target, plus exact-text, visual, and negative controls copied verbatim from `evals/answer_key.json` (a test keeps the copies in sync). The controls catch semantic fusion pushing out a lexical or visual match, which is the known cost on real data.
+`--semantic` (ADR 0012) has its own **Answer key** and **Baseline** so the default run above stays exactly as it was and needs no Ollama embedding model. `evals/answer_key_semantic.json` holds twelve `semantic` paraphrase queries over the same corpus, worded to share no distinctive word with their target, plus exact-text, visual, and negative controls copied verbatim from `evals/answer_key.json` (a test keeps the copies in sync). The controls catch semantic fusion pushing out a lexical or visual match, which is the known cost on real data.
 
 ```bash
 ollama pull qwen3-embedding:0.6b
@@ -276,4 +277,16 @@ ollama pull qwen3-embedding:0.6b
 **Current result, and why it is low.** The pinned Baseline scores `semantic` Hit@1 3/12 and Recall@5 4/12, with every control at 100% and no negative false positives. The first six paraphrases were written with this eval; the second six were written for the 2026-12-08 hill climb as a held-out set and were added once it finished. A direct probe of the first six shows `qwen3-embedding:0.6b` ranking the right document first for all of them at cosine 0.33 to 0.56 (head entry plus chunks: 0.46 to 0.61). Most fall below the 0.55 confidence gate calibrated on the private hill climb (ADR 0012), so search drops the dense ranking and the no-match cutoff returns nothing; where the gate is cleared, a related screenshot or recording of the same topic can still outrank the document. The 2026-12-08 climb tried a relative-margin rescue and `qwen3-embedding:4b`; neither improved the held-out paraphrases (Ledger: `evals/hillclimb/ledgers/2026-12-08-semantic-gate.md`). Don't reword the queries to raise this number.
 
 For ranking changes, the synthetic corpus is too small to be the only measure: also run the private hill climb in `evals/hillclimb/` against its baseline before merging.
+
+---
+
+## 9. Multi-Source Synthetic Seed Workspace (`evals/seed_scenarios.py`)
+
+When you want realistic example data across connectors you do not have personal exports for yet, generate a byte-deterministic synthetic workspace and `scenarios.json` manifest with zero third-party dependencies:
+
+```bash
+python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
+```
+
+It creates non-private fixtures for Kindle (`My Clippings.txt`), Apple Books (`AEAnnotation` + `BKLibrary` SQLite), Netscape HTML / Raindrop / Pocket / Instapaper bookmark exports, WhatsApp / Telegram / Slack / Signal chat exports, and Notion workspace + nested `.zip` exports, exercised end-to-end by `tests/reading_and_bookmarks_e2e.rs` and `tests/notion_exports_e2e.rs`.
 
