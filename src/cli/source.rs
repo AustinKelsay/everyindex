@@ -84,13 +84,14 @@ fn sync_program_arguments(
         .map(|p| absolutize_path(&p).to_string_lossy().into_owned())
         .unwrap_or_else(|_| "eidx".to_string());
 
-    let mut program_arguments = vec![
-        exe_path,
+    let mut program_arguments = vec![exe_path];
+    cli.append_config_args(&mut program_arguments);
+    program_arguments.extend([
         "--catalog".to_string(),
         resolved_catalog.to_string_lossy().into_owned(),
-    ];
+    ]);
 
-    if cli.visual_url().is_none() {
+    if !cli.no_visual && cli.visual_url().is_none() {
         if cli.visual {
             program_arguments.push("--visual".to_string());
         }

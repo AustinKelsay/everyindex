@@ -312,6 +312,28 @@ test("real CLI retrieves Calendar, Reminders, Mail, Messages, Voice Memos and a 
     const remoteMailDetail = await peek(federated, remoteMail);
     assert.equal(remoteMailDetail.message_id, "<workshop-42@example.org>");
     assert.equal(deepLink(remoteMail, remoteMailDetail), undefined);
+    // Local config.toml (ADR 0035): Raycast inherits `catalog` when catalogPath is omitted, while
+    // suppressing query_log and disabled visual/semantic/rerank model URLs cleanly.
+    const cfgDir = join(home, ".config/everyindex");
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(
+      join(cfgDir, "config.toml"),
+      [
+        `catalog = ${JSON.stringify(catalogPath)}`,
+        "query_log = true",
+        "visual = true",
+        'visual_url = "http://127.0.0.1:1"',
+        'semantic_url = "http://127.0.0.1:1"',
+        'rerank_url = "http://127.0.0.1:1"',
+      ].join("\n") + "\n",
+      { mode: 0o600 },
+    );
+    const fromConfig = await search({ eidxPath }, "Amethyst", "apple-mail");
+    assert.equal(fromConfig.matches.length, 1);
+    assert.equal(fromConfig.matches[0].locator, letter.locator);
+    const configPeek = await peek({ eidxPath }, letter);
+    assert.equal(configPeek.locator, letter.locator);
+
     for (const catalog of [catalogPath, remote])
       assert.equal(existsSync(join(dirname(catalog), "query_log.jsonl")), false);
     assert.deepEqual(snapshot(root), before);

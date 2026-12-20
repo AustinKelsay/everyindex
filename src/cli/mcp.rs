@@ -10,11 +10,12 @@ use everyindex::mcp::{McpServer, build_mcp_client_config_with_args, privacy_boun
 
 fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
     let mut args = Vec::new();
+    cli.append_config_args(&mut args);
     if let Some(ref catalog) = cli.catalog {
         args.push("--catalog".to_string());
         args.push(absolutize_path(catalog).to_string_lossy().into_owned());
     }
-    if cli.visual_url().is_none() {
+    if !cli.no_visual && cli.visual_url().is_none() {
         if cli.visual {
             args.push("--visual".to_string());
         }
@@ -49,13 +50,20 @@ fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
         }
     }
     if cli.query_log_enabled() {
-        if std::env::var_os("EIDX_QUERY_LOG").is_some() {
+        if cli.query_log_from_env {
             eprintln!(
                 "note: EIDX_QUERY_LOG is on, so this MCP config logs searches and peeks too; \
                  pass --query-log=false to leave it out"
             );
+        } else if cli.query_log_from_config {
+            eprintln!(
+                "note: query_log = true is set in config.toml, so this MCP config logs searches and peeks too; \
+                 pass --query-log=false to leave it out"
+            );
         }
         args.push("--query-log".to_string());
+    } else if cli.query_log == Some(false) {
+        args.push("--query-log=false".to_string());
     }
     cli.append_model_args(&mut args);
     if cli.rerank_url().is_none()

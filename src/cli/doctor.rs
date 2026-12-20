@@ -216,6 +216,14 @@ fn check_apple_contacts(access: Authorization) -> DoctorCheck {
 }
 
 fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
+    if cli.no_visual {
+        return DoctorCheck {
+            name: "clipstral_helper".to_string(),
+            status: CheckStatus::Ok,
+            detail: "MLX helper unused while visual search is disabled".into(),
+            hint: None,
+        };
+    }
     if cli.visual_url().is_some() {
         return DoctorCheck {
             name: "clipstral_helper".to_string(),
@@ -257,6 +265,18 @@ fn check_clipstral_helper(cli: &Cli) -> DoctorCheck {
 
 fn check_visual_search(cli: &Cli) -> DoctorCheck {
     let name = "visual_search".to_string();
+    if cli.no_visual {
+        return DoctorCheck {
+            name,
+            status: CheckStatus::Ok,
+            detail: if cli.visual_disabled_by_config {
+                "disabled (config.toml)".into()
+            } else {
+                "disabled (--no-visual)".into()
+            },
+            hint: None,
+        };
+    }
     if let Some(url) = cli.visual_url() {
         return http_model_check(
             name,
@@ -310,7 +330,7 @@ fn check_uv_binary(cli: &Cli) -> DoctorCheck {
         std::env::consts::ARCH,
     );
     let mlx_unused = !mlx_supported
-        || (cli.visual_url().is_some()
+        || ((cli.no_visual || cli.visual_url().is_some())
             && (!cli.rerank_enabled()
                 || cli.rerank_url().is_some()
                 || std::env::var_os("EIDX_RERANK_CMD").is_some_and(|v| !v.is_empty())));
@@ -405,7 +425,8 @@ fn check_query_log(cli: &Cli) -> DoctorCheck {
                 size.unwrap_or(0)
             ),
             hint: Some(
-                "`eidx query-log clear` deletes it; unset EIDX_QUERY_LOG to stop logging.".into(),
+                "`eidx query-log clear` deletes it; unset EIDX_QUERY_LOG or `eidx config unset query_log` to stop logging."
+                    .into(),
             ),
         },
         (false, Some(size)) => DoctorCheck {
@@ -1070,6 +1091,39 @@ fn tailnet_peers(catalog: &Path) -> DoctorCheck {
     }
 }
 
+fn check_config_file(cli: &Cli) -> DoctorCheck {
+    use everyindex::config::ConfigLoadStatus;
+    match &cli.config_status {
+        Some(ConfigLoadStatus::Loaded { count }) => DoctorCheck {
+            name: "config_file".to_string(),
+            status: CheckStatus::Ok,
+            detail: format!("loaded {count} setting(s)"),
+            hint: None,
+        },
+        Some(ConfigLoadStatus::NotPresent) | None => DoctorCheck {
+            name: "config_file".to_string(),
+            status: CheckStatus::Ok,
+            detail: "not present (using defaults and environment)".to_string(),
+            hint: None,
+        },
+        Some(ConfigLoadStatus::Disabled) => DoctorCheck {
+            name: "config_file".to_string(),
+            status: CheckStatus::Ok,
+            detail: "disabled (--no-config / EIDX_NO_CONFIG)".to_string(),
+            hint: None,
+        },
+        Some(ConfigLoadStatus::Invalid { summary }) => DoctorCheck {
+            name: "config_file".to_string(),
+            status: CheckStatus::Warn,
+            detail: (*summary).to_string(),
+            hint: Some(
+                "Run `eidx config show` to inspect and fix the local config file, or pass `--no-config`."
+                    .to_string(),
+            ),
+        },
+    }
+}
+
 pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
     let rclone_bin = cli
         .rclone_bin
@@ -1084,7 +1138,8 @@ pub(crate) fn run_doctor(cli: &Cli) -> CliResult {
     } else {
         None
     };
-    let mut checks = check_ocr(cli);
+    let mut checks = vec![check_config_file(cli)];
+    checks.extend(check_ocr(cli));
     checks.extend([
         check_binary(
             "pdftotext",

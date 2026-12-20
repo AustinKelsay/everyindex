@@ -27,7 +27,7 @@ test("explicit executable wins over ~/.local/bin, with guidance on invalid paths
 });
 
 test("search protects option-like text, applies preferences, inline filters and local flag", () => {
-  assert.deepEqual(searchArgs({}, "--query-log"), ["--json", "search", "--local-only", "--", "--query-log"]);
+  assert.deepEqual(searchArgs({}, "--query-log"), ["--json", "--no-visual", "search", "--local-only", "--", "--query-log"]);
   const prefs = { enablePeers: true, enableVisual: true, catalogPath: "/tmp/a b" };
   assert.deepEqual(searchArgs(prefs, "hello", "apple-mail"), [
     "--json",
@@ -42,6 +42,7 @@ test("search protects option-like text, applies preferences, inline filters and 
   ]);
   assert.deepEqual(searchArgs({}, 'from:"Sarah Chen" after:"last month" format:docx cabin'), [
     "--json",
+    "--no-visual",
     "search",
     "--local-only",
     "--from=Sarah Chen",
@@ -50,9 +51,10 @@ test("search protects option-like text, applies preferences, inline filters and 
     "--",
     "cabin",
   ]);
-  // Filter-only searches omit `--` and do not enable visual text embedding with no text.
+  // Filter-only searches omit `--` and pass `--no-visual` so config.toml visual settings stay off.
   assert.deepEqual(searchArgs({ enableVisual: true }, "from:-dash after:yesterday"), [
     "--json",
+    "--no-visual",
     "search",
     "--local-only",
     "--from=-dash",
@@ -65,8 +67,10 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     t,
     `
     const env = process.env;
+    const mode = process.argv.includes("search") ? "search" : "peek";
     require("node:fs").appendFileSync(__dirname + "/env", JSON.stringify([
-      process.argv[3], env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK,
+      mode, process.argv.includes("--no-visual"),
+      env.EIDX_QUERY_LOG, env.EIDX_SEMANTIC, env.EIDX_RERANK,
       env.EIDX_SEMANTIC_URL, env.EIDX_SEMANTIC_MODEL, env.EIDX_RERANK_URL, env.EIDX_RERANK_MODEL,
       env.EIDX_SPEECH_URL, env.EIDX_SPEECH_MODEL, env.EIDX_TRIAGE_URL, env.EIDX_TRIAGE_MODEL,
       env.EIDX_CLEF_MODEL
@@ -101,8 +105,8 @@ test("semantic and warm MLX rerank preferences apply only to search, never Peek 
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.deepEqual(calls, [
-    ["search", "0", "1", "1", "http://localhost:8001", "embed", "http://localhost:8002", "rank", null, null, null, null, null],
-    ["peek", "0", "0", "0", null, null, null, null, null, null, null, null, null],
+    ["search", true, "0", "1", "1", "http://localhost:8001", "embed", "http://localhost:8002", "rank", null, null, null, null, null],
+    ["peek", true, "0", "0", "0", null, null, null, null, null, null, null, null, null],
   ]);
 });
 
@@ -116,6 +120,7 @@ test("Peek keeps opaque locators and Segment ids intact, never requests material
   ]) {
     assert.deepEqual(peekArgs({}, { locator, segment_id: null }), [
       "--json",
+      "--no-visual",
       "peek",
       "--max-chars",
       "1000",
@@ -128,6 +133,7 @@ test("Peek keeps opaque locators and Segment ids intact, never requests material
   assert.throws(() => peekArgs({}, segment), /peers/i);
   assert.deepEqual(peekArgs({ enablePeers: true }, segment), [
     "--json",
+    "--no-visual",
     "peek",
     "--max-chars",
     "1000",
@@ -153,6 +159,7 @@ test("both child processes disable inherited logging, previews and visual helper
     const env = process.env;
     const clipstralKeys = Object.keys(env).filter((k) => k === "EIDX_CLIPSTRAL" || k.startsWith("EIDX_CLIPSTRAL_")).sort();
     require("node:fs").appendFileSync(__dirname + "/calls", JSON.stringify([
+      process.argv.includes("--no-visual"),
       env.EIDX_QUERY_LOG, env.EIDX_RERANK, env.EIDX_SEMANTIC, env.EIDX_VISUAL,
       env.EIDX_VISUAL_URL ?? null, env.EIDX_VISUAL_MODEL ?? null,
       clipstralKeys, env.EIDX_RERANK_CMD, process.argv.at(-1)]) + "\\n");
@@ -192,8 +199,9 @@ test("both child processes disable inherited logging, previews and visual helper
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.deepEqual(calls, [
-    ["0", "0", "0", null, null, null, [], null, query],
+    [true, "0", "0", "0", null, null, null, [], null, query],
     [
+      false,
       "0",
       "0",
       "0",
@@ -211,8 +219,8 @@ test("both child processes disable inherited logging, previews and visual helper
       null,
       "red barn",
     ],
-    ["0", "0", "0", null, null, null, [], null, "--kind=audio"],
-    ["0", "0", "0", null, null, null, [], null, "contacts://abc"],
+    [true, "0", "0", "0", null, null, null, [], null, "--kind=audio"],
+    [true, "0", "0", "0", null, null, null, [], null, "contacts://abc"],
   ]);
 });
 
