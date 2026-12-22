@@ -78,12 +78,21 @@ pub struct SyncItemError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncWarning {
+    pub retained_items: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub source_name: String,
     pub indexed: usize,
     pub updated: usize,
     pub skipped: usize,
     pub marked_stale: usize,
+    /// Previously active Items kept searchable because the listing cannot prove removal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<SyncWarning>,
     pub errors: Vec<SyncItemError>,
 }
 

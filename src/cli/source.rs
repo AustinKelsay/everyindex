@@ -4,7 +4,7 @@ use super::{
     Cli, CliResult, LaunchdCommands, LaunchdSyncArgs, SourceCommands, SystemdCommands,
     SystemdSyncArgs, absolutize_path, build_sync_interpreters, resolve_default_helper_script,
 };
-use everyindex::catalog::Catalog;
+use everyindex::catalog::{Catalog, SyncReport};
 use everyindex::connector::{
     AppleMailConnector, AppleMessagesConnector, AppleNotesConnector, ApplePhotosConnector,
     AppleVoiceMemosConnector, BrowserConnector, BrowserFamily, IcloudDriveConnector, Source,
@@ -841,13 +841,17 @@ fn sync_sources(
         }
         return Ok(());
     }
+    let mut failures = Vec::new();
     let reports = match source {
         Some(name) => vec![catalog.sync_source(name, &interpreters)?],
-        None => catalog.sync_all_sources(&interpreters)?,
+        None => catalog.sync_all_sources_with_handler(&interpreters, |name, err| {
+            failures.push(format!("Source '{name}': connector error: {err}"));
+            Ok(())
+        })?,
     };
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&reports)?);
-    } else if reports.is_empty() {
+    } else if reports.is_empty() && failures.is_empty() {
         println!(
             "No Sources registered yet. Register one with `eidx source add <PATH> --name <NAME>`."
         );
@@ -862,12 +866,25 @@ fn sync_sources(
                 r.marked_stale,
                 r.errors.len()
             );
-            for err in &r.errors {
-                eprintln!("  error [{}]: {}", err.locator, err.message);
-            }
+            print_sync_diagnostics(&r);
         }
     }
+    if !failures.is_empty() {
+        return Err(failures.join("\n").into());
+    }
     Ok(())
+}
+
+fn print_sync_diagnostics(report: &SyncReport) {
+    for warning in &report.warnings {
+        eprintln!(
+            "  warning [{}]: {} Previously indexed items still searchable: {}.",
+            report.source_name, warning.message, warning.retained_items
+        );
+    }
+    for err in &report.errors {
+        eprintln!("  error [{}]: {}", err.locator, err.message);
+    }
 }
 
 /// Options for `eidx watch`.
@@ -971,9 +988,7 @@ fn watch_pass(
                     r.marked_stale,
                     r.errors.len()
                 );
-                for err in &r.errors {
-                    eprintln!("  error [{}]: {}", err.locator, err.message);
-                }
+                print_sync_diagnostics(r);
             }
         }
     }

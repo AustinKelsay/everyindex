@@ -50,17 +50,17 @@ for line in sys.stdin:
         fs::set_permissions(bin, fs::Permissions::from_mode(0o700)).unwrap();
         owner
     }
-    fn run(&self, args: &[&str]) -> Output {
-        common::eidx_bin()
-            .env("HOME", self.0.path())
+    fn command(&self) -> std::process::Command {
+        let mut cmd = common::eidx_bin();
+        cmd.env("HOME", self.0.path())
             .env_remove("EIDX_CATALOG")
             .env_remove("EIDX_NO_CONFIG")
             .env_remove("XDG_CONFIG_HOME")
-            .env("EIDX_EXECUTOR_BIN", self.0.path().join("executor"))
-            .arg("--json")
-            .args(args)
-            .output()
-            .unwrap()
+            .env("EIDX_EXECUTOR_BIN", self.0.path().join("executor"));
+        cmd
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        self.command().arg("--json").args(args).output().unwrap()
     }
     fn ok(&self, args: &[&str]) -> Value {
         let out = self.run(args);
@@ -192,7 +192,8 @@ fn drive_recent_docs_are_account_scoped_and_reject_partial_or_mismatched_data() 
     owner.serve(empty.clone());
     let sync = owner.ok(&["sync"]);
     assert_eq!(sync[0]["marked_stale"], 0);
-    assert!(!sync[0]["errors"].as_array().unwrap().is_empty());
+    assert_eq!(sync[0]["errors"], json!([]));
+    assert_eq!(sync[0]["warnings"][0]["retained_items"], 1);
     assert_eq!(owner.ok(&["search", "Magenta"])[0]["locator"], locator);
     empty[search]["value"]["incompleteSearch"] = json!(true);
     owner.serve(empty.clone());
@@ -279,6 +280,38 @@ fn mapped_query_discovers_reads_and_indexes_selected_fields_across_pages() {
 }
 
 #[test]
+fn failed_second_page_keeps_previous_matches_and_does_not_block_later_sources() {
+    let owner = Owner::new();
+    owner.mapping(notes());
+    owner.serve(pages());
+    owner.ok(ADD_MAP);
+    owner.ok(&["sync"]);
+    let folder = owner.0.path().join("later");
+    fs::create_dir(&folder).unwrap();
+    owner.ok(&["source", "add", folder.to_str().unwrap(), "--name", "later"]);
+    fs::write(folder.join("azalea.txt"), "Azalea").unwrap();
+
+    let mut failed = pages();
+    failed[LIST][0]["value"]["data"]["entries"][0]["title"] = json!("PartialChange");
+    failed[LIST][1]["error"] = json!({"message":"private-failure"});
+    owner.serve(failed);
+    let out = owner.run(&["sync"]);
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("private-failure"));
+    let reports: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reports[0]["source_name"], "later");
+    assert_eq!(reports[0]["indexed"], 1);
+    for term in ["Orchid", "Harbor", "Azalea"] {
+        assert_eq!(
+            owner.ok(&["search", term]).as_array().unwrap().len(),
+            1,
+            "{term}"
+        );
+    }
+    assert_eq!(owner.ok(&["search", "PartialChange"]), json!([]));
+}
+
+#[test]
 fn mapped_queries_require_confirmed_metadata_before_calling_any_app_tool() {
     let owner = Owner::new();
     owner.mapping(notes());
@@ -337,11 +370,49 @@ fn mapped_details_validate_both_tools_and_identity_and_keep_windowed_results() {
     owner.serve(replies);
     let scan = owner.ok(&["sync"]);
     assert_eq!(scan[0]["marked_stale"], 0);
-    assert!(!scan[0]["errors"].as_array().unwrap().is_empty());
+    assert_eq!(scan[0]["errors"], json!([]));
+    assert_eq!(scan[0]["warnings"][0]["retained_items"], 1);
+    assert!(
+        scan[0]["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("single page")
+    );
     assert_eq!(
         owner.ok(&["search", "Sapphire"]).as_array().unwrap().len(),
         1
     );
+}
+
+#[test]
+fn missing_from_cursor_scan_warns_once_and_preserves_all_unverified_items() {
+    let owner = Owner::new();
+    let mut mapping = notes();
+    mapping.as_object_mut().unwrap().remove("total");
+    owner.mapping(mapping);
+    owner.serve(pages());
+    owner.ok(ADD_MAP);
+    assert_eq!(owner.ok(&["sync"])[0]["indexed"], 2);
+    let mut empty = pages();
+    empty[LIST] =
+        json!({"input":{"project":"private-filter"},"value":{"data":{"entries":[]},"next":null}});
+    owner.serve(empty);
+    for args in [vec!["sync"], vec!["watch", "--poll", "--max-runs", "1"]] {
+        let out = owner.command().args(args).output().unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("errors=0"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.matches("warning").count(), 1, "{stderr}");
+        assert!(
+            stderr.contains("2") && stderr.contains("end of pagination"),
+            "{stderr}"
+        );
+    }
+    let report = owner.ok(&["sync"]);
+    assert_eq!(report[0]["warnings"][0]["retained_items"], 2);
+    assert_eq!(report[0]["marked_stale"], 0);
+    assert_eq!(owner.ok(&["search", "Orchid"]).as_array().unwrap().len(), 1);
+    assert_eq!(owner.ok(&["search", "Harbor"]).as_array().unwrap().len(), 1);
 }
 
 #[test]
