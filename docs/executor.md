@@ -179,18 +179,18 @@ The example uses `jq` to select the first Match. A second Sync should count unch
 
 ## Index Drive names and document text
 
-The [Drive extension](../extensions/executor-drive/) pairs the community app's Google account and request helpers with two new Executor queries, `inventory` and `document`. It requests only `drive.readonly`. Use a trusted local Executor host. Its linked account can read private files, and the local Catalog can contain extracted text.
+The [Drive app](https://github.com/AustinKelsay/executor-apps/tree/main/drive) (from the separate [`executor-apps`](https://github.com/AustinKelsay/executor-apps) repository) pairs the community app's Google account and request helpers with two new Executor queries, `inventory` and `document`. It requests only `drive.readonly`. Use a trusted local Executor host. Its linked account can read private files, and the local Catalog can contain extracted text.
 
 ### Prepare the app once
 
-Start from a reviewed copy of `@palmcode-solutions.executor.community/google-drive` at `07e5b1bb3fcdd515ef09c5fdae5769a144aacfe6`. If necessary, use the install command under [recent Google Docs](#try-recent-google-docs). The stock app itself needs no linked account. Find its app ID with `executor apps list`. From the V2 checkout, run the following with that ID in `STOCK_APP_ID`.
+Start from a reviewed copy of `@palmcode-solutions.executor.community/google-drive` at `07e5b1bb3fcdd515ef09c5fdae5769a144aacfe6`. If necessary, use the install command under [recent Google Docs](#try-recent-google-docs). The stock app itself needs no linked account. Find its app ID with `executor apps list`. From a clone of `executor-apps`, run the following with that ID in `STOCK_APP_ID`.
 
 ```bash
 work=$(mktemp -d)
 executor apps source --app "$STOCK_APP_ID" --out "$work/stock"
 mkdir -p "$work/reader/tools"
 cp "$work/stock/tools/"{shared,drive}.ts "$work/reader/tools/"
-cp extensions/executor-drive/{index.ts,inventory.ts,package.json} "$work/reader/"
+cp drive/{index.ts,inventory.ts,package.json} "$work/reader/"
 executor apps create --name drive-readonly --files "$work/reader"
 ```
 
@@ -198,10 +198,10 @@ Set `READER_APP_ID` to the new app's ID. If you already have this read-only app,
 
 ```bash
 executor apps deploy --app "$READER_APP_ID" --files "$work/reader" --message "Add read-only Drive inventory and document queries"
-./target/debug/eidx executor discover drive-readonly
+eidx executor discover drive-readonly
 ```
 
-Configure the Google OAuth client in Executor, enable the Drive API for its project and link the account to **Drive Read Only**. Check that Google offers read-only access. Discovery should list exactly `search`, `read`, `inventory` and `document`. Use `node --test extensions/executor-drive/inventory.test.mjs` with a Node version that runs TypeScript directly to test pagination and downloads without an account.
+Configure the Google OAuth client in Executor, enable the Drive API for its project and link the account to **Drive Read Only**. Check that Google offers read-only access. Discovery should list exactly `search`, `read`, `inventory` and `document`. Run `node --test drive/inventory.test.mjs` inside `executor-apps` to test pagination and downloads without an account.
 
 ### Register and search
 
@@ -222,11 +222,11 @@ Review the account, `/files`, `/id`, `/name`, the `nextPageToken` cursor and the
 
 ## Index Gmail messages
 
-The [Gmail extension](../extensions/executor-gmail/) extends `@palmcode-solutions.executor.community/gmail` (`9012a7bda75b2b71b913144890fa8d24dfa37a45`) with a confirmed read-only `inventory` query that pages through Gmail messages and returns decoded plain-text bodies. It keeps all stock Gmail tools (including send, draft, reply and labels) available in Executor for your Agent while Everyindex calls only `inventory`.
+The [Gmail app](https://github.com/AustinKelsay/executor-apps/tree/main/gmail) extends `@palmcode-solutions.executor.community/gmail` (`9012a7bda75b2b71b913144890fa8d24dfa37a45`) with a confirmed read-only `inventory` query that pages through Gmail messages and returns decoded plain-text bodies. It keeps all stock Gmail tools (including send, draft, reply and labels) available in Executor for your Agent while Everyindex calls only `inventory`.
 
 ### Prepare the app once
 
-Install the stock Gmail app if it is not already present, copy its shared files, and layer the extension on top.
+Install the stock Gmail app if it is not already present, copy its shared files, and layer the app files from `executor-apps` on top.
 
 ```bash
 executor apps install --package @palmcode-solutions.executor.community/gmail \
@@ -241,7 +241,7 @@ executor apps source --app "$STOCK_GMAIL_ID" --out "$work/stock"
 mkdir -p "$work/gmail/tools"
 cp "$work/stock/"{gmail-openapi.json,icon.ts,openapi.ts} "$work/gmail/"
 cp "$work/stock/tools/"{shared,gmail}.ts "$work/gmail/tools/"
-cp extensions/executor-gmail/{index.ts,inventory.ts,package.json} "$work/gmail/"
+cp gmail/{index.ts,inventory.ts,package.json} "$work/gmail/"
 executor apps create --name gmail-indexed --files "$work/gmail"
 ```
 
@@ -249,10 +249,10 @@ Deploy the new app (`GMAIL_APP_ID`), link your Google account in Executor (you c
 
 ```bash
 executor apps deploy --app "$GMAIL_APP_ID" --files "$work/gmail" --message "Add paginated Gmail inventory query"
-./target/debug/eidx executor discover gmail-indexed
+eidx executor discover gmail-indexed
 ```
 
-Discovery should include `inventory` alongside `search`, `readMessage`, `readThread`, `labels` and `attachment`, and exclude write actions. Use `node --test extensions/executor-gmail/inventory.test.mjs` to test pagination and decoding without an account.
+Discovery should include `inventory` alongside `search`, `readMessage`, `readThread`, `labels` and `attachment`, and exclude write actions. Run `node --test gmail/inventory.test.mjs` inside `executor-apps` to test pagination and decoding without an account.
 
 ### Register and search
 
@@ -267,29 +267,29 @@ Add `--input query="newer_than:1y"` (or any Gmail search query) to scope the ini
 
 ## Index Linear issues
 
-The [Linear extension](../extensions/executor-linear/) authenticates with a Linear Personal API Key, exposes paginated `issues` and `teams` queries for Everyindex, and keeps approval-gated `createIssue` and `addComment` mutations in Executor for your Agent.
+The [Linear app](https://github.com/AustinKelsay/executor-apps/tree/main/linear) authenticates with a Linear Personal API Key, exposes paginated `issues` and `teams` queries for Everyindex, and keeps approval-gated `createIssue` and `addComment` mutations in Executor for your Agent.
 
 ```bash
-executor apps create --name linear --files extensions/executor-linear
-executor apps deploy --app "$LINEAR_APP_ID" --files extensions/executor-linear --message "Add Linear extension"
+executor apps create --name linear --files linear
+executor apps deploy --app "$LINEAR_APP_ID" --files linear --message "Add Linear app"
 eidx executor setup linear --tool issues --sample --name linear
 ```
 
-Use `node --test extensions/executor-linear/inventory.test.mjs` to run its unit tests without an account.
+Run `node --test linear/inventory.test.mjs` inside `executor-apps` to run its unit tests without an account.
 
 ## Index Plaid accounts and transactions (read-only)
 
-The [Plaid extension](../extensions/executor-plaid/) is strictly read-only (zero mutations). It stores Plaid `clientId`, `secret`, and `accessToken` inside Executor's local encrypted account store, supports multiple linked bank items (`plaid.many()`), and exposes two confirmed read-only queries:
+The [Plaid app](https://github.com/AustinKelsay/executor-apps/tree/main/plaid) is strictly read-only (zero mutations). It stores Plaid `clientId`, `secret`, and `accessToken` inside Executor's local encrypted account store, supports multiple linked bank items (`plaid.many()`), and exposes two confirmed read-only queries:
 
 - `accounts`: calls `/accounts/get` (or `/accounts/balance/get` with `refreshBalances: true`) and returns each checking, savings, and credit card account with formatted `balance`, `available`, and `limit` scalar fields ready for Everyindex `"facts"` and `eidx directory overlay`, plus an exact `total`.
 - `transactions`: calls `/transactions/get` over a rolling UTC window (`days`, default `90`) with cursor pagination and an exact `total`.
 
 ```bash
-executor apps create --name plaid-readonly --files extensions/executor-plaid
-executor apps deploy --app "$PLAID_APP_ID" --files extensions/executor-plaid --message "Add read-only Plaid extension"
+executor apps create --name plaid-readonly --files plaid
+executor apps deploy --app "$PLAID_APP_ID" --files plaid --message "Add read-only Plaid app"
 ```
 
-Keep Plaid credentials and live balances strictly local and private (never share live account balances or tokens with external cloud models). Use `node --test extensions/executor-plaid/inventory.test.mjs` to run its synthetic unit tests without credentials.
+Keep Plaid credentials and live balances strictly local and private (never share live account balances or tokens with external cloud models). Run `node --test plaid/inventory.test.mjs` inside `executor-apps` to run its synthetic unit tests without credentials.
 
 ## Index stock Google Calendar and GitHub apps
 

@@ -30,9 +30,9 @@ An Owner can discover apps and confirmed read tools with `eidx executor discover
 Everyindex follows a hybrid model for Executor Sources:
 
 - **Stock Executor apps by default:** Structured services such as Google Calendar, GitHub (repositories and issues/PRs), Board, and local SQLite apps work directly through `eidx executor setup` or manual JSON mappings with zero custom app code.
-- **Official Everyindex extensions for full crawling:** When a stock Executor app lacks pagination, MIME/document decoding, or clean read-only inventory queries, Everyindex ships small TypeScript extensions under `extensions/`:
-  - `extensions/executor-drive/` (`drive.readonly`, paginated `inventory` + versioned chunked `document` queries)
-  - `extensions/executor-gmail/` (extends stock Gmail keeping action tools intact, adding `inventory`, `messageIds`, and `message` with rate-limit backoff)
-  - `extensions/executor-linear/` (Personal API key auth, paginated `issues` + `teams` queries, approval-gated `createIssue` and `addComment` mutations)
-  - `extensions/executor-plaid/` (strictly read-only Plaid `accounts` and paginated `transactions` queries with exact `total`, multi-item support, and structured scalar balance fields for `eidx directory overlay`)
-- **Current coupling note:** The `document_tool` mapping field implements `extensions/executor-drive/`'s wire contract (`account`, `/id`, `/name`, `/document`, versioned chunked base64 reads) rather than an arbitrary stock-app interface. Generalizing binary document downloads across additional file stores requires stabilizing that contract first.
+- **Companion Executor apps in a separate repository:** When a stock Executor app lacks pagination, MIME/document decoding, or clean read-only inventory queries, the custom Executor TypeScript apps live separately in [`AustinKelsay/executor-apps`](https://github.com/AustinKelsay/executor-apps) so Everyindex stays strictly about local indexing and search (no service-specific write tools or API wrappers in this repo):
+  - `drive/` (`drive.readonly`, paginated `inventory` + versioned chunked `document` queries)
+  - `gmail/` (extends stock Gmail keeping action tools intact, adding `inventory`, `messageIds`, and `message` with rate-limit backoff)
+  - `linear/` (Personal API key auth, paginated `issues` + `teams` queries, approval-gated `createIssue` and `addComment` mutations)
+  - `plaid/` (strictly read-only Plaid `accounts` and paginated `transactions` queries with exact `total`, multi-item support, and structured scalar balance fields for `eidx directory overlay`)
+- **Current coupling note:** The `document_tool` mapping field implements `executor-apps/drive`'s wire contract (`account`, `/id`, `/name`, `/document`, versioned chunked base64 reads) rather than an arbitrary stock-app interface. Generalizing binary document downloads across additional file stores requires stabilizing that contract first.
