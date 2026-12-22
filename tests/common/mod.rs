@@ -158,6 +158,7 @@ pub fn fast_stub_interpreters() -> InterpreterSuite {
 /// Captured HTTP request delivered to [`MockHttpServer`] handlers.
 #[derive(Debug, Clone)]
 pub struct MockHttpRequest {
+    pub authorization: Option<String>,
     pub request_line: String,
     pub method: String,
     pub path: String,
@@ -330,6 +331,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<MockHttpRequest> {
     let method = parts.next()?.to_string();
     let path = parts.next()?.to_string();
 
+    let mut authorization = None;
     let mut content_length: usize = 0;
     loop {
         let mut line = String::new();
@@ -339,6 +341,11 @@ fn read_http_request(stream: &mut TcpStream) -> Option<MockHttpRequest> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
+        }
+        if let Some((name, value)) = trimmed.split_once(':')
+            && name.eq_ignore_ascii_case("authorization")
+        {
+            authorization = Some(value.trim().to_owned());
         }
         if let Some((name, value)) = trimmed.split_once(':')
             && name.eq_ignore_ascii_case("content-length")
@@ -353,6 +360,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<MockHttpRequest> {
     }
     let body = String::from_utf8_lossy(&body_bytes).into_owned();
     Some(MockHttpRequest {
+        authorization,
         request_line: trimmed_line,
         method,
         path,

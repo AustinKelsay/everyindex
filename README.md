@@ -321,6 +321,22 @@ eidx search "that letter about the overdue bill"
 
 `--semantic-url` selects OpenAI-compatible text embeddings, `--rerank-url` selects text-only reranking (skipping MLX downloads), `--visual-url` selects multimodal visual embeddings for photos and video frames (skipping the Apple Silicon MLX helper), `--speech-url` selects OpenAI-compatible speech-to-text transcription (e.g. `whisper.cpp` `whisper-server` at `/inference` or `faster-whisper-server` at `/v1/audio/transcriptions`; bounded to 64 MiB WAV payloads, ~34 minutes at 16 kHz mono), and `--triage-url` selects OpenAI-compatible JSON-mode chat completions (or loopback `/v1/systemone`) for `eidx triage` and MCP triage (skipping Ollama Clef checks). Bare origins use the paths above. For Hugging Face TEI, use `/rerank` to send `texts` and omit `--rerank-model` if the server already knows the model; other rerank paths send `documents`. All five URLs require HTTP(S) on `localhost`, `127.0.0.1` or `[::1]`. The servers receive private text, bounded images, and WAV audio, so keep inference and logs local. See [ADR 0027](docs/adr/0027-cross-platform-http-rerank-and-embeddings.md), [ADR 0030](docs/adr/0030-cross-platform-http-visual-embeddings.md), [ADR 0032](docs/adr/0032-cross-platform-http-speech-transcription.md), and [ADR 0033](docs/adr/0033-cross-platform-http-triage-decisions.md) for response formats and timeouts.
 
+### Authenticated oMLX on the same Mac
+
+Use the model IDs served by your local oMLX instance. Text embeddings must have 1,024 dimensions. For example, with Qwen3 Embedding and a chat model that can answer in JSON, run the following commands.
+
+```sh
+eidx config set semantic_model Qwen3-Embedding-0.6B-8bit
+eidx config set semantic_url 'http://127.0.0.1:8000/v1/embeddings?auth=omlx'
+eidx config set triage_model gemma-4-E4B-it-MLX-8bit
+eidx config set triage_url 'http://127.0.0.1:8000/v1/chat/completions?auth=omlx'
+eidx doctor
+```
+
+The exact query `?auth=omlx` opts in to local authentication. Everyindex strips it before sending the request. It reads the bearer key from `~/.omlx/settings.json` at request time. The configured oMLX host must be `127.0.0.1`, the port must match, and the route must be the standard embeddings or chat completions route. The client skips the request if the settings are missing or incompatible. Keep keys out of URLs, CLI arguments and the Everyindex configuration.
+
+When changing embedding models, use a distinct model ID. The next normal Sync can then identify which vectors need refreshing. A cold model can take longer than the two-second Doctor probe. Repeat the check after a local request has loaded the model.
+
 ### 2. Two-Stage Search & Peek
 
 ```bash
