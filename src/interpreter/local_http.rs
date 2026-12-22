@@ -89,6 +89,7 @@ pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
 pub(crate) struct Endpoint {
     pub url: Url,
     agent: ureq::Agent,
+    omlx_auth: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -97,8 +98,31 @@ pub(crate) enum RequestError {
     Unavailable,
     #[error("local model server returned HTTP {0}")]
     Status(u16),
+    #[error("check local oMLX settings, API key and loopback port")]
+    OmlxSettings,
     #[error("invalid or oversized local model response")]
     Invalid,
+}
+
+/// Read at request time so long-running MCP servers pick up key rotation.
+/// Never store the secret in a URL, a diagnostic, or the Catalog.
+fn omlx_authorization(url: &Url) -> Option<ureq::http::HeaderValue> {
+    let home = std::env::home_dir()?;
+    let bytes = std::fs::read(home.join(".omlx/settings.json")).ok()?;
+    let settings: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let server = &settings["server"];
+    if server["host"].as_str()? != "127.0.0.1"
+        || server["port"].as_u64()? != u64::from(url.port_or_known_default()?)
+    {
+        return None;
+    }
+    let key = settings["auth"]["api_key"].as_str()?;
+    if key.trim().is_empty() {
+        return None;
+    }
+    let mut value = ureq::http::HeaderValue::from_str(&format!("Bearer {key}")).ok()?;
+    value.set_sensitive(true);
+    Some(value)
 }
 
 impl Endpoint {
@@ -107,7 +131,21 @@ impl Endpoint {
         if url.path() == "/" {
             url.set_path(default_path);
         }
+        let omlx_auth = url.query() == Some("auth=omlx");
+        if omlx_auth {
+            if url.scheme() != "http"
+                || url.host_str() != Some("127.0.0.1")
+                || url.path() != default_path
+                || !matches!(default_path, "/v1/embeddings" | "/v1/chat/completions")
+            {
+                return Err(
+                    "oMLX authentication requires the standard IPv4 loopback embedding or chat route",
+                );
+            }
+            url.set_query(None);
+        }
         Ok(Self {
+            omlx_auth,
             url,
             agent: agent(PROBE_TIMEOUT),
         })
@@ -119,9 +157,12 @@ impl Endpoint {
         limit: u64,
         timeout: Duration,
     ) -> Result<T, RequestError> {
-        let mut response = self
-            .agent
-            .post(self.url.as_str())
+        let mut request = self.agent.post(self.url.as_str());
+        if self.omlx_auth {
+            let auth = omlx_authorization(&self.url).ok_or(RequestError::OmlxSettings)?;
+            request = request.header("Authorization", auth);
+        }
+        let mut response = request
             .config()
             .timeout_global(Some(timeout))
             .build()
