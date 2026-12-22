@@ -1,0 +1,12 @@
+{
+  "name": "gmail-indexed",
+  "description": "Gmail tools with paginated message inventory for Everyindex",
+  "private": true,
+  "type": "module",
+  "executor": {
+    "title": "Gmail"
+  },
+  "dependencies": {
+    "apps": "0.0.1-beta.140"
+  }
+}

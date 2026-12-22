@@ -11,7 +11,7 @@ How `src/` is carved into deep **Modules**, where each **Seam** sits, and which 
 - **Leverage**: what callers get from Depth.
 - **Locality**: what maintainers get from Depth.
 
-> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the twelve storage Adapters are each a **Connector**. Write "Connector" there.
+> **Adapter vs. Connector.** "Adapter" is design vocabulary for a role at a Seam. In domain language (issues, CLI help, docs for the **Owner**), the storage Adapters are each a **Connector**. Write "Connector" there.
 
 ## Layers
 
@@ -30,6 +30,7 @@ flowchart TB
         AVM[AppleVoiceMemosConnector]
         BR[BrowserConnector]
         RC[RcloneConnector]
+        EX[ExecutorConnector]
     end
     subgraph L2["2 · Interpreters (local models and extractors)"]
         TXT[PlainTextInterpreter]
@@ -103,7 +104,7 @@ flowchart TB
 ### Connector (`src/connector/`)
 
 - **Interface:** the read-only `trait Connector { kind, scan, scan_with_errors, materialize, materialize_preview, media_hints, participants, message_ids }`, plus `SourceKind`, `Source`, `ScannedItem`, `ScanError`, `MaterializedItem`, `MediaHints`, `ItemMediaKind`, `ItemStatus`, and `ConnectorError`. There is no write method. `media_hints` defaults to none; Apple Photos reads `ZWIDTH`, `ZHEIGHT` and `ZDURATION`.
-- **Seam:** a real one, with twelve production Adapters.
+- **Seam:** a real one, with twelve production Adapters and the experimental Executor Connector.
 
   | Adapter | Locator | Notes |
   | --- | --- | --- |
@@ -118,6 +119,7 @@ flowchart TB
   | `AppleNotesConnector` | `notes://<root-hash>/note/<id>`, `/attachment/<id>`, or `/reading/<platform>/<hash>` | Reads active, unlocked notes from a Notes container (`NoteStore.sqlite`), or read-only reading highlights from **Apple Books** (`AEAnnotation`/`BKLibrary` SQLite) and **Kindle** (`My Clippings.txt`) on macOS and Linux (`src/connector/reading/`, ADR 0037). Visual reranking shares one attachment inventory per Source per query. |
   | `AppleVoiceMemosConnector` | `voicememos://<root-hash>/<id>` | Matches local M4A recordings with labels, capture dates and durations from `CloudRecordings.db`. Unlisted files use their names. Deleted and evicted rows suppress fallback. Renaming a recording updates search while retaining its transcript. |
   | `BrowserConnector` | `browser://<root-hash>/<url-hash>` | Reads Chromium-family profiles (`Bookmarks`, `AccountBookmarks`, `History` for Ardia, Arc, Dia, Chrome, Brave, Edge, Vivaldi, and Chromium), Safari (`Bookmarks.plist`, `History.db`), Gecko profiles (`places.sqlite` for Firefox and Zen), and portable bookmark exports (**Netscape HTML**, **Raindrop CSV**, **Pocket CSV**, **Instapaper CSV**, `src/connector/reading/bookmarks.rs`, ADR 0037) across macOS and Linux. Each HTTP(S) bookmark or titled history page becomes a text Item with SHA-256-verified URL deep links. |
+  | `ExecutorConnector` | `executor://board/<app>/<id>`, `executor://drive-recent/<app>/<account-hash>/<fileId>` or `executor://map/<name>/<mapping-hash>/<app>/<id-hash>` | [Executor guide](executor.md). Suggests mappings from metadata or an opt-in sample, supports deferred incremental `detail` fetches, and surfaces `executor_ref` in `peek` for Agent actions. See `external_connectors_e2e/executor.rs` and [ADR 0038](adr/0038-executor-text-sources.md). |
   | `RcloneConnector` | `rclone://<remote>/<path>` | Wraps local `rclone` (`lsjson --hash`), applying built-in skips (`node_modules`, `__pycache__`) and per-Source `--exclude` globs in memory. Items are materialized into a temp dir that is deleted on drop. |
 
 - **Invariants:**

@@ -72,6 +72,12 @@ impl Catalog {
             (None, false)
         };
         result.message_id = mail_message_id;
+        result.executor_ref =
+            if result.status == ItemStatus::Active && result.locator.starts_with("executor://") {
+                self.load_executor_ref(result.item_id)?
+            } else {
+                None
+            };
 
         if resolved_segment.is_none() && wants_keyframe && result.media_kind == ItemMediaKind::Video
         {
@@ -400,6 +406,27 @@ impl Catalog {
         Ok((message_id, covered))
     }
 
+    fn load_executor_ref(&self, item_id: i64) -> Result<Option<crate::connector::ExecutorRef>> {
+        let has_table: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'executor_refs')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_table {
+            return Ok(None);
+        }
+        self.conn
+            .prepare_cached("SELECT app, external_id FROM executor_refs WHERE item_id = ?1")?
+            .query_row(params![item_id], |row| {
+                Ok(crate::connector::ExecutorRef {
+                    app: row.get(0)?,
+                    id: row.get(1)?,
+                })
+            })
+            .optional()
+            .map_err(CatalogError::from)
+    }
+
     pub(super) fn load_item_for_peek_by_id(&self, item_id: i64) -> Result<Option<PeekResult>> {
         self.conn
             .query_row(
@@ -445,6 +472,7 @@ impl Catalog {
                         modified_ms: modified_ns / 1_000_000,
                         media: None,
                         message_id: None,
+                        executor_ref: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,
@@ -502,6 +530,7 @@ impl Catalog {
                         modified_ms: modified_ns / 1_000_000,
                         media: None,
                         message_id: None,
+                        executor_ref: None,
                         segment: None,
                         excerpts: Vec::new(),
                         keyframe: None,

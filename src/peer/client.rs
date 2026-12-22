@@ -648,6 +648,7 @@ impl WirePeekResult {
             modified_ms: self.modified_ms,
             media: self.media,
             message_id,
+            executor_ref: None,
             segment: self.segment,
             excerpts: self.excerpts,
             keyframe: self.keyframe,

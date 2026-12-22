@@ -1,4 +1,6 @@
 mod common;
+#[path = "external_connectors_e2e/executor.rs"]
+mod executor;
 
 use common::{create_fixture_photos_library, eidx_bin};
 use everyindex::catalog::{Catalog, PeekRequest, SearchQuery};
