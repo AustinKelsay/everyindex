@@ -5,6 +5,7 @@
 //! in the `everyindex` library.
 
 mod config;
+mod directory;
 mod doctor;
 mod executor;
 mod maintenance;
@@ -509,6 +510,11 @@ pub enum Commands {
     Executor {
         #[command(subcommand)]
         command: ExecutorCommands,
+    },
+    /// Read-only observed-facts exports for Directory
+    Directory {
+        #[command(subcommand)]
+        command: directory::DirectoryCommands,
     },
     /// Manage registered Sources
     Source {
@@ -1853,6 +1859,7 @@ pub fn run(cli: Cli) -> CliResult {
             println!("{}", serde_json::to_string_pretty(&data)?);
             return Ok(());
         }
+        Commands::Directory { command } => return directory::run(&cli, command),
         Commands::Helper { command } => return run_helper(command, cli.json),
         Commands::Peer { command } => return peer::run(&cli, command),
         Commands::Setup { dry_run } => return setup::run(&cli, *dry_run),
@@ -1953,6 +1960,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Config { .. }
         | Commands::Setup { .. }
         | Commands::Executor { .. }
+        | Commands::Directory { .. }
         | Commands::Helper { .. }
         | Commands::Doctor
         | Commands::Peer { .. }

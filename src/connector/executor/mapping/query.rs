@@ -5,7 +5,11 @@ use super::{
 use crate::connector::{ItemMediaKind, ScannedItem};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +22,8 @@ pub(super) struct Query {
     items: String,
     id: String,
     fields: Vec<String>,
+    #[serde(default)]
+    facts: BTreeMap<String, String>,
     #[serde(default)]
     scalar_only: bool,
     cursor: Option<Cursor>,
@@ -144,6 +150,7 @@ impl Query {
         let pointers = std::iter::once(&self.id)
             .chain([&self.items])
             .chain(&self.fields)
+            .chain(self.facts.values())
             .chain(self.total.iter())
             .chain(self.cursor.iter().map(|c| &c.next))
             .chain(
@@ -154,6 +161,8 @@ impl Query {
         if pointers
             .into_iter()
             .any(|s| !s.is_empty() && !s.starts_with('/'))
+            || self.facts.keys().any(|k| k.trim().is_empty())
+            || self.facts.values().any(|v| v.is_empty())
             || self.fields.is_empty() && self.detail.is_none()
             || self
                 .cursor
@@ -187,6 +196,29 @@ impl Query {
             }
         }
         Ok(())
+    }
+
+    fn extract_facts(&self, row: &Value) -> Result<Vec<(String, String)>> {
+        let mut facts = Vec::with_capacity(self.facts.len());
+        for (label, pointer) in &self.facts {
+            let val = field(row, pointer)?;
+            if val.is_null() {
+                continue;
+            }
+            if self.scalar_only && (val.is_object() || val.is_array()) {
+                return Err(failed(
+                    "An approved scalar fact became a collection. Review the mapping again.",
+                ));
+            }
+            let text = val
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| val.to_string());
+            if !text.trim().is_empty() {
+                facts.push((label.clone(), text));
+            }
+        }
+        Ok(facts)
     }
 
     pub fn load(&self, mut session: Session, app: &App, root: &str) -> Result<Inventory> {
@@ -266,6 +298,10 @@ impl Query {
                         app.slug.clone(),
                         raw_id_string(id),
                     );
+                    if !self.facts.is_empty() {
+                        inventory
+                            .set_executor_facts(item.locator.clone(), self.extract_facts(row)?);
+                    }
                     inventory.deferred(item, move || {
                         let mut args = Value::Object(detail_cfg.input.clone());
                         args[&detail_cfg.param] = item_id.clone();
@@ -311,6 +347,10 @@ impl Query {
                     return Err(failed(
                         "An approved scalar field became a collection. Review the mapping again.",
                     ));
+                }
+                let locator = format!("{root}/{}", LocalFolderConnector::hash_str(&id.to_string()));
+                if !self.facts.is_empty() {
+                    inventory.set_executor_facts(locator, self.extract_facts(row)?);
                 }
                 if let Some(reader) = &documents
                     && !field(row, "/document")?.is_null()

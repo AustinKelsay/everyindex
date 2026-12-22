@@ -111,6 +111,7 @@ pub(super) struct Inventory {
     hints: HashMap<String, MediaHints>,
     pub(super) people: Participants,
     executor_refs: HashMap<String, ExecutorRef>,
+    executor_facts: HashMap<String, Vec<(String, String)>>,
 }
 
 impl Inventory {
@@ -127,6 +128,12 @@ impl Inventory {
 
     pub(super) fn set_executor_ref(&mut self, locator: String, app: String, id: String) {
         self.executor_refs.insert(locator, ExecutorRef { app, id });
+    }
+
+    pub(super) fn set_executor_facts(&mut self, locator: String, facts: Vec<(String, String)>) {
+        if !facts.is_empty() {
+            self.executor_facts.insert(locator, facts);
+        }
     }
 
     pub(super) fn deferred(
@@ -292,6 +299,13 @@ impl<T: NativeSource> Connector for T {
         match self.cache().borrow().as_ref() {
             Some(inventory) => Ok(inventory.executor_refs.clone()),
             None => Ok(self.load()?.executor_refs),
+        }
+    }
+
+    fn executor_facts(&self) -> Result<HashMap<String, Vec<(String, String)>>, ConnectorError> {
+        match self.cache().borrow().as_ref() {
+            Some(inventory) => Ok(inventory.executor_facts.clone()),
+            None => Ok(self.load()?.executor_facts),
         }
     }
 }

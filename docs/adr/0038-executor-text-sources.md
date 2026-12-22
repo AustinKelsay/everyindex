@@ -22,6 +22,7 @@ An Owner can discover apps and confirmed read tools with `eidx executor discover
 
 - **Query mappings** support JSON-pointer projection, scalar-only enforcement, cursor pagination (`nextPageToken`, `nextCursor`, `next`, etc.), exact-total completeness verification (preserving missing items when no exact total is available), and optional two-step `detail` queries.
 - **Deferred incremental detail sync (`detail.defer: true`):** For immutable items whose listing endpoint returns IDs (such as Gmail `messages.list`), `detail.defer: true` skips calling the detail query for already-indexed active items on repeat Sync and populates `relative_path` from the detail response on first index.
+- **Structured `facts` and read-only Directory overlay (`eidx directory overlay`):** Query mappings may declare optional scalar `"facts"` (`label -> JSON pointer`), persisted in an `executor_facts` table and cleared when items become stale. `eidx directory overlay` opens the Catalog strictly read-only (`Catalog::open_readonly`) with zero network calls and emits observed card facts (`status`, `tone`, up to 4 `[Label, Value]` pairs, and read-only `executorRef`) from an owner-only card map without touching Directory's curated personal layer.
 - **App table mappings** use Executor's read-only app database interface with parameterized equality filters (`IS ?`) and validated identifiers.
 
 ### Hybrid Executor strategy and official extensions
