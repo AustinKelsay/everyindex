@@ -34,4 +34,5 @@ Everyindex follows a hybrid model for Executor Sources:
   - `extensions/executor-drive/` (`drive.readonly`, paginated `inventory` + versioned chunked `document` queries)
   - `extensions/executor-gmail/` (extends stock Gmail keeping action tools intact, adding `inventory`, `messageIds`, and `message` with rate-limit backoff)
   - `extensions/executor-linear/` (Personal API key auth, paginated `issues` + `teams` queries, approval-gated `createIssue` and `addComment` mutations)
+  - `extensions/executor-plaid/` (strictly read-only Plaid `accounts` and paginated `transactions` queries with exact `total`, multi-item support, and structured scalar balance fields for `eidx directory overlay`)
 - **Current coupling note:** The `document_tool` mapping field implements `extensions/executor-drive/`'s wire contract (`account`, `/id`, `/name`, `/document`, versioned chunked base64 reads) rather than an arbitrary stock-app interface. Generalizing binary document downloads across additional file stores requires stabilizing that contract first.

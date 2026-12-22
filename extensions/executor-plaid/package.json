@@ -1,0 +1,12 @@
+{
+  "name": "plaid-readonly",
+  "description": "Strictly read-only Plaid accounts and transactions for Executor and Everyindex",
+  "private": true,
+  "type": "module",
+  "executor": {
+    "title": "Plaid Read-Only"
+  },
+  "dependencies": {
+    "apps": "0.0.1-beta.140"
+  }
+}

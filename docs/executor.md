@@ -277,6 +277,20 @@ eidx executor setup linear --tool issues --sample --name linear
 
 Use `node --test extensions/executor-linear/inventory.test.mjs` to run its unit tests without an account.
 
+## Index Plaid accounts and transactions (read-only)
+
+The [Plaid extension](../extensions/executor-plaid/) is strictly read-only (zero mutations). It stores Plaid `clientId`, `secret`, and `accessToken` inside Executor's local encrypted account store, supports multiple linked bank items (`plaid.many()`), and exposes two confirmed read-only queries:
+
+- `accounts`: calls `/accounts/get` (or `/accounts/balance/get` with `refreshBalances: true`) and returns each checking, savings, and credit card account with formatted `balance`, `available`, and `limit` scalar fields ready for Everyindex `"facts"` and `eidx directory overlay`, plus an exact `total`.
+- `transactions`: calls `/transactions/get` over a rolling UTC window (`days`, default `90`) with cursor pagination and an exact `total`.
+
+```bash
+executor apps create --name plaid-readonly --files extensions/executor-plaid
+executor apps deploy --app "$PLAID_APP_ID" --files extensions/executor-plaid --message "Add read-only Plaid extension"
+```
+
+Keep Plaid credentials and live balances strictly local and private (never share live account balances or tokens with external cloud models). Use `node --test extensions/executor-plaid/inventory.test.mjs` to run its synthetic unit tests without credentials.
+
 ## Index stock Google Calendar and GitHub apps
 
 Untouched stock Executor apps work directly with `eidx executor setup` and require zero custom code:
