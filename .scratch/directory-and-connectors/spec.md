@@ -8,7 +8,7 @@ Keep **Executor** as the single owner of external account authentication and opt
 
 ## Shipped Foundation
 
-- **Executor Connector & Hybrid Extension Strategy (`#99`, merged):** `SourceKind::Executor`, automatic field setup (`eidx executor setup`), deferred incremental detail sync (`detail.defer: true`), Eyes → Hands `executor_ref` on `eidx peek`, stock app support (Google Calendar, GitHub repos & issues/PRs, Board, app SQLite tables), and official read-focused extensions (`extensions/executor-drive`, `extensions/executor-gmail`, `extensions/executor-linear`).
+- **Executor Connector & Companion Apps (`#99`, `#103`, extracted to [`executor-apps`](https://github.com/AustinKelsay/executor-apps)):** `SourceKind::Executor`, automatic field setup (`eidx executor setup`), deferred incremental detail sync (`detail.defer: true`), Eyes → Hands `executor_ref` on `eidx peek`, stock app support (Google Calendar, GitHub repos & issues/PRs, Board, app SQLite tables), and standalone companion Executor apps (`drive`, `gmail`, `linear`, `plaid`) maintained separately from Everyindex.
 - **Read-Only Directory Overlay (`#100`, merged):** Structured scalar `"facts"` on Executor query mappings (`executor_facts` table, cleared when items go stale) and `eidx directory overlay` (opens Catalog via `Catalog::open_readonly`, zero network calls, emits `{ observedAt, cards }` with hard boundary protecting Directory's personal layer).
 
 ## Planned Phases
@@ -21,12 +21,12 @@ Keep **Executor** as the single owner of external account authentication and opt
 
 ### 2. Priority Read-Only Directory Connectors
 
-Order is flexible—each connector follows the hybrid Executor strategy (stock app if sufficient, small extension under `extensions/` when pagination, normalization, or strict read-only scoping is needed) and emits clean scalar `"facts"` for `eidx directory overlay`:
+Order is flexible—each connector lives in [`executor-apps`](https://github.com/AustinKelsay/executor-apps) (or uses a stock Executor app when sufficient) and emits clean scalar `"facts"` for `eidx directory overlay`:
 
-- **Social — Read-only X stats (`extensions/executor-x/`):** Account stats (followers, following, post/engagement summary), structured so additional social networks can follow the same pattern.
+- **Social — Read-only X stats (`executor-apps/x/`):** Account stats (followers, following, post/engagement summary), structured so additional social networks can follow the same pattern.
 - **Financials — STRICTLY FENCED / PRIVATE-ONLY:**
-  - **Plaid / Chase (`extensions/executor-plaid/`):** Read-only balances, available credit, and account summaries starting with Chase (reusing existing Plaid patterns where appropriate) and expanding to individual bank accounts and credit cards.
-  - **Watch-only Bitcoin (`extensions/executor-btc/`):** Watch-only public address / xpub balance & UTXO summary only—**never** seed phrases, private keys, or signing/spending capabilities.
+  - **Plaid / Chase (`executor-apps/plaid/`, shipped):** Read-only balances, available credit, and recent transactions starting with Chase; expand to additional bank accounts and credit cards via Plaid Link.
+  - **Watch-only Bitcoin (`executor-apps/btc/`):** Watch-only public address / xpub balance & UTXO summary only—**never** seed phrases, private keys, or signing/spending capabilities.
   - **Privacy invariant:** Credentials, tokens, and live balances stay strictly inside Executor + local fenced storage; never expose live financial data to cloud models.
 - **Subscriptions / Access (optional follow-on):** Read-only plan and renewal metadata for tracked subscriptions and AI providers where APIs exist, keeping all credentials inside Executor.
 
