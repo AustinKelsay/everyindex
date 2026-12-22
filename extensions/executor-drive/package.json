@@ -1,0 +1,12 @@
+{
+  "name": "drive-readonly",
+  "description": "Search and read files in Google Drive",
+  "private": true,
+  "type": "module",
+  "executor": {
+    "title": "Drive Read Only"
+  },
+  "dependencies": {
+    "apps": "0.0.1-beta.140"
+  }
+}

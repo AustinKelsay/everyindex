@@ -69,6 +69,9 @@ jobs:
           npm run typecheck
           npm test
 
+      - name: Run Executor extension tests
+        run: node --test extensions/executor-drive/inventory.test.mjs extensions/executor-gmail/inventory.test.mjs extensions/executor-linear/inventory.test.mjs
+
       - name: Build release binaries
         run: cargo build --release --all-features --bin eidx --bin eidx-eval
 

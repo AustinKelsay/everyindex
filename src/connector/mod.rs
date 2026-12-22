@@ -11,6 +11,8 @@ pub mod calendar;
 pub mod chat_exports;
 pub mod contacts;
 mod eventkit;
+pub(crate) mod executor;
+pub use executor::{ExecutorPlan, ExecutorPreview, ExecutorSetup, discover as discover_executor};
 pub(crate) mod ical;
 pub mod icloud;
 pub mod ignore;
@@ -67,6 +69,7 @@ pub enum SourceKind {
     AppleVoiceMemos,
     Browser,
     Rclone,
+    Executor,
 }
 
 impl SourceKind {
@@ -84,6 +87,7 @@ impl SourceKind {
             SourceKind::AppleVoiceMemos => "apple_voice_memos",
             SourceKind::Browser => "browser",
             SourceKind::Rclone => "rclone",
+            SourceKind::Executor => "executor",
         }
     }
 
@@ -116,6 +120,7 @@ impl SourceKind {
             | "brave" | "edge" | "microsoft_edge" | "vivaldi" | "chromium" | "firefox" | "zen"
             | "bookmarks" | "raindrop" | "pocket" | "instapaper" => Some(SourceKind::Browser),
             "rclone" => Some(SourceKind::Rclone),
+            "executor" => Some(SourceKind::Executor),
             _ => None,
         }
     }
@@ -448,6 +453,7 @@ pub fn is_still_image_path(path: &Path) -> bool {
 pub struct MaterializedItem {
     path: PathBuf,
     temp_guard: Option<TempDir>,
+    relative_path: Option<String>,
 }
 
 impl MaterializedItem {
@@ -455,6 +461,7 @@ impl MaterializedItem {
         Self {
             path: path.into(),
             temp_guard: None,
+            relative_path: None,
         }
     }
 
@@ -462,7 +469,17 @@ impl MaterializedItem {
         Self {
             path,
             temp_guard: Some(temp_dir),
+            relative_path: None,
         }
+    }
+
+    pub fn with_relative_path(mut self, relative_path: String) -> Self {
+        self.relative_path = Some(relative_path);
+        self
+    }
+
+    pub fn relative_path(&self) -> Option<&str> {
+        self.relative_path.as_deref()
     }
 
     pub fn path(&self) -> &Path {
@@ -510,6 +527,10 @@ pub enum ConnectorError {
 pub trait Connector {
     fn kind(&self) -> SourceKind;
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError>;
+    /// When a listing cannot prove absence, keep unseen Items and report why.
+    fn uncertain_absence(&self) -> Option<&'static str> {
+        None
+    }
     /// Lists Items while collecting per-entry walk/metadata errors instead of aborting the scan.
     fn scan_with_errors(&self) -> Result<(Vec<ScannedItem>, Vec<ScanError>), ConnectorError> {
         Ok((self.scan()?, Vec::new()))
@@ -534,11 +555,23 @@ pub trait Connector {
     fn message_ids(&self) -> Result<HashMap<String, String>, ConnectorError> {
         Ok(HashMap::new())
     }
+    /// Executor app slug and raw external item ID keyed by locator, surfaced by `peek` so an
+    /// Agent can hand found Items back to Executor for actions.
+    fn executor_refs(&self) -> Result<HashMap<String, ExecutorRef>, ConnectorError> {
+        Ok(HashMap::new())
+    }
     /// Optional legacy content hashes (e.g. pre-sanitization v6 Mail fingerprints) keyed by
     /// locator so unchanged Items can backfill metadata without replacing Interpretations.
     fn legacy_content_hashes(&self) -> Result<HashMap<String, String>, ConnectorError> {
         Ok(HashMap::new())
     }
+}
+
+/// Stable reference to an Executor app item (app slug + raw external ID) surfaced by `peek`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutorRef {
+    pub app: String,
+    pub id: String,
 }
 
 /// Media facts a Connector can report from its own metadata (Apple Photos keeps them in

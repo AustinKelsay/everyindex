@@ -89,6 +89,11 @@ impl Catalog {
         } else {
             (HashMap::new(), HashMap::new())
         };
+        let executor_refs = if source.kind == SourceKind::Executor {
+            connector.executor_refs()?
+        } else {
+            HashMap::new()
+        };
         let existing_items = self.load_existing_items(source.id)?;
         let mut runs_cache = self.load_interpreter_runs_for_source(source.id)?;
         let items_with_segments = self.load_item_ids_with_segments(source.id)?;
@@ -124,7 +129,7 @@ impl Catalog {
         let mut skipped_ids: Vec<i64> = Vec::new();
         let mut metadata_only_updates: Vec<(i64, u64, i64)> = Vec::new();
 
-        for scanned in scanned_items {
+        for mut scanned in scanned_items {
             seen_locators.insert(scanned.locator.clone());
 
             // Evicted / cloud-only items are cataloged by metadata only — NEVER materialized or downloaded.
@@ -252,14 +257,21 @@ impl Catalog {
                     | SourceKind::AppleNotes
             ) && (scanned.media_kind != ItemMediaKind::Text
                 || document::eligible(&scanned));
+            // Executor documents have independent names and bytes. A rename can
+            // leave both the content hash and the modification time unchanged.
+            // Deferred-detail items leave `relative_path` empty when the list
+            // row carries only an ID, so keep their saved display title intact.
+            let executor_document = source.kind == SourceKind::Executor
+                && scanned.content_hash_hint.is_none()
+                && !scanned.relative_path.is_empty();
             if let Some(existing) = existing
                 && existing.status == ItemStatus::Active
-                && native_media
+                && (native_media || executor_document)
             {
                 metadata_changed = self.refresh_native_metadata(existing.id, &scanned, now)?;
             }
             // Interpreters see a still preview as an Image; the Item row keeps `scanned`.
-            let interp_scanned = scanned.for_interpretation();
+            let mut interp_scanned = scanned.for_interpretation();
             if let Some(existing) = existing {
                 let unchanged_stat = existing.status == ItemStatus::Active
                     && existing.size_bytes == scanned.size_bytes
@@ -314,6 +326,10 @@ impl Catalog {
                     continue;
                 }
             };
+            if let Some(name) = materialized.relative_path() {
+                scanned.relative_path = name.to_owned();
+                interp_scanned.relative_path = name.to_owned();
+            }
             let local_path = materialized.path();
 
             let content_hash = match LocalFolderConnector::hash_file(local_path) {
@@ -442,6 +458,13 @@ impl Catalog {
                 if shielded_by_scan_error {
                     continue;
                 }
+                if let Some(reason) = connector.uncertain_absence() {
+                    report.errors.push(SyncItemError {
+                        locator: source.root_locator.clone(),
+                        message: reason.into(),
+                    });
+                    break;
+                }
                 stale_ids.push(existing.id);
                 report.marked_stale += 1;
             }
@@ -478,7 +501,8 @@ impl Catalog {
                 // Keep the stale locator, but never return the old body or Message-ID from Peek.
                 if matches!(
                     source.kind,
-                    SourceKind::AppleNotes
+                    SourceKind::Executor
+                        | SourceKind::AppleNotes
                         | SourceKind::AppleMessages
                         | SourceKind::AppleMail
                         | SourceKind::Contacts
@@ -506,6 +530,9 @@ impl Catalog {
         }
         if source.kind == SourceKind::AppleMail {
             mail_metadata_changed = refresh_mail_metadata(&tx, source.id, message_ids)?;
+        }
+        if source.kind == SourceKind::Executor {
+            refresh_executor_refs(&tx, source.id, &stale_ids, executor_refs)?;
         }
         let had_pending_markers = !runs_cache.pending_markers.is_empty();
         if had_pending_markers {
@@ -1512,4 +1539,49 @@ fn refresh_mail_metadata(
         [source_id],
     )?;
     Ok(changed || inserted_coverage > 0)
+}
+
+fn refresh_executor_refs(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    stale_ids: &[i64],
+    mut refs: HashMap<String, crate::connector::ExecutorRef>,
+) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS executor_refs (
+             item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+             app TEXT NOT NULL,
+             external_id TEXT NOT NULL
+         )",
+    )?;
+    for &item_id in stale_ids {
+        tx.execute("DELETE FROM executor_refs WHERE item_id = ?1", [item_id])?;
+    }
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let mut active = tx.prepare(
+        "SELECT i.id, i.locator, e.app, e.external_id
+         FROM items i
+         LEFT JOIN executor_refs e ON e.item_id = i.id
+         WHERE i.source_id = ?1 AND i.status = 'active'",
+    )?;
+    let mut upsert = tx.prepare(
+        "INSERT INTO executor_refs(item_id, app, external_id) VALUES(?1, ?2, ?3)
+         ON CONFLICT(item_id) DO UPDATE SET app = excluded.app, external_id = excluded.external_id",
+    )?;
+    let rows: Vec<(i64, String, Option<String>, Option<String>)> = active
+        .query_map([source_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item_id, locator, existing_app, existing_id) in rows {
+        if let Some(target) = refs.remove(&locator)
+            && (existing_app.as_deref() != Some(target.app.as_str())
+                || existing_id.as_deref() != Some(target.id.as_str()))
+        {
+            upsert.execute(params![item_id, target.app, target.id])?;
+        }
+    }
+    Ok(())
 }

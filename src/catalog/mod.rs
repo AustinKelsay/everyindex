@@ -630,6 +630,26 @@ impl Catalog {
         self.replace_source_excludes_locked(source.id, source.kind, &[])
     }
 
+    /// Save an approved selection and register exactly the app seen in the preview.
+    pub fn register_executor_plan(&self, plan: &crate::connector::ExecutorPlan) -> Result<Source> {
+        if let Some(existing) = self.find_source_by_name(plan.name())?
+            && existing.root_locator != plan.root()
+        {
+            return Err(CatalogError::DuplicateSourceName {
+                name: plan.name().to_owned(),
+                existing_root: existing.root_locator,
+            });
+        }
+        plan.save()?;
+        self.register_root(SourceKind::Executor, plan.root(), None, plan.name())
+    }
+
+    /// Bind the Source to the current Executor app installation.
+    pub fn register_executor_source(&self, root: &str, name: Option<&str>) -> Result<Source> {
+        let (locator, default_name) = crate::connector::executor::resolve_root(root)?;
+        self.register_root(SourceKind::Executor, locator, name, default_name)
+    }
+
     pub fn register_source(
         &self,
         kind: SourceKind,
@@ -691,6 +711,7 @@ impl Catalog {
             SourceKind::Browser => {
                 self.register_directory_source(kind, Path::new(root), name, "browser")
             }
+            SourceKind::Executor => self.register_executor_source(root, name),
             SourceKind::Rclone => self.register_rclone_source(root, name),
         }
     }

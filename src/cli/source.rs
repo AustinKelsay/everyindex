@@ -250,16 +250,21 @@ pub(super) fn launchd_config<'a>(
         stderr_log_path,
         env_path: Some(default_launchd_path_env()),
         // The job's Sync downloads the reranker model, so it must use the cache that search in
-        // this shell will check.
-        extra_env: ["HF_HOME", "HF_HUB_CACHE", "EIDX_RERANK_MODEL_PATH"]
-            .into_iter()
-            .filter_map(|key| {
-                std::env::var(key)
-                    .ok()
-                    .filter(|v| !v.is_empty())
-                    .map(|v| (key.to_string(), v))
-            })
-            .collect(),
+        // this shell will check, and preserve an explicit Executor CLI override for Executor Sources.
+        extra_env: [
+            "HF_HOME",
+            "HF_HUB_CACHE",
+            "EIDX_RERANK_MODEL_PATH",
+            "EIDX_EXECUTOR_BIN",
+        ]
+        .into_iter()
+        .filter_map(|key| {
+            std::env::var(key)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|v| (key.to_string(), v))
+        })
+        .collect(),
     })
 }
 
@@ -342,6 +347,7 @@ pub(super) fn add_source(
         SourceKind::AppleVoiceMemos => crate::cli::CliSourceKind::AppleVoiceMemos,
         SourceKind::Browser => crate::cli::CliSourceKind::Browser,
         SourceKind::Rclone => crate::cli::CliSourceKind::Rclone,
+        SourceKind::Executor => crate::cli::CliSourceKind::Executor,
     };
     add_source_with_cli_kind(catalog, cli_kind, root, name)
 }
@@ -475,6 +481,9 @@ fn add_source_with_cli_kind(
                 SourceKind::Contacts => everyindex::connector::contacts::LIVE_ROOT.into(),
                 SourceKind::LocalFolder => {
                     return Err("local source requires a folder <ROOT> path".into());
+                }
+                SourceKind::Executor => {
+                    return Err("executor requires board, drive-recent/you@example.com or map/NAME".into());
                 }
                 SourceKind::Rclone => {
                     return Err(

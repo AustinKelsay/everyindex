@@ -892,6 +892,9 @@ pub struct PeekResult {
     /// Verified RFC 5322 `Message-ID` from the outer Mail header, when present on an active Mail message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    /// Executor app slug and raw external ID for an active Executor Item, so an Agent can act on it via Executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_ref: Option<crate::connector::ExecutorRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub segment: Option<PeekSegment>,
     pub excerpts: Vec<PeekExcerpt>,

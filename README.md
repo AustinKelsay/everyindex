@@ -1,6 +1,6 @@
 # Everyindex (`eidx`)
 
-**Find it the way you remember it.** Search **12 read-only sources** on one machine or across trusted Macs and Linux machines on your private Tailscale network.
+**Find it the way you remember it.** Search **13 read-only sources** (Mac folders, cloud drives, Apple apps, and [Executor](docs/executor.md) apps like Google Drive, Gmail, Google Calendar, GitHub, and Linear) on one machine or across trusted Macs and Linux machines on your private Tailscale network.
 
 ```bash
 eidx search "meetings with Sarah last week"

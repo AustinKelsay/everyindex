@@ -1,8 +1,8 @@
 //! One inventory per scan. Sync materializes exactly the rendered bytes it
 //! fingerprinted, without reopening a live database for every Item.
 use super::{
-    Connector, ConnectorError, IcloudDriveConnector, ItemMediaKind, LocalFolderConnector,
-    MaterializedItem, MediaHints, Participants, ScannedItem, SourceKind,
+    Connector, ConnectorError, ExecutorRef, IcloudDriveConnector, ItemMediaKind,
+    LocalFolderConnector, MaterializedItem, MediaHints, Participants, ScannedItem, SourceKind,
 };
 use std::{
     cell::RefCell,
@@ -99,15 +99,18 @@ pub(super) fn media_kind(path: &Path) -> Option<ItemMediaKind> {
 enum Content {
     Text(String),
     Local(PathBuf),
+    Deferred(Box<dyn Fn() -> Result<MaterializedItem, ConnectorError>>),
 }
 
 #[derive(Default)]
 pub(super) struct Inventory {
+    pub(super) uncertain_absence: Option<&'static str>,
     root: Option<PathBuf>,
     items: Vec<ScannedItem>,
     content: HashMap<String, Content>,
     hints: HashMap<String, MediaHints>,
     pub(super) people: Participants,
+    executor_refs: HashMap<String, ExecutorRef>,
 }
 
 impl Inventory {
@@ -120,6 +123,20 @@ impl Inventory {
 
     pub(super) fn contains(&self, locator: &str) -> bool {
         self.content.contains_key(locator)
+    }
+
+    pub(super) fn set_executor_ref(&mut self, locator: String, app: String, id: String) {
+        self.executor_refs.insert(locator, ExecutorRef { app, id });
+    }
+
+    pub(super) fn deferred(
+        &mut self,
+        item: ScannedItem,
+        load: impl Fn() -> Result<MaterializedItem, ConnectorError> + 'static,
+    ) {
+        self.content
+            .insert(item.locator.clone(), Content::Deferred(Box::new(load)));
+        self.items.push(item);
     }
 
     pub(super) fn text(
@@ -203,6 +220,7 @@ impl Inventory {
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
         match self.content.get(locator) {
             Some(Content::Text(text)) => temporary("item.txt", text.as_bytes()),
+            Some(Content::Deferred(load)) => load(),
             Some(Content::Local(path)) => {
                 let local = if let Some(root) = &self.root {
                     let relative = path
@@ -233,6 +251,13 @@ impl<T: NativeSource> Connector for T {
         T::KIND
     }
 
+    fn uncertain_absence(&self) -> Option<&'static str> {
+        self.cache()
+            .borrow()
+            .as_ref()
+            .and_then(|inventory| inventory.uncertain_absence)
+    }
+
     fn scan(&self) -> Result<Vec<ScannedItem>, ConnectorError> {
         self.cache().take();
         let mut inventory = self.load()?;
@@ -260,6 +285,13 @@ impl<T: NativeSource> Connector for T {
         match self.cache().borrow().as_ref() {
             Some(inventory) => Ok(inventory.hints.clone()),
             None => Ok(self.load()?.hints),
+        }
+    }
+
+    fn executor_refs(&self) -> Result<HashMap<String, ExecutorRef>, ConnectorError> {
+        match self.cache().borrow().as_ref() {
+            Some(inventory) => Ok(inventory.executor_refs.clone()),
+            None => Ok(self.load()?.executor_refs),
         }
     }
 }

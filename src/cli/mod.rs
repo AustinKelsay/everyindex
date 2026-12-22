@@ -6,6 +6,7 @@
 
 mod config;
 mod doctor;
+mod executor;
 mod maintenance;
 mod mcp;
 mod peer;
@@ -405,6 +406,7 @@ pub enum CliSourceKind {
     Zen,
     #[value(name = "rclone")]
     Rclone,
+    Executor,
 }
 
 impl CliSourceKind {
@@ -468,6 +470,7 @@ impl From<CliSourceKind> for SourceKind {
             | CliSourceKind::Firefox
             | CliSourceKind::Zen => SourceKind::Browser,
             CliSourceKind::Rclone => SourceKind::Rclone,
+            CliSourceKind::Executor => SourceKind::Executor,
         }
     }
 }
@@ -501,6 +504,11 @@ pub enum Commands {
     Peer {
         #[command(subcommand)]
         command: peer::PeerCommands,
+    },
+    /// Inspect Executor apps and their read-only data
+    Executor {
+        #[command(subcommand)]
+        command: ExecutorCommands,
     },
     /// Manage registered Sources
     Source {
@@ -998,10 +1006,23 @@ pub enum McpCommands {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum ExecutorCommands {
+    /// Suggest fields, then register and sync one selection on approval
+    Setup(executor::Setup),
+    /// List installed apps, confirmed query tools for APP, or local database tables
+    Discover {
+        app: Option<String>,
+        /// Request table and column names using Executor's app management permissions
+        #[arg(long, requires = "app")]
+        tables: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum SourceCommands {
-    /// Register a folder, vCard export, macOS app, iCloud Drive, or rclone remote as a read-only Source
+    /// Register a folder, vCard export, macOS app, iCloud Drive, rclone or Executor as a read-only Source
     Add {
-        /// Path or rclone remote. Omit for macOS apps and iCloud Drive defaults.
+        /// For Executor, use board, drive-recent/you@example.com or map/NAME. Otherwise pass a path or rclone remote. Omit for macOS apps and iCloud Drive defaults.
         /// Contacts uses live macOS Contacts when omitted, or a .vcf file or directory when given.
         /// Reminders uses live macOS Reminders when omitted, or VTODOs from an .ics file or directory.
         /// Calendar uses live macOS Calendar when omitted, or an .ics file or directory when given.
@@ -1822,6 +1843,16 @@ pub fn run(cli: Cli) -> CliResult {
     }
     // Commands that do not require or create a Catalog SQLite file.
     match &cli.command {
+        Commands::Executor {
+            command: ExecutorCommands::Setup(args),
+        } => return executor::run(&cli, args),
+        Commands::Executor {
+            command: ExecutorCommands::Discover { app, tables },
+        } => {
+            let data = everyindex::connector::discover_executor(app.as_deref(), *tables)?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+            return Ok(());
+        }
         Commands::Helper { command } => return run_helper(command, cli.json),
         Commands::Peer { command } => return peer::run(&cli, command),
         Commands::Setup { dry_run } => return setup::run(&cli, *dry_run),
@@ -1921,6 +1952,7 @@ pub fn run(cli: Cli) -> CliResult {
         Commands::Mcp { command } => mcp::run_mcp_with_catalog(&cli, catalog, command),
         Commands::Config { .. }
         | Commands::Setup { .. }
+        | Commands::Executor { .. }
         | Commands::Helper { .. }
         | Commands::Doctor
         | Commands::Peer { .. }

@@ -109,6 +109,9 @@ impl Catalog {
                 Box::new(AppleVoiceMemosConnector::new(&source.root_locator))
             }
             SourceKind::Browser => Box::new(BrowserConnector::new(&source.root_locator)),
+            SourceKind::Executor => Box::new(crate::connector::executor::ExecutorConnector::new(
+                &source.root_locator,
+            )),
             SourceKind::Rclone => Box::new(
                 RcloneConnector::new(&source.root_locator)
                     .with_binary(self.rclone_bin())

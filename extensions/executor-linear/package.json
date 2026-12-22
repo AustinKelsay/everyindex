@@ -1,0 +1,12 @@
+{
+  "name": "linear",
+  "description": "Linear issues, teams and actions for Executor and Everyindex",
+  "private": true,
+  "type": "module",
+  "executor": {
+    "title": "Linear"
+  },
+  "dependencies": {
+    "apps": "0.0.1-beta.140"
+  }
+}
