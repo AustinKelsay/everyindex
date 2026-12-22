@@ -16,7 +16,7 @@ use super::interpretations::{
     replace_item_segment_ocr, replace_item_segments, replace_item_transcripts,
 };
 use super::text_embedding::{clear_item_text_chunks, invalidate_item_text_embedding};
-use super::{Catalog, CatalogError, Result, SyncItemError, SyncReport, now_epoch_ms};
+use super::{Catalog, CatalogError, Result, SyncItemError, SyncReport, SyncWarning, now_epoch_ms};
 
 use crate::connector::{
     IcloudDriveConnector, ItemMediaKind, ItemStatus, LocalFolderConnector, ScannedItem, Source,
@@ -32,12 +32,23 @@ use std::path::Path;
 
 impl Catalog {
     pub fn sync_all_sources(&mut self, interpreters: &InterpreterSuite) -> Result<Vec<SyncReport>> {
+        self.sync_all_sources_with_handler(interpreters, |_, err| Err(err.into()))
+    }
+
+    /// Sync in registration order. Returning Ok from the handler lets other Sources
+    /// proceed after a connector failure. Catalog and interpreter failures always abort.
+    pub fn sync_all_sources_with_handler(
+        &mut self,
+        interpreters: &InterpreterSuite,
+        mut on_connector_error: impl FnMut(&str, crate::connector::ConnectorError) -> Result<()>,
+    ) -> Result<Vec<SyncReport>> {
         let sources = self.list_sources()?;
         let mut reports = Vec::with_capacity(sources.len());
         for source in sources {
             match self.sync_source_record(&source, interpreters) {
                 Ok(report) => reports.push(report),
                 Err(CatalogError::SourceNotFound(_)) => continue,
+                Err(CatalogError::Connector(err)) => on_connector_error(&source.name, err)?,
                 Err(err) => return Err(err),
             }
         }
@@ -115,6 +126,7 @@ impl Catalog {
             updated: 0,
             skipped: 0,
             marked_stale: 0,
+            warnings: Vec::new(),
             errors: scan_errors
                 .into_iter()
                 .map(|e| SyncItemError {
@@ -447,6 +459,8 @@ impl Catalog {
         }
 
         let mut stale_ids: Vec<i64> = Vec::new();
+        let uncertain = connector.uncertain_absence();
+        let mut retained_items = 0;
         for (locator, existing) in &existing_items {
             if existing.status == ItemStatus::Active && !seen_locators.contains(locator) {
                 let shielded_by_scan_error = errored_prefixes.iter().any(|prefix| {
@@ -458,16 +472,20 @@ impl Catalog {
                 if shielded_by_scan_error {
                     continue;
                 }
-                if let Some(reason) = connector.uncertain_absence() {
-                    report.errors.push(SyncItemError {
-                        locator: source.root_locator.clone(),
-                        message: reason.into(),
-                    });
-                    break;
+                if uncertain.is_some() {
+                    retained_items += 1;
+                    continue;
                 }
                 stale_ids.push(existing.id);
                 report.marked_stale += 1;
             }
+        }
+
+        if let Some(reason) = uncertain.filter(|_| retained_items > 0) {
+            report.warnings.push(SyncWarning {
+                retained_items,
+                message: reason.into(),
+            });
         }
 
         // Batch all idle/metadata/stale/legacy-marker updates + source timestamp in ONE transaction.

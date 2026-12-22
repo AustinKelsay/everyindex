@@ -376,8 +376,11 @@ impl Query {
                 return Err(failed("incomplete mapped listing"));
             }
         } else {
-            inventory.uncertain_absence =
-                Some("No mapped total to verify completeness. Missing Items remain searchable.");
+            inventory.uncertain_absence = Some(if self.cursor.is_some() {
+                "Reached the end of pagination without an exact total to verify removals."
+            } else {
+                "The mapping reads a single page without an exact total to verify removals."
+            });
         }
         Ok(inventory)
     }

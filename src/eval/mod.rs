@@ -118,6 +118,7 @@ mod tests {
             updated: 0,
             skipped: 0,
             marked_stale: 0,
+            warnings: vec![],
             errors,
         };
         let metrics = summarize_sync_reports(&[report], 123, 4096);
@@ -176,6 +177,7 @@ mod tests {
             updated: 0,
             skipped: 0,
             marked_stale: 0,
+            warnings: vec![],
             errors: vec![SyncItemError {
                 locator: f2.to_string_lossy().into_owned(),
                 message: "decode error".to_string(),
@@ -193,6 +195,7 @@ mod tests {
             updated: 0,
             skipped: 0,
             marked_stale: 0,
+            warnings: vec![],
             errors: vec![SyncItemError {
                 locator: format!("{}#0-5000", f1.display()),
                 message: "speech error".to_string(),
@@ -255,6 +258,7 @@ mod tests {
                 updated: 0,
                 skipped: 0,
                 marked_stale: 0,
+                warnings: vec![],
                 errors: orig_errors,
             }],
             100,
@@ -269,6 +273,7 @@ mod tests {
                 updated: 0,
                 skipped: 0,
                 marked_stale: 0,
+                warnings: vec![],
                 errors: ws_errors,
             }],
             50,

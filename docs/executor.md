@@ -105,7 +105,7 @@ For an app named `field-notes`, run `eidx executor discover field-notes`. Suppos
 - Use the app-relative tool name from discovery. Everyindex checks the app ID, deployment, confirmed query status and any contrary annotations before sending your inputs. It never resumes a pending approval.
 - Use JSON pointers for response fields. Omit `items` for a top-level array. Each row needs a stable, unique string or integer ID. Only selected fields become text. Selecting an object includes its entire contents. Missing fields fail the scan, while explicit null values are skipped. Put the title first.
 - Omit `cursor` for a single page. With a cursor, each response must include the next token. Return null or an empty string at the end. The next call adds that token to the specified input parameter.
-- Set `total` only for an exact count across all matching pages. Without a count, missing Items remain searchable and Sync reports uncertain removals. A count mismatch aborts the scan.
+- Set `total` only for an exact count across all matching pages. Without an exact count, missing Items remain searchable. When this happens, `sync` and `watch` warn how many previously indexed Items they retained and whether the mapping read one page or followed a cursor to its end. JSON reports include a `warnings` array with `retained_items` and `message` for these cases. A count mismatch aborts the scan.
 - If a second query returns the body, remove `"/body"` from the list fields and add `"detail": {"tool":"get","param":"key","id":"/key","fields":["/body"]}`. Everyindex passes the original ID and verifies the returned ID. The detail query may have its own fixed `input`. Add `"defer": true` on `"detail"` for immutable items (such as Gmail messages) so repeat Sync skips already-indexed IDs without calling the detail query again.
 - Optional `"facts"`: map short display labels to scalar JSON pointers on each row (for example `{"Balance": "/balance", "Available": "/available"}`). Sync stores those observed key-value pairs in the local Catalog so `eidx directory overlay` can surface clean metrics without re-parsing prose.
 
@@ -143,6 +143,8 @@ Create a private local binding file at `~/.config/everyindex/directory-cards.jso
 Use a plain mapping name with letters, digits, underscores or hyphens. Keep the file private and credentials in Executor. Everyindex reads mappings from the Everyindex configuration directory on every Sync. The Source root includes the mapping name, a hash of the mapping and the installed app ID. Item locators add a hash of the row ID. The selected text is stored locally and can appear in Matches and Peek.
 
 Review the app and permissions before registering. Executor and the app supply the read-only metadata. Some newer apps on Executor 2.0.0-beta.95 expose tools in search without confirmed query metadata. Everyindex refuses those tools. A table mapping reads data already stored by that app and cannot fetch remote content missing from its database.
+
+A failed page prevents that Source from applying a partial listing. When a connector fails during an all-Source `eidx sync`, the CLI continues with the remaining Sources, prints reports for successful scans, and exits with an error identifying failed Sources.
 
 A changed mapping or replaced app requires a new registration. To migrate, save the replacement under a new name, register and Sync it, then remove the old Source after checking the results. Search and Peek continue to work when the mapping or Executor is offline.
 
