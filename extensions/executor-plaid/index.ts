@@ -4,6 +4,7 @@ import {
   defineProvider,
   number,
   object,
+  plain,
   query,
   router,
   secrets,
@@ -83,11 +84,11 @@ const plaid = defineProvider({
     credentials: secrets({
       label: "Plaid Item Credentials",
       fields: object({
+        label: plain(string({ minLength: 1 })),
+        environment: plain(string({ minLength: 1 })),
         clientId: string({ minLength: 1 }),
         secret: string({ minLength: 1 }),
         accessToken: string({ minLength: 1 }),
-        environment: string().optional(),
-        label: string().optional(),
       }),
     }),
   },
