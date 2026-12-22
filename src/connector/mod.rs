@@ -560,6 +560,10 @@ pub trait Connector {
     fn executor_refs(&self) -> Result<HashMap<String, ExecutorRef>, ConnectorError> {
         Ok(HashMap::new())
     }
+    /// Structured `(label, value)` observed facts keyed by locator for read-only overlays.
+    fn executor_facts(&self) -> Result<HashMap<String, Vec<(String, String)>>, ConnectorError> {
+        Ok(HashMap::new())
+    }
     /// Optional legacy content hashes (e.g. pre-sanitization v6 Mail fingerprints) keyed by
     /// locator so unchanged Items can backfill metadata without replacing Interpretations.
     fn legacy_content_hashes(&self) -> Result<HashMap<String, String>, ConnectorError> {

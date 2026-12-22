@@ -27,6 +27,7 @@
 //! | `snippet` | Bounded text shaping for snippets and excerpts |
 
 mod backfill;
+mod directory;
 mod interpretations;
 pub(crate) mod items;
 mod maintenance;
@@ -40,6 +41,9 @@ mod text_embedding;
 mod triage;
 mod types;
 
+pub use directory::{
+    DirectoryCardBinding, DirectoryCardMap, DirectoryOverlay, DirectoryOverlayCard,
+};
 pub use maintenance::{CompactReport, SourceStats};
 pub use schema::CURRENT_SCHEMA_VERSION;
 pub use search::time_place::parse_date_bound;

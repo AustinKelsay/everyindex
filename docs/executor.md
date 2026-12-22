@@ -107,6 +107,36 @@ For an app named `field-notes`, run `eidx executor discover field-notes`. Suppos
 - Omit `cursor` for a single page. With a cursor, each response must include the next token. Return null or an empty string at the end. The next call adds that token to the specified input parameter.
 - Set `total` only for an exact count across all matching pages. Without a count, missing Items remain searchable and Sync reports uncertain removals. A count mismatch aborts the scan.
 - If a second query returns the body, remove `"/body"` from the list fields and add `"detail": {"tool":"get","param":"key","id":"/key","fields":["/body"]}`. Everyindex passes the original ID and verifies the returned ID. The detail query may have its own fixed `input`. Add `"defer": true` on `"detail"` for immutable items (such as Gmail messages) so repeat Sync skips already-indexed IDs without calling the detail query again.
+- Optional `"facts"`: map short display labels to scalar JSON pointers on each row (for example `{"Balance": "/balance", "Available": "/available"}`). Sync stores those observed key-value pairs in the local Catalog so `eidx directory overlay` can surface clean metrics without re-parsing prose.
+
+## Directory live overlay (`eidx directory overlay`)
+
+`eidx directory overlay` reads the local SQLite Catalog in read-only mode (no network calls, no Executor spawn, no Catalog creation) and emits a JSON overlay of observed facts keyed by stable Directory card ID:
+
+```bash
+eidx directory overlay
+eidx directory overlay --map ~/.config/everyindex/directory-cards.json --stale-after-secs 86400
+```
+
+Create a private local binding file at `~/.config/everyindex/directory-cards.json` (or pass `--map PATH`) to bind cards to observed Catalog state:
+
+```json
+{
+  "cards": {
+    "software:Everyindex": { "kind": "catalog_summary" },
+    "projects:Linear": { "kind": "source_summary", "source": "linear" },
+    "financials:Checking": {
+      "kind": "executor_item",
+      "source": "chase",
+      "external_id": "acct_1",
+      "fields": ["Balance", "Available"]
+    }
+  }
+}
+```
+
+- **Hard boundary:** Everyindex emits observed facts only (`status`, `tone`, up to 4 `[Label, Value]` pairs including `Updated`, and an optional informational read-only `executorRef` in `<app>:<id>` form). It never writes to Directory's inventory or touches personal fields (`path`, `alsoIn`, notes, archive state, artwork, or decks).
+- **Honest freshness:** Cards report `Synced` / `live` within the stale threshold, `Stale` / `warn` once older than `--stale-after-secs` (or a per-card `stale_after_secs`), and `Offline` / `offline` when the Catalog, Source, or active Item is absent. When a mapped Item becomes stale on Sync, its stored facts and `executor_ref` are cleared so stale balances or metrics are never served.
 
 ### Privacy and changes
 

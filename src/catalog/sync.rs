@@ -89,10 +89,10 @@ impl Catalog {
         } else {
             (HashMap::new(), HashMap::new())
         };
-        let executor_refs = if source.kind == SourceKind::Executor {
-            connector.executor_refs()?
+        let (executor_refs, executor_facts) = if source.kind == SourceKind::Executor {
+            (connector.executor_refs()?, connector.executor_facts()?)
         } else {
-            HashMap::new()
+            (HashMap::new(), HashMap::new())
         };
         let existing_items = self.load_existing_items(source.id)?;
         let mut runs_cache = self.load_interpreter_runs_for_source(source.id)?;
@@ -533,6 +533,7 @@ impl Catalog {
         }
         if source.kind == SourceKind::Executor {
             refresh_executor_refs(&tx, source.id, &stale_ids, executor_refs)?;
+            refresh_executor_facts(&tx, source.id, &stale_ids, executor_facts)?;
         }
         let had_pending_markers = !runs_cache.pending_markers.is_empty();
         if had_pending_markers {
@@ -1581,6 +1582,48 @@ fn refresh_executor_refs(
                 || existing_id.as_deref() != Some(target.id.as_str()))
         {
             upsert.execute(params![item_id, target.app, target.id])?;
+        }
+    }
+    Ok(())
+}
+
+fn refresh_executor_facts(
+    tx: &rusqlite::Transaction<'_>,
+    source_id: i64,
+    stale_ids: &[i64],
+    mut facts: HashMap<String, Vec<(String, String)>>,
+) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS executor_facts (
+             item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+             facts_json TEXT NOT NULL
+         )",
+    )?;
+    for &item_id in stale_ids {
+        tx.execute("DELETE FROM executor_facts WHERE item_id = ?1", [item_id])?;
+    }
+    if facts.is_empty() {
+        return Ok(());
+    }
+    let mut active = tx.prepare(
+        "SELECT i.id, i.locator, f.facts_json
+         FROM items i
+         LEFT JOIN executor_facts f ON f.item_id = i.id
+         WHERE i.source_id = ?1 AND i.status = 'active'",
+    )?;
+    let mut upsert = tx.prepare(
+        "INSERT INTO executor_facts(item_id, facts_json) VALUES(?1, ?2)
+         ON CONFLICT(item_id) DO UPDATE SET facts_json = excluded.facts_json",
+    )?;
+    let rows: Vec<(i64, String, Option<String>)> = active
+        .query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (item_id, locator, existing_json) in rows {
+        if let Some(pairs) = facts.remove(&locator) {
+            let encoded = serde_json::to_string(&pairs).unwrap_or_else(|_| "[]".into());
+            if existing_json.as_deref() != Some(encoded.as_str()) {
+                upsert.execute(params![item_id, encoded])?;
+            }
         }
     }
     Ok(())
