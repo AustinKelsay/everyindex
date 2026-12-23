@@ -112,11 +112,18 @@ pub(super) fn resolve(name: &str) -> Result<String> {
         Mapping::Table(t) => t.validate(&mut session, &app)?,
         Mapping::Query(q) => q.validate(&mut session, &app)?,
     }
-    Ok(mapped_root(name, &digest, &app.id))
+    let deployment = app
+        .host_deployment
+        .as_deref()
+        .or(app.active_deployment.as_deref());
+    Ok(mapped_root(name, &digest, &app.id, deployment))
 }
 
-fn mapped_root(name: &str, digest: &str, id: &str) -> String {
-    format!("executor://map/{name}/{digest}/{id}")
+fn mapped_root(name: &str, digest: &str, id: &str, deployment: Option<&str>) -> String {
+    match deployment {
+        Some(dep) if identifier(dep) => format!("executor://map/{name}/{digest}/{id}@{dep}"),
+        _ => format!("executor://map/{name}/{digest}/{id}"),
+    }
 }
 
 pub(super) fn load(mapped: &str, expected: &str, root: &str) -> Result<Inventory> {
@@ -131,10 +138,25 @@ pub(super) fn load(mapped: &str, expected: &str, root: &str) -> Result<Inventory
     }
     let mut session = Session::connect()?;
     let app = installed(&mut session, mapping.app())?;
-    if app.id != expected {
+    let (expected_app, expected_deployment) = match expected.split_once('@') {
+        Some((id, dep)) => (id, Some(dep)),
+        None => (expected, None),
+    };
+    if app.id != expected_app {
         return Err(failed(
             "Executor app changed. Restore the original profile or register a new Source.",
         ));
+    }
+    if let Some(pinned_dep) = expected_deployment {
+        let current_dep = app
+            .host_deployment
+            .as_deref()
+            .or(app.active_deployment.as_deref());
+        if current_dep != Some(pinned_dep) {
+            return Err(failed(
+                "Executor app deployment changed since registration. Review and register a new Source.",
+            ));
+        }
     }
     match mapping {
         Mapping::Table(t) => t.load(&mut session, &app, root),
@@ -187,12 +209,13 @@ fn insert(
     fields: Vec<&Value>,
 ) -> Result<()> {
     validate_id(id)?;
+    let raw_id = raw_id_string(id);
     let locator = format!("{root}/{}", LocalFolderConnector::hash_str(&id.to_string()));
-    if inventory.contains(&locator) {
+    if inventory.contains(&locator) || inventory.has_executor_ref_id(&raw_id) {
         return Err(failed("duplicate mapped Item ID"));
     }
     let (name, text) = format_text(fields)?;
-    inventory.set_executor_ref(locator.clone(), app.to_owned(), raw_id_string(id));
+    inventory.set_executor_ref(locator.clone(), app.to_owned(), raw_id);
     inventory.text(locator, name, text, None, None);
     Ok(())
 }

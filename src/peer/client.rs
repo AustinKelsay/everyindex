@@ -572,6 +572,16 @@ impl Peer {
                     || crate::connector::parse_rfc5322_message_id(id.as_bytes()).as_deref()
                         != Some(id)
             })
+            || result.executor_ref.as_ref().is_some_and(|er| {
+                result.status != crate::connector::ItemStatus::Active
+                    || !result.locator.starts_with("executor://")
+                    || er.app.trim().is_empty()
+                    || er.id.trim().is_empty()
+                    || !er
+                        .app
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
         {
             return Err("invalid peer preview".into());
         }
@@ -620,6 +630,8 @@ struct WirePeekResult {
     #[serde(default)]
     message_id: Option<WireMessageId>,
     #[serde(default)]
+    executor_ref: Option<crate::connector::ExecutorRef>,
+    #[serde(default)]
     segment: Option<crate::catalog::PeekSegment>,
     excerpts: Vec<crate::catalog::PeekExcerpt>,
     #[serde(default)]
@@ -648,7 +660,7 @@ impl WirePeekResult {
             modified_ms: self.modified_ms,
             media: self.media,
             message_id,
-            executor_ref: None,
+            executor_ref: self.executor_ref,
             segment: self.segment,
             excerpts: self.excerpts,
             keyframe: self.keyframe,

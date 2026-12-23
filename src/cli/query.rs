@@ -273,6 +273,9 @@ pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResu
         if let Some(message_id) = &result.message_id {
             println!("message_id: {message_id}");
         }
+        if let Some(er) = &result.executor_ref {
+            println!("executor_ref: {}:{}", er.app, er.id);
+        }
         if let Some(seg) = &result.segment {
             println!(
                 "segment: id={} index={} range={}ms..{}ms locator={}",

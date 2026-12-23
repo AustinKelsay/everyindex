@@ -1633,14 +1633,21 @@ fn refresh_executor_facts(
         "INSERT INTO executor_facts(item_id, facts_json) VALUES(?1, ?2)
          ON CONFLICT(item_id) DO UPDATE SET facts_json = excluded.facts_json",
     )?;
+    let mut clear = tx.prepare("DELETE FROM executor_facts WHERE item_id = ?1")?;
     let rows: Vec<(i64, String, Option<String>)> = active
         .query_map([source_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (item_id, locator, existing_json) in rows {
         if let Some(pairs) = facts.remove(&locator) {
-            let encoded = serde_json::to_string(&pairs).unwrap_or_else(|_| "[]".into());
-            if existing_json.as_deref() != Some(encoded.as_str()) {
-                upsert.execute(params![item_id, encoded])?;
+            if pairs.is_empty() {
+                if existing_json.is_some() {
+                    clear.execute([item_id])?;
+                }
+            } else {
+                let encoded = serde_json::to_string(&pairs).unwrap_or_else(|_| "[]".into());
+                if existing_json.as_deref() != Some(encoded.as_str()) {
+                    upsert.execute(params![item_id, encoded])?;
+                }
             }
         }
     }

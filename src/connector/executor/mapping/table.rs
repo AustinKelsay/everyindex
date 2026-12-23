@@ -116,8 +116,10 @@ impl Table {
         );
         let mut inventory = Inventory::default();
         let mut offset = 0;
+        let mut pages = 0usize;
         let mut expected = None;
         loop {
+            pages += 1;
             let mut params: Vec<_> = self.filter.values().cloned().collect();
             params.push(json!(offset));
             let page = select(session, app, &sql, params)?;
@@ -157,6 +159,10 @@ impl Table {
             if offset as u64 >= expected.unwrap_or_default() {
                 return Err(failed("inconsistent Executor table size"));
             }
+        }
+        if pages > 1 {
+            inventory.uncertain_absence =
+                Some("Paginated Executor table scan spanned multiple queries without a snapshot.");
         }
         Ok(inventory)
     }

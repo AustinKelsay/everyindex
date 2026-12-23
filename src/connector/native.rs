@@ -126,14 +126,16 @@ impl Inventory {
         self.content.contains_key(locator)
     }
 
+    pub(super) fn has_executor_ref_id(&self, id: &str) -> bool {
+        self.executor_refs.values().any(|r| r.id == id)
+    }
+
     pub(super) fn set_executor_ref(&mut self, locator: String, app: String, id: String) {
         self.executor_refs.insert(locator, ExecutorRef { app, id });
     }
 
     pub(super) fn set_executor_facts(&mut self, locator: String, facts: Vec<(String, String)>) {
-        if !facts.is_empty() {
-            self.executor_facts.insert(locator, facts);
-        }
+        self.executor_facts.insert(locator, facts);
     }
 
     pub(super) fn deferred(

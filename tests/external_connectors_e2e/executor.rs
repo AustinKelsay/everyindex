@@ -32,7 +32,8 @@ for line in sys.stdin:
     if path == 'tools.executor.appManagement.list':
         verified = True
         tag = 'new' if (root/'switched').exists() else 'test'
-        case = {'input':{}, 'value':[{'slug':s, 'id':'app_'+tag, 'activeDeployment':'dpl_test', 'copiedFrom':{'name':p}} for s,p in
+        dep = 'dpl_new' if (root/'redeployed').exists() else 'dpl_test'
+        case = {'input':{}, 'value':[{'slug':s, 'id':'app_'+tag, 'activeDeployment':dep, 'copiedFrom':{'name':p}} for s,p in
             [('board','@executor.sh/board'),('field-notes','@sample/notes'),('google-drive','@palmcode-solutions.executor.community/google-drive'),('gmail','@palmcode-solutions.executor.community/gmail')]]}
     else:
         assert verified, "Executor session changed after preflight"
@@ -336,6 +337,14 @@ fn mapped_queries_require_confirmed_metadata_before_calling_any_app_tool() {
     owner.mapping(notes());
     fs::write(owner.0.path().join("switched"), "").unwrap();
     assert!(!owner.run(&["sync"]).status.success());
+    fs::remove_file(owner.0.path().join("switched")).unwrap();
+    // Redeploying the same app installation (unchanged app.id, new deployment ID) must fail Sync.
+    let mut redeployed_pages = pages();
+    redeployed_pages[META]["value"]["items"][0]["deployment"] = json!("dpl_new");
+    owner.serve(redeployed_pages);
+    fs::write(owner.0.path().join("redeployed"), "").unwrap();
+    assert!(!owner.run(&["sync"]).status.success());
+    fs::remove_file(owner.0.path().join("redeployed")).unwrap();
     assert!(
         fs::read_to_string(owner.0.path().join("calls"))
             .unwrap()
@@ -1112,4 +1121,15 @@ fn deferred_detail_skips_unchanged_items_and_fetches_only_new_ones() {
         json!({"app": "gmail", "id": "m1"}),
         "{peek}"
     );
+}
+
+#[test]
+fn duplicate_string_and_numeric_ids_are_rejected() {
+    let owner = Owner::new();
+    owner.mapping(notes());
+    let mut dup = pages();
+    dup[LIST][0]["value"]["data"]["entries"][0]["key"] = json!("2");
+    owner.serve(dup);
+    owner.ok(ADD_MAP);
+    assert!(!owner.run(&["sync"]).status.success());
 }

@@ -199,10 +199,15 @@ fn directory_overlay_exports_structured_facts_offline_and_honors_staleness_and_r
     assert_eq!(acct_card["fields"][1], json!(["Available", "$1,200.00"]));
     assert_eq!(acct_card["fields"][2][0], "Updated");
     assert_eq!(acct_card["executorRef"], "ledger:acct_1");
-    // Hard boundary: never emit personal Directory layer fields.
-    for forbidden in ["path", "alsoIn", "notes", "archived", "decks"] {
-        assert!(acct_card.get(forbidden).is_none(), "leaked {forbidden}");
-    }
+    // Hard boundary: card only emits the documented observed-fact keys.
+    let mut keys: Vec<&str> = acct_card
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["executorRef", "fields", "status", "tone"]);
 
     // Missing item fails soft per card
     let missing_card = &overlay["cards"]["financials:Missing"];
@@ -277,5 +282,177 @@ fn directory_overlay_reports_offline_cards_when_catalog_does_not_exist() {
             .join(".local/share/everyindex/catalog.sqlite")
             .exists(),
         "read-only overlay must not create the Catalog"
+    );
+}
+
+#[test]
+fn directory_overlay_clears_null_facts_flags_unseen_items_and_reads_private_catalogs() {
+    let owner = Owner::new();
+    let meta = json!({
+        "input": {"query": {"app": "app_test"}},
+        "value": {
+            "items": [{
+                "app": "app_test",
+                "deployment": "dpl_test",
+                "name": "accounts",
+                "readOnly": true,
+                "kindConfirmed": true
+            }],
+            "next": null
+        }
+    });
+
+    // Mapping without `total` (uncertain absence) plus structured `facts`.
+    owner.write_mapping(
+        "ledger_open",
+        json!({
+            "app": "ledger",
+            "tool": "accounts",
+            "items": "/accounts",
+            "id": "/id",
+            "fields": ["/name"],
+            "facts": {
+                "Balance": "/balance",
+                "Available": "/available"
+            }
+        }),
+    );
+    owner.serve(json!({
+        "tools.executor.tools.list": meta,
+        "tools.ledger.accounts": {
+            "input": {},
+            "value": {
+                "accounts": [
+                    { "id": "acct_1", "name": "Checking", "balance": "$900.00", "available": "$850.00" },
+                    { "id": "acct_2", "name": "Savings", "balance": "$5,000.00", "available": "$5,000.00" }
+                ]
+            }
+        }
+    }));
+
+    // Register & sync into a dedicated private financials Catalog (not the default Catalog!).
+    let fin_catalog = owner
+        .0
+        .path()
+        .join(".local/share/everyindex/financials.sqlite");
+    let fin_str = fin_catalog.to_str().unwrap();
+    owner.ok(
+        &[
+            "--catalog",
+            fin_str,
+            "source",
+            "add",
+            "--kind",
+            "executor",
+            "map/ledger_open",
+            "--name",
+            "ledger_open",
+        ],
+        None,
+    );
+    assert_eq!(
+        owner.ok(&["--catalog", fin_str, "sync"], None)[0]["indexed"],
+        2
+    );
+    // Default MCP catalog does NOT exist and contains zero financial items.
+    assert!(
+        !owner
+            .0
+            .path()
+            .join(".local/share/everyindex/catalog.sqlite")
+            .exists()
+    );
+
+    // 1. Bind cards pointing to the dedicated private financial Catalog.
+    let cfg_dir = owner.0.path().join(".config/everyindex");
+    fs::write(
+        cfg_dir.join("directory-cards.json"),
+        json!({
+            "cards": {
+                "financials:Checking": {
+                    "kind": "executor_item",
+                    "catalog": "~/.local/share/everyindex/financials.sqlite",
+                    "source": "ledger_open",
+                    "external_id": "acct_1",
+                    "fields": ["Balance", "Available"]
+                },
+                "financials:Savings": {
+                    "kind": "executor_item",
+                    "catalog": "~/.local/share/everyindex/financials.sqlite",
+                    "source": "ledger_open",
+                    "external_id": "acct_2",
+                    "fields": ["Balance", "Available"]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let first = owner.ok(&["directory", "overlay"], Some("/nonexistent/executor"));
+    assert_eq!(first["cards"]["financials:Checking"]["status"], "Synced");
+    assert_eq!(
+        first["cards"]["financials:Checking"]["fields"][0],
+        json!(["Balance", "$900.00"])
+    );
+    assert_eq!(first["cards"]["financials:Savings"]["status"], "Synced");
+    assert_eq!(
+        first["cards"]["financials:Savings"]["fields"][0],
+        json!(["Balance", "$5,000.00"])
+    );
+
+    // 2. Next sync:
+    //    - acct_1's facts all become null -> stored facts MUST be cleared (never serve $900.00!).
+    //    - acct_2 is omitted from the non-total listing -> stays active under uncertain absence,
+    //      but MUST flip to Stale/warn once a newer Sync runs without observing it!
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    owner.serve(json!({
+        "tools.executor.tools.list": meta,
+        "tools.ledger.accounts": {
+            "input": {},
+            "value": {
+                "accounts": [
+                    { "id": "acct_1", "name": "Checking", "balance": null, "available": "" }
+                ]
+            }
+        }
+    }));
+    owner.ok(&["--catalog", fin_str, "sync"], None);
+
+    let second = owner.ok(&["directory", "overlay"], Some("/nonexistent/executor"));
+    let checking = &second["cards"]["financials:Checking"];
+    assert_eq!(checking["status"], "Synced");
+    assert!(
+        !checking.to_string().contains("$900.00"),
+        "null/blank facts must clear old balance: {checking}"
+    );
+    assert!(
+        !checking.to_string().contains("$850.00"),
+        "null/blank facts must clear old available: {checking}"
+    );
+
+    let savings = &second["cards"]["financials:Savings"];
+    assert_eq!(
+        savings["status"], "Stale",
+        "unseen item on a newer sync must not claim Synced: {savings}"
+    );
+    assert_eq!(savings["tone"], "warn");
+
+    // 3. Manual mapping facts must reject non-scalar objects/arrays even when scalar_only is false.
+    owner.serve(json!({
+        "tools.executor.tools.list": meta,
+        "tools.ledger.accounts": {
+            "input": {},
+            "value": {
+                "accounts": [
+                    { "id": "acct_1", "name": "Checking", "balance": {"nested": 1}, "available": "$10" }
+                ]
+            }
+        }
+    }));
+    let out = owner.run(&["--catalog", fin_str, "sync"], None);
+    assert!(
+        !out.status.success(),
+        "non-scalar object fact should fail sync"
     );
 }
