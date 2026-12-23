@@ -1,0 +1,64 @@
+{
+  "fps": 30,
+  "voice": "Daniel",
+  "rateWpm": 200,
+  "leadInSec": 0.35,
+  "tailPadSec": 0.4,
+  "closingHoldSec": 1.15,
+  "beats": [
+    {
+      "id": "opening-proof",
+      "chapter": "In-place, read-only index",
+      "spoken": "Everyindex is a local, read-only search index for macOS, Linux, and AI agents. Files stay in place, never copied or modified, inside one lightweight SQLite catalog.",
+      "captions": [
+        "Everyindex is a local, read-only search index for macOS, Linux, and AI agents.",
+        "Files stay in place, never copied or modified, inside one SQLite catalog."
+      ]
+    },
+    {
+      "id": "video-search",
+      "chapter": "Search inside video recordings",
+      "spoken": "Remember seeing Ledger 7742 in a recording, but not when? Run eidx search. Multi-frame OCR scans every fifteen-second segment and ranks the exact window in milliseconds.",
+      "captions": [
+        "Remember seeing Ledger 7742 in a recording, but not when?",
+        "Multi-frame OCR scans every 15-second segment and ranks the window in milliseconds."
+      ]
+    },
+    {
+      "id": "bounded-peek",
+      "chapter": "Bounded peek with keyframe",
+      "spoken": "Instead of dumping whole files, eidx peek returns one bounded OCR excerpt and one 512-pixel keyframe. The dashboard appears at seven seconds, while Ledger 7742 at twelve seconds is already captured.",
+      "captions": [
+        "eidx peek returns one bounded OCR excerpt and one 512-pixel keyframe.",
+        "Midpoint frame at 7.5s, plus Ledger 7742 OCR captured at 12s."
+      ]
+    },
+    {
+      "id": "mcp-agents",
+      "chapter": "Three read-only MCP tools",
+      "spoken": "Agents use the same two-stage workflow through eidx mcp serve. Only three tools exist: search, peek, and calibrated Clef triage. Zero tools can edit or delete files.",
+      "captions": [
+        "eidx mcp serve gives agents the same workflow over standard stdio MCP.",
+        "Only three tools exist: search, peek, and triage. Zero tools modify files."
+      ]
+    },
+    {
+      "id": "executor-directory",
+      "chapter": "Executor apps and Directory",
+      "spoken": "Index Executor apps like Drive, Gmail, Linear, and Plaid through confirmed read-only queries. Keep financials in an isolated catalog, then export Directory overlays and card suggestions offline.",
+      "captions": [
+        "Index Drive, Gmail, Linear, and Plaid via confirmed read-only Executor queries.",
+        "Isolate financials in a separate catalog and export Directory overlays offline."
+      ]
+    },
+    {
+      "id": "setup-cross-platform",
+      "chapter": "macOS, Linux, and eidx setup",
+      "spoken": "Set loopback HTTP models in one private config file, automate sync with launchd or systemd, and start safely with eidx setup.",
+      "captions": [
+        "Configure loopback HTTP models in config.toml and automate sync with launchd or systemd.",
+        "Start safely with eidx setup."
+      ]
+    }
+  ]
+}

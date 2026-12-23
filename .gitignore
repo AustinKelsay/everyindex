@@ -36,3 +36,9 @@ target/
 
 # Widescreen guide PDF ships as a GitHub release asset (see RELEASING.md)
 guide/everyindex-guide.pdf
+guides/everyindex-guides.pdf
+
+# Narrated explainer video MP4 and local build intermediates (keep poster, contact sheet, chapters, production.md tracked)
+guides/video/out/*.mp4
+guides/video/work/
+guides/video/assets/narration/*.wav

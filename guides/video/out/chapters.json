@@ -1,0 +1,50 @@
+[
+  {
+    "id": "opening-proof",
+    "title": "In-place, read-only index",
+    "startFrame": 0,
+    "endFrame": 349,
+    "startSec": 0,
+    "endSec": 11.633
+  },
+  {
+    "id": "video-search",
+    "title": "Search inside video recordings",
+    "startFrame": 349,
+    "endFrame": 714,
+    "startSec": 11.633,
+    "endSec": 23.8
+  },
+  {
+    "id": "bounded-peek",
+    "title": "Bounded peek with keyframe",
+    "startFrame": 714,
+    "endFrame": 1150,
+    "startSec": 23.8,
+    "endSec": 38.333
+  },
+  {
+    "id": "mcp-agents",
+    "title": "Three read-only MCP tools",
+    "startFrame": 1150,
+    "endFrame": 1492,
+    "startSec": 38.333,
+    "endSec": 49.733
+  },
+  {
+    "id": "executor-directory",
+    "title": "Executor apps and Directory",
+    "startFrame": 1492,
+    "endFrame": 1859,
+    "startSec": 49.733,
+    "endSec": 61.967
+  },
+  {
+    "id": "setup-cross-platform",
+    "title": "macOS, Linux, and eidx setup",
+    "startFrame": 1859,
+    "endFrame": 2137,
+    "startSec": 61.967,
+    "endSec": 71.233
+  }
+]

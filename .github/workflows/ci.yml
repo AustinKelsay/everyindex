@@ -48,6 +48,10 @@ jobs:
           python3 -m py_compile helpers/warm_socket.py helpers/clipstral/clipstral_embed.py helpers/rerank/rerank.py evals/build_corpus.py evals/hillclimb/*.py
           node --check guide/build.mjs
           node --check guide/src/capture.mjs
+          node --check guides/build.mjs
+          for f in guides/src/*.mjs guides/video/render.mjs guides/video/scripts/*.mjs scripts/validate_sandwich.mjs; do
+            node --check "$f"
+          done
 
       - name: Run hill-climb script tests
         run: python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'
@@ -71,6 +75,31 @@ jobs:
 
       - name: Build release binaries
         run: cargo build --release --all-features --bin eidx --bin eidx-eval
+
+      - name: Run offline retrieval eval suite and validate sandwich contracts
+        run: |
+          mkdir -p evals/results
+          ./target/release/eidx-eval run --suite retrieval --no-baseline --json > evals/results/ci-retrieval.json
+          python3 - <<'PY'
+          import json
+          with open("evals/results/ci-retrieval.json") as fh:
+              d = json.load(fh)
+          sc = d["scorecard"]
+          r = sc["retrieval"]
+          sync_errors = sc["sync"]["sync_errors"]
+          assert not d["hard_gate_blocked"], f"hard_gate_blocked: {d}"
+          assert not d["safety_failed"], f"safety_failed: {d}"
+          assert sync_errors == 0, f"sync_errors: {sync_errors}"
+          assert r["evaluated_queries"] >= 17, f"unexpected evaluated_queries: {r}"
+          assert r["hit_at_1"] == 1.0, f"hit_at_1 dropped: {r['hit_at_1']}"
+          assert r["recall_at_5"] == 1.0, f"recall_at_5 dropped: {r['recall_at_5']}"
+          assert r["negative_false_positives"] == 0, f"negative FPs: {r['negative_false_positives']}"
+          print(
+              f"CI offline retrieval eval PASS: {r['evaluated_queries']}/{r['total_queries']} queries, "
+              f"Hit@1={r['hit_at_1']:.3f}, R@5={r['recall_at_5']:.3f}, neg_fp={r['negative_false_positives']}"
+          )
+          PY
+          node scripts/validate_sandwich.mjs guides/manifest.json evals/scorecard.json
 
       - name: Smoke-test release packaging and install.sh
         run: |

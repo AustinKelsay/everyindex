@@ -13,9 +13,9 @@ On a Mac, connect Calendar and Reminders through EventKit, Mail through Apple Ma
 
 [Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
 
-[![Everyindex v0.9.0 launch film. Open the tour and chapter list.](marketing/out/poster.png)](./guide/GUIDE.md#walkthrough-video)
+[![Everyindex v0.9.0 narrated walkthrough. Open the 7-guide portal and video chapters.](guides/video/out/poster.png)](./guides/README.md#narrated-walkthrough-video)
 
-[78-second tour and chapters](./guide/GUIDE.md#walkthrough-video) · [Contact sheet](./marketing/out/video-contact-sheet.png) · [Interactive guide](./guide/index.html#video) · [Widescreen PDF](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) · [Markdown guide](./guide/GUIDE.md)
+[7-Guide Portal (`guides/index.html`)](./guides/index.html) · [Guides Markdown](./guides/README.md) · [Narrated walkthrough & chapters](./guides/video/production.md) · [Contact sheet](./guides/video/out/contact-sheet.png) · [Eval Report](./evals/report.md)
 
 ## Quick Start
 
@@ -629,19 +629,17 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ---
 
-## Visual Walkthrough & Media
+## Visual Guides & Narrated Walkthrough
 
-The [78-second film](./guide/GUIDE.md#walkthrough-video) has **12 chapters**. Jump to Sarah’s meeting in Raycast at **0:05**, Tailnet discovery at **0:20**, all 12 Sources, Office docs and Markdown vaults at **0:28**, warm MLX search at **0:57** or guided setup at **1:12**. Open the HTML guide locally for playback after rendering.
-
-The **26-page guide** includes 19 annotated examples. Go straight to [Office docs and verified Mail IDs](./guide/GUIDE.md#5-index-office-docs-ebooks-and-verified-mail-ids), [Calendar and Reminders](./guide/GUIDE.md#8-where-did-we-meet-last-week), [warm helpers](./guide/GUIDE.md#11-keep-local-models-ready) or [peer discovery](./guide/GUIDE.md#13-discover-your-tailnet-in-one-step).
+Browse the searchable **[7-Guide Portal](./guides/index.html)** ([Markdown index](./guides/README.md)) and the **71-second narrated walkthrough** (`guides/video/out/everyindex-explainer.mp4`, 6 chapters, captioned, built from real `eidx` CLI and MCP captures).
 
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |
-| Interactive HTML Visual Guide | [guide/index.html](./guide/index.html) | `node guide/build.mjs` (`--capture` to re-run `eidx`) |
-| 16:9 Widescreen PDF Guide (GitHub release asset, not committed) | [everyindex-guide.pdf](https://github.com/AustinKelsay/everyindex/releases/latest/download/everyindex-guide.pdf) | `node guide/build.mjs` |
-| Markdown Guide Companion | [guide/GUIDE.md](./guide/GUIDE.md) | `node guide/build.mjs` |
-| 1080p Walkthrough Video (generated locally, not committed) | `marketing/out/everyindex-explainer.mp4` | `bun marketing/render.ts` |
-| Video Poster, Contact Sheet & Chapters | [poster.png](./marketing/out/poster.png) · [video-contact-sheet.png](./marketing/out/video-contact-sheet.png) · [chapters.json](./marketing/out/chapters.json) | `bun marketing/render.ts` |
+| Searchable 7-Guide Portal + 7 Modular Guides | [guides/index.html](./guides/index.html) · [guides/README.md](./guides/README.md) | `node guides/build.mjs` (`--capture` to re-run `eidx`) |
+| 16:9 Widescreen Guides PDF (gitignored) | `guides/everyindex-guides.pdf` | `node guides/build.mjs` |
+| 1080p Narrated Walkthrough Video (gitignored) | `guides/video/out/everyindex-explainer.mp4` | `node guides/video/render.mjs` |
+| Video Production Handoff, Poster, Contact Sheet & Chapters | [production.md](./guides/video/production.md) · [poster.png](./guides/video/out/poster.png) · [contact-sheet.png](./guides/video/out/contact-sheet.png) · [chapters.json](./guides/video/out/chapters.json) | `node guides/video/render.mjs` |
+| Project Sandwich Contracts | [guides/manifest.json](./guides/manifest.json) · [evals/scorecard.json](./evals/scorecard.json) · [evals/report.md](./evals/report.md) | `node scripts/validate_sandwich.mjs` |
 
 ---
 
