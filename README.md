@@ -631,7 +631,7 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ## Visual Guides & Walkthrough Video
 
-Browse the searchable **[7-Guide Portal](./guides/index.html)** ([Markdown index](./guides/README.md)) and the **66-second product walkthrough** (`guides/video/out/everyindex-explainer.mp4`, 6 chapters, instrumental soundtrack, built from real `eidx` CLI and MCP captures).
+Browse the searchable **[7-Guide Portal](./guides/index.html)** ([Markdown index](./guides/README.md)) and the **63-second product film** (`guides/video/out/everyindex-explainer.mp4`, 7 chapters, instrumental soundtrack, built from real `eidx` CLI and MCP captures).
 
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |

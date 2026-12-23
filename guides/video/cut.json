@@ -9,32 +9,37 @@
     {
       "file": "out/everyindex-explainer.mp4",
       "in": 0,
-      "out": 315
+      "out": 168
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 315,
-      "out": 645
+      "in": 168,
+      "out": 472
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 645,
-      "out": 990
+      "in": 472,
+      "out": 776
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 990,
-      "out": 1320
+      "in": 776,
+      "out": 1066
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 1320,
-      "out": 1680
+      "in": 1066,
+      "out": 1376
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 1680,
-      "out": 1980
+      "in": 1376,
+      "out": 1714
+    },
+    {
+      "file": "out/everyindex-explainer.mp4",
+      "in": 1714,
+      "out": 1886
     }
   ]
 }

@@ -1,61 +1,72 @@
 {
   "fps": 30,
-  "title": "Everyindex Walkthrough (v0.9.0)",
-  "audioStyle": "Minimalist felt piano and soft ambient pad (instrumental, no voiceover)",
-  "beats": [
+  "title": "Everyindex Product Film (v0.9.0)",
+  "audioStyle": "Minimalist felt piano, soft breathing ambient pad, and warm sunrise cadence (instrumental only, zero voiceover)",
+  "scenes": [
     {
-      "id": "opening-proof",
-      "chapter": "In-place, read-only index",
-      "durationSec": 10.5,
-      "captions": [
-        "Everyindex is a local, read-only search index for macOS, Linux, and AI agents.",
-        "Files stay in place, never copied or modified, inside one SQLite catalog."
-      ]
+      "id": "intro",
+      "chapter": "Meet Everyindex",
+      "animFrames": 34,
+      "solidSec": 3.8,
+      "trans": "breath",
+      "transFrames": 20,
+      "sky": "night"
     },
     {
-      "id": "video-search",
-      "chapter": "Search inside video recordings",
-      "durationSec": 11.0,
-      "captions": [
-        "Remember seeing Ledger 7742 in a recording, but not when?",
-        "Multi-frame OCR scans every 15-second segment and ranks the window in milliseconds."
-      ]
+      "id": "branch-search",
+      "chapter": "One Search, Every Source",
+      "animFrames": 56,
+      "solidSec": 7.6,
+      "trans": "iris",
+      "transFrames": 20,
+      "transOrigin": { "x": 1480, "y": 550 },
+      "sky": "night"
     },
     {
-      "id": "bounded-peek",
-      "chapter": "Bounded peek with keyframe",
-      "durationSec": 11.5,
-      "captions": [
-        "eidx peek returns one bounded OCR excerpt and one 512-pixel keyframe.",
-        "Midpoint frame at 7.5s, plus Ledger 7742 OCR captured at 12s."
-      ]
+      "id": "optical-proof",
+      "chapter": "Exact Moments in Video",
+      "animFrames": 62,
+      "solidSec": 7.4,
+      "trans": "drift",
+      "transFrames": 20,
+      "sky": "night"
     },
     {
-      "id": "mcp-agents",
-      "chapter": "Three read-only MCP tools",
-      "durationSec": 11.0,
-      "captions": [
-        "eidx mcp serve gives agents the same workflow over standard stdio MCP.",
-        "Only three tools exist: search, peek, and triage. Zero tools modify files."
-      ]
+      "id": "agent-exchange",
+      "chapter": "Eyes for Your AI Agent",
+      "animFrames": 54,
+      "solidSec": 7.2,
+      "trans": "breath",
+      "transFrames": 20,
+      "sky": "night"
     },
     {
-      "id": "executor-directory",
-      "chapter": "Executor apps and Directory",
-      "durationSec": 12.0,
-      "captions": [
-        "Index Drive, Gmail, Linear, and Plaid via confirmed read-only Executor queries.",
-        "Isolate financials in a separate catalog and export Directory overlays offline."
-      ]
+      "id": "privacy-layers",
+      "chapter": "Read-Only by Design",
+      "animFrames": 58,
+      "solidSec": 7.8,
+      "trans": "handoff",
+      "transFrames": 18,
+      "sky": "night"
     },
     {
-      "id": "setup-cross-platform",
-      "chapter": "macOS, Linux, and eidx setup",
-      "durationSec": 10.0,
-      "captions": [
-        "Configure loopback HTTP models in config.toml and automate sync with launchd or systemd.",
-        "Start safely with eidx setup."
-      ]
+      "id": "world-orbit",
+      "chapter": "Everything Connected",
+      "animFrames": 56,
+      "solidSec": 7.6,
+      "trans": "sunrise",
+      "transFrames": 54,
+      "sky": "night"
+    },
+    {
+      "id": "outro",
+      "chapter": "Start with eidx setup",
+      "animFrames": 28,
+      "solidSec": 4.2,
+      "fadeOutFrames": 18,
+      "trans": null,
+      "transFrames": 0,
+      "sky": "day"
     }
   ]
 }

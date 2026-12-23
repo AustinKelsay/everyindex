@@ -717,7 +717,7 @@ export function buildPdfHtml(data, { guidesDir, altById }) {
         <div class="media"><img src="${b64(v.posterAbs)}" alt="Walkthrough poster"></div>
         <aside class="copy">
           <div class="cp-kicker">Product Walkthrough · ${Math.round(v.duration || 66)}s</div>
-          <h2>Six-chapter product tour</h2>
+          <h2>Seven-chapter product film</h2>
           <div class="cp-body">
             <p>Play the 1080p walkthrough inside <code>guides/index.html</code> with clickable chapter markers and an instrumental soundtrack.</p>
             <p>Editable project and build commands live under <code>guides/video/production.md</code>.</p>

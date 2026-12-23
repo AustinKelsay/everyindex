@@ -1,50 +1,58 @@
 [
   {
-    "id": "opening-proof",
-    "title": "In-place, read-only index",
+    "id": "intro",
+    "title": "Meet Everyindex",
     "startFrame": 0,
-    "endFrame": 315,
+    "endFrame": 168,
     "startSec": 0,
-    "endSec": 10.5
+    "endSec": 5.6
   },
   {
-    "id": "video-search",
-    "title": "Search inside video recordings",
-    "startFrame": 315,
-    "endFrame": 645,
-    "startSec": 10.5,
-    "endSec": 21.5
+    "id": "branch-search",
+    "title": "One Search, Every Source",
+    "startFrame": 168,
+    "endFrame": 472,
+    "startSec": 5.6,
+    "endSec": 15.733
   },
   {
-    "id": "bounded-peek",
-    "title": "Bounded peek with keyframe",
-    "startFrame": 645,
-    "endFrame": 990,
-    "startSec": 21.5,
-    "endSec": 33
+    "id": "optical-proof",
+    "title": "Exact Moments in Video",
+    "startFrame": 472,
+    "endFrame": 776,
+    "startSec": 15.733,
+    "endSec": 25.867
   },
   {
-    "id": "mcp-agents",
-    "title": "Three read-only MCP tools",
-    "startFrame": 990,
-    "endFrame": 1320,
-    "startSec": 33,
-    "endSec": 44
+    "id": "agent-exchange",
+    "title": "Eyes for Your AI Agent",
+    "startFrame": 776,
+    "endFrame": 1066,
+    "startSec": 25.867,
+    "endSec": 35.533
   },
   {
-    "id": "executor-directory",
-    "title": "Executor apps and Directory",
-    "startFrame": 1320,
-    "endFrame": 1680,
-    "startSec": 44,
-    "endSec": 56
+    "id": "privacy-layers",
+    "title": "Read-Only by Design",
+    "startFrame": 1066,
+    "endFrame": 1376,
+    "startSec": 35.533,
+    "endSec": 45.867
   },
   {
-    "id": "setup-cross-platform",
-    "title": "macOS, Linux, and eidx setup",
-    "startFrame": 1680,
-    "endFrame": 1980,
-    "startSec": 56,
-    "endSec": 66
+    "id": "world-orbit",
+    "title": "Everything Connected",
+    "startFrame": 1376,
+    "endFrame": 1714,
+    "startSec": 45.867,
+    "endSec": 57.133
+  },
+  {
+    "id": "outro",
+    "title": "Start with eidx setup",
+    "startFrame": 1714,
+    "endFrame": 1886,
+    "startSec": 57.133,
+    "endSec": 62.867
   }
 ]

@@ -8,16 +8,17 @@ Open the interactive searchable portal at [`index.html`](index.html), or jump di
 
 [![Everyindex walkthrough poster](video/out/poster.png)](video/out/poster.png)
 
-The 66-second walkthrough (`guides/video/out/everyindex-explainer.mp4`, 5.4 MB) is built from real `eidx` CLI and MCP captures with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
+The 63-second walkthrough (`guides/video/out/everyindex-explainer.mp4`, 7.5 MB) is built from real `eidx` CLI and MCP captures with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
 
 | Time | Chapter |
 | --- | --- |
-| 0:00 | In-place, read-only index |
-| 0:11 | Search inside video recordings |
-| 0:22 | Bounded peek with keyframe |
-| 0:33 | Three read-only MCP tools |
-| 0:44 | Executor apps and Directory |
-| 0:56 | macOS, Linux, and eidx setup |
+| 0:00 | Meet Everyindex |
+| 0:06 | One Search, Every Source |
+| 0:16 | Exact Moments in Video |
+| 0:26 | Eyes for Your AI Agent |
+| 0:36 | Read-Only by Design |
+| 0:46 | Everything Connected |
+| 0:57 | Start with eidx setup |
 
 ## The 7 Modular Guides
 
