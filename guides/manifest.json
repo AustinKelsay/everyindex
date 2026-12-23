@@ -1,12 +1,17 @@
 {
   "schema": 1,
   "project": "everyindex",
-  "commit": "f0ce0548de2e9578fb0735afb45b0adf3c5b44b5",
-  "builtAt": "2026-12-23T21:23:00Z",
+  "commit": "c92ed824462bf4721a70ef16a4ed1cd3a3f09e86",
+  "builtAt": "2026-12-23T22:10:36Z",
   "qaPassed": true,
-  "formats": ["web", "markdown", "pdf", "video"],
+  "formats": [
+    "web",
+    "markdown",
+    "pdf",
+    "video"
+  ],
   "guideCount": 7,
   "entry": "guides/index.html",
   "video": "guides/video/out/everyindex-explainer.mp4",
-  "summary": "Searchable 7-guide modular portal, 20 real-capture annotated plates, 16:9 widescreen PDF, and 71-second narrated 1080p walkthrough from isolated synthetic eidx v0.9.0 captures."
+  "summary": "7 guides \u00b7 66s instrumental video"
 }

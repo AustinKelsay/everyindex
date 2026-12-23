@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "everyindex",
-  "commit": "f0ce0548de2e9578fb0735afb45b0adf3c5b44b5",
-  "evaluatedAt": "2026-12-23T21:23:00Z",
+  "commit": "c92ed824462bf4721a70ef16a4ed1cd3a3f09e86",
+  "evaluatedAt": "2026-12-23T22:10:36Z",
   "status": "pass",
   "summary": "Offline CI retrieval (17/23 queries) and full local Clipstral MLX + Whisper retrieval (23/23 queries) passed on synthetic corpus everyindex-synthetic-v1 with 0 sync errors, 1.000 Hit@1/Recall@5/MRR, and 0/3 negative false positives. Ollama Clef and live Pi Agent suites were not run (Ollama unavailable locally).",
   "environment": "everyindex-synthetic-v1-macos-apple-silicon",
@@ -11,21 +11,66 @@
     "failed": 0
   },
   "metrics": [
-    ["offline_evaluated_queries", "17/23"],
-    ["offline_hit@1", 1.0],
-    ["offline_recall@5", 1.0],
-    ["offline_p95_ms", 1.21],
-    ["full_evaluated_queries", "23/23"],
-    ["full_hit@1", 1.0],
-    ["full_recall@5", 1.0],
-    ["full_mrr", 1.0],
-    ["non_self_hit@1", 1.0],
-    ["segment_match_accuracy", 1.0],
-    ["segment_temporal_iou", 0.812],
-    ["negative_false_positive_rate", 0.0],
-    ["full_p50_ms", 7.67],
-    ["full_p95_ms", 48.49],
-    ["hillclimb_unit_tests", "42/42"]
+    [
+      "offline_evaluated_queries",
+      "17/23"
+    ],
+    [
+      "offline_hit@1",
+      1.0
+    ],
+    [
+      "offline_recall@5",
+      1.0
+    ],
+    [
+      "offline_p95_ms",
+      1.21
+    ],
+    [
+      "full_evaluated_queries",
+      "23/23"
+    ],
+    [
+      "full_hit@1",
+      1.0
+    ],
+    [
+      "full_recall@5",
+      1.0
+    ],
+    [
+      "full_mrr",
+      1.0
+    ],
+    [
+      "non_self_hit@1",
+      1.0
+    ],
+    [
+      "segment_match_accuracy",
+      1.0
+    ],
+    [
+      "segment_temporal_iou",
+      0.812
+    ],
+    [
+      "negative_false_positive_rate",
+      0.0
+    ],
+    [
+      "full_p50_ms",
+      7.67
+    ],
+    [
+      "full_p95_ms",
+      48.49
+    ],
+    [
+      "hillclimb_unit_tests",
+      "42/42"
+    ]
   ],
   "reportPath": "evals/report.md"
 }
