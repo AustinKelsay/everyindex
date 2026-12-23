@@ -110,7 +110,7 @@ impl DirectoryOverlay {
     }
 }
 
-fn now_utc_rfc3339() -> String {
+pub(super) fn now_utc_rfc3339() -> String {
     OffsetDateTime::now_utc()
         .replace_nanosecond(0)
         .unwrap_or_else(|_| OffsetDateTime::now_utc())
@@ -118,7 +118,7 @@ fn now_utc_rfc3339() -> String {
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
 }
 
-fn now_epoch_ms() -> i64 {
+pub(super) fn now_epoch_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -257,7 +257,7 @@ fn eval_binding(
     }
 }
 
-fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+pub(super) fn has_table(conn: &Connection, name: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
         [name],

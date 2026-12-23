@@ -31,10 +31,13 @@ Order is flexible—each connector lives in [`executor-apps`](https://github.com
   - **Privacy invariant:** Credentials, tokens, and live balances stay strictly inside Executor + a dedicated local fenced Catalog (`~/.local/share/everyindex/financials.sqlite`) excluded from general MCP and peer serving; never expose live financial data to cloud models.
 - **Subscriptions / Access (optional follow-on):** Read-only plan and renewal metadata for tracked subscriptions and AI providers where APIs exist, keeping all credentials inside Executor.
 
-### 3. Discovery Handoff without a Second Inbox
+### 3. Discovery Handoff without a Second Inbox (Shipped)
 
 - Directory stays a curated visual map, not an inbox.
-- Add `eidx directory suggest` (or equivalent read-only export) that detects newly indexed high-signal items worth promoting into Directory (new repos, tools, accounts, or skills) and emits minimal Directory v1 card suggestions (`id`, `title`, `path`, `alsoIn`, `summary`, `fields`, `links`) routed to the existing **Universal Inbox** (`#inbox` → GTD Clarify) rather than auto-creating cards in Directory.
+- `eidx directory suggest` scans the local Catalog in read-only mode for high-signal unbound candidates (`skill`, `repo`, `account`, and opt-in `source`), deduplicates against `directory-cards.json` and an optional Directory v1 `--inventory`, and emits:
+  - `--format inbox`: compact Markdown bullets ready to route through the **Universal Inbox** (`#inbox` → GTD Clarify) rather than auto-creating cards in Directory,
+  - `--format directory-v1`: portable Directory v1 JSON (`{ version: 1, cards, decks: [] }`) passing Directory's `store.js` validator for "Add only new items", and
+  - `--format json` (default): full report with read-only `executorRef` and `overlayBinding` hints.
 - Keep `executorRef` informational/read-only on Directory cards until an explicit decision is made to enable actions from Directory.
 
 ### 4. Parked / Future Services

@@ -139,6 +139,24 @@ Create a private local binding file at `~/.config/everyindex/directory-cards.jso
 - **Honest freshness:** Cards report `Synced` / `live` within the stale threshold, `Stale` / `warn` once older than `--stale-after-secs` (or a per-card `stale_after_secs`) or if a mapping without an exact total omitted the Item on a newer Sync, and `Offline` / `offline` when the Catalog, Source, or active Item is absent. When a mapped Item becomes stale or its observed facts turn null/empty on Sync, its stored facts are cleared so stale balances or metrics are never served.
 - **Dedicated private Catalogs (financials):** Any card entry may specify `"catalog": "~/.local/share/everyindex/financials.sqlite"` so sensitive financial Sources (Plaid, LND, watch-only Bitcoin) live in a separate local Catalog excluded from general `eidx mcp serve` and Tailnet peer serving while `eidx directory overlay` still merges them locally in read-only mode.
 
+## Directory card suggestions (`eidx directory suggest`)
+
+Directory stays a curated map, not a second inbox. `eidx directory suggest` scans the local SQLite Catalog in read-only mode (no network calls, no Catalog writes, no mutations to Directory) to spot newly indexed high-signal items not yet in Directory (`skill`, `repo`, `account`, and opt-in `source`):
+
+```bash
+# Compact Markdown bullets for Universal Inbox (#inbox -> Clarify)
+eidx directory suggest --inventory ~/Desktop/Projects/Directory/data/inventory.json --format inbox
+
+# Portable Directory v1 JSON ready for Directory's "Import & export -> Add only new items"
+eidx directory suggest --inventory ~/Desktop/Projects/Directory/data/inventory.json --format directory-v1
+
+# Full JSON report (default) including read-only executorRef and directory-cards.json binding hints
+eidx directory suggest --kind repo --kind skill --since-secs 604800 --limit 25
+```
+
+- Already-bound items in `~/.config/everyindex/directory-cards.json` and existing cards in `--inventory` (matched by ID, title, or link) are skipped automatically.
+- Keep financial suggestions private by pointing `--catalog ~/.local/share/everyindex/financials.sqlite` inside your local privacy fence rather than running against the general Agent-facing Catalog.
+
 ### Privacy and changes
 
 Use a plain mapping name with letters, digits, underscores or hyphens. Keep the file private and credentials in Executor. Everyindex reads mappings from the Everyindex configuration directory on every Sync. The Source root includes the mapping name, a hash of the mapping, the installed app ID, and the reviewed deployment ID (`@dpl_...`). Item locators add a hash of the row ID. The selected text is stored locally and can appear in Matches and Peek.

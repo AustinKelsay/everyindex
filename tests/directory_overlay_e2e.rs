@@ -456,3 +456,438 @@ fn directory_overlay_clears_null_facts_flags_unseen_items_and_reads_private_cata
         "non-scalar object fact should fail sync"
     );
 }
+
+#[test]
+fn directory_suggest_emits_valid_v1_cards_and_inbox_handoff_without_duplicates_or_writes() {
+    let owner = Owner::new();
+
+    // 1. Offline fail-soft when Catalog does not exist: must NOT create catalog.sqlite.
+    let empty_report = owner.ok(&["directory", "suggest"], Some("/nonexistent/executor"));
+    assert_eq!(empty_report["totalCandidates"], 0);
+    assert_eq!(empty_report["suggestions"], json!([]));
+    assert!(
+        !owner
+            .0
+            .path()
+            .join(".local/share/everyindex/catalog.sqlite")
+            .exists(),
+        "read-only suggest must not create the Catalog"
+    );
+
+    // 2. Index a local skills folder containing one real skill and one ignored build artifact.
+    let skills_root = owner.0.path().join("skills");
+    fs::create_dir_all(skills_root.join("code-review")).unwrap();
+    fs::write(
+        skills_root.join("code-review/SKILL.md"),
+        "---\nname: code-review\ndescription: \"Review branch changes against specs.\"\n---\n# Code Review\nDetails.\n",
+    )
+    .unwrap();
+    fs::create_dir_all(skills_root.join("target/ignored-skill")).unwrap();
+    fs::write(
+        skills_root.join("target/ignored-skill/SKILL.md"),
+        "---\nname: ignored-skill\ndescription: Should be ignored\n---\n",
+    )
+    .unwrap();
+    owner.ok(
+        &[
+            "source",
+            "add",
+            skills_root.to_str().unwrap(),
+            "--name",
+            "local-skills",
+        ],
+        None,
+    );
+
+    // 3. Index synthetic Executor sources:
+    //    - github-repos (2 repos, one already curated in inventory.json by link)
+    //    - github-issues (must NEVER be suggested as a repo)
+    //    - ledger accounts (2 accounts with structured facts, one already bound in directory-cards.json)
+    let bin = owner.0.path().join("executor");
+    fs::write(
+        &bin,
+        r#"#!/usr/bin/env python3
+import json, pathlib, sys
+root = pathlib.Path(__file__).parent
+for line in sys.stdin:
+    req = json.loads(line)
+    def send(value):
+        print(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':value}), flush=True)
+    if req['method'] == 'initialize':
+        send({'protocolVersion':'2025-03-26','capabilities':{'tools':{}}})
+        continue
+    if req['method'] == 'notifications/initialized':
+        continue
+    call = req['params']['arguments']['calls']
+    path = call['path']
+    if path == 'tools.executor.appManagement.list':
+        case = {'input':{}, 'value':[
+            {'slug':'github','id':'app_gh','activeDeployment':'dpl_gh','copiedFrom':{'name':'@sample/github'}},
+            {'slug':'plaid-readonly','id':'app_plaid','activeDeployment':'dpl_plaid','copiedFrom':{'name':'@sample/plaid'}}
+        ]}
+    else:
+        responses = json.loads((root/'responses').read_text())
+        case = responses[path]
+        if isinstance(case, list):
+            matched = next((i for i, c in enumerate(case) if c['input'] == call['input']), 0)
+            case = case.pop(matched)
+    assert call['input'] == case['input'], f"{call['input']} != {case['input']}"
+    result = {'path':path,'ok':'error' not in case, **case}
+    reply = {'status':'completed','execution':{'ok':True,'value':result}}
+    send({'content':[{'type':'text','text':json.dumps(reply)}]})
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+
+    owner.write_mapping(
+        "github-repos",
+        json!({
+            "app": "github",
+            "tool": "repos",
+            "items": "/repos",
+            "id": "/id",
+            "fields": ["/full_name", "/description", "/html_url"],
+            "total": "/total"
+        }),
+    );
+    owner.write_mapping(
+        "github-issues",
+        json!({
+            "app": "github",
+            "tool": "issues",
+            "items": "/issues",
+            "id": "/id",
+            "fields": ["/title", "/html_url"],
+            "total": "/total"
+        }),
+    );
+    owner.write_mapping(
+        "plaid-accounts",
+        json!({
+            "app": "plaid-readonly",
+            "tool": "accounts",
+            "items": "/accounts",
+            "id": "/id",
+            "fields": ["/name"],
+            "facts": {
+                "Balance": "/balance",
+                "Available": "/available"
+            },
+            "total": "/total"
+        }),
+    );
+
+    owner.serve(json!({
+        "tools.executor.tools.list": [
+            {
+                "input": {"query": {"app": "app_gh"}},
+                "value": {
+                    "items": [
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "repos", "readOnly": true, "kindConfirmed": true},
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "issues", "readOnly": true, "kindConfirmed": true}
+                    ],
+                    "next": null
+                }
+            },
+            {
+                "input": {"query": {"app": "app_gh"}},
+                "value": {
+                    "items": [
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "repos", "readOnly": true, "kindConfirmed": true},
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "issues", "readOnly": true, "kindConfirmed": true}
+                    ],
+                    "next": null
+                }
+            },
+            {
+                "input": {"query": {"app": "app_plaid"}},
+                "value": {
+                    "items": [
+                        {"app": "app_plaid", "deployment": "dpl_plaid", "name": "accounts", "readOnly": true, "kindConfirmed": true}
+                    ],
+                    "next": null
+                }
+            }
+        ],
+        "tools.github.repos": {
+            "input": {},
+            "value": {
+                "repos": [
+                    {
+                        "id": 101,
+                        "full_name": "sample/existing-app",
+                        "description": "Already tracked in Directory.",
+                        "html_url": "https://github.com/sample/existing-app"
+                    },
+                    {
+                        "id": 102,
+                        "full_name": "sample/new-toolkit",
+                        "description": "Brand new CLI toolkit.",
+                        "html_url": "https://github.com/sample/new-toolkit"
+                    }
+                ],
+                "total": 2
+            }
+        },
+        "tools.github.issues": {
+            "input": {},
+            "value": {
+                "issues": [
+                    {
+                        "id": 999,
+                        "title": "Fix flaky button",
+                        "html_url": "https://github.com/sample/new-toolkit/issues/999"
+                    }
+                ],
+                "total": 1
+            }
+        },
+        "tools[\"plaid-readonly\"].accounts": {
+            "input": {},
+            "value": {
+                "accounts": [
+                    {"id": "acct_bound", "name": "Checking", "balance": "$1,000.00", "available": "$950.00"},
+                    {"id": "acct_new", "name": "Reserve Card", "balance": "$250.00", "available": "$4,750.00"}
+                ],
+                "total": 2
+            }
+        }
+    }));
+
+    owner.ok(
+        &["source", "add", "--kind", "executor", "map/github-repos"],
+        None,
+    );
+    owner.ok(
+        &["source", "add", "--kind", "executor", "map/github-issues"],
+        None,
+    );
+    owner.ok(
+        &["source", "add", "--kind", "executor", "map/plaid-accounts"],
+        None,
+    );
+
+    // Re-populate one-shot tool metadata replies for sync.
+    owner.serve(json!({
+        "tools.executor.tools.list": [
+            {
+                "input": {"query": {"app": "app_gh"}},
+                "value": {
+                    "items": [
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "repos", "readOnly": true, "kindConfirmed": true},
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "issues", "readOnly": true, "kindConfirmed": true}
+                    ],
+                    "next": null
+                }
+            },
+            {
+                "input": {"query": {"app": "app_gh"}},
+                "value": {
+                    "items": [
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "repos", "readOnly": true, "kindConfirmed": true},
+                        {"app": "app_gh", "deployment": "dpl_gh", "name": "issues", "readOnly": true, "kindConfirmed": true}
+                    ],
+                    "next": null
+                }
+            },
+            {
+                "input": {"query": {"app": "app_plaid"}},
+                "value": {
+                    "items": [
+                        {"app": "app_plaid", "deployment": "dpl_plaid", "name": "accounts", "readOnly": true, "kindConfirmed": true}
+                    ],
+                    "next": null
+                }
+            }
+        ],
+        "tools.github.repos": {
+            "input": {},
+            "value": {
+                "repos": [
+                    {
+                        "id": 101,
+                        "full_name": "sample/existing-app",
+                        "description": "Already tracked in Directory.",
+                        "html_url": "https://github.com/sample/existing-app"
+                    },
+                    {
+                        "id": 102,
+                        "full_name": "sample/new-toolkit",
+                        "description": "Brand new CLI toolkit.",
+                        "html_url": "https://github.com/sample/new-toolkit"
+                    }
+                ],
+                "total": 2
+            }
+        },
+        "tools.github.issues": {
+            "input": {},
+            "value": {
+                "issues": [
+                    {
+                        "id": 999,
+                        "title": "Fix flaky button",
+                        "html_url": "https://github.com/sample/new-toolkit/issues/999"
+                    }
+                ],
+                "total": 1
+            }
+        },
+        "tools[\"plaid-readonly\"].accounts": {
+            "input": {},
+            "value": {
+                "accounts": [
+                    {"id": "acct_bound", "name": "Checking", "balance": "$1,000.00", "available": "$950.00"},
+                    {"id": "acct_new", "name": "Reserve Card", "balance": "$250.00", "available": "$4,750.00"}
+                ],
+                "total": 2
+            }
+        }
+    }));
+    owner.ok(&["sync"], None);
+
+    // 4. Write existing directory-cards.json (binding acct_bound) and Directory inventory.json (having existing-app by URL).
+    let cfg_dir = owner.0.path().join(".config/everyindex");
+    fs::write(
+        cfg_dir.join("directory-cards.json"),
+        json!({
+            "cards": {
+                "financials:Checking": {
+                    "kind": "executor_item",
+                    "source": "plaid-accounts",
+                    "external_id": "acct_bound",
+                    "fields": ["Balance", "Available"]
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let inv_path = owner.0.path().join("inventory.json");
+    fs::write(
+        &inv_path,
+        json!({
+            "version": 1,
+            "cards": [
+                {
+                    "id": "projects:ExistingApp",
+                    "title": "Existing App",
+                    "links": [["GitHub", "https://github.com/sample/existing-app"]]
+                }
+            ],
+            "decks": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 5. Run `eidx directory suggest` completely offline!
+    let report = owner.ok(
+        &[
+            "directory",
+            "suggest",
+            "--inventory",
+            inv_path.to_str().unwrap(),
+        ],
+        Some("/nonexistent/executor"),
+    );
+    let suggestions = report["suggestions"].as_array().unwrap();
+    let ids: Vec<&str> = suggestions
+        .iter()
+        .map(|s| s["card"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(report["totalCandidates"], 3, "{report}");
+    assert_eq!(report["truncated"], false);
+    assert!(ids.contains(&"skill:code-review"), "{ids:?}");
+    assert!(ids.contains(&"repo:sample-new-toolkit"), "{ids:?}");
+    assert!(ids.contains(&"account:plaid-readonly:acct-new"), "{ids:?}");
+    // Already-bound account, already-curated repo (by link), ignored target/ skill, and GitHub issue are all excluded!
+    assert!(!report.to_string().contains("existing-app"), "{report}");
+    assert!(!report.to_string().contains("acct_bound"), "{report}");
+    assert!(!report.to_string().contains("ignored-skill"), "{report}");
+    assert!(!report.to_string().contains("Fix flaky button"), "{report}");
+
+    // Verify read-only executorRef + overlayBinding hint on repo and account suggestions.
+    let repo_s = suggestions
+        .iter()
+        .find(|s| s["card"]["id"] == "repo:sample-new-toolkit")
+        .unwrap();
+    assert_eq!(repo_s["executorRef"], "github:102");
+    assert_eq!(
+        repo_s["card"]["links"],
+        json!([["Repository", "https://github.com/sample/new-toolkit"]])
+    );
+    let acct_s = suggestions
+        .iter()
+        .find(|s| s["card"]["id"] == "account:plaid-readonly:acct-new")
+        .unwrap();
+    assert_eq!(acct_s["card"]["path"], json!(["Financials", "Accounts"]));
+    assert_eq!(acct_s["overlayBinding"]["kind"], "executor_item");
+    assert_eq!(acct_s["overlayBinding"]["external_id"], "acct_new");
+
+    // 6. `--format directory-v1` emits a valid portable Directory v1 JSON document.
+    let v1 = owner.ok(
+        &[
+            "directory",
+            "suggest",
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--format",
+            "directory-v1",
+        ],
+        Some("/nonexistent/executor"),
+    );
+    assert_eq!(v1["version"], 1);
+    assert_eq!(v1["decks"], json!([]));
+    let cards = v1["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 3);
+    for card in cards {
+        assert!(!card["id"].as_str().unwrap().trim().is_empty());
+        assert!(!card["title"].as_str().unwrap().trim().is_empty());
+        let path = card["path"].as_array().unwrap();
+        assert!(!path.is_empty());
+        assert!(path.iter().all(|seg| !seg.as_str().unwrap().contains('/')));
+        for k in [
+            "summary", "source", "status", "observed", "keywords", "image", "notes",
+        ] {
+            assert!(card[k].is_string(), "missing string {k} on {card}");
+        }
+        assert!(card["fields"].is_array());
+        assert!(card["links"].is_array());
+        assert!(card["related"].is_array());
+    }
+
+    // 7. `--format inbox` emits compact Markdown bullets ready for Universal Inbox (#inbox -> Clarify).
+    let inbox_out = owner.run(
+        &[
+            "directory",
+            "suggest",
+            "--inventory",
+            inv_path.to_str().unwrap(),
+            "--format",
+            "inbox",
+            "--limit",
+            "2",
+        ],
+        Some("/nonexistent/executor"),
+    );
+    assert!(inbox_out.status.success());
+    let md = String::from_utf8(inbox_out.stdout).unwrap();
+    assert!(md.contains("## Directory card suggestions (2)"), "{md}");
+    assert!(md.contains("Showing 2 of 3 candidates"), "{md}");
+
+    // 8. Opt-in `--kind source` suggests unbound synced Sources cleanly.
+    let src_report = owner.ok(
+        &["directory", "suggest", "--kind", "source"],
+        Some("/nonexistent/executor"),
+    );
+    let src_ids: Vec<&str> = src_report["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["card"]["id"].as_str().unwrap())
+        .collect();
+    assert!(src_ids.contains(&"source:github-repos"), "{src_ids:?}");
+    assert!(src_ids.contains(&"source:local-skills"), "{src_ids:?}");
+}
