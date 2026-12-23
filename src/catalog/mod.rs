@@ -28,6 +28,7 @@
 
 mod backfill;
 mod directory;
+mod directory_suggest;
 mod interpretations;
 pub(crate) mod items;
 mod maintenance;
@@ -43,6 +44,12 @@ mod types;
 
 pub use directory::{
     DirectoryCardBinding, DirectoryCardMap, DirectoryOverlay, DirectoryOverlayCard,
+};
+pub use directory_suggest::{
+    DEFAULT_SUGGEST_LIMIT, DirectoryExistingIndex, DirectoryInventorySnapshot,
+    DirectoryOverlayBindingHint, DirectorySuggestOptions, DirectorySuggestReport,
+    DirectorySuggestion, DirectorySuggestionKind, DirectoryV1Card, DirectoryV1Document,
+    MAX_SUGGEST_LIMIT,
 };
 pub use maintenance::{CompactReport, SourceStats};
 pub use schema::CURRENT_SCHEMA_VERSION;
