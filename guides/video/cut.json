@@ -4,37 +4,37 @@
     1080
   ],
   "fps": 30,
-  "audio": "work/master-audio.wav",
+  "audio": "work/master-mix.wav",
   "shots": [
     {
       "file": "out/everyindex-explainer.mp4",
       "in": 0,
-      "out": 349
+      "out": 315
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 349,
-      "out": 714
+      "in": 315,
+      "out": 645
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 714,
-      "out": 1150
+      "in": 645,
+      "out": 990
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 1150,
-      "out": 1492
+      "in": 990,
+      "out": 1320
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 1492,
-      "out": 1859
+      "in": 1320,
+      "out": 1680
     },
     {
       "file": "out/everyindex-explainer.mp4",
-      "in": 1859,
-      "out": 2137
+      "in": 1680,
+      "out": 1980
     }
   ]
 }

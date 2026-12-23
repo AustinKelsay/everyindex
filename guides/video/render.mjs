@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Deterministic narrated explainer video renderer for EveryIndex.
+// Deterministic instrumental walkthrough video renderer for EveryIndex.
 // Follows video-production/references/html-capture.md:
-//   - Spoken narration timed FIRST (guides/video/scripts/build_narration.mjs)
+//   - Instrumental felt-piano & ambient pad audio timed to comfortable reading pace (guides/video/scripts/build_audio.mjs)
+//   - Zero TTS / zero synthesized voiceover
 //   - Ardia via CHROME_BIN="$HOME/.local/bin/ardia-automation"
 //   - Fresh browser page per scene (zero leaked timers/textures/font state)
 //   - Explicit window.setProgress(t) frame stepping (shotrec lossless PNGs)
@@ -12,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchArdia } from '../src/chrome.mjs';
-import { buildNarrationAndMix } from './scripts/build_narration.mjs';
+import { buildTimelineAndAudio } from './scripts/build_audio.mjs';
 
 const VIDEO_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.join(VIDEO_DIR, 'assets');
@@ -244,8 +245,8 @@ function commonProgressScript(beat, totalFrames) {
     const BEAT_FRAMES = ${beat.frames};
     const TOTAL_FRAMES = ${totalFrames};
     const CAPTIONS = ${JSON.stringify(beat.captions)};
-    const SPEECH_START = ${beat.speechStartOffsetSec / (beat.frames / 30)};
-    const SPEECH_END = ${(beat.speechStartOffsetSec + beat.speechDurationSec) / (beat.frames / 30)};
+    const CAP_START = 0.04;
+    const CAP_END = 0.94;
 
     function clamp01(v) { return Math.max(0, Math.min(1, v)); }
     function easeOut(v) { const x = clamp01(v); return 1 - Math.pow(1 - x, 3); }
@@ -257,11 +258,11 @@ function commonProgressScript(beat, totalFrames) {
 
       const capEl = document.getElementById('caption-box');
       if (capEl && CAPTIONS.length) {
-        const span = Math.max(0.05, SPEECH_END - SPEECH_START);
-        const rel = clamp01((t - SPEECH_START) / span);
+        const span = Math.max(0.05, CAP_END - CAP_START);
+        const rel = clamp01((t - CAP_START) / span);
         const idx = Math.min(CAPTIONS.length - 1, Math.floor(rel * CAPTIONS.length));
         capEl.textContent = CAPTIONS[idx];
-        const fadeIn = clamp01((t - Math.max(0, SPEECH_START - 0.04)) / 0.05);
+        const fadeIn = clamp01(t / 0.05);
         const fadeOut = clamp01((1.0 - t) / 0.05);
         capEl.style.opacity = String(Math.min(fadeIn, Math.max(0.85, fadeOut)));
       }
@@ -785,7 +786,7 @@ ${sceneBaseCss()}
 <body>
   <div class="poster-wrap">
     <div>
-      <div class="eyebrow">${MARK_SVG}<span>Everyindex v${esc(evidence.version)} · Narrated Walkthrough</span></div>
+      <div class="eyebrow">${MARK_SVG}<span>Everyindex v${esc(evidence.version)} · Product Walkthrough</span></div>
       <div class="poster-title">Find it the way you remember it.</div>
       <p class="poster-sub">Local, private, read-only multimodal search across macOS, Linux, connected apps, and MCP agents.</p>
       <div class="poster-meta">
@@ -848,8 +849,8 @@ async function main() {
   fs.mkdirSync(WORK_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
-  console.log('[1/6] Timing spoken narration and mastering -16.0 LUFS audio mix ...');
-  const plan = buildNarrationAndMix({ useExisting: args.has('--use-existing-stems') });
+  console.log('[1/6] Building chapter timeline and mastering -16.0 LUFS instrumental soundtrack ...');
+  const plan = buildTimelineAndAudio();
   console.log(
     `  total=${plan.totalFrames} frames (${plan.durationSec}s @ ${plan.fps} fps), ` +
     `LUFS=${plan.loudness?.integratedLufs}, LRA=${plan.loudness?.lraLu}, TP=${plan.loudness?.truePeakDbtp} dBTP`,

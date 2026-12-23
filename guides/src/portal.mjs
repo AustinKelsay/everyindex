@@ -130,20 +130,20 @@ export function buildPortalHtml(data) {
     <section class="section" id="video">
       <div class="sec-head">
         <div>
-          <div class="eyebrow">Narrated walkthrough · 1080p</div>
-          <h2>The ${Math.round(v.duration || 71)}-second product tour</h2>
+          <div class="eyebrow">Product walkthrough · 1080p</div>
+          <h2>The ${Math.round(v.duration || 66)}-second product tour</h2>
         </div>
-        <div class="sec-meta">${v.chapters.length} chapters · real <code>eidx</code> CLI &amp; MCP capture · captioned</div>
+        <div class="sec-meta">${v.chapters.length} chapters · real <code>eidx</code> CLI &amp; MCP capture · ambient soundtrack</div>
       </div>
       <div class="video-panel panel">
         <div class="video-grid">
           <div class="player-wrap">
-            <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Everyindex narrated walkthrough video"></video>
+            <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Everyindex product walkthrough video"></video>
             <div class="video-missing" id="video-missing" hidden>
               ${v.poster ? `<img src="${esc(v.poster)}" alt="Everyindex walkthrough video poster" width="1920" height="1080">` : ''}
               <div class="vm-banner" role="status">
                 <strong>Video MP4 not built on this checkout.</strong>
-                <span>The narrated 1080p MP4${v.sizeNote ? ` (${esc(v.sizeNote)})` : ''} is gitignored. Render locally with <code>${esc(v.renderCmd)}</code>${v.sheet ? `, or inspect the tracked <a href="${esc(v.sheet)}">contact sheet</a>` : ''}.</span>
+                <span>The 1080p walkthrough MP4${v.sizeNote ? ` (${esc(v.sizeNote)})` : ''} is gitignored. Render locally with <code>${esc(v.renderCmd)}</code>${v.sheet ? `, or inspect the tracked <a href="${esc(v.sheet)}">contact sheet</a>` : ''}.</span>
               </div>
             </div>
           </div>
@@ -371,7 +371,7 @@ ${THEME_BIND_SCRIPT}
     filterGuides();
   }));
 
-  // Embedded narrated walkthrough video with clickable chapters & missing-MP4 fallback.
+  // Embedded product walkthrough video with clickable chapters & missing-MP4 fallback.
   const vid = document.getElementById('guide-video');
   const missing = document.getElementById('video-missing');
   let vidFailed = false;
@@ -422,12 +422,12 @@ export function buildPortalMarkdown(data) {
     '',
     `> ${data.capturedNote}`,
     '',
-    '## Narrated Walkthrough Video',
+    '## Walkthrough Video',
     '',
   ];
-  if (v.poster) L.push(`[![Everyindex narrated walkthrough poster](${v.poster})](${v.poster})`, '');
+  if (v.poster) L.push(`[![Everyindex walkthrough poster](${v.poster})](${v.poster})`, '');
   L.push(
-    `The ${Math.round(v.duration || 71)}-second narrated walkthrough (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) is built from real \`eidx\` CLI and MCP captures and gitignored; render locally with \`${v.renderCmd}\`. See [\`video/production.md\`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).`,
+    `The ${Math.round(v.duration || 66)}-second walkthrough (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) is built from real \`eidx\` CLI and MCP captures with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with \`${v.renderCmd}\`. See [\`video/production.md\`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).`,
     '',
     '| Time | Chapter |',
     '| --- | --- |',
@@ -712,14 +712,14 @@ export function buildPdfHtml(data, { guidesDir, altById }) {
 
   for (const e of entries) {
     if (e.kind === 'video') {
-      pages.push(chrome(e.page, 'Narrated Walkthrough · 1080p', `
+      pages.push(chrome(e.page, 'Product Walkthrough · 1080p', `
       <div class="split">
         <div class="media"><img src="${b64(v.posterAbs)}" alt="Walkthrough poster"></div>
         <aside class="copy">
-          <div class="cp-kicker">Narrated Walkthrough · ${Math.round(v.duration || 71)}s</div>
+          <div class="cp-kicker">Product Walkthrough · ${Math.round(v.duration || 66)}s</div>
           <h2>Six-chapter product tour</h2>
           <div class="cp-body">
-            <p>Play the narrated, captioned 1080p walkthrough inside <code>guides/index.html</code> with clickable chapter markers.</p>
+            <p>Play the 1080p walkthrough inside <code>guides/index.html</code> with clickable chapter markers and an instrumental soundtrack.</p>
             <p>Editable project and build commands live under <code>guides/video/production.md</code>.</p>
           </div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>

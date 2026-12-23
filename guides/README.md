@@ -4,20 +4,20 @@ Open the interactive searchable portal at [`index.html`](index.html), or jump di
 
 > Captured live with `eidx 0.9.0` on 2026-12-23 across isolated synthetic Catalogs (`evals/corpus/`, `evals/seed_scenarios.py`, loopback Tailnet peer, and offline synthetic Executor/Directory fixtures). Verified 0 source files copied and 0 modified. Clef triage probabilities carry forward the verified synthetic corpus capture from `guide/captures/session.json`.
 
-## Narrated Walkthrough Video
+## Walkthrough Video
 
-[![Everyindex narrated walkthrough poster](video/out/poster.png)](video/out/poster.png)
+[![Everyindex walkthrough poster](video/out/poster.png)](video/out/poster.png)
 
-The 71-second narrated walkthrough (`guides/video/out/everyindex-explainer.mp4`, 5.7 MB) is built from real `eidx` CLI and MCP captures and gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
+The 66-second walkthrough (`guides/video/out/everyindex-explainer.mp4`, 5.4 MB) is built from real `eidx` CLI and MCP captures with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
 
 | Time | Chapter |
 | --- | --- |
 | 0:00 | In-place, read-only index |
-| 0:12 | Search inside video recordings |
-| 0:24 | Bounded peek with keyframe |
-| 0:38 | Three read-only MCP tools |
-| 0:50 | Executor apps and Directory |
-| 1:02 | macOS, Linux, and eidx setup |
+| 0:11 | Search inside video recordings |
+| 0:22 | Bounded peek with keyframe |
+| 0:33 | Three read-only MCP tools |
+| 0:44 | Executor apps and Directory |
+| 0:56 | macOS, Linux, and eidx setup |
 
 ## The 7 Modular Guides
 

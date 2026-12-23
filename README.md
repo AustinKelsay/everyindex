@@ -629,15 +629,15 @@ See [evals/README.md](./evals/README.md) for full options including `--private-a
 
 ---
 
-## Visual Guides & Narrated Walkthrough
+## Visual Guides & Walkthrough Video
 
-Browse the searchable **[7-Guide Portal](./guides/index.html)** ([Markdown index](./guides/README.md)) and the **71-second narrated walkthrough** (`guides/video/out/everyindex-explainer.mp4`, 6 chapters, captioned, built from real `eidx` CLI and MCP captures).
+Browse the searchable **[7-Guide Portal](./guides/index.html)** ([Markdown index](./guides/README.md)) and the **66-second product walkthrough** (`guides/video/out/everyindex-explainer.mp4`, 6 chapters, instrumental soundtrack, built from real `eidx` CLI and MCP captures).
 
 | Artifact | Path | Rebuild Command |
 | --- | --- | --- |
 | Searchable 7-Guide Portal + 7 Modular Guides | [guides/index.html](./guides/index.html) · [guides/README.md](./guides/README.md) | `node guides/build.mjs` (`--capture` to re-run `eidx`) |
 | 16:9 Widescreen Guides PDF (gitignored) | `guides/everyindex-guides.pdf` | `node guides/build.mjs` |
-| 1080p Narrated Walkthrough Video (gitignored) | `guides/video/out/everyindex-explainer.mp4` | `node guides/video/render.mjs` |
+| 1080p Walkthrough Video (gitignored) | `guides/video/out/everyindex-explainer.mp4` | `node guides/video/render.mjs` |
 | Video Production Handoff, Poster, Contact Sheet & Chapters | [production.md](./guides/video/production.md) · [poster.png](./guides/video/out/poster.png) · [contact-sheet.png](./guides/video/out/contact-sheet.png) · [chapters.json](./guides/video/out/chapters.json) | `node guides/video/render.mjs` |
 | Project Sandwich Contracts | [guides/manifest.json](./guides/manifest.json) · [evals/scorecard.json](./evals/scorecard.json) · [evals/report.md](./evals/report.md) | `node scripts/validate_sandwich.mjs` |
 
