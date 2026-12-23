@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "everyindex",
-  "commit": "7872829699bea6b2bb76c711d4d211f7d7a621b5",
-  "builtAt": "2026-12-23T23:07:55Z",
+  "commit": "711d8e9c9633bcab560b143cd253da5935703412",
+  "builtAt": "2026-12-23T23:27:44Z",
   "qaPassed": true,
   "formats": [
     "html",
