@@ -332,22 +332,22 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
     <article class="step" id="step-2">
       <div class="step-media">
         <button class="zoom" type="button" data-src="../annotated/06-bounded-peek.png" data-cap="02.2 Locate a video slide and peek its keyframe + transcript" aria-label="Enlarge Locate a video slide and peek its keyframe + transcript">
-          <img src="../annotated/06-bounded-peek.png" loading="lazy" width="1440" height="900" alt="Multi-frame OCR captures Ledger 7742 at 12 seconds inside the 0-15s Segment, while eidx peek returns the bounded OCR excerpt, 512x320 keyframe, and transcript.">
+          <img src="../annotated/06-bounded-peek.png" loading="lazy" width="1440" height="900" alt="Multi-frame OCR matches Aurora Billing Ledger 7742 across video Segments, while eidx peek returns the bounded OCR excerpt, 960x600 Segment 2 keyframe, and transcript.">
           <span class="zoom-tag">Enlarge plate</span>
         </button>
       </div>
       <div class="step-copy">
         <div class="eyebrow">Step 2 of 5</div>
         <h2>Locate a video slide and peek its keyframe + transcript</h2>
-        <p>Video Items split into 15-second <strong>Segments</strong>. With <code>video-ocr-v3</code>, local OCR scans early, middle, and late frames per Segment and deduplicates repeated lines so a slide appearing at 12 s is indexed inside <code>#0-15000</code> even when the 7.5 s midpoint keyframe shows an earlier view.</p><p><code>eidx peek &lt;locator&gt; --keyframe</code> returns the bounded OCR excerpt and one 512 px JPEG frame (<code>--transcript</code> returns a timestamped speech window).</p>
-        <ul class="facts"><li><strong>Captured Segment</strong><span>213 OCR characters and one 11.3 KB keyframe at 7500 ms.</span></li><li><strong>Bounded output</strong><span>Excerpts default to 1,000 chars (<code>--offset</code> pages forward); keyframes default to 512 px.</span></li></ul>
+        <p>Video Items split into 15-second <strong>Segments</strong>. With <code>video-ocr-v3</code>, local OCR scans early, middle, and late frames per Segment and deduplicates repeated lines so slides are matched across the exact 15-second windows where they appear.</p><p><code>eidx peek &lt;locator&gt; --keyframe</code> returns the bounded OCR excerpt and one representative JPEG frame (<code>--keyframe-max-dim</code> up to 1024 px; <code>--transcript</code> returns a timestamped speech window).</p>
+        <ul class="facts"><li><strong>Captured Segment</strong><span>211 OCR characters and one 36.0 KB keyframe (960×600) at 22500 ms.</span></li><li><strong>Bounded output</strong><span>Excerpts default to 1,000 chars (<code>--offset</code> pages forward); keyframes default to 512 px and clamp at 1,024 px.</span></li></ul>
 
         <div class="cli panel">
           <div class="cli-head"><span>Commands</span><button class="copy" type="button" data-copy="eidx --no-semantic --no-rerank search &quot;ledger 7742&quot; --kind video --limit 2
-eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 --keyframe --keyframe-max-dim 960
 eidx peek ~/&quot;Movies/Recordings/telegram_voice_export.mp4#0-4482&quot; --transcript">Copy</button></div>
           <pre><code>eidx --no-semantic --no-rerank search &quot;ledger 7742&quot; --kind video --limit 2
-eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 --keyframe --keyframe-max-dim 960
 eidx peek ~/&quot;Movies/Recordings/telegram_voice_export.mp4#0-4482&quot; --transcript</code></pre>
         </div>
       </div>

@@ -8,17 +8,17 @@ Open the interactive searchable portal at [`index.html`](index.html), or jump di
 
 [![Everyindex walkthrough poster](video/out/poster.png)](video/out/poster.png)
 
-The 63-second walkthrough (`guides/video/out/everyindex-explainer.mp4`, 7.5 MB) is built from real `eidx` CLI and MCP captures with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
+The 55-second product tour (`guides/video/out/everyindex-explainer.mp4`, 8.7 MB) combines captured `eidx` proofs with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
 
 | Time | Chapter |
 | --- | --- |
 | 0:00 | Meet Everyindex |
-| 0:06 | One Search, Every Source |
-| 0:16 | Exact Moments in Video |
-| 0:26 | Eyes for Your AI Agent |
-| 0:36 | Read-Only by Design |
-| 0:46 | Everything Connected |
-| 0:57 | Start with eidx setup |
+| 0:04 | Ask the Way You Remember |
+| 0:14 | Inside Your Recordings |
+| 0:23 | Eyes for Your AI Agent |
+| 0:32 | Read-Only by Design |
+| 0:40 | Everything Connected |
+| 0:49 | Start with eidx setup |
 
 ## The 7 Modular Guides
 

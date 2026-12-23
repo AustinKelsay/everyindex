@@ -527,14 +527,17 @@ export function captureSearchExamples({ run, json, steps, scrub, outDir }) {
     throw new Error('[capture] missing unified reranker check');
   }
   run('search_ocr', 'eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2');
-  const segLoc = '~/Movies/Recordings/product_demo_clip.mp4#0-15000';
+  const segLoc = '~/Movies/Recordings/product_demo_clip.mp4#15000-30000';
   if (!steps.search_ocr.out.includes(segLoc)) {
-    throw new Error('[capture] late slide missing from the first Segment');
+    throw new Error('[capture] Segment 2 (#15000-30000) missing from video search');
   }
-  run('peek_keyframe', `eidx peek ${segLoc} --keyframe`);
-  const kf = json('peek_keyframe_json', `eidx --json peek ${segLoc} --keyframe`);
+  run('peek_keyframe', `eidx peek ${segLoc} --keyframe --keyframe-max-dim 960`);
+  const kf = json('peek_keyframe_json', `eidx --json peek ${segLoc} --keyframe --keyframe-max-dim 960`);
   if (!kf.excerpts.some((e) => e.kind === 'ocr' && /LEDGER 7742/i.test(e.text))) {
-    throw new Error('[capture] first Segment OCR missed the ledger at 12 s');
+    throw new Error('[capture] Segment 2 OCR missed Aurora Billing Ledger 7742');
+  }
+  if (kf.keyframe.timestamp_ms !== 22500) {
+    throw new Error(`[capture] expected Segment 2 midpoint keyframe at 22500ms, got ${kf.keyframe.timestamp_ms}`);
   }
   fs.writeFileSync(path.join(outDir, 'keyframe.jpg'), Buffer.from(kf.keyframe.data_base64, 'base64'));
   return { ...kf.keyframe, data_base64: undefined, locator: scrub(kf.segment.timestamp_locator) };
@@ -890,13 +893,13 @@ export async function runCapture({ repo, outDir, videoAssetsDir }) {
     const homeRel = (loc) => '~/"' + path.relative(H, loc) + '"';
     if (tr) run('peek_transcript', `eidx peek ${homeRel(tr.locator)} --transcript`);
 
-    // Real MCP tools/call capture (search + peek over JSON-RPC stdio) for the narrated video + MCP guide.
+    // Real MCP tools/call capture (search + peek over JSON-RPC stdio) for the product film + MCP guide.
     const mcpCallRaw = run(
       'mcp_call_ledger',
       `eidx --no-semantic --no-rerank mcp serve 2>/dev/null <<'EOF'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"ledger 7742","kinds":["video"],"limit":2}}}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"peek","arguments":{"locator":"${path.join(H, 'Movies/Recordings/product_demo_clip.mp4#0-15000')}","views":["ocr","keyframe"],"max_chars":260}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"peek","arguments":{"locator":"${path.join(H, 'Movies/Recordings/product_demo_clip.mp4#15000-30000')}","views":["ocr","keyframe"],"max_chars":260,"keyframe_max_dim":960}}}
 EOF`,
       { shell: true, hidden: true },
     );
@@ -1078,6 +1081,7 @@ EOF`,
     if (videoAssetsDir) {
       fs.mkdirSync(videoAssetsDir, { recursive: true });
       fs.copyFileSync(path.join(outDir, 'keyframe.jpg'), path.join(videoAssetsDir, 'keyframe.jpg'));
+      fs.copyFileSync(path.join(repo, 'evals/corpus/photos/ocean_lighthouse_art.png'), path.join(videoAssetsDir, 'lighthouse.png'));
       const evidence = {
         capturedOn: session.capturedOn,
         version: session.facts.version,
@@ -1091,6 +1095,11 @@ EOF`,
         },
         status: steps.status,
         searchOcr: steps.search_ocr,
+        searchVisual: steps.search_visual,
+        raycast: steps.raycast,
+        calendarSearch: steps.calendar_search,
+        mailSearch: steps.mail_search,
+        memoSearch: steps.memo_search,
         peekKeyframe: steps.peek_keyframe,
         keyframe: session.keyframe,
         mcpServe: steps.mcp_serve,

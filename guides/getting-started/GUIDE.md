@@ -26,14 +26,14 @@ eidx config show
 
 ## 2. Register Sources and verify in-place Sync
 
-![eidx source add registers 4 Sources in place, first sync indexes 25 Items, idle sync skips all 25 in 18 ms with 0 copied and 0 modified.](../annotated/02-sources-and-sync.png)
+![eidx source add registers 4 Sources in place, first sync indexes 25 Items, idle sync skips all 25 in 24 ms with 0 copied and 0 modified.](../annotated/02-sources-and-sync.png)
 
 `eidx source add` registers a folder or app Store as a **Source**. Running `eidx sync` executes local Interpreters incrementally and caches completed stages in `interpreter_runs` so idle Sync passes skip unchanged Items in milliseconds.
 
 In this isolated synthetic capture, SHA-1 + mtime checks before and after Sync confirmed **0 files copied and 0 files modified** across all registered Source folders.
 
-- **First sync:** 25 Items across 4 Sources in 9.2 s.
-- **Idle sync:** 25 skipped, updated=0 in 18 ms.
+- **First sync:** 25 Items across 4 Sources in 8.4 s.
+- **Idle sync:** 25 skipped, updated=0 in 24 ms.
 - **In-place proof:** 0 copied, 0 modified. One 4.3 MB SQLite Catalog.
 
 > **Exclude noisy trees:** Everyindex skips `node_modules`, `__pycache__`, `CACHEDIR.TAG` caches (like Cargo `target/`), and `.eidxignore` automatically. Add per-Source globs with `eidx source exclude <NAME> --add "dist/"`.

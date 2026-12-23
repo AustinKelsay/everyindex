@@ -25,18 +25,18 @@ eidx --visual search --image ~/Pictures/Art/sunset_mountain_landscape.png --limi
 
 ## 2. Locate a video slide and peek its keyframe + transcript
 
-![Multi-frame OCR captures Ledger 7742 at 12 seconds inside the 0-15s Segment, while eidx peek returns the bounded OCR excerpt, 512x320 keyframe, and transcript.](../annotated/06-bounded-peek.png)
+![Multi-frame OCR matches Aurora Billing Ledger 7742 across video Segments, while eidx peek returns the bounded OCR excerpt, 960x600 Segment 2 keyframe, and transcript.](../annotated/06-bounded-peek.png)
 
-Video Items split into 15-second **Segments**. With `video-ocr-v3`, local OCR scans early, middle, and late frames per Segment and deduplicates repeated lines so a slide appearing at 12 s is indexed inside `#0-15000` even when the 7.5 s midpoint keyframe shows an earlier view.
+Video Items split into 15-second **Segments**. With `video-ocr-v3`, local OCR scans early, middle, and late frames per Segment and deduplicates repeated lines so slides are matched across the exact 15-second windows where they appear.
 
-`eidx peek <locator> --keyframe` returns the bounded OCR excerpt and one 512 px JPEG frame (`--transcript` returns a timestamped speech window).
+`eidx peek <locator> --keyframe` returns the bounded OCR excerpt and one representative JPEG frame (`--keyframe-max-dim` up to 1024 px; `--transcript` returns a timestamped speech window).
 
-- **Captured Segment:** 213 OCR characters and one 11.3 KB keyframe at 7500 ms.
-- **Bounded output:** Excerpts default to 1,000 chars (`--offset` pages forward); keyframes default to 512 px.
+- **Captured Segment:** 211 OCR characters and one 36.0 KB keyframe (960×600) at 22500 ms.
+- **Bounded output:** Excerpts default to 1,000 chars (`--offset` pages forward); keyframes default to 512 px and clamp at 1,024 px.
 
 ```bash
 eidx --no-semantic --no-rerank search "ledger 7742" --kind video --limit 2
-eidx peek ~/Movies/Recordings/product_demo_clip.mp4#0-15000 --keyframe
+eidx peek ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 --keyframe --keyframe-max-dim 960
 eidx peek ~/"Movies/Recordings/telegram_voice_export.mp4#0-4482" --transcript
 ```
 

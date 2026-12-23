@@ -5,16 +5,20 @@
  * Design note
  *   Main idea:      Find anything you already have (files, recordings, apps, AI agents)
  *                   in one private, read-only local index that never touches your files.
- *   User situation: Remembering one specific slide from a past recording or doc without
- *                   knowing which folder, app, or timestamp it lived in.
- *   Signature:      branch (one question -> 4 everyday sources -> 1 hit in 11 ms),
- *                   optical timeline scrub + real keyframe lift, agent chat exchange with
- *                   inline thumbnail, concentric privacy layers, 5-node connected orbit,
- *                   and a Night-to-Day "First Light" sunrise into the closing card.
- *   Transitions:    breath -> iris (from answer card) -> drift -> breath -> handoff -> sunrise.
- *   Sound mood:     Minimalist felt piano + velvety breathing pad + sunrise Lydian bloom
+ *   User situation: Searching naturally across Calendar meetings, text-free photos, and
+ *                   screen recordings without remembering which folder or timestamp held it.
+ *   Motion craft:   100% live 30fps progressive multi-stage scenes (zero frozen -loop 1 holds),
+ *                   real EveryIndex product proofs (Quick Search bar, real ocean_lighthouse_art.png
+ *                   visual match, real 960x600 Segment 2 Aurora Billing Ledger 7742 slide, real
+ *                   read-only MCP exchange), overlapping live incoming transitions with focal
+ *                   continuity (never compositing a blank t=0 frame), mobile-legible typography
+ *                   with >=150px clear bottom safe zone above native <video> controls, and a
+ *                   pixel-locked Night-to-Day "First Light" sunrise into the closing card.
+ *   Sound mood:     Warm felt piano, soft cello bass, subtle muted marimba pulse, beat-synced
+ *                   reveal chimes, airy transition swells, and F Lydian sunrise bloom
  *                   (-16.0 LUFS, instrumental only, zero TTS voiceover).
  */
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,9 +40,12 @@ const esc = (s) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-// Allow only <strong>...</strong> inside concise unboxed bottom takeaway lines.
 function richText(s) {
   return esc(s).replace(/&lt;strong&gt;(.*?)&lt;\/strong&gt;/g, '<strong>$1</strong>');
+}
+
+function sha256File(p) {
+  return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
 function execOrThrow(cmd, argv, opts = {}) {
@@ -59,7 +66,7 @@ const LOSSLESS_ARGS = [
   '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
 ];
 
-const MARK_SVG_DARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+const MARK_SVG_DARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="58" height="58" aria-hidden="true">
   <rect width="64" height="64" rx="16" fill="#14231d" stroke="#8fd4a4" stroke-width="2.2"/>
   <g fill="#8fd4a4">
     <path d="M14 15h38l-5.5 9H8.5zm0 13h30l-5.5 9H8.5zm0 13h21l-5.5 9H8.5z"/>
@@ -67,7 +74,7 @@ const MARK_SVG_DARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 6
   </g>
 </svg>`;
 
-const MARK_SVG_LIGHT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+const MARK_SVG_LIGHT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="58" height="58" aria-hidden="true">
   <rect width="64" height="64" rx="16" fill="#172820" stroke="#3c6e4e" stroke-width="2.2"/>
   <g fill="#9ed8b0">
     <path d="M14 15h38l-5.5 9H8.5zm0 13h30l-5.5 9H8.5zm0 13h21l-5.5 9H8.5z"/>
@@ -77,8 +84,7 @@ const MARK_SVG_LIGHT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 
 
 // =========================================================================
 // 1. Pixel-Locked Atmospheric Twilight & Morning Horizon Backdrops
-//    Both share the EXACT same ridge silhouette paths so `sunrise` relights
-//    the landscape seamlessly with zero horizon shift.
+//    Identical ridge silhouettes so `sunrise` relights seamlessly with zero shift.
 // =========================================================================
 const RIDGE_BACK =
   'M0,742 C240,688 460,672 720,708 C980,744 1210,674 1480,686 C1680,694 1810,722 1920,708 L1920,1080 L0,1080 Z';
@@ -94,11 +100,11 @@ function deterministicStars() {
     return seed / 4294967296;
   };
   let out = '';
-  for (let i = 0; i < 68; i++) {
+  for (let i = 0; i < 72; i++) {
     const x = (rand() * 1900 + 10).toFixed(1);
     const y = (rand() * 540 + 14).toFixed(1);
-    const r = (0.7 + rand() * 1.45).toFixed(2);
-    const op = (0.14 + rand() * 0.42).toFixed(2);
+    const r = (0.7 + rand() * 1.5).toFixed(2);
+    const op = (0.16 + rand() * 0.44).toFixed(2);
     out += `<circle cx="${x}" cy="${y}" r="${r}" fill="#e9f4ed" opacity="${op}"/>`;
   }
   return out;
@@ -167,12 +173,12 @@ function backdropHtml(mode = 'night') {
           <stop offset="100%" stop-color="#0a1416"/>
         </linearGradient>
         <radialGradient id="auroraGlow" cx="50%" cy="66%" r="58%">
-          <stop offset="0%" stop-color="#6cb88c" stop-opacity="0.22"/>
-          <stop offset="48%" stop-color="#3c7d6b" stop-opacity="0.10"/>
+          <stop offset="0%" stop-color="#6cb88c" stop-opacity="0.24"/>
+          <stop offset="48%" stop-color="#3c7d6b" stop-opacity="0.11"/>
           <stop offset="100%" stop-color="#14272a" stop-opacity="0"/>
         </radialGradient>
         <radialGradient id="upperMist" cx="76%" cy="18%" r="42%">
-          <stop offset="0%" stop-color="#6fa6c7" stop-opacity="0.10"/>
+          <stop offset="0%" stop-color="#6fa6c7" stop-opacity="0.11"/>
           <stop offset="100%" stop-color="#070e12" stop-opacity="0"/>
         </radialGradient>
         <linearGradient id="nBack" x1="0" y1="0" x2="0" y2="1">
@@ -189,7 +195,7 @@ function backdropHtml(mode = 'night') {
         </linearGradient>
         <linearGradient id="nMist" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#8fd4a4" stop-opacity="0"/>
-          <stop offset="50%" stop-color="#8fd4a4" stop-opacity="0.08"/>
+          <stop offset="50%" stop-color="#8fd4a4" stop-opacity="0.09"/>
           <stop offset="100%" stop-color="#8fd4a4" stop-opacity="0"/>
         </linearGradient>
       </defs>
@@ -206,7 +212,8 @@ function backdropHtml(mode = 'night') {
 }
 
 // =========================================================================
-// 2. Shared Scene Shell & Motion Helpers (inspired by finite-guides base.cjs)
+// 2. Shared Scene Shell & Motion Helpers
+//    Bottom padding 150px keeps all takeaways clear of native <video controls>.
 // =========================================================================
 const MOTION_HELPERS_JS = `
   function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
@@ -217,8 +224,8 @@ const MOTION_HELPERS_JS = `
   function show(id, e, dy = 18) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.style.opacity = e.toFixed(4);
-    el.style.transform = 'translateY(' + ((1 - e) * dy).toFixed(2) + 'px)';
+    el.style.opacity = clamp(e, 0, 1).toFixed(4);
+    el.style.transform = 'translateY(' + ((1 - clamp(e, 0, 1)) * dy).toFixed(2) + 'px)';
   }
   function fadeEl(id, e) {
     const el = document.getElementById(id);
@@ -231,6 +238,10 @@ const MOTION_HELPERS_JS = `
     el.style.strokeDasharray = len.toFixed(2);
     el.style.strokeDashoffset = ((1 - clamp(e, 0, 1)) * len).toFixed(2);
   }
+  function typed(str, p) {
+    const n = Math.round(clamp(p, 0, 1) * str.length);
+    return str.slice(0, n);
+  }
 `;
 
 function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' }) {
@@ -240,16 +251,16 @@ function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' 
       --body-sans: "SF Pro Text", "Avenir Next", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
       --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
       --ink: ${day ? '#152019' : '#f4f8f5'};
-      --soft: ${day ? '#3f5247' : '#b7c8be'};
-      --muted: ${day ? '#5b6f63' : '#859b90'};
-      --accent: ${day ? '#366848' : '#8fd4a4'};
-      --accent-hi: ${day ? '#285538' : '#b8e8c6'};
-      --amber: #e6bf72;
-      --card-bg: ${day ? 'rgba(255, 255, 255, 0.90)' : 'rgba(16, 25, 24, 0.86)'};
-      --card-hi: ${day ? 'rgba(255, 255, 255, 0.96)' : 'rgba(22, 34, 32, 0.92)'};
-      --border: ${day ? 'rgba(42, 74, 54, 0.18)' : 'rgba(210, 236, 220, 0.20)'};
-      --border-hi: ${day ? 'rgba(54, 104, 72, 0.44)' : 'rgba(143, 212, 164, 0.50)'};
-      --shadow: ${day ? '0 30px 76px rgba(24, 48, 34, 0.16)' : '0 30px 80px rgba(0, 0, 0, 0.48)'};
+      --soft: ${day ? '#3f5247' : '#c0d1c7'};
+      --muted: ${day ? '#556b5e' : '#8ea59a'};
+      --accent: ${day ? '#2f6342' : '#8fd4a4'};
+      --accent-hi: ${day ? '#214d32' : '#b8ebd0'};
+      --amber: #f0c975;
+      --card-bg: ${day ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 24, 24, 0.88)'};
+      --card-hi: ${day ? 'rgba(255, 255, 255, 0.97)' : 'rgba(20, 33, 31, 0.94)'};
+      --border: ${day ? 'rgba(42, 74, 54, 0.20)' : 'rgba(210, 236, 220, 0.22)'};
+      --border-hi: ${day ? 'rgba(54, 104, 72, 0.48)' : 'rgba(143, 212, 164, 0.56)'};
+      --shadow: ${day ? '0 30px 76px rgba(24, 48, 34, 0.16)' : '0 28px 76px rgba(0, 0, 0, 0.52)'};
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -261,25 +272,26 @@ function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' 
     }
     body {
       display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      padding: 44px 76px 38px;
+      align-items: center; justify-content: flex-start;
+      padding: 46px 76px 150px;
     }
     .sc {
       width: 100%; height: 100%;
       display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      gap: 28px;
+      align-items: center; justify-content: space-between;
+      gap: 20px;
     }
-    .hdr { text-align: center; max-width: 1420px; }
+    .sc.centered { justify-content: center; gap: 26px; }
+    .hdr { text-align: center; max-width: 1520px; flex: none; }
     .ey {
       font-family: var(--mono);
-      font-size: 16.5px; font-weight: 600;
+      font-size: 18px; font-weight: 700;
       letter-spacing: 0.19em; text-transform: uppercase;
-      color: var(--accent); margin-bottom: 10px;
+      color: var(--accent); margin-bottom: 8px;
     }
     .h1 {
       font-size: 58px; font-weight: 700;
-      letter-spacing: -0.032em; line-height: 1.08;
+      letter-spacing: -0.032em; line-height: 1.07;
       color: var(--ink);
     }
     .glass {
@@ -290,16 +302,17 @@ function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' 
       backdrop-filter: blur(22px);
     }
     .foot {
-      position: relative; z-index: 4;
+      position: relative; z-index: 4; flex: none;
       font-family: var(--body-sans);
-      font-size: 24px; font-weight: 500;
-      color: ${day ? '#2d3f34' : '#dce8e0'};
-      text-align: center; max-width: 1480px; line-height: 1.35;
+      font-size: 26px; font-weight: 500;
+      color: ${day ? '#25382d' : '#e6f2ea'};
+      text-align: center; max-width: 1520px; line-height: 1.3;
+      text-shadow: ${day ? 'none' : '0 2px 14px rgba(0, 0, 0, 0.55)'};
     }
     .foot strong { color: var(--accent-hi); font-weight: 700; }
     .rule {
-      width: 58px; height: 2px;
-      background: rgba(143, 212, 164, 0.56);
+      width: 64px; height: 2.5px;
+      background: rgba(143, 212, 164, 0.65);
       transform-origin: center center;
     }
     ${extraCss}
@@ -316,280 +329,427 @@ function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' 
 }
 
 // =========================================================================
-// 3. The 7 Distinct Signature Scenes (User-First, Zero Plumbing Clutter)
+// 3. The 7 Continuous-Motion Signature Scenes
+//    Every scene starts visibly at t=0 (never blank sky!) and sustains rich
+//    continuous 30fps living motion through t=1.
 // =========================================================================
 function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
-  const kfUri = `data:image/jpeg;base64,${fs.readFileSync(path.join(ASSETS_DIR, 'keyframe.jpg')).toString('base64')}`;
+  const kfPath = path.join(ASSETS_DIR, 'keyframe.jpg');
+  const lhPath = path.join(ASSETS_DIR, 'lighthouse.png');
+  const kfUri = `data:image/jpeg;base64,${fs.readFileSync(kfPath).toString('base64')}`;
+  const lhUri = `data:image/png;base64,${fs.readFileSync(lhPath).toString('base64')}`;
   const searchMs = evidence.searchOcr?.ms ?? 11;
+  const calMs = evidence.calendarSearch?.ms ?? 12;
+  const kfW = evidence.keyframe?.width ?? 960;
+  const kfH = evidence.keyframe?.height ?? 600;
+  const kfKb = ((evidence.keyframe?.byte_len ?? 36841) / 1024).toFixed(1);
+  const kfSec = ((evidence.keyframe?.timestamp_ms ?? 22500) / 1000).toFixed(1);
 
   // -----------------------------------------------------------------------
-  // Scene 1: Intro — Floating frosted glass hero card on twilight horizon
+  // Scene 1: Intro — Floating Frosted Glass Hero Card + Luminous Edge Sweep
   // -----------------------------------------------------------------------
   const intro = sceneShell({
     bgUri: bgNightUri,
     extraCss: `
       .hero-card {
-        width: 1120px; padding: 66px 76px 58px;
+        position: relative; overflow: hidden;
+        width: 1180px; padding: 66px 80px 58px;
         text-align: center;
         display: flex; flex-direction: column; align-items: center; gap: 22px;
-        border-color: rgba(143, 212, 164, 0.28);
+        border-color: rgba(143, 212, 164, 0.34);
+      }
+      .sheen {
+        position: absolute; top: 0; left: -30%; width: 45%; height: 3px;
+        background: linear-gradient(90deg, transparent, #b8ebd0, #f0c975, transparent);
+        opacity: 0.9; pointer-events: none;
       }
       .mark-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
       .brand-kicker {
-        font-family: var(--mono); font-size: 16px; font-weight: 600;
+        font-family: var(--mono); font-size: 18px; font-weight: 700;
         letter-spacing: 0.24em; color: var(--accent); text-transform: uppercase;
       }
       .hero-title {
-        font-size: 62px; font-weight: 700; letter-spacing: -0.036em; line-height: 1.06;
+        font-size: 68px; font-weight: 700; letter-spacing: -0.036em; line-height: 1.05;
         color: #f8fbf9; text-wrap: balance;
       }
       .hero-sub {
-        font-family: var(--body-sans); font-size: 26px; font-weight: 400;
-        color: var(--soft); line-height: 1.42; max-width: 740px; text-wrap: balance;
+        font-family: var(--body-sans); font-size: 28px; font-weight: 400;
+        color: var(--soft); line-height: 1.4; max-width: 820px; text-wrap: balance;
       }
       .hero-foot {
         margin-top: 6px;
-        font-family: var(--mono); font-size: 16px; color: var(--muted);
+        font-family: var(--mono); font-size: 18px; font-weight: 600; color: var(--accent-hi);
         letter-spacing: 0.08em;
       }
     `,
     body: `
-      <div class="sc">
+      <div class="sc centered">
         <div class="glass hero-card" id="card">
+          <div class="sheen" id="sheen"></div>
           <div class="mark-wrap" id="mark">
             ${MARK_SVG_DARK}
             <div class="brand-kicker">EVERYINDEX</div>
           </div>
           <div class="rule" id="rule"></div>
           <div class="hero-title" id="title">Find anything you already have.</div>
-          <div class="hero-sub" id="sub">One private local index across your files, recordings, apps, and AI agents.</div>
-          <div class="hero-foot" id="meta">macOS &amp; Linux · Read-only · Always local</div>
+          <div class="hero-sub" id="sub">Files, recordings, apps, and AI agents — one private local index.</div>
+          <div class="hero-foot" id="meta">macOS &amp; Linux · Read-only · Indexed locally</div>
         </div>
       </div>
     `,
     script: `
-      const cE = easeOutQuart(subT(t, 0.00, 0.42));
+      // Start visibly at t=0 (never blank sky) and continue living elevation + edge sheen through t=1.
+      const cE = 0.30 + 0.70 * easeOutQuart(subT(t, 0.00, 0.26));
+      const driftScale = 0.985 + 0.015 * easeOutCubic(subT(t, 0.00, 0.35)) + 0.012 * t;
       const card = document.getElementById('card');
       card.style.opacity = cE.toFixed(4);
-      card.style.transform = 'translateY(' + ((1 - cE) * 26).toFixed(2) + 'px) scale(' + (0.97 + 0.03 * cE).toFixed(4) + ')';
-      show('mark', easeOutCubic(subT(t, 0.10, 0.46)), 14);
-      const rE = easeOutCubic(subT(t, 0.22, 0.56));
+      card.style.transform = 'translateY(' + ((1 - cE) * 18 - t * 6).toFixed(2) + 'px) scale(' + driftScale.toFixed(4) + ')';
+      show('mark', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.24)), 10);
+      const rE = 0.25 + 0.75 * easeOutCubic(subT(t, 0.06, 0.32));
       document.getElementById('rule').style.transform = 'scaleX(' + rE.toFixed(4) + ')';
       document.getElementById('rule').style.opacity = rE.toFixed(4);
-      show('title', easeOutQuart(subT(t, 0.26, 0.68)), 18);
-      show('sub', easeOutCubic(subT(t, 0.42, 0.80)), 14);
-      show('meta', easeOutCubic(subT(t, 0.58, 0.92)), 10);
+      show('title', 0.25 + 0.75 * easeOutQuart(subT(t, 0.10, 0.42)), 14);
+      show('sub', easeOutCubic(subT(t, 0.24, 0.56)), 12);
+      show('meta', easeOutCubic(subT(t, 0.38, 0.70)), 10);
+      const sheenX = -40 + t * 175;
+      document.getElementById('sheen').style.left = sheenX.toFixed(2) + '%';
     `,
   });
 
   // -----------------------------------------------------------------------
-  // Scene 2: Branch — One human question -> 4 everyday sources -> 1 answer
+  // Scene 2: Everyday Quick Search — Real Product UI + 3 Everyday User Queries
+  //          Beat 1: Calendar meeting ("meetings with Sarah last week")
+  //          Beat 2: Text-free photo visual match (REAL ocean_lighthouse_art.png)
+  //          Beat 3: Screen recording match ("ledger 7742" -> Segment 2 -> iris!)
   // -----------------------------------------------------------------------
-  const BW = 1720, BH = 560;
-  const QX = 20, QW = 390, QH = 230;
-  const SX = 640, SW = 430, SH = 114, SGAP = 26;
-  const AX = 1275, AW = 435, AH = 276;
-  const cy = BH / 2;
-  const sources = [
-    { label: 'Screen recordings', note: 'Slides and spoken words' },
-    { label: 'Notes & PDFs', note: 'Docs, slides, spreadsheets' },
-    { label: 'Gmail & Drive', note: 'Connected via Executor' },
-    { label: 'Messages & Memos', note: 'Chats and voice notes' },
-  ];
-  const totalSH = sources.length * SH + (sources.length - 1) * SGAP;
-  const sy0 = (BH - totalSH) / 2;
-  const ys = sources.map((_, i) => sy0 + i * (SH + SGAP) + SH / 2);
-  const cubic = (x0, y0, x1, y1) => {
-    const dx = (x1 - x0) * 0.5;
-    return `M${x0},${y0.toFixed(1)} C${(x0 + dx).toFixed(1)},${y0.toFixed(1)} ${(x1 - dx).toFixed(1)},${y1.toFixed(1)} ${x1},${y1.toFixed(1)}`;
-  };
-  const tipX = AX - 8;
-  let branchPaths = '';
-  ys.forEach((y, i) => {
-    branchPaths += `<path id="bo${i}" d="${cubic(QX + QW, cy, SX, y)}" stroke="var(--accent)" stroke-opacity="0.78" stroke-width="2.8" stroke-linecap="round" fill="none"/>`;
-    branchPaths += `<path id="bc${i}" d="${cubic(SX + SW, y, tipX, cy)}" stroke="${i === 0 ? '#e6bf72' : 'var(--accent)'}" stroke-opacity="${i === 0 ? '0.92' : '0.52'}" stroke-width="${i === 0 ? '3.4' : '2.4'}" stroke-linecap="round" fill="none"/>`;
-  });
-  branchPaths += `<path id="bhd" d="M${tipX - 13},${cy - 9} L${tipX},${cy} L${tipX - 13},${cy + 9}" stroke="#e6bf72" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0"/>`;
-
-  const branchSearch = sceneShell({
+  const everydaySearch = sceneShell({
     bgUri: bgNightUri,
     extraCss: `
-      .dia { position: relative; width: ${BW}px; height: ${BH}px; }
-      .dia svg { position: absolute; inset: 0; z-index: 1; overflow: visible; }
-      .bcard {
-        position: absolute; z-index: 2;
-        background: var(--card-bg); border: 1.5px solid var(--border);
-        border-radius: 22px; box-shadow: var(--shadow); backdrop-filter: blur(20px);
-        padding: 0 28px; display: flex; flex-direction: column; justify-content: center;
+      .qs-wrap {
+        width: 1460px; display: flex; flex-direction: column; gap: 20px; align-items: center;
       }
-      .btag {
-        font-family: var(--mono); font-size: 13.5px; font-weight: 600;
-        letter-spacing: 0.14em; text-transform: uppercase;
-        color: var(--accent); margin-bottom: 10px;
+      .qs-window {
+        width: 100%; border-radius: 26px; overflow: hidden;
+        border-color: rgba(143, 212, 164, 0.38); background: rgba(13, 21, 21, 0.94);
       }
-      .bcard.ans { border-color: var(--border-hi); background: var(--card-hi); }
-      .bcard.ans .btag { color: var(--amber); }
-      .bl1 { font-size: 27px; font-weight: 600; color: var(--ink); line-height: 1.2; }
-      .bl2 { font-family: var(--body-sans); font-size: 19px; color: var(--soft); margin-top: 5px; line-height: 1.32; }
-      .bcard.q .bl1 { font-size: 31px; font-weight: 700; line-height: 1.22; }
-      .bcard.ans .bl1 { font-size: 27px; font-weight: 700; }
-      .bcard.ans .bl2 { font-size: 21px; margin-top: 10px; color: #e2ece6; }
-      .ans-pill {
-        margin-top: 14px; display: inline-flex; align-self: flex-start;
-        font-family: var(--mono); font-size: 14.5px; font-weight: 600;
-        color: var(--amber); background: rgba(230, 191, 114, 0.14);
-        border: 1px solid rgba(230, 191, 114, 0.42);
-        padding: 5px 12px; border-radius: 999px;
+      .qs-bar {
+        display: flex; align-items: center; gap: 18px;
+        padding: 26px 36px; border-bottom: 1.5px solid var(--border);
+        background: rgba(20, 33, 31, 0.76);
       }
+      .qs-icon {
+        width: 42px; height: 42px; border-radius: 12px; flex: none;
+        background: rgba(143, 212, 164, 0.16); border: 1.5px solid var(--border-hi);
+        display: grid; place-items: center; color: var(--accent-hi);
+      }
+      .qs-query {
+        flex: 1; font-size: 34px; font-weight: 600; letter-spacing: -0.02em; color: #f8fcf9;
+        white-space: nowrap; overflow: hidden;
+      }
+      .caret {
+        display: inline-block; width: 3px; height: 34px; margin-left: 3px;
+        background: var(--amber); vertical-align: -5px; border-radius: 2px;
+      }
+      .qs-ms {
+        font-family: var(--mono); font-size: 18px; font-weight: 700;
+        color: var(--amber); background: rgba(240, 201, 117, 0.14);
+        border: 1px solid rgba(240, 201, 117, 0.42);
+        padding: 8px 16px; border-radius: 999px; flex: none;
+      }
+      .qs-body {
+        position: relative; height: 368px; padding: 26px 34px;
+      }
+      .beat-panel {
+        position: absolute; inset: 26px 34px;
+        display: grid; gap: 26px; align-items: center;
+        opacity: 0; pointer-events: none;
+      }
+      .beat-panel.two-col { grid-template-columns: 1fr 410px; }
+      .beat-panel.single { grid-template-columns: 1fr; }
+      .res-card {
+        padding: 30px 34px; border-radius: 22px;
+        background: rgba(143, 212, 164, 0.10);
+        border: 2px solid rgba(143, 212, 164, 0.48);
+        display: flex; flex-direction: column; gap: 14px;
+        position: relative; overflow: hidden;
+      }
+      .res-card.amber {
+        background: rgba(240, 201, 117, 0.10);
+        border-color: rgba(240, 201, 117, 0.62);
+      }
+      .res-sweep {
+        position: absolute; inset: 0;
+        background: linear-gradient(105deg, transparent 35%, rgba(184, 235, 208, 0.16) 50%, transparent 65%);
+        transform: translateX(-100%);
+      }
+      .res-kicker {
+        font-family: var(--mono); font-size: 17px; font-weight: 700;
+        letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent);
+      }
+      .res-card.amber .res-kicker { color: var(--amber); }
+      .res-title {
+        font-size: 38px; font-weight: 700; letter-spacing: -0.025em; color: #f8fcf9; line-height: 1.15;
+      }
+      .res-sub {
+        font-family: var(--body-sans); font-size: 24px; color: var(--soft); line-height: 1.38;
+      }
+      .res-pills { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+      .pill {
+        font-family: var(--mono); font-size: 17px; font-weight: 600;
+        padding: 8px 16px; border-radius: 999px;
+        background: rgba(15, 24, 24, 0.85); border: 1px solid var(--border-hi); color: var(--accent-hi);
+      }
+      .pill.amber { border-color: rgba(240, 201, 117, 0.56); color: var(--amber); }
+      .media-preview {
+        border-radius: 20px; overflow: hidden;
+        border: 2px solid rgba(143, 212, 164, 0.52);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+        background: #0a1014;
+      }
+      .media-preview img { display: block; width: 100%; height: 256px; object-fit: cover; }
+      .media-cap {
+        padding: 12px 16px; font-family: var(--mono); font-size: 16px; font-weight: 600;
+        color: var(--accent-hi); background: rgba(15, 24, 24, 0.96);
+        display: flex; justify-content: space-between;
+      }
+      .beat-dots {
+        display: flex; gap: 12px; align-items: center; justify-content: center;
+      }
+      .bdot {
+        height: 10px; border-radius: 999px; width: 32px;
+        background: rgba(143, 212, 164, 0.24);
+      }
+      .bdot.on { width: 64px; background: var(--accent); }
     `,
     body: `
       <div class="sc">
         <div class="hdr" id="hdr">
-          <div class="ey">ONE SEARCH</div>
-          <div class="h1">One question, every source, one answer</div>
+          <div class="ey">ONE LOCAL SEARCH</div>
+          <div class="h1">Ask the way you remember it</div>
         </div>
-        <div class="dia">
-          <svg width="${BW}" height="${BH}" viewBox="0 0 ${BW} ${BH}">${branchPaths}</svg>
-          <div class="bcard q" id="bq" style="left:${QX}px;top:${(cy - QH / 2).toFixed(1)}px;width:${QW}px;height:${QH}px;">
-            <div class="btag">You remember</div>
-            <div class="bl1">Where was that billing ledger from the demo?</div>
+        <div class="qs-wrap" id="qs-wrap">
+          <div class="glass qs-window">
+            <div class="qs-bar">
+              <div class="qs-icon">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
+              </div>
+              <div class="qs-query"><span id="qtxt"></span><span class="caret" id="caret"></span></div>
+              <div class="qs-ms" id="qms">Calendar · ${calMs} ms</div>
+            </div>
+            <div class="qs-body">
+              <div class="beat-panel two-col" id="beat0">
+                <div class="res-card">
+                  <div class="res-sweep" id="sw0"></div>
+                  <div class="res-kicker">Calendar · Live Contact Match</div>
+                  <div class="res-title">Cabin plans · Red Bridge Café</div>
+                  <div class="res-sub">Matched attendee Sarah Chen across Calendar and Messages — natural date parsed offline.</div>
+                  <div class="res-pills">
+                    <span class="pill">Calendar · events</span>
+                    <span class="pill">Person: Sarah Chen</span>
+                    <span class="pill">${calMs} ms local</span>
+                  </div>
+                </div>
+                <div class="res-card" style="background:rgba(255,255,255,0.04);border-color:var(--border);">
+                  <div class="res-kicker">Also matched</div>
+                  <div class="res-title" style="font-size:28px;">Mail · Cabin reservation</div>
+                  <div class="res-sub" style="font-size:21px;">“Your cabin is booked for Friday.”</div>
+                  <div class="res-pills"><span class="pill">Voice Memo · Travel.m4a</span></div>
+                </div>
+              </div>
+
+              <div class="beat-panel two-col" id="beat1">
+                <div class="res-card">
+                  <div class="res-sweep" id="sw1"></div>
+                  <div class="res-kicker">Clipstral Visual Match · Zero Text in Image</div>
+                  <div class="res-title">ocean_lighthouse_art.png</div>
+                  <div class="res-sub">Found purely by describing the visual scene — local MLX embeddings on disk, no filenames needed.</div>
+                  <div class="res-pills">
+                    <span class="pill">~/Pictures/Art</span>
+                    <span class="pill">Visual search</span>
+                    <span class="pill">100% local</span>
+                  </div>
+                </div>
+                <div class="media-preview">
+                  <img src="${lhUri}" alt="Matched lighthouse image">
+                  <div class="media-cap"><span>ocean_lighthouse_art.png</span><span>Rank #1</span></div>
+                </div>
+              </div>
+
+              <div class="beat-panel two-col" id="beat2">
+                <div class="res-card amber">
+                  <div class="res-sweep" id="sw2"></div>
+                  <div class="res-kicker">Screen Recording · Segment 2 Matched</div>
+                  <div class="res-title">product_demo_clip.mp4</div>
+                  <div class="res-sub">Aurora Billing Ledger 7742 matched inside Segment 2 (0:15 – 0:30) by local video OCR.</div>
+                  <div class="res-pills">
+                    <span class="pill amber">Matched in ${searchMs} ms</span>
+                    <span class="pill amber">0:15 – 0:30 window</span>
+                    <span class="pill">Open segment &rarr;</span>
+                  </div>
+                </div>
+                <div class="media-preview" style="border-color:rgba(240,201,117,0.68);">
+                  <img src="${kfUri}" alt="Real Segment 2 ledger slide">
+                  <div class="media-cap" style="color:var(--amber);"><span>Segment 2 · 0:22.5</span><span>${kfW}×${kfH}</span></div>
+                </div>
+              </div>
+            </div>
           </div>
-          ${sources
-            .map(
-              (s, i) => `
-            <div class="bcard" id="bs${i}" style="left:${SX}px;top:${(ys[i] - SH / 2).toFixed(1)}px;width:${SW}px;height:${SH}px;">
-              <div class="bl1">${esc(s.label)}</div>
-              <div class="bl2">${esc(s.note)}</div>
-            </div>`,
-            )
-            .join('')}
-          <div class="bcard ans" id="ba" style="left:${AX}px;top:${(cy - AH / 2).toFixed(1)}px;width:${AW}px;height:${AH}px;">
-            <div class="btag">Found in ${searchMs} ms</div>
-            <div class="bl1">product_demo_clip.mp4</div>
-            <div class="bl2">Aurora Billing Ledger 7742 · Slide matched inside Segment 1</div>
-            <div class="ans-pill">Jump to 0:12</div>
+          <div class="beat-dots">
+            <div class="bdot" id="d0"></div>
+            <div class="bdot" id="d1"></div>
+            <div class="bdot" id="d2"></div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('One search across everything you own, <strong>offline</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Meetings, text-free photos, and recordings — <strong>one search</strong>, completely offline.')}</div>
       </div>
     `,
     script: `
-      show('hdr', easeOutCubic(subT(t, 0.00, 0.24)), 14);
-      show('bq', easeOutQuart(subT(t, 0.06, 0.30)), 14);
-      const outW = [[0.18,0.40],[0.25,0.47],[0.32,0.54],[0.39,0.61]];
-      const convW = [[0.43,0.66],[0.49,0.72],[0.55,0.78],[0.61,0.84]];
-      for (let i = 0; i < 4; i++) {
-        drawPath('bo' + i, easeInOutCubic(subT(t, outW[i][0], outW[i][1])));
-        show('bs' + i, easeOutCubic(subT(t, outW[i][1] - 0.04, outW[i][1] + 0.14)), 10);
-        drawPath('bc' + i, easeInOutCubic(subT(t, convW[i][0], convW[i][1])));
+      show('hdr', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.12)), 10);
+      const wE = 0.32 + 0.68 * easeOutQuart(subT(t, 0.00, 0.14));
+      const wrap = document.getElementById('qs-wrap');
+      wrap.style.opacity = wE.toFixed(4);
+      wrap.style.transform = 'translateY(' + ((1 - wE) * 16).toFixed(2) + 'px) scale(' + (0.985 + 0.015 * wE + 0.008 * t).toFixed(4) + ')';
+      show('foot', 0.25 + 0.75 * easeOutCubic(subT(t, 0.04, 0.18)), 8);
+
+      const beats = [
+        { a: 0.00, b: 0.33, q: 'meetings with Sarah last week', ms: 'Calendar · ${calMs} ms' },
+        { a: 0.33, b: 0.66, q: 'striped lighthouse over dark ocean waves', ms: 'Visual · Local MLX' },
+        { a: 0.66, b: 1.00, q: 'ledger 7742', ms: 'Video OCR · ${searchMs} ms' },
+      ];
+      let activeIdx = 0;
+      if (t >= 0.66) activeIdx = 2;
+      else if (t >= 0.33) activeIdx = 1;
+
+      const cur = beats[activeIdx];
+      const localT = clamp((t - cur.a) / (cur.b - cur.a), 0, 1);
+      document.getElementById('qtxt').textContent = typed(cur.q, subT(localT, 0.02, 0.34));
+      document.getElementById('qms').textContent = cur.ms;
+      document.getElementById('caret').style.opacity = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * Math.PI * 18))).toFixed(3);
+
+      for (let i = 0; i < 3; i++) {
+        const bp = document.getElementById('beat' + i);
+        const dot = document.getElementById('d' + i);
+        dot.className = i === activeIdx ? 'bdot on' : 'bdot';
+        if (i === activeIdx) {
+          const enter = i === 0 ? (0.35 + 0.65 * easeOutQuart(subT(localT, 0.00, 0.32))) : easeOutQuart(subT(localT, 0.10, 0.36));
+          const exit = i === 2 ? 1.0 : (1 - easeInOutCubic(subT(localT, 0.88, 1.00)));
+          const op = enter * exit;
+          bp.style.opacity = op.toFixed(4);
+          bp.style.transform = 'translateY(' + ((1 - enter) * 16).toFixed(2) + 'px)';
+          const sw = document.getElementById('sw' + i);
+          if (sw) sw.style.transform = 'translateX(' + (-100 + subT(localT, 0.25, 0.78) * 220).toFixed(1) + '%)';
+        } else {
+          bp.style.opacity = '0';
+        }
       }
-      show('ba', easeOutQuart(subT(t, 0.72, 0.92)), 14);
-      fadeEl('bhd', easeOutCubic(subT(t, 0.80, 0.90)));
-      show('foot', easeOutCubic(subT(t, 0.82, 0.96)), 10);
     `,
   });
 
   // -----------------------------------------------------------------------
-  // Scene 3: Optical Timeline Scrub + Real Keyframe Lift (zero raw stdout!)
+  // Scene 3: Inside Your Recordings — Real 960x600 Teal Ledger 7742 Keyframe
+  //          Honest Segment 2 (0:15-0:30) playhead lock at 0:22.5!
   // -----------------------------------------------------------------------
   const opticalProof = sceneShell({
     bgUri: bgNightUri,
     extraCss: `
       .opt-stage {
-        width: 1520px; display: flex; flex-direction: column; gap: 26px; align-items: center;
+        width: 1520px; display: flex; flex-direction: column; gap: 22px; align-items: center;
       }
       .scrub-card {
-        width: 100%; padding: 28px 36px 32px; border-radius: 24px;
+        width: 100%; padding: 24px 32px 26px; border-radius: 24px;
       }
       .scrub-head {
         display: flex; justify-content: space-between; align-items: center;
-        margin-bottom: 20px;
+        margin-bottom: 16px;
       }
       .scrub-file {
         display: flex; align-items: center; gap: 14px;
-        font-size: 23px; font-weight: 600; color: var(--ink);
+        font-size: 26px; font-weight: 700; color: var(--ink);
       }
-      .file-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+      .file-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
       .scrub-time {
-        font-family: var(--mono); font-size: 18px; font-weight: 600;
+        font-family: var(--mono); font-size: 20px; font-weight: 700;
         color: var(--amber);
-        background: rgba(230, 191, 114, 0.14); border: 1px solid rgba(230, 191, 114, 0.42);
-        padding: 6px 14px; border-radius: 999px;
+        background: rgba(240, 201, 117, 0.15); border: 1.5px solid rgba(240, 201, 117, 0.48);
+        padding: 7px 16px; border-radius: 999px;
       }
-      .track-wrap { position: relative; height: 84px; padding-top: 14px; }
-      .track-segs { display: grid; grid-template-columns: 15fr 15fr 6fr; gap: 10px; height: 56px; }
+      .track-wrap { position: relative; height: 82px; padding-top: 12px; }
+      .track-segs { display: grid; grid-template-columns: 15fr 15fr 6fr; gap: 12px; height: 60px; }
       .tseg {
-        border-radius: 12px; background: rgba(255,255,255,0.04); border: 1px solid var(--border);
-        padding: 10px 16px; display: flex; flex-direction: column; justify-content: space-between;
-        font-family: var(--mono); font-size: 13.5px; color: var(--muted);
+        border-radius: 14px; background: rgba(255,255,255,0.04); border: 1.5px solid var(--border);
+        padding: 10px 18px; display: flex; flex-direction: column; justify-content: space-between;
+        font-family: var(--mono); font-size: 16px; color: var(--muted);
       }
       .tseg.hit {
-        background: rgba(143, 212, 164, 0.12); border-color: var(--border-hi); color: var(--ink);
+        background: rgba(143, 212, 164, 0.14); border-color: var(--border-hi); color: var(--ink);
       }
-      .tseg b { color: var(--accent-hi); font-weight: 600; }
+      .tseg b { color: var(--accent-hi); font-weight: 700; }
       .playhead {
-        position: absolute; top: 4px; bottom: 0; left: 0%;
-        width: 3px; background: var(--amber);
-        box-shadow: 0 0 18px rgba(230, 191, 114, 0.85);
+        position: absolute; top: 2px; bottom: 0; left: 2%;
+        width: 4px; background: var(--amber);
+        box-shadow: 0 0 20px rgba(240, 201, 117, 0.9);
         border-radius: 3px; z-index: 5;
       }
       .playhead-knob {
-        position: absolute; top: -6px; left: -6px;
-        width: 15px; height: 15px; border-radius: 50%;
-        background: var(--amber); border: 2px solid #101918;
+        position: absolute; top: -7px; left: -7px;
+        width: 18px; height: 18px; border-radius: 50%;
+        background: var(--amber); border: 2.5px solid #101918;
       }
       .beacon {
-        position: absolute; top: 42px; left: 33.3%;
-        width: 36px; height: 36px; margin-left: -18px; margin-top: -18px;
-        border-radius: 50%; border: 2px solid var(--amber);
+        position: absolute; top: 42px; left: 62.5%;
+        width: 44px; height: 44px; margin-left: -22px; margin-top: -22px;
+        border-radius: 50%; border: 2.5px solid var(--amber);
         opacity: 0; pointer-events: none; z-index: 4;
       }
       .proof-row {
-        width: 100%; display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 30px; align-items: stretch;
+        width: 100%; display: grid; grid-template-columns: 700px 1fr; gap: 28px; align-items: stretch;
       }
       .kf-card {
-        padding: 22px; border-radius: 24px; border-color: var(--border-hi);
-        display: flex; flex-direction: column; gap: 14px;
+        padding: 18px; border-radius: 24px; border-color: var(--border-hi);
+        display: flex; flex-direction: column; gap: 12px;
       }
       .kf-img-wrap {
         border-radius: 14px; overflow: hidden;
-        border: 1.5px solid rgba(143, 212, 164, 0.36);
+        border: 2px solid rgba(143, 212, 164, 0.45);
         background: #080d0e;
       }
-      .kf-img-wrap img { display: block; width: 100%; height: auto; aspect-ratio: 512 / 320; }
+      .kf-img-wrap img {
+        display: block; width: 100%; aspect-ratio: 960 / 600; height: auto; object-fit: contain;
+        transform-origin: center top;
+      }
       .kf-bar {
         display: flex; justify-content: space-between; align-items: center;
-        font-family: var(--mono); font-size: 14px; color: var(--muted); padding: 0 4px;
+        font-family: var(--mono); font-size: 16.5px; color: var(--muted); padding: 0 6px;
       }
       .kf-bar b { color: var(--accent-hi); }
       .match-card {
-        padding: 34px 36px; border-radius: 24px;
+        padding: 32px 34px; border-radius: 24px;
         display: flex; flex-direction: column; justify-content: center; gap: 18px;
       }
       .m-kicker {
-        font-family: var(--mono); font-size: 14px; font-weight: 600;
+        font-family: var(--mono); font-size: 17px; font-weight: 700;
         letter-spacing: 0.14em; text-transform: uppercase; color: var(--amber);
       }
       .m-quote {
-        font-size: 32px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.22;
+        font-size: 38px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.16;
         color: var(--ink);
       }
       .m-detail {
-        font-family: var(--body-sans); font-size: 20px; color: var(--soft); line-height: 1.48;
+        font-family: var(--body-sans); font-size: 24px; color: var(--soft); line-height: 1.44;
       }
-      .m-chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+      .m-chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
       .m-chip {
-        font-family: var(--mono); font-size: 14px; font-weight: 600;
-        padding: 6px 13px; border-radius: 999px;
-        background: rgba(143, 212, 164, 0.12); border: 1px solid rgba(143, 212, 164, 0.34);
+        font-family: var(--mono); font-size: 17px; font-weight: 600;
+        padding: 8px 15px; border-radius: 999px;
+        background: rgba(143, 212, 164, 0.13); border: 1px solid rgba(143, 212, 164, 0.42);
         color: var(--accent-hi);
       }
     `,
     body: `
       <div class="sc">
         <div class="hdr" id="hdr">
-          <div class="ey">EXACT MOMENTS</div>
-          <div class="h1">Jump straight to the second you need</div>
+          <div class="ey">INSIDE YOUR RECORDINGS</div>
+          <div class="h1">Open the exact segment you need</div>
         </div>
         <div class="opt-stage">
           <div class="glass scrub-card" id="scrub">
@@ -599,8 +759,8 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             </div>
             <div class="track-wrap">
               <div class="track-segs">
-                <div class="tseg hit"><span>0:00 – 0:15 · Segment 1</span><b>Ledger 7742 matched at 0:12</b></div>
-                <div class="tseg"><span>0:15 – 0:30 · Segment 2</span><span>Export Complete</span></div>
+                <div class="tseg"><span>0:00 – 0:15 · Segment 1</span><span>Intro &amp; transition</span></div>
+                <div class="tseg hit" id="seg-hit"><span>0:15 – 0:30 · Segment 2</span><b>Ledger 7742 matched</b></div>
                 <div class="tseg"><span>0:30 – 0:36</span><span>Archive</span></div>
               </div>
               <div class="beacon" id="beacon"></div>
@@ -609,100 +769,112 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
           </div>
           <div class="proof-row">
             <div class="glass kf-card" id="kf-card">
-              <div class="kf-img-wrap"><img src="${kfUri}" alt="Real extracted video keyframe"></div>
-              <div class="kf-bar"><span>Real extracted keyframe</span><b>512 × 320 · 11.3 KB</b></div>
+              <div class="kf-img-wrap"><img id="kf-img" src="${kfUri}" alt="Real Segment 2 ledger keyframe"></div>
+              <div class="kf-bar"><span>Real eidx peek keyframe (#15000-30000)</span><b>${kfW} × ${kfH} · ${kfKb} KB @ ${kfSec}s</b></div>
             </div>
             <div class="glass match-card" id="match-card">
-              <div class="m-kicker">Matched slide inside recording</div>
+              <div class="m-kicker">Matched slide inside Segment 2</div>
               <div class="m-quote">Aurora Billing Ledger 7742</div>
-              <div class="m-detail">Everyindex reads text across frames and spoken transcripts inside every 15-second window, then returns one small excerpt and preview frame.</div>
+              <div class="m-detail">Local video OCR indexes text inside each 15-second window and returns one bounded excerpt and preview frame.</div>
               <div class="m-chips">
                 <span class="m-chip">Matched in ${searchMs} ms</span>
-                <span class="m-chip">0:00 – 0:15 window</span>
+                <span class="m-chip">0:15 – 0:30 window</span>
                 <span class="m-chip">File untouched</span>
               </div>
             </div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('No scrubbing through long recordings. Land on the <strong>exact moment</strong>.')}</div>
+        <div class="foot" id="foot">${richText('No scrubbing through recordings. Jump straight to the <strong>matched segment</strong>.')}</div>
       </div>
     `,
     script: `
-      show('hdr', easeOutCubic(subT(t, 0.00, 0.22)), 14);
-      show('scrub', easeOutQuart(subT(t, 0.08, 0.30)), 14);
-      // Smooth playhead scrub from 0:00 (2%) to 0:12 (33.3% of 36s)
-      const scP = easeInOutCubic(subT(t, 0.16, 0.56));
-      const pct = 2.0 + scP * 31.3;
-      const secs = Math.round(scP * 12);
+      show('hdr', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.14)), 10);
+      show('scrub', 0.35 + 0.65 * easeOutQuart(subT(t, 0.00, 0.16)), 12);
+      // Continuous playhead scrub from 0:04 (11%) to Segment 2 midpoint 0:22.5 (62.5% of 36s)
+      const scP = easeInOutCubic(subT(t, 0.05, 0.42));
+      const pct = 11.0 + scP * 51.5;
+      const secs = (4.0 + scP * 18.5).toFixed(1);
       document.getElementById('playhead').style.left = pct.toFixed(2) + '%';
-      document.getElementById('time-pill').textContent = '0:' + String(secs).padStart(2, '0') + ' / 0:36';
-      // Beacon ring pulse when playhead locks onto 0:12
-      const bP = subT(t, 0.52, 0.78);
+      document.getElementById('time-pill').textContent = '0:' + secs.padStart(4, '0') + ' / 0:36';
+      // Living beacon ring pulse cycles once on lock, then breathes softly through the read phase
+      const lockPhase = subT(t, 0.38, 1.00);
+      const pulse = (lockPhase * 2.2) % 1;
       const beacon = document.getElementById('beacon');
-      beacon.style.opacity = (bP > 0 && bP < 1 ? Math.sin(bP * Math.PI) * 0.9 : 0).toFixed(4);
-      beacon.style.transform = 'scale(' + (0.7 + bP * 1.45).toFixed(3) + ')';
-      // Lift real keyframe and match card smoothly after lock
-      const kE = easeOutQuart(subT(t, 0.48, 0.80));
+      beacon.style.opacity = (lockPhase > 0 ? Math.sin(pulse * Math.PI) * 0.85 : 0).toFixed(4);
+      beacon.style.transform = 'scale(' + (0.75 + pulse * 1.5).toFixed(3) + ')';
+      // Lift real 960x600 teal Ledger keyframe cleanly without cropping the top title bar
+      const kE = easeOutQuart(subT(t, 0.32, 0.56));
       const kf = document.getElementById('kf-card');
       kf.style.opacity = kE.toFixed(4);
-      kf.style.transform = 'translateY(' + ((1 - kE) * 24).toFixed(2) + 'px) scale(' + (0.94 + 0.06 * kE).toFixed(4) + ')';
-      show('match-card', easeOutQuart(subT(t, 0.58, 0.86)), 18);
-      show('foot', easeOutCubic(subT(t, 0.78, 0.96)), 10);
+      kf.style.transform = 'translateY(' + ((1 - kE) * 20 - 4 * subT(t, 0.56, 1.00)).toFixed(2) + 'px) scale(' + (0.95 + 0.05 * kE).toFixed(4) + ')';
+      const zoom = 1.0 + 0.015 * subT(t, 0.42, 1.00);
+      document.getElementById('kf-img').style.transform = 'scale(' + zoom.toFixed(4) + ')';
+      show('match-card', easeOutQuart(subT(t, 0.42, 0.66)), 16);
+      // Subtle highlight glow pulse on Segment 2 block
+      const glow = 0.14 + 0.08 * (0.5 + 0.5 * Math.sin(t * Math.PI * 5));
+      document.getElementById('seg-hit').style.background = 'rgba(143, 212, 164, ' + glow.toFixed(3) + ')';
+      show('foot', easeOutCubic(subT(t, 0.50, 0.72)), 10);
     `,
   });
 
   // -----------------------------------------------------------------------
-  // Scene 4: Agent Exchange — Real User Asking Their AI Agent
+  // Scene 4: Agent Exchange — User Prompt -> Live MCP Trace -> Streaming Reply
+  //          Carries the EXACT SAME real teal Ledger 7742 slide forward!
   // -----------------------------------------------------------------------
   const agentExchange = sceneShell({
     bgUri: bgNightUri,
     extraCss: `
       .chat-board {
-        width: 1240px; padding: 44px 52px; border-radius: 28px;
-        display: flex; flex-direction: column; gap: 24px;
+        width: 1360px; padding: 36px 46px; border-radius: 28px;
+        display: flex; flex-direction: column; gap: 22px;
       }
       .msg-row { display: flex; flex-direction: column; gap: 8px; }
       .msg-row.you { align-items: flex-end; }
       .msg-row.agent { align-items: flex-start; }
       .who {
-        font-family: var(--mono); font-size: 13.5px; font-weight: 600;
+        font-family: var(--mono); font-size: 16px; font-weight: 700;
         letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
         padding: 0 6px;
       }
       .bubble {
-        max-width: 860px; padding: 22px 28px; border-radius: 22px;
-        font-family: var(--body-sans); font-size: 26px; line-height: 1.38; font-weight: 500;
+        max-width: 960px; padding: 20px 28px; border-radius: 22px;
+        font-family: var(--body-sans); font-size: 28px; line-height: 1.35; font-weight: 500;
       }
       .bubble.you {
         background: rgba(143, 212, 164, 0.16);
-        border: 1.5px solid rgba(143, 212, 164, 0.44);
+        border: 1.5px solid rgba(143, 212, 164, 0.48);
         color: #f6fbf7; border-bottom-right-radius: 6px;
       }
       .tool-trace {
-        align-self: center;
-        display: inline-flex; align-items: center; gap: 12px;
-        padding: 10px 20px; border-radius: 999px;
-        background: rgba(11, 18, 19, 0.85);
-        border: 1px solid var(--border);
-        font-family: var(--mono); font-size: 15.5px; color: var(--accent);
+        position: relative; overflow: hidden; align-self: center;
+        display: inline-flex; align-items: center; gap: 14px;
+        padding: 12px 24px; border-radius: 999px;
+        background: rgba(11, 18, 19, 0.90);
+        border: 1.5px solid var(--border-hi);
+        font-family: var(--mono); font-size: 18px; font-weight: 600; color: var(--accent-hi);
       }
-      .trace-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+      .trace-beam {
+        position: absolute; inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(143, 212, 164, 0.25), transparent);
+        width: 45%;
+      }
+      .trace-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
       .bubble.agent {
-        max-width: 1040px;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1.5px solid var(--border);
+        width: 100%; max-width: 1220px;
+        background: rgba(255, 255, 255, 0.055);
+        border: 1.5px solid var(--border-hi);
         border-bottom-left-radius: 6px;
-        display: grid; grid-template-columns: 230px 1fr; gap: 24px; align-items: center;
+        display: grid; grid-template-columns: 310px 1fr; gap: 28px; align-items: center;
       }
       .mini-kf {
-        width: 230px; border-radius: 12px; overflow: hidden;
-        border: 1px solid rgba(143, 212, 164, 0.38);
+        width: 310px; border-radius: 14px; overflow: hidden;
+        border: 2px solid rgba(143, 212, 164, 0.52);
       }
-      .mini-kf img { display: block; width: 100%; height: auto; aspect-ratio: 512 / 320; }
-      .ag-copy b { display: block; font-size: 26px; color: #f7fbf8; margin-bottom: 6px; }
-      .ag-copy span { display: block; font-size: 20px; color: var(--soft); line-height: 1.4; }
+      .mini-kf img { display: block; width: 100%; height: auto; aspect-ratio: 960 / 600; }
+      .ag-copy b { display: block; font-size: 29px; color: #f7fbf8; margin-bottom: 8px; line-height: 1.22; }
+      .ag-copy span { display: block; font-size: 23px; color: var(--soft); line-height: 1.38; }
       .ag-meta {
-        margin-top: 10px; font-family: var(--mono); font-size: 14px; color: var(--amber);
+        margin-top: 12px; font-family: var(--mono); font-size: 17px; font-weight: 600; color: var(--amber);
       }
     `,
     body: `
@@ -714,45 +886,54 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         <div class="glass chat-board" id="board">
           <div class="msg-row you" id="m-you">
             <div class="who">You</div>
-            <div class="bubble you">Find the billing ledger slide from last week's demo recording.</div>
+            <div class="bubble you">Find the billing ledger slide from the demo recording.</div>
           </div>
           <div class="tool-trace" id="trace">
-            <span class="trace-dot"></span>
-            <span>Everyindex MCP · search → peek · 1 excerpt + 1 keyframe · read-only</span>
+            <div class="trace-beam" id="tbeam"></div>
+            <span class="trace-dot" id="tdot"></span>
+            <span>Everyindex MCP · search &rarr; peek · Segment 2 · read-only</span>
           </div>
           <div class="msg-row agent" id="m-agent">
             <div class="who">Your agent</div>
             <div class="bubble agent">
-              <div class="mini-kf"><img src="${kfUri}" alt="Inline keyframe"></div>
+              <div class="mini-kf"><img src="${kfUri}" alt="Inline Segment 2 ledger keyframe"></div>
               <div class="ag-copy">
-                <b>Found it at 0:12 in product_demo_clip.mp4</b>
-                <span>The slide shows Aurora Billing Ledger 7742 · Verified Financial Snapshot.</span>
-                <div class="ag-meta">213 characters read · 0 files modified</div>
+                <b id="ag-h">Matched Segment 2 (0:15 – 0:30) of product_demo_clip.mp4</b>
+                <span id="ag-s"></span>
+                <div class="ag-meta" id="ag-m">1 bounded OCR excerpt · 1 preview frame · 0 files modified</div>
               </div>
             </div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('Your agent receives one short excerpt and frame, never <strong>whole files</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Your agent gets one bounded excerpt and frame — never <strong>whole files</strong>.')}</div>
       </div>
     `,
     script: `
-      show('hdr', easeOutCubic(subT(t, 0.00, 0.24)), 14);
-      show('board', easeOutQuart(subT(t, 0.08, 0.32)), 16);
-      show('m-you', easeOutQuart(subT(t, 0.20, 0.46)), 16);
-      show('trace', easeOutCubic(subT(t, 0.42, 0.64)), 10);
-      show('m-agent', easeOutQuart(subT(t, 0.56, 0.86)), 18);
-      show('foot', easeOutCubic(subT(t, 0.80, 0.96)), 10);
+      show('hdr', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.14)), 10);
+      show('board', 0.35 + 0.65 * easeOutQuart(subT(t, 0.00, 0.16)), 12);
+      show('m-you', 0.30 + 0.70 * easeOutQuart(subT(t, 0.02, 0.24)), 14);
+      show('trace', easeOutCubic(subT(t, 0.22, 0.40)), 10);
+      // Continuous glowing beam sweeping across the read-only MCP trace pill
+      const beamP = ((t * 1.9) % 1) * 160 - 45;
+      document.getElementById('tbeam').style.left = beamP.toFixed(1) + '%';
+      document.getElementById('tdot').style.opacity = (0.55 + 0.45 * Math.sin(t * Math.PI * 10)).toFixed(3);
+      // Agent card lifts + streams reply text smoothly
+      show('m-agent', easeOutQuart(subT(t, 0.38, 0.58)), 16);
+      const replyFull = 'The slide shows Aurora Billing Ledger 7742 · Verified Financial Snapshot (peeked at 0:22.5).';
+      document.getElementById('ag-s').textContent = typed(replyFull, subT(t, 0.46, 0.82));
+      fadeEl('ag-m', easeOutCubic(subT(t, 0.74, 0.90)));
+      show('foot', easeOutCubic(subT(t, 0.62, 0.80)), 10);
     `,
   });
 
   // -----------------------------------------------------------------------
-  // Scene 5: Privacy Layers — Concentric Soft-Mist Contours + Barrier Line
+  // Scene 5: Privacy Layers — Honest ADR-0006 Boundary + Live Blocked-Write Pulses
   // -----------------------------------------------------------------------
-  const CORE_W = 430, CORE_H = 148, SIDE = 42, TOP = 68, BOT = 26, GAP = 124, OUT_W = 470;
+  const CORE_W = 440, CORE_H = 148, SIDE = 42, TOP = 64, BOT = 22, GAP = 122, OUT_W = 500;
   const layList = [
     'Never copied, moved, or edited',
-    'One private SQLite index on disk',
-    'Separate catalog for financials',
+    'Indexed locally in SQLite',
+    'Optional separate catalog for financials',
   ];
   const nL = layList.length;
   const stackW = CORE_W + 2 * SIDE * nL;
@@ -760,8 +941,8 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
   const totalW = stackW + GAP + OUT_W;
   const x0 = SIDE * nL, y0 = TOP * nL;
   const cx = x0 + CORE_W / 2, cyL = y0 + CORE_H / 2;
-  const strokeA = [0.64, 0.48, 0.34];
-  const fillA = [0.15, 0.11, 0.075];
+  const strokeA = [0.68, 0.50, 0.36];
+  const fillA = [0.16, 0.11, 0.08];
 
   const layerEls = layList
     .map((label, k) => {
@@ -777,8 +958,8 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
     })
     .join('');
 
-  const chkSvg = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 L10 17.5 L19 7"/></svg>';
-  const xSvg = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5"/></svg>';
+  const chkSvg = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 L10 17.5 L19 7"/></svg>';
+  const xSvg = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6.5 6.5 L17.5 17.5 M17.5 6.5 L6.5 17.5"/></svg>';
   const barrierY = (stackH / 2).toFixed(1);
 
   const privacyLayers = sceneShell({
@@ -786,10 +967,10 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
     extraCss: `
       .ly-stage { position: relative; width: ${totalW}px; height: ${stackH}px; }
       .ly-stage > svg { position: absolute; inset: 0; z-index: 15; pointer-events: none; overflow: visible; }
-      .ly { position: absolute; border: 1.8px solid; backdrop-filter: blur(8px); }
+      .ly { position: absolute; border: 2px solid; backdrop-filter: blur(8px); }
       .lb {
         position: absolute; display: flex; align-items: center; justify-content: center;
-        font-family: var(--body-sans); font-size: 20px; font-weight: 600; color: #d6eadc;
+        font-family: var(--body-sans); font-size: 21px; font-weight: 600; color: #dcf0e2;
       }
       .core-box {
         position: absolute; left: ${x0}px; top: ${y0}px; width: ${CORE_W}px; height: ${CORE_H}px;
@@ -797,24 +978,24 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
         padding: 0 24px; background: var(--card-hi);
       }
-      .core-box b { font-size: 36px; font-weight: 700; color: var(--ink); }
-      .core-box span { font-family: var(--body-sans); font-size: 19px; color: var(--soft); margin-top: 6px; }
+      .core-box b { font-size: 38px; font-weight: 700; color: var(--ink); }
+      .core-box span { font-family: var(--body-sans); font-size: 21px; color: var(--soft); margin-top: 6px; }
       .out-card {
-        position: absolute; left: ${stackW + GAP}px; top: ${(stackH / 2 - 175).toFixed(1)}px;
-        width: ${OUT_W}px; padding: 30px 32px; border-radius: 24px; z-index: 25;
+        position: absolute; left: ${stackW + GAP}px; top: ${(stackH / 2 - 182).toFixed(1)}px;
+        width: ${OUT_W}px; padding: 30px 34px; border-radius: 24px; z-index: 25;
         display: flex; flex-direction: column; gap: 18px;
       }
-      .out-title { font-size: 28px; font-weight: 700; color: var(--ink); }
+      .out-title { font-size: 30px; font-weight: 700; color: var(--ink); }
       .og { display: flex; flex-direction: column; gap: 10px; }
       .oh {
-        font-family: var(--mono); font-size: 13px; font-weight: 600;
+        font-family: var(--mono); font-size: 15px; font-weight: 700;
         letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
       }
-      .ol { display: flex; align-items: center; gap: 10px; font-family: var(--body-sans); font-size: 20px; font-weight: 500; }
-      .ol.ok { color: #d9f1e1; }
+      .ol { display: flex; align-items: center; gap: 12px; font-family: var(--body-sans); font-size: 22px; font-weight: 500; }
+      .ol.ok { color: #dcf3e4; }
       .ol.ok svg { color: var(--accent); flex-shrink: 0; }
-      .ol.no { color: #e9c0ba; }
-      .ol.no svg { color: #e08275; flex-shrink: 0; }
+      .ol.no { color: #f0c8c2; }
+      .ol.no svg { color: #e88477; flex-shrink: 0; }
     `,
     body: `
       <div class="sc">
@@ -829,14 +1010,15 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             <span>Stay right where they live</span>
           </div>
           <svg width="${totalW}" height="${stackH}" viewBox="0 0 ${totalW} ${stackH}">
-            <path id="barline" d="M${stackW + GAP},${barrierY} L${stackW + 4},${barrierY}" stroke="rgba(224,130,117,0.78)" stroke-width="2.6" stroke-dasharray="8 8" stroke-linecap="round" fill="none"/>
-            <line id="barstop" x1="${stackW + 2}" y1="${Number(barrierY) - 18}" x2="${stackW + 2}" y2="${Number(barrierY) + 18}" stroke="#e08275" stroke-width="3.5" stroke-linecap="round" opacity="0"/>
+            <path id="barline" d="M${stackW + GAP},${barrierY} L${stackW + 6},${barrierY}" stroke="rgba(232,132,119,0.82)" stroke-width="3.2" stroke-dasharray="10 10" stroke-linecap="round" fill="none"/>
+            <line id="barstop" x1="${stackW + 4}" y1="${Number(barrierY) - 24}" x2="${stackW + 4}" y2="${Number(barrierY) + 24}" stroke="#e88477" stroke-width="4.2" stroke-linecap="round" opacity="0"/>
+            <circle id="barpulse" cx="${stackW + GAP}" cy="${barrierY}" r="6" fill="#e88477" opacity="0"/>
           </svg>
           <div class="glass out-card" id="out">
-            <div class="out-title">AI Agents &amp; Apps</div>
+            <div class="out-title">Connected Agents</div>
             <div class="og">
-              <div class="oh">Can reach</div>
-              <div class="ol ok">${chkSvg}<span>Search &amp; short excerpts</span></div>
+              <div class="oh">Only what you share</div>
+              <div class="ol ok">${chkSvg}<span>Short search excerpts</span></div>
               <div class="ol ok">${chkSvg}<span>Bounded preview frames</span></div>
             </div>
             <div class="og">
@@ -845,31 +1027,45 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             </div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('Zero copies. Zero cloud uploads. <strong>Zero edits</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Indexing stays local. <strong>Your files stay untouched</strong>.')}</div>
       </div>
     `,
     script: `
-      show('hdr', easeOutCubic(subT(t, 0.00, 0.22)), 14);
-      show('core', easeOutQuart(subT(t, 0.06, 0.26)), 14);
-      const lw = [[0.20,0.38],[0.32,0.50],[0.44,0.62]];
+      show('hdr', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.14)), 10);
+      show('core', 0.35 + 0.65 * easeOutQuart(subT(t, 0.00, 0.18)), 12);
+      const lw = [[0.10,0.28],[0.20,0.38],[0.30,0.48]];
       for (let i = 0; i < 3; i++) {
         const e = easeOutQuart(subT(t, lw[i][0], lw[i][1]));
+        const breathe = 1.0 + 0.010 * Math.sin((t * 4.5 - i * 0.7) * Math.PI);
         const ly = document.getElementById('ly' + i);
         ly.style.opacity = e.toFixed(4);
-        ly.style.transform = 'scale(' + (0.90 + 0.10 * e).toFixed(4) + ')';
-        fadeEl('lb' + i, easeOutCubic(subT(t, lw[i][0] + 0.05, lw[i][1] + 0.05)));
+        ly.style.transform = 'scale(' + ((0.90 + 0.10 * e) * (t > lw[i][1] ? breathe : 1)).toFixed(4) + ')';
+        fadeEl('lb' + i, easeOutCubic(subT(t, lw[i][0] + 0.04, lw[i][1] + 0.04)));
       }
-      show('out', easeOutQuart(subT(t, 0.60, 0.80)), 14);
-      drawPath('barline', easeInOutCubic(subT(t, 0.72, 0.88)));
-      fadeEl('barstop', easeOutCubic(subT(t, 0.85, 0.94)));
-      show('foot', easeOutCubic(subT(t, 0.84, 0.96)), 10);
+      show('out', easeOutQuart(subT(t, 0.44, 0.62)), 14);
+      const barE = easeInOutCubic(subT(t, 0.52, 0.68));
+      const bl = document.getElementById('barline');
+      bl.style.opacity = barE.toFixed(4);
+      bl.style.strokeDashoffset = (t * 140).toFixed(1);
+      fadeEl('barstop', easeOutCubic(subT(t, 0.62, 0.74)));
+      // Blocked write packet travels toward the barrier and stops cleanly at the red bar
+      const bp = document.getElementById('barpulse');
+      const pCycle = ((t - 0.60) * 2.2) % 1;
+      if (t > 0.60 && pCycle >= 0) {
+        const x = ${stackW + GAP} - pCycle * ${GAP - 10};
+        bp.setAttribute('cx', x.toFixed(1));
+        bp.setAttribute('opacity', (Math.sin(pCycle * Math.PI) * 0.92).toFixed(3));
+      } else {
+        bp.setAttribute('opacity', '0');
+      }
+      show('foot', easeOutCubic(subT(t, 0.58, 0.76)), 10);
     `,
   });
 
   // -----------------------------------------------------------------------
-  // Scene 6: Orbit — Everything Connected Around One Private Local Index
+  // Scene 6: Connected World — Living Elliptical Orbit + Traveling Light Orb
   // -----------------------------------------------------------------------
-  const OW = 1700, OH = 540, ocx = OW / 2, ocy = OH / 2, rx = 640, ry = 198;
+  const OW = 1720, OH = 520, ocx = OW / 2, ocy = OH / 2, rx = 640, ry = 186;
   const orbitNodes = [
     { deg: -146, label: 'Local folders', note: 'Docs, PDFs, photos, video' },
     { deg: -34, label: 'Mac apps', note: 'Notes, Mail, Messages, Memos' },
@@ -881,27 +1077,27 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
     const a = (n.deg * Math.PI) / 180;
     return [Number((ocx + Math.cos(a) * rx).toFixed(1)), Number((ocy + Math.sin(a) * ry).toFixed(1))];
   });
-  const iw = 344, ih = 94;
+  const iw = 368, ih = 102;
 
-  const worldOrbit = sceneShell({
+  const connectedWorld = sceneShell({
     bgUri: bgNightUri,
     extraCss: `
       .orb-stage { position: relative; width: ${OW}px; height: ${OH}px; }
       .orb-stage svg { position: absolute; inset: 0; z-index: 1; overflow: visible; }
       .orb-ctr {
-        position: absolute; left: ${ocx - 185}px; top: ${ocy - 78}px; width: 370px; height: 156px;
+        position: absolute; left: ${ocx - 196}px; top: ${ocy - 82}px; width: 392px; height: 164px;
         z-index: 3; border-radius: 24px; border-color: var(--border-hi); background: var(--card-hi);
         display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
       }
-      .orb-ctr b { font-size: 40px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; }
-      .orb-ctr span { font-family: var(--body-sans); font-size: 19px; color: var(--accent-hi); margin-top: 5px; }
+      .orb-ctr b { font-size: 42px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; }
+      .orb-ctr span { font-family: var(--body-sans); font-size: 21px; color: var(--accent-hi); margin-top: 6px; }
       .orb-it {
         position: absolute; width: ${iw}px; height: ${ih}px; z-index: 3;
-        border-radius: 20px; padding: 0 20px;
+        border-radius: 20px; padding: 0 22px;
         display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
       }
-      .orb-it b { font-size: 27px; font-weight: 600; color: var(--ink); line-height: 1.15; }
-      .orb-it span { font-family: var(--body-sans); font-size: 18px; color: var(--soft); margin-top: 4px; }
+      .orb-it b { font-size: 28px; font-weight: 700; color: var(--ink); line-height: 1.15; }
+      .orb-it span { font-family: var(--body-sans); font-size: 19px; color: var(--soft); margin-top: 4px; }
     `,
     body: `
       <div class="sc">
@@ -911,8 +1107,17 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         </div>
         <div class="orb-stage">
           <svg width="${OW}" height="${OH}" viewBox="0 0 ${OW} ${OH}">
-            <path id="oring" d="M${ocx - rx},${ocy} A${rx},${ry} 0 1 1 ${ocx + rx},${ocy} A${rx},${ry} 0 1 1 ${ocx - rx},${ocy}" fill="none" stroke="var(--accent)" stroke-opacity="0.62" stroke-width="2.6" stroke-linecap="round"/>
-            ${nodeSpots.map(([x, y], i) => `<circle id="odot${i}" cx="${x}" cy="${y}" r="7.5" fill="#e8f8ed" stroke="var(--accent)" stroke-width="2.6" opacity="0"/>`).join('')}
+            <defs>
+              <radialGradient id="orbGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#f0c975" stop-opacity="1"/>
+                <stop offset="45%" stop-color="#8fd4a4" stop-opacity="0.7"/>
+                <stop offset="100%" stop-color="#8fd4a4" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <path id="oring" d="M${ocx - rx},${ocy} A${rx},${ry} 0 1 1 ${ocx + rx},${ocy} A${rx},${ry} 0 1 1 ${ocx - rx},${ocy}" fill="none" stroke="var(--accent)" stroke-opacity="0.68" stroke-width="3" stroke-linecap="round"/>
+            ${nodeSpots.map(([x, y], i) => `<circle id="odot${i}" cx="${x}" cy="${y}" r="8" fill="#e8f8ed" stroke="var(--accent)" stroke-width="2.6" opacity="0"/>`).join('')}
+            <circle id="pulseA" cx="${ocx}" cy="${ocy}" r="22" fill="url(#orbGlow)" opacity="0"/>
+            <circle id="pulseB" cx="${ocx}" cy="${ocy}" r="16" fill="url(#orbGlow)" opacity="0"/>
           </svg>
           <div class="glass orb-ctr" id="octr">
             <b>Everyindex</b>
@@ -932,18 +1137,38 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       </div>
     `,
     script: `
-      show('hdr', easeOutCubic(subT(t, 0.00, 0.22)), 14);
-      const cE = easeOutQuart(subT(t, 0.06, 0.28));
+      show('hdr', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.14)), 10);
+      const cE = 0.35 + 0.65 * easeOutQuart(subT(t, 0.00, 0.18));
       const ctr = document.getElementById('octr');
       ctr.style.opacity = cE.toFixed(4);
-      ctr.style.transform = 'scale(' + (0.92 + 0.08 * cE).toFixed(4) + ')';
-      drawPath('oring', easeInOutCubic(subT(t, 0.14, 0.50)));
-      const nw = [[0.28,0.50],[0.36,0.58],[0.44,0.66],[0.52,0.74],[0.60,0.82]];
+      ctr.style.transform = 'scale(' + (0.93 + 0.07 * cE + 0.012 * Math.sin(t * Math.PI * 3)).toFixed(4) + ')';
+      drawPath('oring', easeInOutCubic(subT(t, 0.06, 0.36)));
+      const nw = [[0.14,0.32],[0.22,0.40],[0.30,0.48],[0.38,0.56],[0.46,0.64]];
+      const nodeDegs = [-146, -34, 18, 90, 162];
+      // Continuous orbiting light pulses around the ellipse illuminating each node as they pass
+      const ring = document.getElementById('oring');
+      const rLen = ring.getTotalLength();
+      const orbAlpha = easeOutCubic(subT(t, 0.32, 0.44));
+      const pA = ring.getPointAtLength(((t * 1.15) % 1) * rLen);
+      const pB = ring.getPointAtLength((((t * 1.15) + 0.5) % 1) * rLen);
+      const elA = document.getElementById('pulseA');
+      const elB = document.getElementById('pulseB');
+      elA.setAttribute('cx', pA.x.toFixed(1)); elA.setAttribute('cy', pA.y.toFixed(1)); elA.setAttribute('opacity', (orbAlpha * 0.95).toFixed(3));
+      elB.setAttribute('cx', pB.x.toFixed(1)); elB.setAttribute('cy', pB.y.toFixed(1)); elB.setAttribute('opacity', (orbAlpha * 0.72).toFixed(3));
+
+      const curAngleDeg = Math.atan2((pA.y - ${ocy}) / ${ry}, (pA.x - ${ocx}) / ${rx}) * 180 / Math.PI;
       for (let i = 0; i < 5; i++) {
-        fadeEl('odot' + i, easeOutCubic(subT(t, nw[i][0], nw[i][0] + 0.12)));
-        show('oit' + i, easeOutQuart(subT(t, nw[i][0] + 0.02, nw[i][1])), 12);
+        fadeEl('odot' + i, easeOutCubic(subT(t, nw[i][0], nw[i][0] + 0.10)));
+        const e = easeOutQuart(subT(t, nw[i][0] + 0.02, nw[i][1]));
+        const card = document.getElementById('oit' + i);
+        let dAng = Math.abs(curAngleDeg - nodeDegs[i]);
+        if (dAng > 180) dAng = 360 - dAng;
+        const glow = orbAlpha * Math.max(0, 1 - dAng / 48);
+        card.style.opacity = e.toFixed(4);
+        card.style.transform = 'translateY(' + ((1 - e) * 12).toFixed(2) + 'px) scale(' + (1 + glow * 0.04).toFixed(4) + ')';
+        card.style.borderColor = glow > 0.15 ? 'rgba(240, 201, 117, ' + (0.35 + glow * 0.55).toFixed(3) + ')' : 'rgba(210, 236, 220, 0.22)';
       }
-      show('foot', easeOutCubic(subT(t, 0.78, 0.96)), 10);
+      show('foot', easeOutCubic(subT(t, 0.52, 0.70)), 10);
     `,
   });
 
@@ -955,50 +1180,58 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
     day: true,
     extraCss: `
       .outro-card {
-        width: 1120px; padding: 64px 72px 58px;
+        width: 1180px; padding: 64px 76px 58px;
         text-align: center;
         display: flex; flex-direction: column; align-items: center; gap: 20px;
+        box-shadow: 0 14px 34px rgba(24, 48, 34, 0.12);
       }
       .o-brand {
-        font-family: var(--mono); font-size: 15px; font-weight: 600;
-        letter-spacing: 0.22em; color: #366848; text-transform: uppercase;
+        font-family: var(--mono); font-size: 17px; font-weight: 700;
+        letter-spacing: 0.22em; color: #2f6342; text-transform: uppercase;
       }
       .o-title {
-        font-size: 58px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.06;
+        font-size: 62px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.06;
         color: #122017; text-wrap: balance;
       }
       .o-sub {
-        font-family: var(--body-sans); font-size: 25px; color: #3d5246;
-        line-height: 1.42; max-width: 680px; text-wrap: balance;
+        font-family: var(--body-sans); font-size: 27px; color: #364c40;
+        line-height: 1.4; max-width: 740px; text-wrap: balance;
       }
       .cta-pill {
         margin-top: 12px;
-        font-family: var(--mono); font-size: 22px; font-weight: 600;
+        display: inline-flex; align-items: center;
+        font-family: var(--mono); font-size: 25px; font-weight: 600;
         color: #f4faf6; background: #16261d;
-        padding: 15px 34px; border-radius: 999px;
-        box-shadow: 0 14px 36px rgba(20, 42, 29, 0.24);
+        padding: 16px 38px; border-radius: 999px;
+        box-shadow: 0 16px 40px rgba(20, 42, 29, 0.24);
       }
-      .cta-pill span { color: #8fd4a4; margin-right: 10px; }
+      .cta-pill span.p { color: #8fd4a4; margin-right: 12px; }
+      .cta-cur {
+        display: inline-block; width: 3px; height: 24px; margin-left: 8px;
+        background: #8fd4a4; border-radius: 2px;
+      }
     `,
     body: `
-      <div class="sc">
+      <div class="sc centered">
         <div class="glass outro-card" id="ocard">
           ${MARK_SVG_LIGHT}
           <div class="o-brand">EVERYINDEX</div>
           <div class="o-title" id="otitle">Find it the way you remember it.</div>
           <div class="o-sub" id="osub">Local, private, read-only search for macOS, Linux, and your AI agents.</div>
-          <div class="cta-pill" id="octa"><span>$</span>eidx setup</div>
+          <div class="cta-pill" id="octa"><span class="p">$</span><span>eidx setup</span><span class="cta-cur" id="ocur"></span></div>
         </div>
       </div>
     `,
     script: `
-      const cE = easeOutQuart(subT(t, 0.00, 0.56));
+      // Visibly present right from t=0 so the 48f sunrise inhales the real closing card smoothly!
+      const cE = 0.40 + 0.60 * easeOutQuart(subT(t, 0.00, 0.30));
       const oc = document.getElementById('ocard');
       oc.style.opacity = cE.toFixed(4);
-      oc.style.transform = 'translateY(' + ((1 - cE) * 20).toFixed(2) + 'px) scale(' + (0.97 + 0.03 * cE).toFixed(4) + ')';
-      show('otitle', easeOutQuart(subT(t, 0.16, 0.66)), 14);
-      show('osub', easeOutCubic(subT(t, 0.30, 0.78)), 12);
-      show('octa', easeOutQuart(subT(t, 0.44, 0.90)), 10);
+      oc.style.transform = 'translateY(' + ((1 - cE) * 18 - t * 6).toFixed(2) + 'px) scale(' + (0.98 + 0.02 * cE + 0.010 * t).toFixed(4) + ')';
+      show('otitle', 0.45 + 0.55 * easeOutQuart(subT(t, 0.04, 0.34)), 10);
+      show('osub', 0.30 + 0.70 * easeOutCubic(subT(t, 0.10, 0.44)), 10);
+      show('octa', 0.25 + 0.75 * easeOutQuart(subT(t, 0.16, 0.50)), 8);
+      document.getElementById('ocur').style.opacity = (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * Math.PI * 12))).toFixed(3);
     `,
   });
 
@@ -1007,38 +1240,38 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
     bgUri: bgNightUri,
     extraCss: `
       .poster-card {
-        width: 1180px; padding: 72px 84px 66px;
+        width: 1200px; padding: 70px 84px 64px;
         text-align: center;
         display: flex; flex-direction: column; align-items: center; gap: 22px;
-        border-color: rgba(143, 212, 164, 0.30);
+        border-color: rgba(143, 212, 164, 0.34);
       }
       .p-ey {
-        font-family: var(--mono); font-size: 16.5px; font-weight: 600;
+        font-family: var(--mono); font-size: 18px; font-weight: 700;
         letter-spacing: 0.22em; color: var(--accent); text-transform: uppercase;
       }
       .p-title {
-        font-size: 66px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.06;
+        font-size: 68px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.06;
         color: #f8fbf9; text-wrap: balance;
       }
       .p-sub {
-        font-family: var(--body-sans); font-size: 27px; color: var(--soft);
-        line-height: 1.42; max-width: 760px; text-wrap: balance;
+        font-family: var(--body-sans); font-size: 28px; color: var(--soft);
+        line-height: 1.4; max-width: 780px; text-wrap: balance;
       }
-      .p-chips { display: flex; gap: 12px; margin-top: 10px; }
+      .p-chips { display: flex; gap: 14px; margin-top: 10px; }
       .p-chip {
-        font-family: var(--mono); font-size: 15.5px; font-weight: 600;
-        padding: 9px 18px; border-radius: 999px;
-        background: rgba(143, 212, 164, 0.12); border: 1px solid rgba(143, 212, 164, 0.36);
+        font-family: var(--mono); font-size: 17px; font-weight: 600;
+        padding: 10px 20px; border-radius: 999px;
+        background: rgba(143, 212, 164, 0.13); border: 1px solid rgba(143, 212, 164, 0.40);
         color: var(--accent-hi);
       }
     `,
     body: `
-      <div class="sc">
+      <div class="sc centered">
         <div class="glass poster-card">
           ${MARK_SVG_DARK}
           <div class="p-ey">EVERYINDEX V${esc(evidence.version)} · PRODUCT FILM</div>
           <div class="p-title">Find anything you already have.</div>
-          <div class="p-sub">One private local index across your files, recordings, apps, and AI agents.</div>
+          <div class="p-sub">Files, recordings, apps, and AI agents — one private local index.</div>
           <div class="p-chips">
             <span class="p-chip">Read-only · 0 files modified</span>
             <span class="p-chip">7 chapters · ${Math.round(plan.durationSec)}s</span>
@@ -1053,11 +1286,11 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
   return {
     scenes: {
       intro,
-      'branch-search': branchSearch,
+      'everyday-search': everydaySearch,
       'optical-proof': opticalProof,
       'agent-exchange': agentExchange,
       'privacy-layers': privacyLayers,
-      'world-orbit': worldOrbit,
+      'connected-world': connectedWorld,
       outro,
     },
     poster,
@@ -1065,7 +1298,9 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
 }
 
 // =========================================================================
-// 4. Locked-Backdrop Transition Compositor (breath, iris, drift, handoff, sunrise)
+// 4. Locked-Backdrop Live Overlapping Transition Compositor
+//    Composites outgoing settled fgA directly over incoming LIVE advancing
+//    entrance frames (fgB updated per frame) with zero dead DOM and zero blank sky!
 // =========================================================================
 function buildCompositorHtml(bgNightUri, bgDayUri) {
   return `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -1079,12 +1314,10 @@ function buildCompositorHtml(bgNightUri, bgDayUri) {
       mix-blend-mode: screen; opacity: 0; pointer-events: none;
     }
     #sageMist {
-      background: radial-gradient(ellipse 68% 48% at 50% 52%, rgba(143, 212, 164, 0.20) 0%, rgba(143, 212, 164, 0.05) 54%, transparent 78%);
+      background: radial-gradient(ellipse 68% 48% at 50% 52%, rgba(143, 212, 164, 0.22) 0%, rgba(143, 212, 164, 0.06) 54%, transparent 78%);
       mix-blend-mode: screen; opacity: 0; pointer-events: none;
     }
-    img.plate { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; opacity: 0; }
-    img.head-plate { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; opacity: 0; clip-path: inset(0 0 880px 0); }
-    img.body-plate { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; opacity: 0; clip-path: inset(200px 0 0 0); }
+    img.plate { position: absolute; inset: 0; width: 1920px; height: 1080px; display: block; opacity: 0; pointer-events: none; }
     canvas.layer { opacity: 0; }
   </style></head><body>
     <div id="skyNight" class="layer"></div>
@@ -1093,10 +1326,6 @@ function buildCompositorHtml(bgNightUri, bgDayUri) {
     <div id="sageMist" class="layer"></div>
     <img id="imgA" class="plate" alt="">
     <img id="imgB" class="plate" alt="">
-    <img id="headA" class="head-plate" alt="">
-    <img id="headB" class="head-plate" alt="">
-    <img id="bodyA" class="body-plate" alt="">
-    <img id="bodyB" class="body-plate" alt="">
     <canvas id="fgA" class="layer" width="1920" height="1080"></canvas>
     <canvas id="fgB" class="layer" width="1920" height="1080"></canvas>
   <script>
@@ -1106,11 +1335,14 @@ function buildCompositorHtml(bgNightUri, bgDayUri) {
     function easeOut(x) { return 1 - Math.pow(1 - clamp(x, 0, 1), 3); }
 
     const SKY = { night: null, day: null };
+    const scratch = document.createElement('canvas');
+    scratch.width = 1920; scratch.height = 1080;
+    const scratchCtx = scratch.getContext('2d', { willReadFrequently: true });
+
     function pixelsOf(el) {
-      const c = document.createElement('canvas'); c.width = 1920; c.height = 1080;
-      const g = c.getContext('2d', { willReadFrequently: true });
-      g.drawImage(el, 0, 0, 1920, 1080);
-      return g.getImageData(0, 0, 1920, 1080);
+      scratchCtx.clearRect(0, 0, 1920, 1080);
+      scratchCtx.drawImage(el, 0, 0, 1920, 1080);
+      return scratchCtx.getImageData(0, 0, 1920, 1080);
     }
     window.__initSkies = async function() {
       for (const [k, u] of [['night', '${bgNightUri}'], ['day', '${bgDayUri}']]) {
@@ -1120,26 +1352,37 @@ function buildCompositorHtml(bgNightUri, bgDayUri) {
     };
     function buildFg(canvasId, imgEl, skyKey) {
       const d = pixelsOf(imgEl), s = SKY[skyKey].data, o = d.data;
+      const gain = skyKey === 'day' ? 12 : 24;
+      let nonZero = 0;
       for (let i = 0; i < o.length; i += 4) {
-        const diff = Math.max(Math.abs(o[i] - s[i]), Math.abs(o[i+1] - s[i+1]), Math.abs(o[i+2] - s[i+2]));
-        o[i+3] = Math.min(255, diff * 28);
+        const dr = Math.abs(o[i] - s[i]);
+        const dg = Math.abs(o[i + 1] - s[i + 1]);
+        const db = Math.abs(o[i + 2] - s[i + 2]);
+        const diff = dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+        const a = diff <= 2 ? 0 : diff * gain;
+        o[i + 3] = a > 255 ? 255 : a;
+        if (diff > 6) nonZero++;
       }
       document.getElementById(canvasId).getContext('2d').putImageData(d, 0, 0);
+      return nonZero;
     }
-    window.__loadPair = async function(aUri, bUri, skyA, skyB) {
-      const load = async (id, src) => { const el = document.getElementById(id); el.src = src; await el.decode(); };
-      await Promise.all([
-        load('imgA', aUri), load('imgB', bUri),
-        load('headA', aUri), load('headB', bUri),
-        load('bodyA', aUri), load('bodyB', bUri),
-      ]);
-      buildFg('fgA', document.getElementById('imgA'), skyA || 'night');
-      buildFg('fgB', document.getElementById('imgB'), skyB || 'night');
+    window.__loadA = async function(aUri, skyA) {
+      const el = document.getElementById('imgA');
+      el.src = aUri;
+      await el.decode();
+      return buildFg('fgA', el, skyA || 'night');
+    };
+    window.__loadB = async function(bUri, skyB) {
+      const el = document.getElementById('imgB');
+      el.src = bUri;
+      await el.decode();
+      return buildFg('fgB', el, skyB || 'night');
     };
     window.__render = function(kind, k, total, opts) {
       opts = opts || {};
-      const p = (k + 1) / (total + 1);
-      const ids = ['imgA','imgB','headA','headB','bodyA','bodyB','fgA','fgB','skyDay','sunGlow','sageMist'];
+      // At k = total - 1, p = 1.0 so incoming fgB hands off seamlessly to frame total of next scene.
+      const p = total > 1 ? (k + 1) / total : 1;
+      const ids = ['fgA','fgB','skyDay','sunGlow','sageMist'];
       ids.forEach((id) => {
         const el = document.getElementById(id);
         el.style.opacity = '0';
@@ -1149,45 +1392,48 @@ function buildCompositorHtml(bgNightUri, bgDayUri) {
       document.getElementById('skyNight').style.opacity = '1';
 
       if (kind === 'breath') {
-        const outE = 1 - sine(sub(p, 0.00, 0.44));
-        const inE  = sine(sub(p, 0.56, 1.00));
-        const mist = Math.sin(p * Math.PI) * 0.65;
+        // Overlapping breath: fgA exhales 0.00..0.58 while live fgB inhales 0.24..1.00 (never blank sky!)
+        const outE = 1 - sine(sub(p, 0.00, 0.58));
+        const inE  = sine(sub(p, 0.24, 1.00));
+        const mist = Math.sin(p * Math.PI) * 0.62;
         document.getElementById('fgA').style.opacity = outE.toFixed(4);
         document.getElementById('fgB').style.opacity = inE.toFixed(4);
         document.getElementById('sageMist').style.opacity = mist.toFixed(4);
       } else if (kind === 'iris') {
+        // Iris opens from the matched result card focal point directly onto live fgB
         const ox = opts.x ?? 960, oy = opts.y ?? 540;
         const maxR = Math.hypot(Math.max(ox, 1920 - ox), Math.max(oy, 1080 - oy)) + 40;
-        const outE = 1 - sine(sub(p, 0.00, 0.36));
-        const inP  = easeOut(sub(p, 0.34, 1.00));
+        const outE = 1 - sine(sub(p, 0.05, 0.62));
+        const inP  = easeOut(sub(p, 0.14, 1.00));
         document.getElementById('fgA').style.opacity = outE.toFixed(4);
         const fgB = document.getElementById('fgB');
         fgB.style.opacity = (inP > 0 ? 1 : 0).toFixed(4);
         fgB.style.clipPath = 'circle(' + (inP * maxR).toFixed(1) + 'px at ' + ox + 'px ' + oy + 'px)';
       } else if (kind === 'drift') {
-        const outP = sine(sub(p, 0.00, 0.46));
-        const inP  = easeOut(sub(p, 0.48, 1.00));
+        // Smooth horizontal foreground glide carrying the teal Ledger card into the agent reply
+        const outP = sine(sub(p, 0.00, 0.60));
+        const inP  = easeOut(sub(p, 0.22, 1.00));
         const fgA = document.getElementById('fgA');
         const fgB = document.getElementById('fgB');
         fgA.style.opacity = (1 - outP).toFixed(4);
-        fgA.style.transform = 'translateX(' + (-outP * 54).toFixed(2) + 'px)';
+        fgA.style.transform = 'translateX(' + (-outP * 58).toFixed(2) + 'px)';
         fgB.style.opacity = inP.toFixed(4);
-        fgB.style.transform = 'translateX(' + ((1 - inP) * 54).toFixed(2) + 'px)';
+        fgB.style.transform = 'translateX(' + ((1 - inP) * 58).toFixed(2) + 'px)';
       } else if (kind === 'handoff') {
-        const outE = 1 - sine(sub(p, 0.00, 0.46));
-        const inE  = sine(sub(p, 0.50, 1.00));
+        const outE = 1 - sine(sub(p, 0.00, 0.58));
+        const inE  = sine(sub(p, 0.24, 1.00));
         const fgA = document.getElementById('fgA');
         const fgB = document.getElementById('fgB');
         fgA.style.opacity = outE.toFixed(4);
-        fgA.style.transform = 'translateY(' + (-(1 - outE) * 18).toFixed(2) + 'px)';
+        fgA.style.transform = 'translateY(' + (-(1 - outE) * 20).toFixed(2) + 'px)';
         fgB.style.opacity = inE.toFixed(4);
-        fgB.style.transform = 'translateY(' + ((1 - inE) * 18).toFixed(2) + 'px)';
+        fgB.style.transform = 'translateY(' + ((1 - inE) * 20).toFixed(2) + 'px)';
       } else if (kind === 'sunrise') {
-        // Exhale night foreground -> relight locked horizon night-to-day with golden dawn bloom -> inhale daylight card
-        const fgOut = 1 - sine(sub(p, 0.00, 0.30));
-        const dayE  = sine(sub(p, 0.18, 0.80));
-        const sunE  = Math.sin(sub(p, 0.22, 0.88) * Math.PI);
-        const fgIn  = easeOut(sub(p, 0.64, 1.00));
+        // Relight pixel-locked horizon night->day while live daylight outro inhales visibly before midpoint
+        const fgOut = 1 - sine(sub(p, 0.00, 0.36));
+        const dayE  = sine(sub(p, 0.14, 0.74));
+        const sunE  = Math.sin(sub(p, 0.16, 0.86) * Math.PI);
+        const fgIn  = easeOut(sub(p, 0.34, 1.00));
         document.getElementById('fgA').style.opacity = fgOut.toFixed(4);
         document.getElementById('skyDay').style.opacity = dayE.toFixed(4);
         document.getElementById('sunGlow').style.opacity = (sunE * 0.85).toFixed(4);
@@ -1224,6 +1470,9 @@ async function main() {
     throw new Error('Missing guides/video/assets/evidence.json — run `node guides/src/capture.mjs` first');
   }
   const evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8'));
+  if (evidence.keyframe?.timestamp_ms !== 22500) {
+    throw new Error(`Expected Segment 2 ledger keyframe @ 22500ms in evidence.json, got ${evidence.keyframe?.timestamp_ms}`);
+  }
 
   fs.rmSync(WORK_DIR, { recursive: true, force: true });
   fs.mkdirSync(WORK_DIR, { recursive: true });
@@ -1231,20 +1480,20 @@ async function main() {
   const segDir = path.join(WORK_DIR, 'segs');
   fs.mkdirSync(segDir, { recursive: true });
 
-  console.log('[1/6] Building 7-chapter timeline and -16.0 LUFS felt-piano & sunrise soundtrack ...');
+  console.log('[1/6] Building 7-chapter live-motion timeline and -16.0 LUFS musical soundtrack ...');
   const plan = buildTimelineAndAudio();
   console.log(
-    `  total=${plan.totalFrames} frames (${plan.durationSec}s @ ${plan.fps} fps), ` +
+    `  total=${plan.totalFrames} frames (${plan.durationSec}s @ ${plan.fps} fps, staticHolds=0), ` +
     `LUFS=${plan.loudness.integratedLufs}, LRA=${plan.loudness.lraLu}, TP=${plan.loudness.truePeakDbtp} dBTP`,
   );
 
-  console.log('[2/6] Rendering locked twilight/morning horizons, poster, animated entrances & transitions in Ardia ...');
+  console.log('[2/6] Rendering locked horizons, poster, 100% live 30fps scenes & overlapping transitions in Ardia ...');
   const browser = await launchArdia();
   console.log(`  browser: ${browser.executable}`);
 
   const segFiles = [];
+  const frameDirs = {};
   const settledPngs = {};
-  const firstPngs = {};
   const midAnimPngs = {};
   const midTransPngs = {};
 
@@ -1263,6 +1512,8 @@ async function main() {
       await p.screenshot(outP, W, H);
       await p.close();
     }
+    const bgNightSha = sha256File(bgNightPath);
+    const bgDaySha = sha256File(bgDayPath);
     const bgNightUri = pngUri(bgNightPath);
     const bgDayUri = pngUri(bgDayPath);
 
@@ -1281,9 +1532,8 @@ async function main() {
       console.log('  wrote out/poster.png');
     }
 
-    // Render each scene's animated entrance (animFrames) and build lossless anim + hold clips.
-    const sceneAnimMp4 = {};
-    const sceneHoldMp4 = {};
+    // Render ALL live frames of every scene (100% live 30fps motion, zero static holds).
+    const sceneBodyMp4 = {};
     for (const s of plan.scenes) {
       const html = built.scenes[s.id];
       const sceneFile = path.join(WORK_DIR, `scene-${s.id}.html`);
@@ -1291,27 +1541,32 @@ async function main() {
 
       const frameDir = path.join(WORK_DIR, `frames-${s.id}`);
       fs.mkdirSync(frameDir, { recursive: true });
+      frameDirs[s.id] = frameDir;
 
       const page = await browser.newPage();
       await page.setViewport(W, H, 1);
       await page.goto(sceneFile, { settleMs: 70 });
 
-      // Automated safe-margin geometry QA on settled frame t=1
-      const geom = await page.eval(`(() => {
-        window.setProgress(1);
-        const sc = document.querySelector('.sc');
-        const kids = [...sc.children].map((el) => el.getBoundingClientRect());
-        const minTop = Math.min(...kids.map((r) => r.top));
-        const maxBottom = Math.max(...kids.map((r) => r.bottom));
-        const minLeft = Math.min(...kids.map((r) => r.left));
-        const maxRight = Math.max(...kids.map((r) => r.right));
-        return {
-          minTop: Math.round(minTop), maxBottom: Math.round(maxBottom),
-          minLeft: Math.round(minLeft), maxRight: Math.round(maxRight),
-          ok: minTop >= 28 && maxBottom <= 1054 && minLeft >= 24 && maxRight <= 1896,
-        };
-      })()`);
-      if (!geom.ok) throw new Error(`Scene ${s.id} geometry out of safe bounds: ${JSON.stringify(geom)}`);
+      // Safe-margin geometry QA (enforces >=140px bottom safe zone clear of native <video> controls!)
+      for (const probeT of [0.5, 1.0]) {
+        const geom = await page.eval(`(() => {
+          window.setProgress(${probeT});
+          const sc = document.querySelector('.sc');
+          const kids = [...sc.children].map((el) => el.getBoundingClientRect());
+          const minTop = Math.min(...kids.map((r) => r.top));
+          const maxBottom = Math.max(...kids.map((r) => r.bottom));
+          const minLeft = Math.min(...kids.map((r) => r.left));
+          const maxRight = Math.max(...kids.map((r) => r.right));
+          return {
+            minTop: Math.round(minTop), maxBottom: Math.round(maxBottom),
+            minLeft: Math.round(minLeft), maxRight: Math.round(maxRight),
+            ok: minTop >= 28 && maxBottom <= 940 && minLeft >= 24 && maxRight <= 1896,
+          };
+        })()`);
+        if (!geom.ok) {
+          throw new Error(`Scene ${s.id} geometry out of safe bounds at t=${probeT}: ${JSON.stringify(geom)}`);
+        }
+      }
 
       const t0 = performance.now();
       for (let f = 0; f < s.animFrames; f++) {
@@ -1326,37 +1581,34 @@ async function main() {
       if (page.errors.length) throw new Error(`Scene ${s.id} JS errors: ${page.errors.join('; ')}`);
       await page.close();
 
-      firstPngs[s.id] = path.join(frameDir, 'f-0000.png');
-      midAnimPngs[s.id] = path.join(frameDir, `f-${String(Math.floor(s.animFrames * 0.5)).padStart(4, '0')}.png`);
+      // Anti-blank check on f-0000.png
+      const f0Sha = sha256File(path.join(frameDir, 'f-0000.png'));
+      const bareSha = s.sky === 'day' ? bgDaySha : bgNightSha;
+      if (f0Sha === bareSha) {
+        throw new Error(`Scene ${s.id} f-0000.png is byte-identical to bare ${s.sky} backdrop!`);
+      }
+
+      midAnimPngs[s.id] = path.join(frameDir, `f-${String(Math.floor(s.animFrames * 0.55)).padStart(4, '0')}.png`);
       settledPngs[s.id] = path.join(frameDir, `f-${String(s.animFrames - 1).padStart(4, '0')}.png`);
 
-      const animMp4 = path.join(segDir, `${String(s.index).padStart(2, '0')}-${s.id}-anim.mp4`);
+      // Encode ONLY the standalone frames starting AFTER the overlapping incoming transition!
+      const bodyMp4 = path.join(segDir, `${String(s.index).padStart(2, '0')}-${s.id}-body.mp4`);
       execOrThrow('ffmpeg', [
         '-y', '-v', 'error',
         '-framerate', String(plan.fps),
+        '-start_number', String(s.leadInFrames),
         '-i', path.join(frameDir, 'f-%04d.png'),
+        '-frames:v', String(s.standaloneAnimFrames),
         '-vf', BT709_VF,
         ...LOSSLESS_ARGS,
-        animMp4,
+        bodyMp4,
       ]);
-      sceneAnimMp4[s.id] = animMp4;
-
-      const holdMp4 = path.join(segDir, `${String(s.index).padStart(2, '0')}-${s.id}-hold.mp4`);
-      execOrThrow('ffmpeg', [
-        '-y', '-v', 'error',
-        '-loop', '1', '-framerate', String(plan.fps),
-        '-i', settledPngs[s.id],
-        '-frames:v', String(s.solidFrames),
-        '-vf', BT709_VF,
-        ...LOSSLESS_ARGS,
-        holdMp4,
-      ]);
-      sceneHoldMp4[s.id] = holdMp4;
+      sceneBodyMp4[s.id] = bodyMp4;
       const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
-      console.log(`  scene ${s.index + 1}/${plan.scenes.length} (${s.id}): ${s.animFrames} anim + ${s.solidFrames} hold frames (${elapsed}s)`);
+      console.log(`  scene ${s.index + 1}/${plan.scenes.length} (${s.id}): ${s.animFrames} live frames (${s.leadInFrames} overlapped in trans + ${s.standaloneAnimFrames} body) (${elapsed}s)`);
     }
 
-    // Render all locked-backdrop transitions + closing daylight fade in one compositor page.
+    // Render all overlapping locked-backdrop transitions + closing daylight fade in one compositor page.
     const compFile = path.join(WORK_DIR, 'compositor.html');
     fs.writeFileSync(compFile, buildCompositorHtml(bgNightUri, bgDayUri));
     const compPage = await browser.newPage();
@@ -1366,12 +1618,12 @@ async function main() {
 
     for (let i = 0; i < plan.scenes.length; i++) {
       const cur = plan.scenes[i];
-      segFiles.push(sceneAnimMp4[cur.id], sceneHoldMp4[cur.id]);
+      segFiles.push(sceneBodyMp4[cur.id]);
 
       if (cur.fadeOutFrames > 0) {
         const fDir = path.join(WORK_DIR, `fadeout-${cur.id}`);
         fs.mkdirSync(fDir, { recursive: true });
-        await compPage.eval(`window.__loadPair(${JSON.stringify(pngUri(settledPngs[cur.id]))}, ${JSON.stringify(pngUri(settledPngs[cur.id]))}, ${JSON.stringify(cur.sky)}, ${JSON.stringify(cur.sky)})`);
+        await compPage.eval(`window.__loadA(${JSON.stringify(pngUri(settledPngs[cur.id]))}, ${JSON.stringify(cur.sky)})`);
         for (let k = 0; k < cur.fadeOutFrames; k++) {
           await compPage.eval(`(async () => { window.__render('fadeout-day', ${k}, ${cur.fadeOutFrames}); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
           await compPage.screenshot(path.join(fDir, `t-${String(k).padStart(4, '0')}.png`), W, H);
@@ -1385,17 +1637,35 @@ async function main() {
         const nxt = plan.scenes[i + 1];
         const tDir = path.join(WORK_DIR, `trans-${cur.id}-to-${nxt.id}`);
         fs.mkdirSync(tDir, { recursive: true });
-        await compPage.eval(`window.__loadPair(${JSON.stringify(pngUri(settledPngs[cur.id]))}, ${JSON.stringify(pngUri(firstPngs[nxt.id]))}, ${JSON.stringify(cur.sky)}, ${JSON.stringify(nxt.sky)})`);
+        const fgAPx = await compPage.eval(`window.__loadA(${JSON.stringify(pngUri(settledPngs[cur.id]))}, ${JSON.stringify(cur.sky)})`);
+        if (fgAPx < 5000) throw new Error(`Transition ${cur.id}->${nxt.id}: outgoing fgA nearly empty (${fgAPx} px)`);
         const optsJson = JSON.stringify(cur.transOrigin || {});
         for (let k = 0; k < cur.transFrames; k++) {
+          // Composite against the incoming scene's ACTUAL advancing live frame f-0000..f-(T-1)!
+          const bFramePath = path.join(frameDirs[nxt.id], `f-${String(k).padStart(4, '0')}.png`);
+          const fgBPx = await compPage.eval(`window.__loadB(${JSON.stringify(pngUri(bFramePath))}, ${JSON.stringify(nxt.sky)})`);
+          if (fgBPx < 5000) {
+            throw new Error(`Transition ${cur.id}->${nxt.id} frame ${k}: incoming fgB nearly empty (${fgBPx} px)`);
+          }
           await compPage.eval(`(async () => { window.__render(${JSON.stringify(cur.trans)}, ${k}, ${cur.transFrames}, ${optsJson}); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
           await compPage.screenshot(path.join(tDir, `t-${String(k).padStart(4, '0')}.png`), W, H);
         }
-        midTransPngs[`${cur.id}->${nxt.id}`] = path.join(tDir, `t-${String(Math.floor(cur.transFrames * 0.5)).padStart(4, '0')}.png`);
+        const midIdx = Math.floor(cur.transFrames * 0.5);
+        const midPath = path.join(tDir, `t-${String(midIdx).padStart(4, '0')}.png`);
+        const tailPath = path.join(tDir, `t-${String(cur.transFrames - 1).padStart(4, '0')}.png`);
+        const midSha = sha256File(midPath);
+        const tailSha = sha256File(tailPath);
+        if (midSha === bgNightSha || midSha === bgDaySha) {
+          throw new Error(`Transition ${cur.id}->${nxt.id} midpoint frame equals bare backdrop!`);
+        }
+        if (tailSha === bgNightSha || tailSha === bgDaySha) {
+          throw new Error(`Transition ${cur.id}->${nxt.id} tail frame equals bare backdrop!`);
+        }
+        midTransPngs[`${cur.id}->${nxt.id}`] = midPath;
         const tMp4 = path.join(segDir, `${String(i).padStart(2, '0')}-trans-${cur.trans}.mp4`);
         execOrThrow('ffmpeg', ['-y', '-v', 'error', '-framerate', String(plan.fps), '-i', path.join(tDir, 't-%04d.png'), '-vf', BT709_VF, ...LOSSLESS_ARGS, tMp4]);
         segFiles.push(tMp4);
-        console.log(`  transition ${cur.id} -> ${nxt.id} (${cur.trans}, ${cur.transFrames}f)`);
+        console.log(`  transition ${cur.id} -> ${nxt.id} (${cur.trans}, ${cur.transFrames}f, live overlap verified)`);
       }
     }
     if (compPage.errors.length) throw new Error(`Compositor JS errors: ${compPage.errors.join('; ')}`);
@@ -1405,7 +1675,7 @@ async function main() {
     await browser.close();
   }
 
-  console.log('[3/6] Assembling BT.709 1/1/1 H.264 High + -16.0 LUFS felt-piano soundtrack + FFMETADATA1 chapters ...');
+  console.log('[3/6] Assembling BT.709 1/1/1 H.264 High + -16.0 LUFS musical soundtrack + FFMETADATA1 chapters ...');
   const concatList = path.join(WORK_DIR, 'concat.txt');
   fs.writeFileSync(concatList, segFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
   const ffmetaPath = path.join(WORK_DIR, 'chapters.ffmeta');
@@ -1420,7 +1690,7 @@ async function main() {
     '-i', ffmetaPath,
     '-map', '0:v:0', '-map', '1:a:0', '-map_metadata', '2',
     '-vf', BT709_VF,
-    '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.1', '-preset', 'medium', '-crf', '16',
+    '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.1', '-preset', 'medium', '-crf', '18',
     '-g', '360', '-keyint_min', '30', '-pix_fmt', 'yuv420p', '-fps_mode', 'cfr', '-r', String(plan.fps),
     '-x264-params', 'sar=1:1:colorprim=bt709:transfer=bt709:colormatrix=bt709:aq-mode=3',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
@@ -1433,6 +1703,7 @@ async function main() {
   const chaptersJson = plan.scenes.map((s) => ({
     id: s.id,
     title: s.chapter,
+    takeaway: s.takeaway,
     startFrame: s.inFrame,
     endFrame: s.outFrame,
     startSec: Number((s.inFrame / plan.fps).toFixed(3)),
@@ -1446,19 +1717,24 @@ async function main() {
     audio: plan.masterAudioRel,
     shots: plan.scenes.map((s) => ({
       file: 'out/everyindex-explainer.mp4',
-      in: s.inFrame,
+      in: s.bodyStartFrame,
       out: s.outFrame,
     })),
   };
   fs.writeFileSync(path.join(VIDEO_DIR, 'cut.json'), JSON.stringify(cutJson, null, 2) + '\n');
 
-  console.log('[5/6] Generating 4x2 contact sheet (all 7 scenes + sunrise mid-relight) & review stills ...');
-  const sunriseScene = plan.scenes.find((s) => s.trans === 'sunrise');
-  const sunriseMid = sunriseScene ? sunriseScene.bodyOutFrame + Math.floor(sunriseScene.transFrames * 0.5) : plan.totalFrames - 40;
+  console.log('[5/6] Generating 4x2 proof-first contact sheet & review stills ...');
+  // 8 rich, distinct non-blank proof tiles across all 7 scenes (two beats from everyday-search: visual lighthouse + ledger search)
+  const sc = Object.fromEntries(plan.scenes.map((s) => [s.id, s]));
   const sheetIndices = [
-    ...plan.scenes.slice(0, 6).map((s) => s.inFrame + s.animFrames + Math.floor(s.solidFrames * 0.45)),
-    sunriseMid,
-    plan.scenes[6].inFrame + plan.scenes[6].animFrames + Math.floor(plan.scenes[6].solidFrames * 0.45),
+    sc.intro.inFrame + Math.floor(sc.intro.animFrames * 0.72),
+    sc['everyday-search'].inFrame + Math.floor(sc['everyday-search'].animFrames * 0.52), // real lighthouse photo match!
+    sc['everyday-search'].inFrame + Math.floor(sc['everyday-search'].animFrames * 0.85), // Segment 2 ledger match!
+    sc['optical-proof'].inFrame + Math.floor(sc['optical-proof'].animFrames * 0.72),     // real 960x600 teal Ledger slide!
+    sc['agent-exchange'].inFrame + Math.floor(sc['agent-exchange'].animFrames * 0.82),   // agent reply + teal thumbnail!
+    sc['privacy-layers'].inFrame + Math.floor(sc['privacy-layers'].animFrames * 0.80),   // honest privacy layers!
+    sc['connected-world'].inFrame + Math.floor(sc['connected-world'].animFrames * 0.75), // living 5-node orbit!
+    sc.outro.inFrame + Math.floor(sc.outro.animFrames * 0.78),                           // sunlit daylight closing card!
   ];
   const selectExpr = sheetIndices.map((n) => `eq(n\\,${n})`).join('+');
   execOrThrow('ffmpeg', [
@@ -1469,7 +1745,6 @@ async function main() {
     path.join(OUT_DIR, 'contact-sheet.png'),
   ]);
 
-  // Save mid-animation and mid-transition review stills for perceptual inspection.
   const reviewDir = path.join(WORK_DIR, 'review-stills');
   fs.mkdirSync(reviewDir, { recursive: true });
   for (const [id, p] of Object.entries(midAnimPngs)) fs.copyFileSync(p, path.join(reviewDir, `mid-anim-${id}.png`));

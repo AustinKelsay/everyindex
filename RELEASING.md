@@ -9,12 +9,12 @@ Releases are tag-driven. `.github/workflows/release.yml` builds `eidx` natively 
    git tag -a v0.1.0 -m "Everyindex v0.1.0" && git push origin v0.1.0
    ```
 
-3. When the Release workflow is green, attach the widescreen guide PDF (built locally;
-   it is not committed):
+3. When the Release workflow is green, attach the widescreen guide PDF and product walkthrough video (built locally; neither binary is committed):
 
    ```bash
-   node guide/build.mjs
-   gh release upload v0.1.0 guide/everyindex-guide.pdf
+   CHROME_BIN="$HOME/.local/bin/ardia-automation" node guides/video/render.mjs
+   CHROME_BIN="$HOME/.local/bin/ardia-automation" node guides/build.mjs
+   gh release upload v0.9.0 guides/everyindex-guides.pdf guides/video/out/everyindex-explainer.mp4
    ```
 
 4. Point the Homebrew formula at the new tarball and open a PR with the change:

@@ -27,7 +27,7 @@ Executed locally on Apple Silicon against the exact same checkout using cached C
 | `image_similarity` | 1 / 1 | 1.000 | 1.000 | 1.000 | `non_self_hit_at_1 = 1.000` |
 | `speech_transcript` | 1 / 1 | 1.000 | 1.000 | 1.000 | Audio-only `.mp4` Whisper transcript localization |
 | `negative` | 3 / 3 | — | — | — | `0 / 3` false positives (`0.0%`) |
-| **Overall** | **23 / 23** | **1.000** | **1.000** | **1.000** | `segment_match_accuracy = 1.000`, `segment_temporal_iou = 0.812`, p50 `4.28 ms`, p95 `43.58 ms` |
+| **Overall** | **23 / 23** | **1.000** | **1.000** | **1.000** | `segment_match_accuracy = 1.000`, `segment_temporal_iou = 0.812`, p50 `7.67 ms`, p95 `48.49 ms` |
 
 ## 3. Additional Suites & Scope Notes
 

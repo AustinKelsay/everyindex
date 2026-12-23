@@ -231,6 +231,8 @@ code {
 .player-wrap video, .video-missing img { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; }
 .player-wrap [hidden] { display: none; }
 .vm-banner { padding: 14px 18px; background: var(--tint); border-top: 1px solid var(--tint-border); display: grid; gap: 4px; font-size: 13.5px; color: var(--body); }
+.chapter-caption { padding: 13px 18px; background: var(--surface); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: 14.5px; line-height: 1.45; color: var(--body); }
+.chapter-caption strong { font: 600 12.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
 .chapter-rail { padding: 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
 .cr-head { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--secondary); padding: 4px 10px 8px; }
 .ch { display: flex; align-items: baseline; gap: 10px; padding: 9px 10px; border-radius: 6px; text-align: left; font-size: 13.5px; color: var(--body); line-height: 1.3; }
@@ -320,7 +322,7 @@ code {
       <p>Every guide below is grounded in live captures from <code>eidx 0.9.0</code> running against isolated synthetic fixtures, with zero mocked CLI output and zero mutations to source files.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="getting-started/index.html">Start with Getting Started</a>
-        <a class="btn" href="#video">Watch 63s walkthrough</a>
+        <a class="btn" href="#video">Watch 55s walkthrough</a>
         <a class="btn" href="README.md">Portal Markdown</a>
       </div>
     </div>
@@ -328,7 +330,7 @@ code {
       <div class="proof-row"><span>Binary captured</span><b>eidx 0.9.0</b></div>
       <div class="proof-row"><span>Source files copied</span><b class="ok">0</b></div>
       <div class="proof-row"><span>Source files modified</span><b class="ok">0 (SHA-1 verified)</b></div>
-      <div class="proof-row"><span>Idle re-sync</span><b>25 skipped in 18 ms</b></div>
+      <div class="proof-row"><span>Idle re-sync</span><b>25 skipped in 24 ms</b></div>
       <div class="proof-row"><span>MCP file-mutating tools</span><b class="ok">0 (search, peek, triage)</b></div>
     </aside>
   </section>
@@ -338,9 +340,9 @@ code {
       <div class="sec-head">
         <div>
           <div class="eyebrow">Product walkthrough · 1080p</div>
-          <h2>The 63-second product tour</h2>
+          <h2>The 55-second product tour</h2>
         </div>
-        <div class="sec-meta">7 chapters · real <code>eidx</code> CLI &amp; MCP capture · ambient soundtrack</div>
+        <div class="sec-meta">7 chapters · captured <code>eidx</code> proofs · instrumental soundtrack</div>
       </div>
       <div class="video-panel panel">
         <div class="video-grid">
@@ -350,13 +352,17 @@ code {
               <img src="video/out/poster.png" alt="Everyindex walkthrough video poster" width="1920" height="1080">
               <div class="vm-banner" role="status">
                 <strong>Video MP4 not built on this checkout.</strong>
-                <span>The 1080p walkthrough MP4 (7.5 MB) is gitignored. Render locally with <code>node guides/video/render.mjs</code>, or inspect the tracked <a href="video/out/contact-sheet.png">contact sheet</a>.</span>
+                <span>The 1080p walkthrough MP4 (8.7 MB) is gitignored. Render locally with <code>node guides/video/render.mjs</code>, or inspect the tracked <a href="video/out/contact-sheet.png">contact sheet</a>.</span>
               </div>
+            </div>
+            <div class="chapter-caption" id="chapter-caption" aria-live="polite">
+              <strong id="chapter-caption-label">0:00 · Meet Everyindex</strong>
+              <span id="chapter-caption-text">One private, read-only local index across your files, recordings, apps, and AI agents.</span>
             </div>
           </div>
           <div class="chapter-rail" aria-label="Video chapters">
             <div class="cr-head">Chapters</div>
-            <button class="ch" type="button" data-seek="0"><strong>0:00</strong><span>Meet Everyindex</span></button><button class="ch" type="button" data-seek="5.6"><strong>0:06</strong><span>One Search, Every Source</span></button><button class="ch" type="button" data-seek="15.733"><strong>0:16</strong><span>Exact Moments in Video</span></button><button class="ch" type="button" data-seek="25.867"><strong>0:26</strong><span>Eyes for Your AI Agent</span></button><button class="ch" type="button" data-seek="35.533"><strong>0:36</strong><span>Read-Only by Design</span></button><button class="ch" type="button" data-seek="45.867"><strong>0:46</strong><span>Everything Connected</span></button><button class="ch" type="button" data-seek="57.133"><strong>0:57</strong><span>Start with eidx setup</span></button>
+            <button class="ch" type="button" data-seek="0" data-title="0:00 · Meet Everyindex" data-takeaway="One private, read-only local index across your files, recordings, apps, and AI agents." aria-current="time"><strong>0:00</strong><span>Meet Everyindex</span></button><button class="ch" type="button" data-seek="4.2" data-title="0:04 · Ask the Way You Remember" data-takeaway="Search Calendar meetings, text-free photos, and screen recordings from one fast local bar."><strong>0:04</strong><span>Ask the Way You Remember</span></button><button class="ch" type="button" data-seek="13.8" data-title="0:14 · Inside Your Recordings" data-takeaway="Everyindex matches slides across 15-second video segments and returns the real keyframe and OCR excerpt."><strong>0:14</strong><span>Inside Your Recordings</span></button><button class="ch" type="button" data-seek="23.2" data-title="0:23 · Eyes for Your AI Agent" data-takeaway="Over read-only MCP, your agent gets one bounded excerpt and preview frame instead of full drive access."><strong>0:23</strong><span>Eyes for Your AI Agent</span></button><button class="ch" type="button" data-seek="32" data-title="0:32 · Read-Only by Design" data-takeaway="Indexing stays local and source files stay untouched; connected agents see only the results you share."><strong>0:32</strong><span>Read-Only by Design</span></button><button class="ch" type="button" data-seek="40.4" data-title="0:40 · Everything Connected" data-takeaway="Folders, Mac apps, Executor connectors, Tailnet peers, and AI agents unified in one local SQLite catalog."><strong>0:40</strong><span>Everything Connected</span></button><button class="ch" type="button" data-seek="49.2" data-title="0:49 · Start with eidx setup" data-takeaway="Local, private, read-only search for macOS, Linux, and your AI agents. Start with eidx setup."><strong>0:49</strong><span>Start with eidx setup</span></button>
           </div>
         </div>
         <div class="video-foot">
@@ -573,18 +579,27 @@ code {
   };
   if (vid) {
     const chBtns = [...document.querySelectorAll('.ch[data-seek]')];
-    vid.addEventListener('timeupdate', () => {
-      if (vidFailed) return;
-      const ms = Math.round(vid.currentTime * 1000);
-      const active = chBtns.filter((b) => Math.round(Number(b.dataset.seek) * 1000) <= ms).at(-1);
+    const capLabel = document.getElementById('chapter-caption-label');
+    const capText = document.getElementById('chapter-caption-text');
+    const syncChapter = (active) => {
+      if (!active) return;
       for (const b of chBtns) {
         if (b === active) b.setAttribute('aria-current', 'time');
         else b.removeAttribute('aria-current');
       }
+      if (capLabel && active.dataset.title) capLabel.textContent = active.dataset.title;
+      if (capText && active.dataset.takeaway) capText.textContent = active.dataset.takeaway;
+    };
+    vid.addEventListener('timeupdate', () => {
+      if (vidFailed) return;
+      const ms = Math.round(vid.currentTime * 1000);
+      const active = chBtns.filter((b) => Math.round(Number(b.dataset.seek) * 1000) <= ms).at(-1);
+      syncChapter(active);
     });
     vid.addEventListener('error', showMissing);
     if (vid.error) showMissing();
     chBtns.forEach((b) => b.addEventListener('click', () => {
+      syncChapter(b);
       if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
       const t = Number(b.dataset.seek || 0);
       const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };

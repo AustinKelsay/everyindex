@@ -382,10 +382,10 @@ export function plateSpecs(session, captureDir) {
     },
     {
       id: '06-bounded-peek',
-      alt: 'Multi-frame OCR captures Ledger 7742 at 12 seconds inside the 0-15s Segment, while eidx peek returns the bounded OCR excerpt, 512x320 keyframe, and transcript.',
+      alt: 'Multi-frame OCR matches Aurora Billing Ledger 7742 across video Segments, while eidx peek returns the bounded OCR excerpt, 960x600 Segment 2 keyframe, and transcript.',
       html: page(`
         <div class="col" style="flex: 1.25;">${term(T, [
-          block(S.search_ocr, { early: { match: /#0-15000 / } }),
+          block(S.search_ocr, { early: { match: /#15000-30000 / } }),
           block(S.peek_keyframe, { peek: { match: /^(keyframe:|--- ocr)/ }, slide: { match: /^AURORA BILLING LEDGER/ } }),
           S.peek_transcript ? block(S.peek_transcript, { trw: { match: /^--- transcript/ } }) : '',
         ], { style: 'flex: 1;', font: 14 })}</div>

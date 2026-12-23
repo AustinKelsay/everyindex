@@ -39,10 +39,11 @@ export function videoSpec(guidesDir) {
       t: Number(c.startSec),
       label: mmss(Number(c.startSec)),
       name: c.title,
+      takeaway: c.takeaway || '',
     }));
     source = 'chapters.json';
   } else if (probed?.chapters?.length) {
-    chapters = probed.chapters;
+    chapters = probed.chapters.map((c) => ({ ...c, takeaway: '' }));
     source = 'mp4';
   }
   const duration = probed?.duration || (Array.isArray(manifest) && manifest.length ? Number(manifest.at(-1).endSec) : 0);
@@ -190,12 +191,12 @@ export function buildGuidesData(session, video) {
           plate: '06-bounded-peek',
           title: 'Locate a video slide and peek its keyframe + transcript',
           paragraphs: [
-            'Video Items split into 15-second **Segments**. With `video-ocr-v3`, local OCR scans early, middle, and late frames per Segment and deduplicates repeated lines so a slide appearing at 12 s is indexed inside `#0-15000` even when the 7.5 s midpoint keyframe shows an earlier view.',
-            '`eidx peek <locator> --keyframe` returns the bounded OCR excerpt and one 512 px JPEG frame (`--transcript` returns a timestamped speech window).',
+            'Video Items split into 15-second **Segments**. With `video-ocr-v3`, local OCR scans early, middle, and late frames per Segment and deduplicates repeated lines so slides are matched across the exact 15-second windows where they appear.',
+            '`eidx peek <locator> --keyframe` returns the bounded OCR excerpt and one representative JPEG frame (`--keyframe-max-dim` up to 1024 px; `--transcript` returns a timestamped speech window).',
           ],
           bullets: [
-            { label: 'Captured Segment', desc: `${ocrChars} OCR characters and one ${kfKb} KB keyframe at 7500 ms.` },
-            { label: 'Bounded output', desc: 'Excerpts default to 1,000 chars (`--offset` pages forward); keyframes default to 512 px.' },
+            { label: 'Captured Segment', desc: `${ocrChars} OCR characters and one ${kfKb} KB keyframe (${session.keyframe.width}×${session.keyframe.height}) at ${session.keyframe.timestamp_ms} ms.` },
+            { label: 'Bounded output', desc: 'Excerpts default to 1,000 chars (`--offset` pages forward); keyframes default to 512 px and clamp at 1,024 px.' },
           ],
           cli: [S.search_ocr.display, S.peek_keyframe.display, S.peek_transcript?.display || 'eidx peek <locator> --transcript'].join('\n'),
         },
@@ -335,7 +336,7 @@ export function buildGuidesData(session, video) {
             { label: 'Zero config', desc: 'Works automatically on `.md` and `.markdown` inside any folder Source.' },
             { label: 'Safe fallback', desc: 'Malformed frontmatter leaves the raw note text fully searchable.' },
           ],
-          cli: ['eidx source add ~/Documents/Vault --name vault', S.vault_sync.display, S.vault_alias.display, S.vault_peek.display].join('\n'),
+          cli: [S.vault_add.display, S.vault_sync.display, S.vault_alias.display, S.vault_peek.display].join('\n'),
         },
         {
           plate: '13-mac-apps',
@@ -361,18 +362,19 @@ export function buildGuidesData(session, video) {
           title: 'Portable chat exports & reading highlights (ADR 0036 & 0037)',
           paragraphs: [
             'Index local chat exports from **WhatsApp**, **Telegram Desktop**, **Slack**, and **Signal** (`.json` / `.jsonl`) with full `--from`, `--with`, `--after`, and `--before` filtering on both macOS and Linux.',
-            'Index reading highlights and bookmarks from **Apple Books**, **Kindle** (`My Clippings.txt`), **Netscape HTML**, **Raindrop**, **Pocket**, and **Instapaper** CSV exports. Generate a complete synthetic test workspace anytime with `python3 evals/seed_scenarios.py --out /tmp/everyindex-seed`.',
+            'Index reading highlights and bookmarks from **Apple Books**, **Kindle** (`My Clippings.txt`), **Netscape HTML**, **Raindrop**, **Pocket**, and **Instapaper** CSV exports. Generate a complete synthetic test workspace anytime with `python3 evals/seed_scenarios.py --out ~/Demo/Seed`.',
           ],
           bullets: [
             { label: 'Combined kinds', desc: '`--kind chat` and `--kind highlights` auto-detect mixed export folders.' },
             { label: 'Deduplication', desc: 'Duplicate Kindle re-highlights deduplicate cleanly during Sync.' },
           ],
           cli: [
-            'python3 evals/seed_scenarios.py --out /tmp/everyindex-seed',
+            'python3 evals/seed_scenarios.py --out ~/Demo/Seed',
             S.seed_add_kindle.display,
             S.seed_add_books.display,
             S.seed_add_bookmarks.display,
             S.seed_add_chats.display,
+            S.seed_sync.display,
             S.seed_search_chats.display,
           ].join('\n'),
         },

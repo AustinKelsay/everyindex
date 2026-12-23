@@ -35,7 +35,7 @@ Searching for an alias like `"Pine Hideaway"` or a link like `"Red Bridge"` reso
 - **Safe fallback:** Malformed frontmatter leaves the raw note text fully searchable.
 
 ```bash
-eidx source add ~/Documents/Vault --name vault
+eidx source add ~/Demo/Apps/Vault --name vault
 eidx sync --source vault
 eidx search "Pine Hideaway" --source vault
 eidx peek ~/Demo/Apps/Vault/trip.md
@@ -66,17 +66,18 @@ eidx source add --kind apple-mail --name mail
 
 Index local chat exports from **WhatsApp**, **Telegram Desktop**, **Slack**, and **Signal** (`.json` / `.jsonl`) with full `--from`, `--with`, `--after`, and `--before` filtering on both macOS and Linux.
 
-Index reading highlights and bookmarks from **Apple Books**, **Kindle** (`My Clippings.txt`), **Netscape HTML**, **Raindrop**, **Pocket**, and **Instapaper** CSV exports. Generate a complete synthetic test workspace anytime with `python3 evals/seed_scenarios.py --out /tmp/everyindex-seed`.
+Index reading highlights and bookmarks from **Apple Books**, **Kindle** (`My Clippings.txt`), **Netscape HTML**, **Raindrop**, **Pocket**, and **Instapaper** CSV exports. Generate a complete synthetic test workspace anytime with `python3 evals/seed_scenarios.py --out ~/Demo/Seed`.
 
 - **Combined kinds:** `--kind chat` and `--kind highlights` auto-detect mixed export folders.
 - **Deduplication:** Duplicate Kindle re-highlights deduplicate cleanly during Sync.
 
 ```bash
-python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
+python3 evals/seed_scenarios.py --out ~/Demo/Seed
 eidx source add --kind kindle ~/Demo/Seed/reading/kindle --name kindle
 eidx source add --kind apple-books ~/Demo/Seed/reading/apple-books --name apple-books
 eidx source add --kind bookmarks ~/Demo/Seed/bookmarks --name bookmarks
 eidx source add --kind chat ~/Demo/Seed/chats --name chats
+eidx sync
 eidx search --source chats --from "Sarah Chen" "benchmark" --limit 2
 ```
 

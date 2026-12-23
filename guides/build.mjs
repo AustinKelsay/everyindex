@@ -6,7 +6,7 @@
 //
 // Outputs:
 //   guides/annotated/*.png       (20 crisp 2x annotated real-capture plates)
-//   guides/index.html            (searchable 7-guide portal + hero narrated video)
+//   guides/index.html            (searchable 7-guide portal + hero product walkthrough video)
 //   guides/README.md             (portal Markdown companion)
 //   guides/<slug>/index.html     (7 focused task-oriented guides)
 //   guides/<slug>/GUIDE.md       (7 Markdown companions)

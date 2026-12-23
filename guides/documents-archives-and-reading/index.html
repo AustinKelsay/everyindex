@@ -345,11 +345,11 @@ eidx source add --kind thunderbird</code></pre>
         <ul class="facts"><li><strong>Zero config</strong><span>Works automatically on <code>.md</code> and <code>.markdown</code> inside any folder Source.</span></li><li><strong>Safe fallback</strong><span>Malformed frontmatter leaves the raw note text fully searchable.</span></li></ul>
 
         <div class="cli panel">
-          <div class="cli-head"><span>Commands</span><button class="copy" type="button" data-copy="eidx source add ~/Documents/Vault --name vault
+          <div class="cli-head"><span>Commands</span><button class="copy" type="button" data-copy="eidx source add ~/Demo/Apps/Vault --name vault
 eidx sync --source vault
 eidx search &quot;Pine Hideaway&quot; --source vault
 eidx peek ~/Demo/Apps/Vault/trip.md">Copy</button></div>
-          <pre><code>eidx source add ~/Documents/Vault --name vault
+          <pre><code>eidx source add ~/Demo/Apps/Vault --name vault
 eidx sync --source vault
 eidx search &quot;Pine Hideaway&quot; --source vault
 eidx peek ~/Demo/Apps/Vault/trip.md</code></pre>
@@ -393,21 +393,23 @@ eidx source add --kind apple-mail --name mail</code></pre>
       <div class="step-copy">
         <div class="eyebrow">Step 4 of 4</div>
         <h2>Portable chat exports &amp; reading highlights (ADR 0036 &amp; 0037)</h2>
-        <p>Index local chat exports from <strong>WhatsApp</strong>, <strong>Telegram Desktop</strong>, <strong>Slack</strong>, and <strong>Signal</strong> (<code>.json</code> / <code>.jsonl</code>) with full <code>--from</code>, <code>--with</code>, <code>--after</code>, and <code>--before</code> filtering on both macOS and Linux.</p><p>Index reading highlights and bookmarks from <strong>Apple Books</strong>, <strong>Kindle</strong> (<code>My Clippings.txt</code>), <strong>Netscape HTML</strong>, <strong>Raindrop</strong>, <strong>Pocket</strong>, and <strong>Instapaper</strong> CSV exports. Generate a complete synthetic test workspace anytime with <code>python3 evals/seed_scenarios.py --out /tmp/everyindex-seed</code>.</p>
+        <p>Index local chat exports from <strong>WhatsApp</strong>, <strong>Telegram Desktop</strong>, <strong>Slack</strong>, and <strong>Signal</strong> (<code>.json</code> / <code>.jsonl</code>) with full <code>--from</code>, <code>--with</code>, <code>--after</code>, and <code>--before</code> filtering on both macOS and Linux.</p><p>Index reading highlights and bookmarks from <strong>Apple Books</strong>, <strong>Kindle</strong> (<code>My Clippings.txt</code>), <strong>Netscape HTML</strong>, <strong>Raindrop</strong>, <strong>Pocket</strong>, and <strong>Instapaper</strong> CSV exports. Generate a complete synthetic test workspace anytime with <code>python3 evals/seed_scenarios.py --out ~/Demo/Seed</code>.</p>
         <ul class="facts"><li><strong>Combined kinds</strong><span><code>--kind chat</code> and <code>--kind highlights</code> auto-detect mixed export folders.</span></li><li><strong>Deduplication</strong><span>Duplicate Kindle re-highlights deduplicate cleanly during Sync.</span></li></ul>
 
         <div class="cli panel">
-          <div class="cli-head"><span>Commands</span><button class="copy" type="button" data-copy="python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
+          <div class="cli-head"><span>Commands</span><button class="copy" type="button" data-copy="python3 evals/seed_scenarios.py --out ~/Demo/Seed
 eidx source add --kind kindle ~/Demo/Seed/reading/kindle --name kindle
 eidx source add --kind apple-books ~/Demo/Seed/reading/apple-books --name apple-books
 eidx source add --kind bookmarks ~/Demo/Seed/bookmarks --name bookmarks
 eidx source add --kind chat ~/Demo/Seed/chats --name chats
+eidx sync
 eidx search --source chats --from &quot;Sarah Chen&quot; &quot;benchmark&quot; --limit 2">Copy</button></div>
-          <pre><code>python3 evals/seed_scenarios.py --out /tmp/everyindex-seed
+          <pre><code>python3 evals/seed_scenarios.py --out ~/Demo/Seed
 eidx source add --kind kindle ~/Demo/Seed/reading/kindle --name kindle
 eidx source add --kind apple-books ~/Demo/Seed/reading/apple-books --name apple-books
 eidx source add --kind bookmarks ~/Demo/Seed/bookmarks --name bookmarks
 eidx source add --kind chat ~/Demo/Seed/chats --name chats
+eidx sync
 eidx search --source chats --from &quot;Sarah Chen&quot; &quot;benchmark&quot; --limit 2</code></pre>
         </div>
       </div>

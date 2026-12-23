@@ -2,57 +2,64 @@
   {
     "id": "intro",
     "title": "Meet Everyindex",
+    "takeaway": "One private, read-only local index across your files, recordings, apps, and AI agents.",
     "startFrame": 0,
-    "endFrame": 168,
+    "endFrame": 144,
     "startSec": 0,
-    "endSec": 5.6
+    "endSec": 4.8
   },
   {
-    "id": "branch-search",
-    "title": "One Search, Every Source",
-    "startFrame": 168,
-    "endFrame": 472,
-    "startSec": 5.6,
-    "endSec": 15.733
+    "id": "everyday-search",
+    "title": "Ask the Way You Remember",
+    "takeaway": "Search Calendar meetings, text-free photos, and screen recordings from one fast local bar.",
+    "startFrame": 126,
+    "endFrame": 432,
+    "startSec": 4.2,
+    "endSec": 14.4
   },
   {
     "id": "optical-proof",
-    "title": "Exact Moments in Video",
-    "startFrame": 472,
-    "endFrame": 776,
-    "startSec": 15.733,
-    "endSec": 25.867
+    "title": "Inside Your Recordings",
+    "takeaway": "Everyindex matches slides across 15-second video segments and returns the real keyframe and OCR excerpt.",
+    "startFrame": 414,
+    "endFrame": 714,
+    "startSec": 13.8,
+    "endSec": 23.8
   },
   {
     "id": "agent-exchange",
     "title": "Eyes for Your AI Agent",
-    "startFrame": 776,
-    "endFrame": 1066,
-    "startSec": 25.867,
-    "endSec": 35.533
+    "takeaway": "Over read-only MCP, your agent gets one bounded excerpt and preview frame instead of full drive access.",
+    "startFrame": 696,
+    "endFrame": 978,
+    "startSec": 23.2,
+    "endSec": 32.6
   },
   {
     "id": "privacy-layers",
     "title": "Read-Only by Design",
-    "startFrame": 1066,
-    "endFrame": 1376,
-    "startSec": 35.533,
-    "endSec": 45.867
+    "takeaway": "Indexing stays local and source files stay untouched; connected agents see only the results you share.",
+    "startFrame": 960,
+    "endFrame": 1230,
+    "startSec": 32,
+    "endSec": 41
   },
   {
-    "id": "world-orbit",
+    "id": "connected-world",
     "title": "Everything Connected",
-    "startFrame": 1376,
-    "endFrame": 1714,
-    "startSec": 45.867,
-    "endSec": 57.133
+    "takeaway": "Folders, Mac apps, Executor connectors, Tailnet peers, and AI agents unified in one local SQLite catalog.",
+    "startFrame": 1212,
+    "endFrame": 1524,
+    "startSec": 40.4,
+    "endSec": 50.8
   },
   {
     "id": "outro",
     "title": "Start with eidx setup",
-    "startFrame": 1714,
-    "endFrame": 1886,
-    "startSec": 57.133,
-    "endSec": 62.867
+    "takeaway": "Local, private, read-only search for macOS, Linux, and your AI agents. Start with eidx setup.",
+    "startFrame": 1476,
+    "endFrame": 1662,
+    "startSec": 49.2,
+    "endSec": 55.4
   }
 ]

@@ -126,14 +126,17 @@ export function buildPortalHtml(data) {
 
   const categories = [...new Set(data.guides.map((g) => g.category))];
 
+  const durationSec = Math.round(v.duration || 56);
+  const firstTakeaway = v.chapters[0]?.takeaway || 'One private local index across your files, recordings, apps, and AI agents.';
+
   const videoSection = `
     <section class="section" id="video">
       <div class="sec-head">
         <div>
           <div class="eyebrow">Product walkthrough · 1080p</div>
-          <h2>The ${Math.round(v.duration || 66)}-second product tour</h2>
+          <h2>The ${durationSec}-second product tour</h2>
         </div>
-        <div class="sec-meta">${v.chapters.length} chapters · real <code>eidx</code> CLI &amp; MCP capture · ambient soundtrack</div>
+        <div class="sec-meta">${v.chapters.length} chapters · captured <code>eidx</code> proofs · instrumental soundtrack</div>
       </div>
       <div class="video-panel panel">
         <div class="video-grid">
@@ -146,10 +149,14 @@ export function buildPortalHtml(data) {
                 <span>The 1080p walkthrough MP4${v.sizeNote ? ` (${esc(v.sizeNote)})` : ''} is gitignored. Render locally with <code>${esc(v.renderCmd)}</code>${v.sheet ? `, or inspect the tracked <a href="${esc(v.sheet)}">contact sheet</a>` : ''}.</span>
               </div>
             </div>
+            <div class="chapter-caption" id="chapter-caption" aria-live="polite">
+              <strong id="chapter-caption-label">${esc(v.chapters[0]?.label || '0:00')} · ${esc(v.chapters[0]?.name || 'Meet Everyindex')}</strong>
+              <span id="chapter-caption-text">${esc(firstTakeaway)}</span>
+            </div>
           </div>
           <div class="chapter-rail" aria-label="Video chapters">
             <div class="cr-head">Chapters</div>
-            ${v.chapters.map((c) => `<button class="ch" type="button" data-seek="${c.t}"><strong>${esc(c.label)}</strong><span>${esc(c.name)}</span></button>`).join('')}
+            ${v.chapters.map((c, idx) => `<button class="ch" type="button" data-seek="${c.t}" data-title="${esc(c.label + ' · ' + c.name)}" data-takeaway="${esc(c.takeaway || '')}"${idx === 0 ? ' aria-current="time"' : ''}><strong>${esc(c.label)}</strong><span>${esc(c.name)}</span></button>`).join('')}
           </div>
         </div>
         <div class="video-foot">
@@ -192,6 +199,8 @@ ${SHARED_CSS}
 .player-wrap video, .video-missing img { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; }
 .player-wrap [hidden] { display: none; }
 .vm-banner { padding: 14px 18px; background: var(--tint); border-top: 1px solid var(--tint-border); display: grid; gap: 4px; font-size: 13.5px; color: var(--body); }
+.chapter-caption { padding: 13px 18px; background: var(--surface); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: 14.5px; line-height: 1.45; color: var(--body); }
+.chapter-caption strong { font: 600 12.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
 .chapter-rail { padding: 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
 .cr-head { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--secondary); padding: 4px 10px 8px; }
 .ch { display: flex; align-items: baseline; gap: 10px; padding: 9px 10px; border-radius: 6px; text-align: left; font-size: 13.5px; color: var(--body); line-height: 1.3; }
@@ -281,7 +290,7 @@ ${SHARED_CSS}
       <p>Every guide below is grounded in live captures from <code>eidx ${esc(data.version)}</code> running against isolated synthetic fixtures, with zero mocked CLI output and zero mutations to source files.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="getting-started/index.html">Start with Getting Started</a>
-        <a class="btn" href="#video">Watch ${Math.round(v.duration || 71)}s walkthrough</a>
+        <a class="btn" href="#video">Watch ${durationSec}s walkthrough</a>
         <a class="btn" href="README.md">Portal Markdown</a>
       </div>
     </div>
@@ -387,18 +396,27 @@ ${THEME_BIND_SCRIPT}
   };
   if (vid) {
     const chBtns = [...document.querySelectorAll('.ch[data-seek]')];
-    vid.addEventListener('timeupdate', () => {
-      if (vidFailed) return;
-      const ms = Math.round(vid.currentTime * 1000);
-      const active = chBtns.filter((b) => Math.round(Number(b.dataset.seek) * 1000) <= ms).at(-1);
+    const capLabel = document.getElementById('chapter-caption-label');
+    const capText = document.getElementById('chapter-caption-text');
+    const syncChapter = (active) => {
+      if (!active) return;
       for (const b of chBtns) {
         if (b === active) b.setAttribute('aria-current', 'time');
         else b.removeAttribute('aria-current');
       }
+      if (capLabel && active.dataset.title) capLabel.textContent = active.dataset.title;
+      if (capText && active.dataset.takeaway) capText.textContent = active.dataset.takeaway;
+    };
+    vid.addEventListener('timeupdate', () => {
+      if (vidFailed) return;
+      const ms = Math.round(vid.currentTime * 1000);
+      const active = chBtns.filter((b) => Math.round(Number(b.dataset.seek) * 1000) <= ms).at(-1);
+      syncChapter(active);
     });
     vid.addEventListener('error', showMissing);
     if (vid.error) showMissing();
     chBtns.forEach((b) => b.addEventListener('click', () => {
+      syncChapter(b);
       if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
       const t = Number(b.dataset.seek || 0);
       const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
@@ -427,7 +445,7 @@ export function buildPortalMarkdown(data) {
   ];
   if (v.poster) L.push(`[![Everyindex walkthrough poster](${v.poster})](${v.poster})`, '');
   L.push(
-    `The ${Math.round(v.duration || 66)}-second walkthrough (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) is built from real \`eidx\` CLI and MCP captures with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with \`${v.renderCmd}\`. See [\`video/production.md\`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).`,
+    `The ${Math.round(v.duration || 56)}-second product tour (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) combines captured \`eidx\` proofs with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with \`${v.renderCmd}\`. See [\`video/production.md\`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).`,
     '',
     '| Time | Chapter |',
     '| --- | --- |',

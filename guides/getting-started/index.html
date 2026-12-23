@@ -334,7 +334,7 @@ eidx config show</code></pre>
     <article class="step" id="step-2">
       <div class="step-media">
         <button class="zoom" type="button" data-src="../annotated/02-sources-and-sync.png" data-cap="01.2 Register Sources and verify in-place Sync" aria-label="Enlarge Register Sources and verify in-place Sync">
-          <img src="../annotated/02-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, first sync indexes 25 Items, idle sync skips all 25 in 18 ms with 0 copied and 0 modified.">
+          <img src="../annotated/02-sources-and-sync.png" loading="lazy" width="1440" height="900" alt="eidx source add registers 4 Sources in place, first sync indexes 25 Items, idle sync skips all 25 in 24 ms with 0 copied and 0 modified.">
           <span class="zoom-tag">Enlarge plate</span>
         </button>
       </div>
@@ -342,7 +342,7 @@ eidx config show</code></pre>
         <div class="eyebrow">Step 2 of 4</div>
         <h2>Register Sources and verify in-place Sync</h2>
         <p><code>eidx source add</code> registers a folder or app Store as a <strong>Source</strong>. Running <code>eidx sync</code> executes local Interpreters incrementally and caches completed stages in <code>interpreter_runs</code> so idle Sync passes skip unchanged Items in milliseconds.</p><p>In this isolated synthetic capture, SHA-1 + mtime checks before and after Sync confirmed <strong>0 files copied and 0 files modified</strong> across all registered Source folders.</p>
-        <ul class="facts"><li><strong>First sync</strong><span>25 Items across 4 Sources in 9.2 s.</span></li><li><strong>Idle sync</strong><span>25 skipped, updated=0 in 18 ms.</span></li><li><strong>In-place proof</strong><span>0 copied, 0 modified. One 4.3 MB SQLite Catalog.</span></li></ul>
+        <ul class="facts"><li><strong>First sync</strong><span>25 Items across 4 Sources in 8.4 s.</span></li><li><strong>Idle sync</strong><span>25 skipped, updated=0 in 24 ms.</span></li><li><strong>In-place proof</strong><span>0 copied, 0 modified. One 4.3 MB SQLite Catalog.</span></li></ul>
         <div class="callout"><strong>Exclude noisy trees:</strong> Everyindex skips <code>node_modules</code>, <code>__pycache__</code>, <code>CACHEDIR.TAG</code> caches (like Cargo <code>target/</code>), and <code>.eidxignore</code> automatically. Add per-Source globs with <code>eidx source exclude &lt;NAME&gt; --add &quot;dist/&quot;</code>.</div>
         <div class="cli panel">
           <div class="cli-head"><span>Commands</span><button class="copy" type="button" data-copy="eidx source add ~/Desktop/Screens --name screens
