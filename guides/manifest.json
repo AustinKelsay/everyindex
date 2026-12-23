@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "everyindex",
-  "commit": "c92ed824462bf4721a70ef16a4ed1cd3a3f09e86",
-  "builtAt": "2026-12-23T22:10:36Z",
+  "commit": "dbdac980f046877fb01107d3cb1a4adf3626137c",
+  "builtAt": "2026-12-23T22:23:52Z",
   "qaPassed": true,
   "formats": [
     "web",
@@ -13,5 +13,5 @@
   "guideCount": 7,
   "entry": "guides/index.html",
   "video": "guides/video/out/everyindex-explainer.mp4",
-  "summary": "7 guides \u00b7 66s instrumental video"
+  "summary": "7 guides \u00b7 63s product film"
 }
