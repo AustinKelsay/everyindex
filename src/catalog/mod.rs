@@ -1006,15 +1006,22 @@ impl Catalog {
 
     /// Returns lightweight **Catalog** health and row-count statistics for diagnostics.
     pub fn stats(&self) -> Result<CatalogStats> {
+        self.with_fresh_readonly_conn(Self::query_stats_on_conn)
+    }
+
+    pub(super) fn with_fresh_readonly_conn<T>(
+        &self,
+        query: impl Fn(&Connection) -> Result<T>,
+    ) -> Result<T> {
         if let Some(ref state) = self.readonly_immutable {
             if Self::immutable_snapshot_may_be_stale(state) {
-                return Self::read_fresh_readonly_stats(&state.resolved_path);
+                return Self::run_on_fresh_readonly_conn(&state.resolved_path, &query);
             }
-            let stats = Self::query_stats_on_conn(&self.conn)?;
+            let out = query(&self.conn)?;
             if Self::immutable_snapshot_may_be_stale(state) {
-                return Self::read_fresh_readonly_stats(&state.resolved_path);
+                return Self::run_on_fresh_readonly_conn(&state.resolved_path, &query);
             }
-            return Ok(stats);
+            return Ok(out);
         }
         // If `open_readonly` opened a live-WAL handle while a writer was active, and that
         // writer has since closed and cleaned up `-wal`/`-shm`, avoid querying `self.conn`
@@ -1022,9 +1029,9 @@ impl Catalog {
         if let Some(ref resolved) = self.readonly_resolved_path
             && !has_wal_or_shm_sidecar(resolved)
         {
-            return Self::read_fresh_readonly_stats(resolved);
+            return Self::run_on_fresh_readonly_conn(resolved, &query);
         }
-        Self::query_stats_on_conn(&self.conn)
+        query(&self.conn)
     }
 
     fn immutable_snapshot_may_be_stale(state: &ImmutableReadonlyState) -> bool {
@@ -1032,7 +1039,10 @@ impl Catalog {
             || file_size_mtime(&state.resolved_path) != state.initial_fingerprint
     }
 
-    fn read_fresh_readonly_stats(resolved: &Path) -> Result<CatalogStats> {
+    fn run_on_fresh_readonly_conn<T>(
+        resolved: &Path,
+        query: &impl Fn(&Connection) -> Result<T>,
+    ) -> Result<T> {
         let conn = if has_wal_or_shm_sidecar(resolved) {
             Connection::open_with_flags(
                 resolved,
@@ -1049,7 +1059,7 @@ impl Catalog {
             )?
         };
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        Self::query_stats_on_conn(&conn)
+        query(&conn)
     }
 
     fn query_stats_on_conn(conn: &Connection) -> Result<CatalogStats> {

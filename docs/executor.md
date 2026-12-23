@@ -136,11 +136,12 @@ Create a private local binding file at `~/.config/everyindex/directory-cards.jso
 ```
 
 - **Hard boundary:** Everyindex emits observed facts only (`status`, `tone`, up to 4 `[Label, Value]` pairs including `Updated`, and an optional informational read-only `executorRef` in `<app>:<id>` form). It never writes to Directory's inventory or touches personal fields (`path`, `alsoIn`, notes, archive state, artwork, or decks).
-- **Honest freshness:** Cards report `Synced` / `live` within the stale threshold, `Stale` / `warn` once older than `--stale-after-secs` (or a per-card `stale_after_secs`), and `Offline` / `offline` when the Catalog, Source, or active Item is absent. When a mapped Item becomes stale on Sync, its stored facts and `executor_ref` are cleared so stale balances or metrics are never served.
+- **Honest freshness:** Cards report `Synced` / `live` within the stale threshold, `Stale` / `warn` once older than `--stale-after-secs` (or a per-card `stale_after_secs`) or if a mapping without an exact total omitted the Item on a newer Sync, and `Offline` / `offline` when the Catalog, Source, or active Item is absent. When a mapped Item becomes stale or its observed facts turn null/empty on Sync, its stored facts are cleared so stale balances or metrics are never served.
+- **Dedicated private Catalogs (financials):** Any card entry may specify `"catalog": "~/.local/share/everyindex/financials.sqlite"` so sensitive financial Sources (Plaid, LND, watch-only Bitcoin) live in a separate local Catalog excluded from general `eidx mcp serve` and Tailnet peer serving while `eidx directory overlay` still merges them locally in read-only mode.
 
 ### Privacy and changes
 
-Use a plain mapping name with letters, digits, underscores or hyphens. Keep the file private and credentials in Executor. Everyindex reads mappings from the Everyindex configuration directory on every Sync. The Source root includes the mapping name, a hash of the mapping and the installed app ID. Item locators add a hash of the row ID. The selected text is stored locally and can appear in Matches and Peek.
+Use a plain mapping name with letters, digits, underscores or hyphens. Keep the file private and credentials in Executor. Everyindex reads mappings from the Everyindex configuration directory on every Sync. The Source root includes the mapping name, a hash of the mapping, the installed app ID, and the reviewed deployment ID (`@dpl_...`). Item locators add a hash of the row ID. The selected text is stored locally and can appear in Matches and Peek.
 
 Review the app and permissions before registering. Executor and the app supply the read-only metadata. Some newer apps on Executor 2.0.0-beta.95 expose tools in search without confirmed query metadata. Everyindex refuses those tools. A table mapping reads data already stored by that app and cannot fetch remote content missing from its database.
 
@@ -289,9 +290,11 @@ The [Plaid app](https://github.com/AustinKelsay/executor-apps/tree/main/plaid) i
 ```bash
 executor apps create --name plaid-readonly --files plaid
 executor apps deploy --app "$PLAID_APP_ID" --files plaid --message "Add read-only Plaid app"
+eidx --catalog ~/.local/share/everyindex/financials.sqlite source add --kind executor map/plaid-accounts --name plaid-accounts
+eidx --catalog ~/.local/share/everyindex/financials.sqlite sync --source plaid-accounts --no-visual --no-semantic --json
 ```
 
-Keep Plaid credentials and live balances strictly local and private (never share live account balances or tokens with external cloud models). Run `node --test plaid/inventory.test.mjs` inside `executor-apps` to run its synthetic unit tests without credentials.
+Keep Plaid credentials and live balances strictly local and private in a dedicated Catalog (excluded from general `eidx mcp serve` and Tailnet peers; never share live account balances or tokens with external cloud models). Run `node --test plaid/inventory.test.mjs` inside `executor-apps` to run its synthetic unit tests without credentials.
 
 ## Index stock Google Calendar and GitHub apps
 

@@ -205,9 +205,9 @@ impl Query {
             if val.is_null() {
                 continue;
             }
-            if self.scalar_only && (val.is_object() || val.is_array()) {
+            if val.is_object() || val.is_array() {
                 return Err(failed(
-                    "An approved scalar fact became a collection. Review the mapping again.",
+                    "Directory facts must be scalar values. Review the mapping again.",
                 ));
             }
             let text = val
@@ -265,16 +265,20 @@ impl Query {
                     && d.defer
                 {
                     super::validate_id(id)?;
+                    let raw_id = raw_id_string(id);
                     let locator =
                         format!("{root}/{}", LocalFolderConnector::hash_str(&id.to_string()));
-                    if inventory.contains(&locator) {
+                    if inventory.contains(&locator) || inventory.has_executor_ref_id(&raw_id) {
                         return Err(failed("duplicate mapped Item ID"));
                     }
                     let relative_path = if fields.is_empty() {
                         String::new()
                     } else {
-                        format_text(fields.clone())?.0
+                        format_text(fields.clone())
+                            .map(|(name, _)| name)
+                            .unwrap_or_default()
                     };
+                    let had_list_title = !relative_path.is_empty();
                     let list_values: Vec<Value> = fields.into_iter().cloned().collect();
                     let session = session.clone();
                     let detail_path = path(app, &d.tool);
@@ -293,11 +297,7 @@ impl Query {
                         still_preview: false,
                         document_format: None,
                     };
-                    inventory.set_executor_ref(
-                        item.locator.clone(),
-                        app.slug.clone(),
-                        raw_id_string(id),
-                    );
+                    inventory.set_executor_ref(item.locator.clone(), app.slug.clone(), raw_id);
                     if !self.facts.is_empty() {
                         inventory
                             .set_executor_facts(item.locator.clone(), self.extract_facts(row)?);
@@ -322,7 +322,7 @@ impl Query {
                         all.extend(detail_fields);
                         let (name, text) = format_text(all)?;
                         let item = native::temporary("item.txt", text.as_bytes())?;
-                        Ok(if list_values.is_empty() {
+                        Ok(if !had_list_title {
                             item.with_relative_path(name)
                         } else {
                             item

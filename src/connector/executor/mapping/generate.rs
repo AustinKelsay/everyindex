@@ -39,6 +39,8 @@ pub struct ExecutorPlan {
     approval: String,
     #[serde(skip)]
     app_id: String,
+    #[serde(skip)]
+    deployment: Option<String>,
 }
 
 impl ExecutorPlan {
@@ -58,6 +60,10 @@ impl ExecutorPlan {
             mapping,
             approval,
             app_id: app.id.clone(),
+            deployment: app
+                .host_deployment
+                .clone()
+                .or_else(|| app.active_deployment.clone()),
         }
     }
 
@@ -75,6 +81,7 @@ impl ExecutorPlan {
             &self.name,
             &LocalFolderConnector::hash_str(&self.mapping.to_string()),
             &self.app_id,
+            self.deployment.as_deref(),
         )
     }
 

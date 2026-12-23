@@ -129,6 +129,9 @@ pub(super) fn shape(value: &Value) -> Value {
                             return !field["properties"].is_object();
                         }
                         if field["type"] == "null" {
+                            if other.is_object() {
+                                return false;
+                            }
                             *field = shape(other);
                         }
                         if field["type"] == "object" {

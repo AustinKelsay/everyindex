@@ -1,6 +1,7 @@
 use super::{Cli, CliResult};
 use clap::Subcommand;
 use everyindex::catalog::{Catalog, DirectoryCardMap, DirectoryOverlay};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const DEFAULT_STALE_AFTER_SECS: u64 = 86_400;
@@ -54,13 +55,31 @@ pub(super) fn run(cli: &Cli, command: &DirectoryCommands) -> CliResult {
             };
             let card_map: DirectoryCardMap = serde_json::from_slice(&bytes)
                 .map_err(|e| format!("invalid Directory card map JSON: {e}"))?;
-            let catalog_path = cli.catalog_path();
-            let overlay = if !catalog_path.exists() {
-                DirectoryOverlay::offline_for(&card_map)
-            } else {
-                let catalog = Catalog::open_readonly(catalog_path)?;
-                catalog.directory_overlay(&card_map, *stale_after_secs)?
-            };
+
+            let default_catalog_path = cli.catalog_path().to_path_buf();
+            let mut opened: BTreeMap<PathBuf, Option<Catalog>> = BTreeMap::new();
+            let mut overlay = DirectoryOverlay::empty();
+
+            for (card_id, binding) in &card_map.cards {
+                let target_path = match binding.catalog_override() {
+                    Some(raw) => everyindex::config::expand_tilde(raw),
+                    None => default_catalog_path.clone(),
+                };
+                if !opened.contains_key(&target_path) {
+                    let cat = if target_path.exists() {
+                        Some(Catalog::open_readonly(&target_path)?)
+                    } else {
+                        None
+                    };
+                    opened.insert(target_path.clone(), cat);
+                }
+                let card = match opened.get(&target_path).and_then(Option::as_ref) {
+                    Some(cat) => cat.directory_overlay_card(binding, *stale_after_secs)?,
+                    None => DirectoryOverlay::offline_card(),
+                };
+                overlay.cards.insert(card_id.clone(), card);
+            }
+
             println!("{}", serde_json::to_string_pretty(&overlay)?);
             Ok(())
         }
