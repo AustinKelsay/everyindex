@@ -542,7 +542,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
                   <div class="res-sweep" id="sw0"></div>
                   <div class="res-kicker">Calendar · Live Contact Match</div>
                   <div class="res-title">Cabin plans · Red Bridge Café</div>
-                  <div class="res-sub">Matched attendee Sarah Chen across Calendar and Messages — natural date parsed offline.</div>
+                  <div class="res-sub">Matched attendee Sarah Chen in Calendar — natural date parsed offline.</div>
                   <div class="res-pills">
                     <span class="pill">Calendar · events</span>
                     <span class="pill">Person: Sarah Chen</span>
@@ -550,19 +550,19 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
                   </div>
                 </div>
                 <div class="res-card" style="background:rgba(255,255,255,0.04);border-color:var(--border);">
-                  <div class="res-kicker">Also matched</div>
-                  <div class="res-title" style="font-size:28px;">Mail · Cabin reservation</div>
-                  <div class="res-sub" style="font-size:21px;">“Your cabin is booked for Friday.”</div>
-                  <div class="res-pills"><span class="pill">Voice Memo · Travel.m4a</span></div>
+                  <div class="res-kicker">Bounded Peek · 123 chars</div>
+                  <div class="res-title" style="font-size:28px;">2026-12-17 · 10:00 UTC</div>
+                  <div class="res-sub" style="font-size:21px;">Location: Red Bridge Café · Attendee: trips@example.org</div>
+                  <div class="res-pills"><span class="pill">Organizer: host@example.org</span></div>
                 </div>
               </div>
 
               <div class="beat-panel two-col" id="beat1">
                 <div class="res-card">
                   <div class="res-sweep" id="sw1"></div>
-                  <div class="res-kicker">Clipstral Visual Match · Zero Text in Image</div>
+                  <div class="res-kicker">Clipstral Visual Match · Hybrid Ranking</div>
                   <div class="res-title">ocean_lighthouse_art.png</div>
-                  <div class="res-sub">Found purely by describing the visual scene — local MLX embeddings on disk, no filenames needed.</div>
+                  <div class="res-sub">Found by describing the scene with local MLX visual embeddings and hybrid ranking.</div>
                   <div class="res-pills">
                     <span class="pill">~/Pictures/Art</span>
                     <span class="pill">Visual search</span>
@@ -613,7 +613,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
 
       const beats = [
         { a: 0.00, b: 0.33, q: 'meetings with Sarah last week', ms: 'Calendar · ${calMs} ms' },
-        { a: 0.33, b: 0.66, q: 'striped lighthouse over dark ocean waves', ms: 'Visual · Local MLX' },
+        { a: 0.33, b: 0.66, q: 'red and white striped lighthouse over dark ocean waves', ms: 'Visual · Local MLX' },
         { a: 0.66, b: 1.00, q: 'ledger 7742', ms: 'Video OCR · ${searchMs} ms' },
       ];
       let activeIdx = 0;
@@ -905,24 +905,24 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             </div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('Your agent gets one bounded excerpt and frame — never <strong>whole files</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Your agent receives bounded excerpts and frames — never <strong>full drive access</strong>.')}</div>
       </div>
     `,
     script: `
       show('hdr', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.14)), 10);
       show('board', 0.35 + 0.65 * easeOutQuart(subT(t, 0.00, 0.16)), 12);
       show('m-you', 0.30 + 0.70 * easeOutQuart(subT(t, 0.02, 0.24)), 14);
-      show('trace', easeOutCubic(subT(t, 0.22, 0.40)), 10);
+      show('trace', 0.35 + 0.65 * easeOutCubic(subT(t, 0.06, 0.28)), 8);
       // Continuous glowing beam sweeping across the read-only MCP trace pill
       const beamP = ((t * 1.9) % 1) * 160 - 45;
       document.getElementById('tbeam').style.left = beamP.toFixed(1) + '%';
       document.getElementById('tdot').style.opacity = (0.55 + 0.45 * Math.sin(t * Math.PI * 10)).toFixed(3);
-      // Agent card lifts + streams reply text smoothly
-      show('m-agent', easeOutQuart(subT(t, 0.38, 0.58)), 16);
+      // Carry the teal Ledger thumbnail visibly across the Scene 3 -> Scene 4 drift handoff, then stream reply text
+      show('m-agent', 0.68 + 0.32 * easeOutQuart(subT(t, 0.00, 0.20)), 10);
       const replyFull = 'The slide shows Aurora Billing Ledger 7742 · Verified Financial Snapshot (peeked at 0:22.5).';
-      document.getElementById('ag-s').textContent = typed(replyFull, subT(t, 0.46, 0.82));
-      fadeEl('ag-m', easeOutCubic(subT(t, 0.74, 0.90)));
-      show('foot', easeOutCubic(subT(t, 0.62, 0.80)), 10);
+      document.getElementById('ag-s').textContent = typed(replyFull, subT(t, 0.28, 0.76));
+      fadeEl('ag-m', easeOutCubic(subT(t, 0.66, 0.86)));
+      show('foot', easeOutCubic(subT(t, 0.45, 0.68)), 10);
     `,
   });
 
@@ -981,9 +981,13 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       .core-box b { font-size: 38px; font-weight: 700; color: var(--ink); }
       .core-box span { font-family: var(--body-sans); font-size: 21px; color: var(--soft); margin-top: 6px; }
       .out-card {
-        position: absolute; left: ${stackW + GAP}px; top: ${(stackH / 2 - 182).toFixed(1)}px;
-        width: ${OUT_W}px; padding: 30px 34px; border-radius: 24px; z-index: 25;
-        display: flex; flex-direction: column; gap: 18px;
+        position: absolute; left: ${stackW + GAP}px; top: ${(stackH / 2 - 202).toFixed(1)}px;
+        width: ${OUT_W}px; padding: 26px 32px; border-radius: 24px; z-index: 25;
+        display: flex; flex-direction: column; gap: 15px;
+      }
+      .out-note {
+        font-family: var(--body-sans); font-size: 18px; line-height: 1.35;
+        color: var(--amber); padding-top: 8px; border-top: 1px solid var(--border);
       }
       .out-title { font-size: 30px; font-weight: 700; color: var(--ink); }
       .og { display: flex; flex-direction: column; gap: 10px; }
@@ -1017,7 +1021,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
           <div class="glass out-card" id="out">
             <div class="out-title">Connected Agents</div>
             <div class="og">
-              <div class="oh">Only what you share</div>
+              <div class="oh">MCP returns bounded results</div>
               <div class="ol ok">${chkSvg}<span>Short search excerpts</span></div>
               <div class="ol ok">${chkSvg}<span>Bounded preview frames</span></div>
             </div>
@@ -1025,6 +1029,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
               <div class="oh">Blocked</div>
               <div class="ol no">${xSvg}<span>Edit, move, or delete files</span></div>
             </div>
+            <div class="out-note">Cloud agents receive returned tool results — prefer local or private models.</div>
           </div>
         </div>
         <div class="foot" id="foot">${richText('Indexing stays local. <strong>Your files stay untouched</strong>.')}</div>
@@ -1454,12 +1459,26 @@ function pngUri(filePath) {
   return `data:image/png;base64,${fs.readFileSync(filePath).toString('base64')}`;
 }
 
+function chapterRanges(plan) {
+  return plan.scenes.map((s, i) => {
+    const startFrame = s.bodyStartFrame;
+    const endFrame = i + 1 < plan.scenes.length ? plan.scenes[i + 1].bodyStartFrame : plan.totalFrames;
+    return {
+      scene: s,
+      startFrame,
+      endFrame,
+      startSec: Number((startFrame / plan.fps).toFixed(3)),
+      endSec: Number((endFrame / plan.fps).toFixed(3)),
+    };
+  });
+}
+
 function writeFfmetadata(plan, outPath) {
   const lines = [';FFMETADATA1', `title=${plan.title}`, 'artist=Everyindex'];
-  for (const s of plan.scenes) {
-    const startMs = Math.round((s.inFrame / plan.fps) * 1000);
-    const endMs = Math.round((s.outFrame / plan.fps) * 1000);
-    lines.push('[CHAPTER]', 'TIMEBASE=1/1000', `START=${startMs}`, `END=${endMs}`, `title=${s.chapter}`);
+  for (const ch of chapterRanges(plan)) {
+    const startMs = Math.round((ch.startFrame / plan.fps) * 1000);
+    const endMs = Math.round((ch.endFrame / plan.fps) * 1000);
+    lines.push('[CHAPTER]', 'TIMEBASE=1/1000', `START=${startMs}`, `END=${endMs}`, `title=${ch.scene.chapter}`);
   }
   fs.writeFileSync(outPath, lines.join('\n') + '\n');
 }
@@ -1700,14 +1719,14 @@ async function main() {
   ]);
 
   console.log('[4/6] Writing chapters.json and cut.json ...');
-  const chaptersJson = plan.scenes.map((s) => ({
-    id: s.id,
-    title: s.chapter,
-    takeaway: s.takeaway,
-    startFrame: s.inFrame,
-    endFrame: s.outFrame,
-    startSec: Number((s.inFrame / plan.fps).toFixed(3)),
-    endSec: Number((s.outFrame / plan.fps).toFixed(3)),
+  const chaptersJson = chapterRanges(plan).map((ch) => ({
+    id: ch.scene.id,
+    title: ch.scene.chapter,
+    takeaway: ch.scene.takeaway,
+    startFrame: ch.startFrame,
+    endFrame: ch.endFrame,
+    startSec: ch.startSec,
+    endSec: ch.endSec,
   }));
   fs.writeFileSync(path.join(OUT_DIR, 'chapters.json'), JSON.stringify(chaptersJson, null, 2) + '\n');
 

@@ -6,7 +6,7 @@ Releases are tag-driven. `.github/workflows/release.yml` builds `eidx` natively 
 2. Tag `main` and push the tag:
 
    ```bash
-   git tag -a v0.1.0 -m "Everyindex v0.1.0" && git push origin v0.1.0
+   git tag -a v0.9.0 -m "Everyindex v0.9.0" && git push origin v0.9.0
    ```
 
 3. When the Release workflow is green, attach the widescreen guide PDF and product walkthrough video (built locally; neither binary is committed):
@@ -20,13 +20,13 @@ Releases are tag-driven. `.github/workflows/release.yml` builds `eidx` natively 
 4. Point the Homebrew formula at the new tarball and open a PR with the change:
 
    ```bash
-   scripts/update-formula.sh v0.1.0
+   scripts/update-formula.sh v0.9.0
    ```
 
 5. Verify an install from the published assets:
 
    ```bash
-   ./install.sh --version v0.1.0 --prefix "$(mktemp -d)"
+   ./install.sh --version v0.9.0 --prefix "$(mktemp -d)"
    brew tap AustinKelsay/everyindex https://github.com/AustinKelsay/everyindex && brew install eidx
    ```
 

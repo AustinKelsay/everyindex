@@ -13,12 +13,12 @@ The 55-second product tour (`guides/video/out/everyindex-explainer.mp4`, 8.7 MB)
 | Time | Chapter |
 | --- | --- |
 | 0:00 | Meet Everyindex |
-| 0:04 | Ask the Way You Remember |
+| 0:05 | Ask the Way You Remember |
 | 0:14 | Inside Your Recordings |
-| 0:23 | Eyes for Your AI Agent |
-| 0:32 | Read-Only by Design |
-| 0:40 | Everything Connected |
-| 0:49 | Start with eidx setup |
+| 0:24 | Eyes for Your AI Agent |
+| 0:33 | Read-Only by Design |
+| 0:41 | Everything Connected |
+| 0:51 | Start with eidx setup |
 
 ## The 7 Modular Guides
 

@@ -47,7 +47,7 @@
     {
       "id": "privacy-layers",
       "chapter": "Read-Only by Design",
-      "takeaway": "Indexing stays local and source files stay untouched; connected agents see only the results you share.",
+      "takeaway": "Indexing stays local and source files stay untouched; connected cloud agents receive returned MCP tool results.",
       "animFrames": 252,
       "solidSec": 0,
       "trans": "handoff",

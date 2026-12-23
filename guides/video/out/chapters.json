@@ -12,54 +12,54 @@
     "id": "everyday-search",
     "title": "Ask the Way You Remember",
     "takeaway": "Search Calendar meetings, text-free photos, and screen recordings from one fast local bar.",
-    "startFrame": 126,
+    "startFrame": 144,
     "endFrame": 432,
-    "startSec": 4.2,
+    "startSec": 4.8,
     "endSec": 14.4
   },
   {
     "id": "optical-proof",
     "title": "Inside Your Recordings",
     "takeaway": "Everyindex matches slides across 15-second video segments and returns the real keyframe and OCR excerpt.",
-    "startFrame": 414,
+    "startFrame": 432,
     "endFrame": 714,
-    "startSec": 13.8,
+    "startSec": 14.4,
     "endSec": 23.8
   },
   {
     "id": "agent-exchange",
     "title": "Eyes for Your AI Agent",
     "takeaway": "Over read-only MCP, your agent gets one bounded excerpt and preview frame instead of full drive access.",
-    "startFrame": 696,
+    "startFrame": 714,
     "endFrame": 978,
-    "startSec": 23.2,
+    "startSec": 23.8,
     "endSec": 32.6
   },
   {
     "id": "privacy-layers",
     "title": "Read-Only by Design",
-    "takeaway": "Indexing stays local and source files stay untouched; connected agents see only the results you share.",
-    "startFrame": 960,
+    "takeaway": "Indexing stays local and source files stay untouched; connected cloud agents receive returned MCP tool results.",
+    "startFrame": 978,
     "endFrame": 1230,
-    "startSec": 32,
+    "startSec": 32.6,
     "endSec": 41
   },
   {
     "id": "connected-world",
     "title": "Everything Connected",
     "takeaway": "Folders, Mac apps, Executor connectors, Tailnet peers, and AI agents unified in one local SQLite catalog.",
-    "startFrame": 1212,
+    "startFrame": 1230,
     "endFrame": 1524,
-    "startSec": 40.4,
+    "startSec": 41,
     "endSec": 50.8
   },
   {
     "id": "outro",
     "title": "Start with eidx setup",
     "takeaway": "Local, private, read-only search for macOS, Linux, and your AI agents. Start with eidx setup.",
-    "startFrame": 1476,
+    "startFrame": 1524,
     "endFrame": 1662,
-    "startSec": 49.2,
+    "startSec": 50.8,
     "endSec": 55.4
   }
 ]
