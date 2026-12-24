@@ -27,12 +27,12 @@ Executed locally on Apple Silicon against the exact same checkout using cached C
 | `image_similarity` | 1 / 1 | 1.000 | 1.000 | 1.000 | `non_self_hit_at_1 = 1.000` |
 | `speech_transcript` | 1 / 1 | 1.000 | 1.000 | 1.000 | Audio-only `.mp4` Whisper transcript localization |
 | `negative` | 3 / 3 | — | — | — | `0 / 3` false positives (`0.0%`) |
-| **Overall** | **23 / 23** | **1.000** | **1.000** | **1.000** | `segment_match_accuracy = 1.000`, `segment_temporal_iou = 0.812`, p50 `4.17 ms`, p95 `34.25 ms` |
+| **Overall** | **23 / 23** | **1.000** | **1.000** | **1.000** | `segment_match_accuracy = 1.000`, `segment_temporal_iou = 0.812`, p50 `5.32 ms`, p95 `30.80 ms` |
 
 ## 3. Additional Suites & Scope Notes
 
 - **Hill-climb harness tests:** `python3 -I -m unittest discover -s evals/hillclimb -p 'test_*.py'` passes cleanly offline in CI.
-- **Suites not executed in this run:** `--suite clef` (requires local Ollama serving `clef-flash` / `clef`) and `--suite agent` (requires live `pi` CLI session) were not run because Ollama is not running in this environment. Their historical full-stack baseline remains pinned in `evals/baseline.json`.
+- **Suites not executed in this run:** `--suite clef` (requires local Ollama serving `clef-flash` / `clef`) and `--suite agent` (requires live `pi` CLI session) were outside this retrieval run. Their historical full-stack baseline remains pinned in `evals/baseline.json`.
 - **Reproduce locally:**
   ```bash
   # Offline CI retrieval gate (no model downloads)
