@@ -10,7 +10,7 @@ Open the interactive searchable portal at [`index.html`](index.html), or jump di
 
 [Open the 55-second tour](index.html#video) to follow a search from a remembered detail to the exact slide in a recording. Each chapter links to the matching guide. Without the local MP4, the same controls step through stills from the film.
 
-[Production notes](video/production.md) · [Contact sheet](video/out/contact-sheet.png) · Render locally with `node guides/video/render.mjs`.
+[Download film](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-explainer.mp4) · [Download PDF](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-guides.pdf) · [Production notes](video/production.md) · [Contact sheet](video/out/contact-sheet.png) · Render locally with `node guides/video/render.mjs`.
 
 | Time | Chapter |
 | --- | --- |

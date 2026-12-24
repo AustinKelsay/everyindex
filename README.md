@@ -13,9 +13,9 @@ On a Mac, connect Calendar and Reminders through EventKit, Mail through Apple Ma
 
 [Warm local MLX searches](#warm-local-helpers) measured **17.8 ms** for visual search and **34.0 ms** with reranking on Apple Silicon. To find other machines, run [`eidx peer discover`](#search-across-your-tailnet) or choose them in `eidx setup`.
 
-[![Everyindex v0.9.0 product walkthrough. Open the 7-guide portal and video chapters.](guides/video/out/poster.png)](./guides/README.md#walkthrough-video)
+[![Everyindex v0.9.0 product walkthrough. Open the 7-guide portal and video chapters.](guides/video/out/poster.png)](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-explainer.mp4)
 
-[7-Guide Portal (`guides/index.html`)](./guides/index.html) · [Guides Markdown](./guides/README.md) · [Product walkthrough & chapters](./guides/README.md#walkthrough-video) · [Contact sheet](./guides/video/out/contact-sheet.png) · [Eval Report](./evals/report.md)
+[Watch the film (MP4)](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-explainer.mp4) · [Download the guides (PDF)](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-guides.pdf) · [7-Guide Portal (`guides/index.html`)](./guides/index.html) · [Guides Markdown](./guides/README.md) · [Product walkthrough & chapters](./guides/README.md#walkthrough-video) · [Contact sheet](./guides/video/out/contact-sheet.png) · [Eval Report](./evals/report.md)
 
 ## Quick Start
 

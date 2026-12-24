@@ -158,7 +158,9 @@ export function buildPortalHtml(data) {
         </div>
         <div class="video-foot">
           <span id="still-note" hidden>Showing stills from the film. Select a chapter to explore.</span>
-          <a href="video/production.md">How to render the film</a>
+          <a href="https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-explainer.mp4">Download film</a>
+          <a href="https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-guides.pdf">Download PDF</a>
+          <a href="video/production.md">Production notes</a>
           ${v.sheet ? `<a href="${esc(v.sheet)}">Contact sheet</a>` : ''}
           ${v.poster ? `<a href="${esc(v.poster)}">Poster</a>` : ''}
         </div>
@@ -463,7 +465,7 @@ export function buildPortalMarkdown(data) {
   L.push(
     `[Open the ${Math.round(v.duration || 56)}-second tour](index.html#video) to follow a search from a remembered detail to the exact slide in a recording. Each chapter links to the matching guide. Without the local MP4, the same controls step through stills from the film.`,
     '',
-    `[Production notes](video/production.md) · [Contact sheet](video/out/contact-sheet.png) · Render locally with \`${v.renderCmd}\`.`,
+    `[Download film](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-explainer.mp4) · [Download PDF](https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-guides.pdf) · [Production notes](video/production.md) · [Contact sheet](video/out/contact-sheet.png) · Render locally with \`${v.renderCmd}\`.`,
     '',
     '| Time | Chapter |',
     '| --- | --- |',
