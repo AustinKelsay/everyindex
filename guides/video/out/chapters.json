@@ -2,7 +2,7 @@
   {
     "id": "intro",
     "title": "Meet Everyindex",
-    "takeaway": "One private, read-only local index across your files, recordings, apps, and AI agents.",
+    "takeaway": "Remember the lighthouse but forgot the filename? Describe the picture to search for it locally.",
     "startFrame": 0,
     "endFrame": 144,
     "startSec": 0,
@@ -10,8 +10,8 @@
   },
   {
     "id": "everyday-search",
-    "title": "Ask the Way You Remember",
-    "takeaway": "Search Calendar meetings, text-free photos, and screen recordings from one fast local bar.",
+    "title": "Search by a detail",
+    "takeaway": "Try a person and a date, a description of a picture, or a few words from a slide.",
     "startFrame": 144,
     "endFrame": 432,
     "startSec": 4.8,
@@ -19,8 +19,8 @@
   },
   {
     "id": "optical-proof",
-    "title": "Inside Your Recordings",
-    "takeaway": "Everyindex matches slides across 15-second video segments and returns the real keyframe and OCR excerpt.",
+    "title": "Find a slide in a video",
+    "takeaway": "“Ledger 7742” points to a 15-second segment. The preview shows the slide at 0:22.5.",
     "startFrame": 432,
     "endFrame": 714,
     "startSec": 14.4,
@@ -28,8 +28,8 @@
   },
   {
     "id": "agent-exchange",
-    "title": "Eyes for Your AI Agent",
-    "takeaway": "Over read-only MCP, your agent gets one bounded excerpt and preview frame instead of full drive access.",
+    "title": "Ask your agent",
+    "takeaway": "Your agent can use Everyindex to retrieve a short excerpt and a preview frame.",
     "startFrame": 714,
     "endFrame": 978,
     "startSec": 23.8,
@@ -37,8 +37,8 @@
   },
   {
     "id": "privacy-layers",
-    "title": "Read-Only by Design",
-    "takeaway": "Indexing stays local and source files stay untouched; connected cloud agents receive returned MCP tool results.",
+    "title": "What an agent can see",
+    "takeaway": "Everyindex leaves your files untouched. A cloud agent receives the results it requests.",
     "startFrame": 978,
     "endFrame": 1230,
     "startSec": 32.6,
@@ -46,8 +46,8 @@
   },
   {
     "id": "connected-world",
-    "title": "Everything Connected",
-    "takeaway": "Folders, Mac apps, Executor connectors, Tailnet peers, and AI agents unified in one local SQLite catalog.",
+    "title": "Choose your sources",
+    "takeaway": "Connect folders and apps, or search another device on your private network.",
     "startFrame": 1230,
     "endFrame": 1524,
     "startSec": 41,
@@ -56,7 +56,7 @@
   {
     "id": "outro",
     "title": "Start with eidx setup",
-    "takeaway": "Local, private, read-only search for macOS, Linux, and your AI agents. Start with eidx setup.",
+    "takeaway": "After installing Everyindex on macOS or Linux, run eidx setup to choose your sources.",
     "startFrame": 1524,
     "endFrame": 1662,
     "startSec": 50.8,

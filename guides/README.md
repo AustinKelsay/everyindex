@@ -8,17 +8,19 @@ Open the interactive searchable portal at [`index.html`](index.html), or jump di
 
 [![Everyindex walkthrough poster](video/out/poster.png)](video/out/poster.png)
 
-The 55-second product tour (`guides/video/out/everyindex-explainer.mp4`, 8.7 MB) combines captured `eidx` proofs with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with `node guides/video/render.mjs`. See [`video/production.md`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).
+[Open the 55-second tour](index.html#video) to follow a search from a remembered detail to the exact slide in a recording. Each chapter links to the matching guide. Without the local MP4, the same controls step through stills from the film.
+
+[Production notes](video/production.md) · [Contact sheet](video/out/contact-sheet.png) · Render locally with `node guides/video/render.mjs`.
 
 | Time | Chapter |
 | --- | --- |
-| 0:00 | Meet Everyindex |
-| 0:05 | Ask the Way You Remember |
-| 0:14 | Inside Your Recordings |
-| 0:24 | Eyes for Your AI Agent |
-| 0:33 | Read-Only by Design |
-| 0:41 | Everything Connected |
-| 0:51 | Start with eidx setup |
+| 0:00 | [Meet Everyindex](getting-started/index.html#step-1) |
+| 0:05 | [Search by a detail](searching-everything/index.html#step-1) |
+| 0:14 | [Find a slide in a video](searching-everything/index.html#step-2) |
+| 0:24 | [Ask your agent](agents-mcp-and-triage/index.html#step-1) |
+| 0:33 | [What an agent can see](agents-mcp-and-triage/index.html#reference) |
+| 0:41 | [Choose your sources](getting-started/index.html#step-2) |
+| 0:51 | [Start with eidx setup](getting-started/index.html#step-1) |
 
 ## The 7 Modular Guides
 

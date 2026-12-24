@@ -3,12 +3,12 @@
  * Everyindex Product Film Renderer (guides/video/render.mjs)
  *
  * Design note
- *   Main idea:      Find anything you already have (files, recordings, apps, AI agents)
- *                   in one private, read-only local index that never touches your files.
- *   User situation: Searching naturally across Calendar meetings, text-free photos, and
- *                   screen recordings without remembering which folder or timestamp held it.
+ *   Main idea:      Turn a remembered detail into a local search.
+ *   User situation: You remember the image, but forgot its filename.
+ *   Signature:      A striped lighthouse at dusk returns as a search hit and at dawn.
+ *   Transitions:    Overlap the search, slide, and agent, then relight the coast.
  *   Motion craft:   100% live 30fps progressive multi-stage scenes (zero frozen -loop 1 holds),
- *                   real EveryIndex product proofs (Quick Search bar, real ocean_lighthouse_art.png
+ *                   illustrated searches using real results (ocean_lighthouse_art.png
  *                   visual match, real 960x600 Segment 2 Aurora Billing Ledger 7742 slide, real
  *                   read-only MCP exchange), overlapping live incoming transitions with focal
  *                   continuity (never compositing a blank t=0 frame), mobile-legible typography
@@ -18,13 +18,14 @@
  *                   reveal chimes, airy transition swells, and F Lydian sunrise bloom
  *                   (-16.0 LUFS, instrumental only, zero TTS voiceover).
  */
+import { bookend } from './coast.mjs';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchArdia } from '../src/chrome.mjs';
-import { buildTimelineAndAudio } from './scripts/build_audio.mjs';
+import { buildTimelineAndAudio, computeSchedule } from './scripts/build_audio.mjs';
 
 const VIDEO_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS_DIR = path.join(VIDEO_DIR, 'assets');
@@ -290,7 +291,7 @@ function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' 
       color: var(--accent); margin-bottom: 8px;
     }
     .h1 {
-      font-size: 58px; font-weight: 700;
+      font-size: 68px; font-weight: 700;
       letter-spacing: -0.032em; line-height: 1.07;
       color: var(--ink);
     }
@@ -304,7 +305,7 @@ function sceneShell({ bgUri, day = false, extraCss = '', body = '', script = '' 
     .foot {
       position: relative; z-index: 4; flex: none;
       font-family: var(--body-sans);
-      font-size: 26px; font-weight: 500;
+      font-size: 34px; font-weight: 500;
       color: ${day ? '#25382d' : '#e6f2ea'};
       text-align: center; max-width: 1520px; line-height: 1.3;
       text-shadow: ${day ? 'none' : '0 2px 14px rgba(0, 0, 0, 0.55)'};
@@ -340,88 +341,14 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
   const lhUri = `data:image/png;base64,${fs.readFileSync(lhPath).toString('base64')}`;
   const searchMs = evidence.searchOcr?.ms ?? 11;
   const calMs = evidence.calendarSearch?.ms ?? 12;
-  const kfW = evidence.keyframe?.width ?? 960;
-  const kfH = evidence.keyframe?.height ?? 600;
-  const kfKb = ((evidence.keyframe?.byte_len ?? 36841) / 1024).toFixed(1);
   const kfSec = ((evidence.keyframe?.timestamp_ms ?? 22500) / 1000).toFixed(1);
 
   // -----------------------------------------------------------------------
-  // Scene 1: Intro — Floating Frosted Glass Hero Card + Luminous Edge Sweep
-  // -----------------------------------------------------------------------
-  const intro = sceneShell({
-    bgUri: bgNightUri,
-    extraCss: `
-      .hero-card {
-        position: relative; overflow: hidden;
-        width: 1180px; padding: 66px 80px 58px;
-        text-align: center;
-        display: flex; flex-direction: column; align-items: center; gap: 22px;
-        border-color: rgba(143, 212, 164, 0.34);
-      }
-      .sheen {
-        position: absolute; top: 0; left: -30%; width: 45%; height: 3px;
-        background: linear-gradient(90deg, transparent, #b8ebd0, #f0c975, transparent);
-        opacity: 0.9; pointer-events: none;
-      }
-      .mark-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
-      .brand-kicker {
-        font-family: var(--mono); font-size: 18px; font-weight: 700;
-        letter-spacing: 0.24em; color: var(--accent); text-transform: uppercase;
-      }
-      .hero-title {
-        font-size: 68px; font-weight: 700; letter-spacing: -0.036em; line-height: 1.05;
-        color: #f8fbf9; text-wrap: balance;
-      }
-      .hero-sub {
-        font-family: var(--body-sans); font-size: 28px; font-weight: 400;
-        color: var(--soft); line-height: 1.4; max-width: 820px; text-wrap: balance;
-      }
-      .hero-foot {
-        margin-top: 6px;
-        font-family: var(--mono); font-size: 18px; font-weight: 600; color: var(--accent-hi);
-        letter-spacing: 0.08em;
-      }
-    `,
-    body: `
-      <div class="sc centered">
-        <div class="glass hero-card" id="card">
-          <div class="sheen" id="sheen"></div>
-          <div class="mark-wrap" id="mark">
-            ${MARK_SVG_DARK}
-            <div class="brand-kicker">EVERYINDEX</div>
-          </div>
-          <div class="rule" id="rule"></div>
-          <div class="hero-title" id="title">Find anything you already have.</div>
-          <div class="hero-sub" id="sub">Files, recordings, apps, and AI agents — one private local index.</div>
-          <div class="hero-foot" id="meta">macOS &amp; Linux · Read-only · Indexed locally</div>
-        </div>
-      </div>
-    `,
-    script: `
-      // Start visibly at t=0 (never blank sky) and continue living elevation + edge sheen through t=1.
-      const cE = 0.30 + 0.70 * easeOutQuart(subT(t, 0.00, 0.26));
-      const driftScale = 0.985 + 0.015 * easeOutCubic(subT(t, 0.00, 0.35)) + 0.012 * t;
-      const card = document.getElementById('card');
-      card.style.opacity = cE.toFixed(4);
-      card.style.transform = 'translateY(' + ((1 - cE) * 18 - t * 6).toFixed(2) + 'px) scale(' + driftScale.toFixed(4) + ')';
-      show('mark', 0.35 + 0.65 * easeOutCubic(subT(t, 0.00, 0.24)), 10);
-      const rE = 0.25 + 0.75 * easeOutCubic(subT(t, 0.06, 0.32));
-      document.getElementById('rule').style.transform = 'scaleX(' + rE.toFixed(4) + ')';
-      document.getElementById('rule').style.opacity = rE.toFixed(4);
-      show('title', 0.25 + 0.75 * easeOutQuart(subT(t, 0.10, 0.42)), 14);
-      show('sub', easeOutCubic(subT(t, 0.24, 0.56)), 12);
-      show('meta', easeOutCubic(subT(t, 0.38, 0.70)), 10);
-      const sheenX = -40 + t * 175;
-      document.getElementById('sheen').style.left = sheenX.toFixed(2) + '%';
-    `,
-  });
+  // The opening illustration echoes the captured artwork in the first search.
+  const intro = sceneShell(bookend(bgNightUri, MARK_SVG_DARK, false));
 
-  // -----------------------------------------------------------------------
-  // Scene 2: Everyday Quick Search — Real Product UI + 3 Everyday User Queries
-  //          Beat 1: Calendar meeting ("meetings with Sarah last week")
-  //          Beat 2: Text-free photo visual match (REAL ocean_lighthouse_art.png)
-  //          Beat 3: Screen recording match ("ledger 7742" -> Segment 2 -> iris!)
-  // -----------------------------------------------------------------------
+  // Scene 2: Illustrated queries using the captured CLI results.
+  // The lighthouse pays off the opening question, then Calendar and the ledger follow.
   const everydaySearch = sceneShell({
     bgUri: bgNightUri,
     extraCss: `
@@ -464,7 +391,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         display: grid; gap: 26px; align-items: center;
         opacity: 0; pointer-events: none;
       }
-      .beat-panel.two-col { grid-template-columns: 1fr 410px; }
+      .beat-panel.two-col { grid-template-columns: 1fr 490px; }
       .beat-panel.single { grid-template-columns: 1fr; }
       .res-card {
         padding: 30px 34px; border-radius: 22px;
@@ -483,35 +410,26 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         transform: translateX(-100%);
       }
       .res-kicker {
-        font-family: var(--mono); font-size: 17px; font-weight: 700;
+        font-family: var(--mono); font-size: 21px; font-weight: 700;
         letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent);
       }
       .res-card.amber .res-kicker { color: var(--amber); }
       .res-title {
-        font-size: 38px; font-weight: 700; letter-spacing: -0.025em; color: #f8fcf9; line-height: 1.15;
+        font-size: 48px; font-weight: 700; letter-spacing: -0.025em; color: #f8fcf9; line-height: 1.15;
       }
       .res-sub {
-        font-family: var(--body-sans); font-size: 24px; color: var(--soft); line-height: 1.38;
+        font-family: var(--body-sans); font-size: 31px; color: var(--soft); line-height: 1.38;
       }
-      .res-pills { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
-      .pill {
-        font-family: var(--mono); font-size: 17px; font-weight: 600;
-        padding: 8px 16px; border-radius: 999px;
-        background: rgba(15, 24, 24, 0.85); border: 1px solid var(--border-hi); color: var(--accent-hi);
-      }
-      .pill.amber { border-color: rgba(240, 201, 117, 0.56); color: var(--amber); }
+      .date { text-align:center; border-left: 1px solid var(--border); padding:24px; }
+      .date b { display:block; font-size:82px; line-height:1.2; color:var(--accent-hi); }
+      .date span { font:600 25px/1.4 var(--mono); color:var(--soft); }
       .media-preview {
         border-radius: 20px; overflow: hidden;
         border: 2px solid rgba(143, 212, 164, 0.52);
         box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
         background: #0a1014;
       }
-      .media-preview img { display: block; width: 100%; height: 256px; object-fit: cover; }
-      .media-cap {
-        padding: 12px 16px; font-family: var(--mono); font-size: 16px; font-weight: 600;
-        color: var(--accent-hi); background: rgba(15, 24, 24, 0.96);
-        display: flex; justify-content: space-between;
-      }
+      .media-preview img { display: block; width: 100%; height: auto; object-fit: contain; }
       .beat-dots {
         display: flex; gap: 12px; align-items: center; justify-content: center;
       }
@@ -525,7 +443,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       <div class="sc">
         <div class="hdr" id="hdr">
           <div class="ey">ONE LOCAL SEARCH</div>
-          <div class="h1">Ask the way you remember it</div>
+          <div class="h1">Start with a detail you remember</div>
         </div>
         <div class="qs-wrap" id="qs-wrap">
           <div class="glass qs-window">
@@ -534,62 +452,40 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
               </div>
               <div class="qs-query"><span id="qtxt"></span><span class="caret" id="caret"></span></div>
-              <div class="qs-ms" id="qms">Calendar · ${calMs} ms</div>
+              <div class="qs-ms" id="qms">Image search</div>
             </div>
             <div class="qs-body">
               <div class="beat-panel two-col" id="beat0">
                 <div class="res-card">
                   <div class="res-sweep" id="sw0"></div>
-                  <div class="res-kicker">Calendar · Live Contact Match</div>
-                  <div class="res-title">Cabin plans · Red Bridge Café</div>
-                  <div class="res-sub">Matched attendee Sarah Chen in Calendar — natural date parsed offline.</div>
-                  <div class="res-pills">
-                    <span class="pill">Calendar · events</span>
-                    <span class="pill">Person: Sarah Chen</span>
-                    <span class="pill">${calMs} ms local</span>
-                  </div>
+                  <div class="res-kicker">Top image match</div>
+                  <div class="res-title">ocean_lighthouse_art.png</div>
+                  <div class="res-sub">Found by describing the scene.</div>
                 </div>
-                <div class="res-card" style="background:rgba(255,255,255,0.04);border-color:var(--border);">
-                  <div class="res-kicker">Bounded Peek · 123 chars</div>
-                  <div class="res-title" style="font-size:28px;">2026-12-17 · 10:00 UTC</div>
-                  <div class="res-sub" style="font-size:21px;">Location: Red Bridge Café · Attendee: trips@example.org</div>
-                  <div class="res-pills"><span class="pill">Organizer: host@example.org</span></div>
+                <div class="media-preview">
+                  <img src="${lhUri}" alt="Matched lighthouse image">
                 </div>
               </div>
 
               <div class="beat-panel two-col" id="beat1">
                 <div class="res-card">
                   <div class="res-sweep" id="sw1"></div>
-                  <div class="res-kicker">Clipstral Visual Match · Hybrid Ranking</div>
-                  <div class="res-title">ocean_lighthouse_art.png</div>
-                  <div class="res-sub">Found by describing the scene with local MLX visual embeddings and hybrid ranking.</div>
-                  <div class="res-pills">
-                    <span class="pill">~/Pictures/Art</span>
-                    <span class="pill">Visual search</span>
-                    <span class="pill">100% local</span>
-                  </div>
+                  <div class="res-kicker">Calendar</div>
+                  <div class="res-title">Cabin plans</div>
+                  <div class="res-sub">Red Bridge Café</div>
                 </div>
-                <div class="media-preview">
-                  <img src="${lhUri}" alt="Matched lighthouse image">
-                  <div class="media-cap"><span>ocean_lighthouse_art.png</span><span>Rank #1</span></div>
-                </div>
+                <div class="date"><span>DECEMBER 2026</span><b>17</b><span>10:00 UTC</span></div>
               </div>
 
               <div class="beat-panel two-col" id="beat2">
                 <div class="res-card amber">
                   <div class="res-sweep" id="sw2"></div>
-                  <div class="res-kicker">Screen Recording · Segment 2 Matched</div>
+                  <div class="res-kicker">Screen recording</div>
                   <div class="res-title">product_demo_clip.mp4</div>
-                  <div class="res-sub">Aurora Billing Ledger 7742 matched inside Segment 2 (0:15 – 0:30) by local video OCR.</div>
-                  <div class="res-pills">
-                    <span class="pill amber">Matched in ${searchMs} ms</span>
-                    <span class="pill amber">0:15 – 0:30 window</span>
-                    <span class="pill">Open segment &rarr;</span>
-                  </div>
+                  <div class="res-sub">“Ledger 7742” appears on a slide.</div>
                 </div>
                 <div class="media-preview" style="border-color:rgba(240,201,117,0.68);">
                   <img src="${kfUri}" alt="Real Segment 2 ledger slide">
-                  <div class="media-cap" style="color:var(--amber);"><span>Segment 2 · 0:22.5</span><span>${kfW}×${kfH}</span></div>
                 </div>
               </div>
             </div>
@@ -600,7 +496,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             <div class="bdot" id="d2"></div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('Meetings, text-free photos, and recordings — <strong>one search</strong>, completely offline.')}</div>
+        <div class="foot" id="foot">${richText('Search meetings, images and recordings <strong>on your device</strong>.')}</div>
       </div>
     `,
     script: `
@@ -612,8 +508,8 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       show('foot', 0.25 + 0.75 * easeOutCubic(subT(t, 0.04, 0.18)), 8);
 
       const beats = [
-        { a: 0.00, b: 0.33, q: 'meetings with Sarah last week', ms: 'Calendar · ${calMs} ms' },
-        { a: 0.33, b: 0.66, q: 'red and white striped lighthouse over dark ocean waves', ms: 'Visual · Local MLX' },
+        { a: 0.00, b: 0.33, q: 'red and white striped lighthouse over dark ocean waves', ms: 'Image search' },
+        { a: 0.33, b: 0.66, q: 'meetings with Sarah last week', ms: 'Calendar · ${calMs} ms' },
         { a: 0.66, b: 1.00, q: 'ledger 7742', ms: 'Video OCR · ${searchMs} ms' },
       ];
       let activeIdx = 0;
@@ -727,29 +623,25 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         display: flex; flex-direction: column; justify-content: center; gap: 18px;
       }
       .m-kicker {
-        font-family: var(--mono); font-size: 17px; font-weight: 700;
+        font-family: var(--mono); font-size: 21px; font-weight: 700;
         letter-spacing: 0.14em; text-transform: uppercase; color: var(--amber);
       }
       .m-quote {
-        font-size: 38px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.16;
+        font-size: 48px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.16;
         color: var(--ink);
       }
       .m-detail {
-        font-family: var(--body-sans); font-size: 24px; color: var(--soft); line-height: 1.44;
+        font-family: var(--body-sans); font-size: 31px; color: var(--soft); line-height: 1.44;
       }
-      .m-chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
-      .m-chip {
-        font-family: var(--mono); font-size: 17px; font-weight: 600;
-        padding: 8px 15px; border-radius: 999px;
-        background: rgba(143, 212, 164, 0.13); border: 1px solid rgba(143, 212, 164, 0.42);
-        color: var(--accent-hi);
+      #hit {
+        color:var(--amber); background:linear-gradient(#604a25,#604a25) left center / var(--reveal,0%) 100% no-repeat;
       }
     `,
     body: `
       <div class="sc">
         <div class="hdr" id="hdr">
           <div class="ey">INSIDE YOUR RECORDINGS</div>
-          <div class="h1">Open the exact segment you need</div>
+          <div class="h1">Jump to the slide in the recording</div>
         </div>
         <div class="opt-stage">
           <div class="glass scrub-card" id="scrub">
@@ -770,21 +662,16 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
           <div class="proof-row">
             <div class="glass kf-card" id="kf-card">
               <div class="kf-img-wrap"><img id="kf-img" src="${kfUri}" alt="Real Segment 2 ledger keyframe"></div>
-              <div class="kf-bar"><span>Real eidx peek keyframe (#15000-30000)</span><b>${kfW} × ${kfH} · ${kfKb} KB @ ${kfSec}s</b></div>
+              <div class="kf-bar"><span>Preview frame</span><b>0:${kfSec}</b></div>
             </div>
             <div class="glass match-card" id="match-card">
-              <div class="m-kicker">Matched slide inside Segment 2</div>
-              <div class="m-quote">Aurora Billing Ledger 7742</div>
-              <div class="m-detail">Local video OCR indexes text inside each 15-second window and returns one bounded excerpt and preview frame.</div>
-              <div class="m-chips">
-                <span class="m-chip">Matched in ${searchMs} ms</span>
-                <span class="m-chip">0:15 – 0:30 window</span>
-                <span class="m-chip">File untouched</span>
-              </div>
+              <div class="m-kicker">Text on the slide</div>
+              <div class="m-quote">Aurora Billing <span id="hit">Ledger 7742</span></div>
+              <div class="m-detail">Everyindex reads the text on screen, even when nobody says it aloud.</div>
             </div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('No scrubbing through recordings. Jump straight to the <strong>matched segment</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Here’s the slide at <strong>22.5 seconds</strong>.')}</div>
       </div>
     `,
     script: `
@@ -810,6 +697,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       const zoom = 1.0 + 0.015 * subT(t, 0.42, 1.00);
       document.getElementById('kf-img').style.transform = 'scale(' + zoom.toFixed(4) + ')';
       show('match-card', easeOutQuart(subT(t, 0.42, 0.66)), 16);
+      document.getElementById('hit').style.setProperty('--reveal', 100*easeInOutCubic(subT(t,.56,.76))+'%');
       // Subtle highlight glow pulse on Segment 2 block
       const glow = 0.14 + 0.08 * (0.5 + 0.5 * Math.sin(t * Math.PI * 5));
       document.getElementById('seg-hit').style.background = 'rgba(143, 212, 164, ' + glow.toFixed(3) + ')';
@@ -871,8 +759,8 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         border: 2px solid rgba(143, 212, 164, 0.52);
       }
       .mini-kf img { display: block; width: 100%; height: auto; aspect-ratio: 960 / 600; }
-      .ag-copy b { display: block; font-size: 29px; color: #f7fbf8; margin-bottom: 8px; line-height: 1.22; }
-      .ag-copy span { display: block; font-size: 23px; color: var(--soft); line-height: 1.38; }
+      .ag-copy b { display: block; font-size: 39px; color: #f7fbf8; margin-bottom: 8px; line-height: 1.22; }
+      .ag-copy span { display: block; min-height:80px; font-size: 29px; color: var(--soft); line-height: 1.38; }
       .ag-meta {
         margin-top: 12px; font-family: var(--mono); font-size: 17px; font-weight: 600; color: var(--amber);
       }
@@ -881,31 +769,31 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       <div class="sc">
         <div class="hdr" id="hdr">
           <div class="ey">FOR YOUR AI AGENTS</div>
-          <div class="h1">Give your agent eyes, not your drive</div>
+          <div class="h1">Ask your agent for the same slide</div>
         </div>
         <div class="glass chat-board" id="board">
           <div class="msg-row you" id="m-you">
             <div class="who">You</div>
-            <div class="bubble you">Find the billing ledger slide from the demo recording.</div>
+            <div class="bubble you">Where’s the ledger slide in the demo?</div>
           </div>
           <div class="tool-trace" id="trace">
             <div class="trace-beam" id="tbeam"></div>
             <span class="trace-dot" id="tdot"></span>
-            <span>Everyindex MCP · search &rarr; peek · Segment 2 · read-only</span>
+            <span>Everyindex MCP · search &rarr; peek</span>
           </div>
           <div class="msg-row agent" id="m-agent">
             <div class="who">Your agent</div>
             <div class="bubble agent">
               <div class="mini-kf"><img src="${kfUri}" alt="Inline Segment 2 ledger keyframe"></div>
               <div class="ag-copy">
-                <b id="ag-h">Matched Segment 2 (0:15 – 0:30) of product_demo_clip.mp4</b>
+                <b id="ag-h">I found it at 0:22.5.</b>
                 <span id="ag-s"></span>
-                <div class="ag-meta" id="ag-m">1 bounded OCR excerpt · 1 preview frame · 0 files modified</div>
+                <div class="ag-meta" id="ag-m">product_demo_clip.mp4  ·  0:15 – 0:30</div>
               </div>
             </div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('Your agent receives bounded excerpts and frames — never <strong>full drive access</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Everyindex returns <strong>a short excerpt and a preview</strong> to your agent.')}</div>
       </div>
     `,
     script: `
@@ -919,7 +807,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       document.getElementById('tdot').style.opacity = (0.55 + 0.45 * Math.sin(t * Math.PI * 10)).toFixed(3);
       // Carry the teal Ledger thumbnail visibly across the Scene 3 -> Scene 4 drift handoff, then stream reply text
       show('m-agent', 0.68 + 0.32 * easeOutQuart(subT(t, 0.00, 0.20)), 10);
-      const replyFull = 'The slide shows Aurora Billing Ledger 7742 · Verified Financial Snapshot (peeked at 0:22.5).';
+      const replyFull = 'The slide reads “Aurora Billing Ledger 7742”.';
       document.getElementById('ag-s').textContent = typed(replyFull, subT(t, 0.28, 0.76));
       fadeEl('ag-m', easeOutCubic(subT(t, 0.66, 0.86)));
       show('foot', easeOutCubic(subT(t, 0.45, 0.68)), 10);
@@ -929,11 +817,11 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
   // -----------------------------------------------------------------------
   // Scene 5: Privacy Layers — Honest ADR-0006 Boundary + Live Blocked-Write Pulses
   // -----------------------------------------------------------------------
-  const CORE_W = 440, CORE_H = 148, SIDE = 42, TOP = 64, BOT = 22, GAP = 122, OUT_W = 500;
+  const CORE_W = 440, CORE_H = 148, SIDE = 42, TOP = 76, BOT = 22, GAP = 122, OUT_W = 600;
   const layList = [
-    'Never copied, moved, or edited',
-    'Indexed locally in SQLite',
-    'Optional separate catalog for financials',
+    'Read-only access',
+    'Local index',
+    'Optional separate catalog',
   ];
   const nL = layList.length;
   const stackW = CORE_W + 2 * SIDE * nL;
@@ -970,7 +858,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       .ly { position: absolute; border: 2px solid; backdrop-filter: blur(8px); }
       .lb {
         position: absolute; display: flex; align-items: center; justify-content: center;
-        font-family: var(--body-sans); font-size: 21px; font-weight: 600; color: #dcf0e2;
+        font-family: var(--body-sans); font-size: 27px; font-weight: 600; color: #dcf0e2;
       }
       .core-box {
         position: absolute; left: ${x0}px; top: ${y0}px; width: ${CORE_W}px; height: ${CORE_H}px;
@@ -978,24 +866,24 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
         padding: 0 24px; background: var(--card-hi);
       }
-      .core-box b { font-size: 38px; font-weight: 700; color: var(--ink); }
-      .core-box span { font-family: var(--body-sans); font-size: 21px; color: var(--soft); margin-top: 6px; }
+      .core-box b { font-size: 48px; font-weight: 700; color: var(--ink); }
+      .core-box span { font-family: var(--body-sans); font-size: 27px; color: var(--soft); margin-top: 6px; }
       .out-card {
-        position: absolute; left: ${stackW + GAP}px; top: ${(stackH / 2 - 202).toFixed(1)}px;
+        position: absolute; left: ${stackW + GAP}px; top: ${(stackH / 2 - 220).toFixed(1)}px;
         width: ${OUT_W}px; padding: 26px 32px; border-radius: 24px; z-index: 25;
         display: flex; flex-direction: column; gap: 15px;
       }
       .out-note {
-        font-family: var(--body-sans); font-size: 18px; line-height: 1.35;
+        font-family: var(--body-sans); font-size: 23px; line-height: 1.35;
         color: var(--amber); padding-top: 8px; border-top: 1px solid var(--border);
       }
-      .out-title { font-size: 30px; font-weight: 700; color: var(--ink); }
+      .out-title { font-size: 38px; font-weight: 700; color: var(--ink); }
       .og { display: flex; flex-direction: column; gap: 10px; }
       .oh {
-        font-family: var(--mono); font-size: 15px; font-weight: 700;
+        font-family: var(--mono); font-size: 19px; font-weight: 700;
         letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
       }
-      .ol { display: flex; align-items: center; gap: 12px; font-family: var(--body-sans); font-size: 22px; font-weight: 500; }
+      .ol { display: flex; align-items: center; gap: 12px; font-family: var(--body-sans); font-size: 29px; font-weight: 500; }
       .ol.ok { color: #dcf3e4; }
       .ol.ok svg { color: var(--accent); flex-shrink: 0; }
       .ol.no { color: #f0c8c2; }
@@ -1005,7 +893,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
       <div class="sc">
         <div class="hdr" id="hdr">
           <div class="ey">READ-ONLY BY DESIGN</div>
-          <div class="h1">Your files stay untouched behind layers</div>
+          <div class="h1">What can your agent see?</div>
         </div>
         <div class="ly-stage">
           ${layerEls}
@@ -1019,20 +907,20 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             <circle id="barpulse" cx="${stackW + GAP}" cy="${barrierY}" r="6" fill="#e88477" opacity="0"/>
           </svg>
           <div class="glass out-card" id="out">
-            <div class="out-title">Connected Agents</div>
+            <div class="out-title">Through Everyindex</div>
             <div class="og">
-              <div class="oh">MCP returns bounded results</div>
+              <div class="oh">An agent can read</div>
               <div class="ol ok">${chkSvg}<span>Short search excerpts</span></div>
-              <div class="ol ok">${chkSvg}<span>Bounded preview frames</span></div>
+              <div class="ol ok">${chkSvg}<span>Preview frames</span></div>
             </div>
             <div class="og">
-              <div class="oh">Blocked</div>
+              <div class="oh">An agent cannot</div>
               <div class="ol no">${xSvg}<span>Edit, move, or delete files</span></div>
             </div>
-            <div class="out-note">Cloud agents receive returned tool results — prefer local or private models.</div>
+            <div class="out-note">Use a local agent to keep results on this device.</div>
           </div>
         </div>
-        <div class="foot" id="foot">${richText('Indexing stays local. <strong>Your files stay untouched</strong>.')}</div>
+        <div class="foot" id="foot">${richText('A <strong>cloud agent</strong> receives the results it requests.')}</div>
       </div>
     `,
     script: `
@@ -1102,13 +990,13 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
         display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
       }
       .orb-it b { font-size: 28px; font-weight: 700; color: var(--ink); line-height: 1.15; }
-      .orb-it span { font-family: var(--body-sans); font-size: 19px; color: var(--soft); margin-top: 4px; }
+      .orb-it span { font-family: var(--body-sans); font-size: 22px; color: var(--soft); margin-top: 4px; }
     `,
     body: `
       <div class="sc">
         <div class="hdr" id="hdr">
           <div class="ey">EVERYTHING CONNECTED</div>
-          <div class="h1">Every place your work lives, in one index</div>
+          <div class="h1">Choose where to search</div>
         </div>
         <div class="orb-stage">
           <svg width="${OW}" height="${OH}" viewBox="0 0 ${OW} ${OH}">
@@ -1126,7 +1014,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
           </svg>
           <div class="glass orb-ctr" id="octr">
             <b>Everyindex</b>
-            <span>One private local catalog</span>
+            <span>Your local index</span>
           </div>
           ${orbitNodes
             .map(
@@ -1138,7 +1026,7 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
             )
             .join('')}
         </div>
-        <div class="foot" id="foot">${richText('Works on macOS and Linux, even when you are <strong>offline</strong>.')}</div>
+        <div class="foot" id="foot">${richText('Search your <strong>local index</strong> even when you’re offline.')}</div>
       </div>
     `,
     script: `
@@ -1178,115 +1066,9 @@ function buildSceneHtmls(evidence, plan, bgNightUri, bgDayUri) {
   });
 
   // -----------------------------------------------------------------------
-  // Scene 7: Outro — Sunlit First-Light Closing Card (Day Horizon)
-  // -----------------------------------------------------------------------
-  const outro = sceneShell({
-    bgUri: bgDayUri,
-    day: true,
-    extraCss: `
-      .outro-card {
-        width: 1180px; padding: 64px 76px 58px;
-        text-align: center;
-        display: flex; flex-direction: column; align-items: center; gap: 20px;
-        box-shadow: 0 14px 34px rgba(24, 48, 34, 0.12);
-      }
-      .o-brand {
-        font-family: var(--mono); font-size: 17px; font-weight: 700;
-        letter-spacing: 0.22em; color: #2f6342; text-transform: uppercase;
-      }
-      .o-title {
-        font-size: 62px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.06;
-        color: #122017; text-wrap: balance;
-      }
-      .o-sub {
-        font-family: var(--body-sans); font-size: 27px; color: #364c40;
-        line-height: 1.4; max-width: 740px; text-wrap: balance;
-      }
-      .cta-pill {
-        margin-top: 12px;
-        display: inline-flex; align-items: center;
-        font-family: var(--mono); font-size: 25px; font-weight: 600;
-        color: #f4faf6; background: #16261d;
-        padding: 16px 38px; border-radius: 999px;
-        box-shadow: 0 16px 40px rgba(20, 42, 29, 0.24);
-      }
-      .cta-pill span.p { color: #8fd4a4; margin-right: 12px; }
-      .cta-cur {
-        display: inline-block; width: 3px; height: 24px; margin-left: 8px;
-        background: #8fd4a4; border-radius: 2px;
-      }
-    `,
-    body: `
-      <div class="sc centered">
-        <div class="glass outro-card" id="ocard">
-          ${MARK_SVG_LIGHT}
-          <div class="o-brand">EVERYINDEX</div>
-          <div class="o-title" id="otitle">Find it the way you remember it.</div>
-          <div class="o-sub" id="osub">Local, private, read-only search for macOS, Linux, and your AI agents.</div>
-          <div class="cta-pill" id="octa"><span class="p">$</span><span>eidx setup</span><span class="cta-cur" id="ocur"></span></div>
-        </div>
-      </div>
-    `,
-    script: `
-      // Visibly present right from t=0 so the 48f sunrise inhales the real closing card smoothly!
-      const cE = 0.40 + 0.60 * easeOutQuart(subT(t, 0.00, 0.30));
-      const oc = document.getElementById('ocard');
-      oc.style.opacity = cE.toFixed(4);
-      oc.style.transform = 'translateY(' + ((1 - cE) * 18 - t * 6).toFixed(2) + 'px) scale(' + (0.98 + 0.02 * cE + 0.010 * t).toFixed(4) + ')';
-      show('otitle', 0.45 + 0.55 * easeOutQuart(subT(t, 0.04, 0.34)), 10);
-      show('osub', 0.30 + 0.70 * easeOutCubic(subT(t, 0.10, 0.44)), 10);
-      show('octa', 0.25 + 0.75 * easeOutQuart(subT(t, 0.16, 0.50)), 8);
-      document.getElementById('ocur').style.opacity = (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * Math.PI * 12))).toFixed(3);
-    `,
-  });
-
-  // Clean matching editorial poster (floating hero card on locked twilight horizon)
-  const poster = sceneShell({
-    bgUri: bgNightUri,
-    extraCss: `
-      .poster-card {
-        width: 1200px; padding: 70px 84px 64px;
-        text-align: center;
-        display: flex; flex-direction: column; align-items: center; gap: 22px;
-        border-color: rgba(143, 212, 164, 0.34);
-      }
-      .p-ey {
-        font-family: var(--mono); font-size: 18px; font-weight: 700;
-        letter-spacing: 0.22em; color: var(--accent); text-transform: uppercase;
-      }
-      .p-title {
-        font-size: 68px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.06;
-        color: #f8fbf9; text-wrap: balance;
-      }
-      .p-sub {
-        font-family: var(--body-sans); font-size: 28px; color: var(--soft);
-        line-height: 1.4; max-width: 780px; text-wrap: balance;
-      }
-      .p-chips { display: flex; gap: 14px; margin-top: 10px; }
-      .p-chip {
-        font-family: var(--mono); font-size: 17px; font-weight: 600;
-        padding: 10px 20px; border-radius: 999px;
-        background: rgba(143, 212, 164, 0.13); border: 1px solid rgba(143, 212, 164, 0.40);
-        color: var(--accent-hi);
-      }
-    `,
-    body: `
-      <div class="sc centered">
-        <div class="glass poster-card">
-          ${MARK_SVG_DARK}
-          <div class="p-ey">EVERYINDEX V${esc(evidence.version)} · PRODUCT FILM</div>
-          <div class="p-title">Find anything you already have.</div>
-          <div class="p-sub">Files, recordings, apps, and AI agents — one private local index.</div>
-          <div class="p-chips">
-            <span class="p-chip">Read-only · 0 files modified</span>
-            <span class="p-chip">7 chapters · ${Math.round(plan.durationSec)}s</span>
-            <span class="p-chip">macOS &amp; Linux</span>
-          </div>
-        </div>
-      </div>
-    `,
-    script: '',
-  });
+  // Come back to the same coastline at first light.
+  const outro = sceneShell(bookend(bgDayUri, MARK_SVG_LIGHT, true));
+  const poster = intro;
 
   return {
     scenes: {
@@ -1493,6 +1275,19 @@ async function main() {
     throw new Error(`Expected Segment 2 ledger keyframe @ 22500ms in evidence.json, got ${evidence.keyframe?.timestamp_ms}`);
   }
 
+  // Preserve an existing edit's mix when only the picture changes.
+  const reuse = process.argv.includes('--reuse-mix');
+  const prior = reuse && JSON.parse(fs.readFileSync(path.join(WORK_DIR, 'timed-plan.json'), 'utf8'));
+  const schedule = computeSchedule();
+  if (reuse && (prior.fps !== schedule.fps || prior.totalFrames !== schedule.totalFrames ||
+      prior.scenes.length !== schedule.scenes.length || prior.scenes.some((s, i) =>
+        s.id !== schedule.scenes[i].id || s.inFrame !== schedule.scenes[i].inFrame ||
+        s.outFrame !== schedule.scenes[i].outFrame))) {
+    throw new Error('The edit timing changed. Render without --reuse-mix.');
+  }
+  const master = path.join(WORK_DIR, 'master-mix.wav');
+  const mix = reuse && fs.readFileSync(master);
+
   fs.rmSync(WORK_DIR, { recursive: true, force: true });
   fs.mkdirSync(WORK_DIR, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -1500,7 +1295,12 @@ async function main() {
   fs.mkdirSync(segDir, { recursive: true });
 
   console.log('[1/6] Building 7-chapter live-motion timeline and -16.0 LUFS musical soundtrack ...');
-  const plan = buildTimelineAndAudio();
+  const plan = reuse ? { ...schedule, masterAudioRel: 'work/master-mix.wav', loudness: prior.loudness } : buildTimelineAndAudio();
+  if (reuse) {
+    fs.writeFileSync(master, mix);
+    fs.writeFileSync(path.join(WORK_DIR, 'timed-plan.json'), JSON.stringify(plan, null, 2) + '\n');
+    console.log('  Reused existing master mix');
+  }
   console.log(
     `  total=${plan.totalFrames} frames (${plan.durationSec}s @ ${plan.fps} fps, staticHolds=0), ` +
     `LUFS=${plan.loudness.integratedLufs}, LRA=${plan.loudness.lraLu}, TP=${plan.loudness.truePeakDbtp} dBTP`,
@@ -1528,7 +1328,21 @@ async function main() {
       fs.writeFileSync(htmlF, backdropHtml(mode));
       await p.setViewport(W, H, 1);
       await p.goto(htmlF, { settleMs: 60 });
-      await p.screenshot(outP, W, H);
+      // Rasterize the complete SVG in Ardia. A viewport screenshot can repeat
+      // the first compositor tile across the sky on a newly opened page.
+      const png = await p.eval(`(async () => {
+        const svg = new XMLSerializer().serializeToString(document.querySelector('svg'));
+        const img = new Image();
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return canvas.toDataURL().split(',')[1];
+      })()`);
+      fs.writeFileSync(outP, Buffer.from(png, 'base64'));
       await p.close();
     }
     const bgNightSha = sha256File(bgNightPath);
@@ -1546,6 +1360,7 @@ async function main() {
       await p.setViewport(W, H, 1);
       await p.goto(pf, { settleMs: 80 });
       if (p.errors.length) throw new Error(`Poster JS errors: ${p.errors.join('; ')}`);
+      await p.send('Page.captureScreenshot', { format: 'png' });
       await p.screenshot(path.join(OUT_DIR, 'poster.png'), W, H);
       await p.close();
       console.log('  wrote out/poster.png');
@@ -1553,7 +1368,7 @@ async function main() {
 
     // Render ALL live frames of every scene (100% live 30fps motion, zero static holds).
     const sceneBodyMp4 = {};
-    for (const s of plan.scenes) {
+    async function renderScene(s, captureBrowser) {
       const html = built.scenes[s.id];
       const sceneFile = path.join(WORK_DIR, `scene-${s.id}.html`);
       fs.writeFileSync(sceneFile, html);
@@ -1562,9 +1377,11 @@ async function main() {
       fs.mkdirSync(frameDir, { recursive: true });
       frameDirs[s.id] = frameDir;
 
-      const page = await browser.newPage();
+      const page = await captureBrowser.newPage();
       await page.setViewport(W, H, 1);
       await page.goto(sceneFile, { settleMs: 70 });
+      // Prime the compositor before the first exported frame.
+      await page.send('Page.captureScreenshot', { format: 'png' });
 
       // Safe-margin geometry QA (enforces >=140px bottom safe zone clear of native <video> controls!)
       for (const probeT of [0.5, 1.0]) {
@@ -1627,6 +1444,21 @@ async function main() {
       console.log(`  scene ${s.index + 1}/${plan.scenes.length} (${s.id}): ${s.animFrames} live frames (${s.leadInFrames} overlapped in trans + ${s.standaloneAnimFrames} body) (${elapsed}s)`);
     }
 
+    // Background tabs pause animation frames. Keep each scene in a foreground
+    // tab in its own disposable profile, then assemble in timeline order.
+    const remaining = [...plan.scenes];
+    async function captureScenes() {
+      const captureBrowser = await launchArdia();
+      try {
+        while (remaining.length) await renderScene(remaining.shift(), captureBrowser);
+      } finally {
+        await captureBrowser.close();
+      }
+    }
+    const captures = await Promise.allSettled(Array.from({ length: 3 }, captureScenes));
+    const failed = captures.find(c => c.status === 'rejected');
+    if (failed) throw failed.reason;
+
     // Render all overlapping locked-backdrop transitions + closing daylight fade in one compositor page.
     const compFile = path.join(WORK_DIR, 'compositor.html');
     fs.writeFileSync(compFile, buildCompositorHtml(bgNightUri, bgDayUri));
@@ -1662,7 +1494,7 @@ async function main() {
         for (let k = 0; k < cur.transFrames; k++) {
           // Composite against the incoming scene's ACTUAL advancing live frame f-0000..f-(T-1)!
           const bFramePath = path.join(frameDirs[nxt.id], `f-${String(k).padStart(4, '0')}.png`);
-          const fgBPx = await compPage.eval(`window.__loadB(${JSON.stringify(pngUri(bFramePath))}, ${JSON.stringify(nxt.sky)})`);
+          const fgBPx = await compPage.eval(`window.__loadB(${JSON.stringify(pathToFileURL(bFramePath).href)}, ${JSON.stringify(nxt.sky)})`);
           if (fgBPx < 5000) {
             throw new Error(`Transition ${cur.id}->${nxt.id} frame ${k}: incoming fgB nearly empty (${fgBPx} px)`);
           }
@@ -1747,7 +1579,7 @@ async function main() {
   const sc = Object.fromEntries(plan.scenes.map((s) => [s.id, s]));
   const sheetIndices = [
     sc.intro.inFrame + Math.floor(sc.intro.animFrames * 0.72),
-    sc['everyday-search'].inFrame + Math.floor(sc['everyday-search'].animFrames * 0.52), // real lighthouse photo match!
+    sc['everyday-search'].inFrame + Math.floor(sc['everyday-search'].animFrames * 0.22), // real lighthouse photo match!
     sc['everyday-search'].inFrame + Math.floor(sc['everyday-search'].animFrames * 0.85), // Segment 2 ledger match!
     sc['optical-proof'].inFrame + Math.floor(sc['optical-proof'].animFrames * 0.72),     // real 960x600 teal Ledger slide!
     sc['agent-exchange'].inFrame + Math.floor(sc['agent-exchange'].animFrames * 0.82),   // agent reply + teal thumbnail!

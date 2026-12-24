@@ -127,44 +127,40 @@ export function buildPortalHtml(data) {
   const categories = [...new Set(data.guides.map((g) => g.category))];
 
   const durationSec = Math.round(v.duration || 56);
-  const firstTakeaway = v.chapters[0]?.takeaway || 'One private local index across your files, recordings, apps, and AI agents.';
-
+  const first = v.chapters[0];
+  const useSheet = v.sheet && first && v.chapters.every(c => Number.isInteger(c.tile));
   const videoSection = `
     <section class="section" id="video">
       <div class="sec-head">
         <div>
-          <div class="eyebrow">Product walkthrough · 1080p</div>
-          <h2>The ${durationSec}-second product tour</h2>
+          <h2 id="tour-title">The ${durationSec}-second tour</h2>
         </div>
-        <div class="sec-meta">${v.chapters.length} chapters · captured <code>eidx</code> proofs · instrumental soundtrack</div>
+        <div class="sec-meta">${v.chapters.length} chapters · Illustrated with real search results</div>
       </div>
       <div class="video-panel panel">
         <div class="video-grid">
           <div class="player-wrap">
             <video id="guide-video" controls playsinline preload="metadata"${v.poster ? ` poster="${esc(v.poster)}"` : ''} src="${esc(v.src)}" aria-label="Everyindex product walkthrough video"></video>
             <div class="video-missing" id="video-missing" hidden>
-              ${v.poster ? `<img src="${esc(v.poster)}" alt="Everyindex walkthrough video poster" width="1920" height="1080">` : ''}
-              <div class="vm-banner" role="status">
-                <strong>Video MP4 not built on this checkout.</strong>
-                <span>The 1080p walkthrough MP4${v.sizeNote ? ` (${esc(v.sizeNote)})` : ''} is gitignored. Render locally with <code>${esc(v.renderCmd)}</code>${v.sheet ? `, or inspect the tracked <a href="${esc(v.sheet)}">contact sheet</a>` : ''}.</span>
-              </div>
+              ${useSheet ? `<div class="still"><img src="${esc(v.sheet)}" alt="" width="2560" height="720"></div>` :
+                v.poster ? `<img src="${esc(v.poster)}" alt="Everyindex walkthrough poster" width="1920" height="1080">` : ''}
             </div>
             <div class="chapter-caption" id="chapter-caption" aria-live="polite">
               <strong id="chapter-caption-label">${esc(v.chapters[0]?.label || '0:00')} · ${esc(v.chapters[0]?.name || 'Meet Everyindex')}</strong>
-              <span id="chapter-caption-text">${esc(firstTakeaway)}</span>
+              <span id="chapter-caption-text">${esc(first?.takeaway || '')}</span>
+              <a id="chapter-guide" href="${esc(first?.href || '#guides')}">${esc(first?.action || 'Browse guides')} &rarr;</a>
             </div>
           </div>
           <div class="chapter-rail" aria-label="Video chapters">
             <div class="cr-head">Chapters</div>
-            ${v.chapters.map((c, idx) => `<button class="ch" type="button" data-seek="${c.t}" data-title="${esc(c.label + ' · ' + c.name)}" data-takeaway="${esc(c.takeaway || '')}"${idx === 0 ? ' aria-current="time"' : ''}><strong>${esc(c.label)}</strong><span>${esc(c.name)}</span></button>`).join('')}
+            ${v.chapters.map((c, idx) => `<button class="ch" type="button" data-seek="${c.t}" data-tile="${c.tile ?? ''}" data-guide="${esc(c.href || '#guides')}" data-action="${esc(c.action || 'Browse guides')}" data-title="${esc(c.label + ' · ' + c.name)}" data-takeaway="${esc(c.takeaway || '')}"${idx === 0 ? ' aria-current="time"' : ''}><strong>${esc(c.label)}</strong><span>${esc(c.name)}</span></button>`).join('')}
           </div>
         </div>
         <div class="video-foot">
-          <span>Editable sources: <a href="video/production.md">video/production.md</a></span>
-          ${v.sheet ? `<span>·</span><a href="${esc(v.sheet)}">Exact-frame contact sheet</a>` : ''}
-          ${v.poster ? `<span>·</span><a href="${esc(v.poster)}">Poster</a>` : ''}
-          <span>·</span>
-          <span>Rebuild: <code>${esc(v.renderCmd)}</code></span>
+          <span id="still-note" hidden>Showing stills from the film. Select a chapter to explore.</span>
+          <a href="video/production.md">How to render the film</a>
+          ${v.sheet ? `<a href="${esc(v.sheet)}">Contact sheet</a>` : ''}
+          ${v.poster ? `<a href="${esc(v.poster)}">Poster</a>` : ''}
         </div>
       </div>
     </section>`;
@@ -179,35 +175,41 @@ export function buildPortalHtml(data) {
 ${THEME_INIT_SCRIPT}
 <style>
 ${SHARED_CSS}
-.hero { padding: clamp(40px, 5vw, 72px) 0 36px; display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 36px; align-items: end; }
-.hero h1 { font-family: var(--display); font-size: clamp(36px, 5vw, 58px); font-weight: 700; letter-spacing: -0.04em; line-height: 1.07; margin: 12px 0 16px; }
-.hero p { font-size: clamp(16px, 1.35vw, 19px); color: var(--body); max-width: 660px; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.proof-box { padding: 20px 22px; display: grid; gap: 12px; }
+.hero { padding: clamp(28px, 4vw, 52px) 0 32px; display:flex; flex-wrap:wrap; gap:24px; align-items:center; justify-content:space-between; }
+.hero h1 { font:700 clamp(36px, 4.5vw, 60px)/1.05 var(--display); letter-spacing:-.045em; text-wrap:balance; }
+.hero p { font-size:clamp(16px, 1.35vw, 19px); color:var(--body); margin-top:14px; max-width:700px; text-wrap:pretty; }
+.hero-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.capture { margin-top:24px; }
+.capture summary { cursor:pointer; color:var(--accent); font-size:14px; }
+.proof-box { margin-top:12px; padding: 20px 22px; display: grid; gap: 12px; }
 .proof-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .proof-row:last-child { padding-bottom: 0; border-bottom: 0; }
 .proof-row span { color: var(--secondary); }
 .proof-row b { font-family: var(--mono); color: var(--ink); font-weight: 600; }
 .proof-row b.ok { color: var(--ok); }
-.section { padding: 38px 0 18px; border-top: 1px solid var(--line); }
+.section { padding: 22px 0 18px; border-top: 1px solid var(--line); }
 .sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 20px; }
 .sec-head h2 { font-family: var(--display); font-size: clamp(24px, 2.7vw, 34px); letter-spacing: -0.03em; margin-top: 6px; }
 .sec-meta { font-size: 13.5px; color: var(--secondary); }
 .video-panel { overflow: hidden; }
 .video-grid { display: grid; grid-template-columns: minmax(0, 1fr) 310px; align-items: stretch; }
-.player-wrap { background: #090c0d; }
+.player-wrap { min-width:0; background:var(--surface); }
 .player-wrap video, .video-missing img { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; }
 .player-wrap [hidden] { display: none; }
-.vm-banner { padding: 14px 18px; background: var(--tint); border-top: 1px solid var(--tint-border); display: grid; gap: 4px; font-size: 13.5px; color: var(--body); }
+#video-missing .still { aspect-ratio:16/9; overflow:hidden; }
+#video-missing .still img { width:400%; max-width:none; height:200%; aspect-ratio:auto; }
+#chapter-guide { font-weight:600; }
+#chapter-caption-text { flex-basis:100%; }
 .chapter-caption { padding: 13px 18px; background: var(--surface); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: 14.5px; line-height: 1.45; color: var(--body); }
-.chapter-caption strong { font: 600 12.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
+.chapter-caption strong { font: 600 12.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; flex: 0 1 auto; }
 .chapter-rail { padding: 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
 .cr-head { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--secondary); padding: 4px 10px 8px; }
-.ch { display: flex; align-items: baseline; gap: 10px; padding: 9px 10px; border-radius: 6px; text-align: left; font-size: 13.5px; color: var(--body); line-height: 1.3; }
+.ch { display: flex; gap: 10px; padding: 9px 10px; border-radius: 6px; text-align: left; font-size: 15px; color: var(--body); line-height: 1.3; min-height:45px; align-items:center; }
 .ch:hover { background: var(--toolbar); color: var(--ink); }
 .ch[aria-current="time"] { background: var(--tint); color: var(--ink); }
 .ch strong { font: 600 12px var(--mono); color: var(--accent); flex: none; }
-.video-foot { padding: 11px 18px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--secondary); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.video-foot { justify-content:flex-end; padding: 11px 18px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--secondary); display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+#still-note { margin-right:auto; }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 22px; }
 .search-wrap { position: relative; flex: 1 1 320px; max-width: 520px; }
 .search-input {
@@ -248,7 +250,7 @@ ${SHARED_CSS}
 .quick-cmd { font: 14px var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 .quick-cmd span { color: var(--accent); margin-right: 8px; }
 @media (max-width: 980px) {
-  .hero { grid-template-columns: 1fr; }
+  .hero { gap:18px; }
   .video-grid { grid-template-columns: minmax(0, 1fr); }
   .chapter-rail { border-left: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cr-head { grid-column: 1 / -1; }
@@ -285,22 +287,13 @@ ${SHARED_CSS}
 <main class="wrap">
   <section class="hero">
     <div>
-      <div class="eyebrow">Documentation Portal · 7 Task-Oriented Guides</div>
-      <h1>Local, private, read-only search across macOS, Linux, and AI agents.</h1>
-      <p>Every guide below is grounded in live captures from <code>eidx ${esc(data.version)}</code> running against isolated synthetic fixtures, with zero mocked CLI output and zero mutations to source files.</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="getting-started/index.html">Start with Getting Started</a>
-        <a class="btn" href="#video">Watch ${durationSec}s walkthrough</a>
-        <a class="btn" href="README.md">Portal Markdown</a>
-      </div>
+      <h1>Find what you remember.</h1>
+      <p>Search by a scene, a name or a line from a slide. Everyindex builds a local index on macOS or Linux and leaves your files untouched.</p>
     </div>
-    <aside class="proof-box panel" aria-label="Verified capture facts">
-      <div class="proof-row"><span>Binary captured</span><b>eidx ${esc(data.version)}</b></div>
-      <div class="proof-row"><span>Source files copied</span><b class="ok">${f.filesCopied}</b></div>
-      <div class="proof-row"><span>Source files modified</span><b class="ok">${f.filesModified} (SHA-1 verified)</b></div>
-      <div class="proof-row"><span>Idle re-sync</span><b>${f.idleSkipped} skipped in ${f.sync2Ms} ms</b></div>
-      <div class="proof-row"><span>MCP file-mutating tools</span><b class="ok">0 (search, peek, triage)</b></div>
-    </aside>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="getting-started/index.html">Get started</a>
+      <a class="btn" href="#guides">Browse all ${data.guides.length} guides</a>
+    </div>
   </section>
 
   ${videoSection}
@@ -332,7 +325,17 @@ ${SHARED_CSS}
       <button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash && eidx setup">Copy install</button>
     </div>
 
-    <p class="captured-note">${inline(data.capturedNote)}</p>
+    <details class="capture">
+      <summary>How we checked the examples</summary>
+      <p class="captured-note">${inline(data.capturedNote)}</p>
+    <aside class="proof-box panel" aria-label="Verified capture facts">
+      <div class="proof-row"><span>Binary captured</span><b>eidx ${esc(data.version)}</b></div>
+      <div class="proof-row"><span>Source files copied</span><b class="ok">${f.filesCopied}</b></div>
+      <div class="proof-row"><span>Source files modified</span><b class="ok">${f.filesModified} (SHA-1 verified)</b></div>
+      <div class="proof-row"><span>Idle re-sync</span><b>${f.idleSkipped} skipped in ${f.sync2Ms} ms</b></div>
+      <div class="proof-row"><span>MCP file-mutating tools</span><b class="ok">0 (search, peek, triage)</b></div>
+    </aside>
+    </details>
   </section>
 </main>
 
@@ -384,28 +387,38 @@ ${THEME_BIND_SCRIPT}
   const vid = document.getElementById('guide-video');
   const missing = document.getElementById('video-missing');
   let vidFailed = false;
-  const showMissing = () => {
-    if (vidFailed || !vid || !missing) return;
-    vidFailed = true;
-    vid.hidden = true;
-    missing.hidden = false;
-    document.querySelectorAll('.ch[data-seek]').forEach((b) => {
-      b.removeAttribute('aria-current');
-      b.title = 'Render the MP4 locally to seek to this chapter';
-    });
-  };
   if (vid) {
     const chBtns = [...document.querySelectorAll('.ch[data-seek]')];
     const capLabel = document.getElementById('chapter-caption-label');
     const capText = document.getElementById('chapter-caption-text');
+    const guide = document.getElementById('chapter-guide');
+    const still = missing.querySelector('.still img');
+    let selected;
     const syncChapter = (active) => {
-      if (!active) return;
+      if (!active || active === selected) return;
+      selected = active;
+      guide.href = active.dataset.guide;
+      guide.textContent = active.dataset.action + ' →';
+      if (still) {
+        const tile = Number(active.dataset.tile);
+        still.style.transform = 'translate(' + (-25 * (tile % 4)) + '%, ' + (-50 * Math.floor(tile / 4)) + '%)';
+        still.alt = active.dataset.title;
+      }
       for (const b of chBtns) {
         if (b === active) b.setAttribute('aria-current', 'time');
         else b.removeAttribute('aria-current');
       }
       if (capLabel && active.dataset.title) capLabel.textContent = active.dataset.title;
       if (capText && active.dataset.takeaway) capText.textContent = active.dataset.takeaway;
+    };
+    const showMissing = () => {
+      if (vidFailed) return;
+      vidFailed = true;
+      vid.hidden = true;
+      missing.hidden = false;
+      document.getElementById('tour-title').textContent = 'The illustrated tour';
+      document.getElementById('still-note').hidden = false;
+      syncChapter(selected || chBtns[0]);
     };
     vid.addEventListener('timeupdate', () => {
       if (vidFailed) return;
@@ -417,7 +430,10 @@ ${THEME_BIND_SCRIPT}
     if (vid.error) showMissing();
     chBtns.forEach((b) => b.addEventListener('click', () => {
       syncChapter(b);
-      if (vidFailed) { missing.scrollIntoView({ block: 'nearest' }); return; }
+      if (matchMedia('(max-width: 980px)').matches) {
+        vid.closest('.player-wrap').scrollIntoView({ block: 'start' });
+      }
+      if (vidFailed) return;
       const t = Number(b.dataset.seek || 0);
       const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
       if (vid.readyState >= 1) go();
@@ -445,12 +461,14 @@ export function buildPortalMarkdown(data) {
   ];
   if (v.poster) L.push(`[![Everyindex walkthrough poster](${v.poster})](${v.poster})`, '');
   L.push(
-    `The ${Math.round(v.duration || 56)}-second product tour (\`${v.file}\`${v.sizeNote ? `, ${v.sizeNote}` : ''}) combines captured \`eidx\` proofs with a calm instrumental soundtrack (no TTS voiceover) and is gitignored; render locally with \`${v.renderCmd}\`. See [\`video/production.md\`](video/production.md) and the tracked [exact-frame contact sheet](video/out/contact-sheet.png).`,
+    `[Open the ${Math.round(v.duration || 56)}-second tour](index.html#video) to follow a search from a remembered detail to the exact slide in a recording. Each chapter links to the matching guide. Without the local MP4, the same controls step through stills from the film.`,
+    '',
+    `[Production notes](video/production.md) · [Contact sheet](video/out/contact-sheet.png) · Render locally with \`${v.renderCmd}\`.`,
     '',
     '| Time | Chapter |',
     '| --- | --- |',
   );
-  for (const c of v.chapters) L.push(`| ${c.label} | ${c.name} |`);
+  for (const c of v.chapters) L.push(`| ${c.label} | ${c.href ? `[${c.name}](${c.href})` : c.name} |`);
   L.push('', '## The 7 Modular Guides', '', '| # | Guide | Category | Summary |', '| --- | --- | --- | --- |');
   for (const g of data.guides) {
     L.push(`| ${g.num} | [${g.title}](${g.slug}/GUIDE.md) ([HTML](${g.slug}/index.html)) | ${g.category} | ${g.summary} |`);
@@ -737,7 +755,7 @@ export function buildPdfHtml(data, { guidesDir, altById }) {
           <div class="cp-kicker">Product Walkthrough · ${Math.round(v.duration || 66)}s</div>
           <h2>Seven-chapter product film</h2>
           <div class="cp-body">
-            <p>Play the 1080p walkthrough inside <code>guides/index.html</code> with clickable chapter markers and an instrumental soundtrack.</p>
+            <p>Open <code>guides/index.html</code> to play the film or step through the chapter stills. Each chapter links to the relevant guide.</p>
             <p>Editable project and build commands live under <code>guides/video/production.md</code>.</p>
           </div>
           <ul class="chap">${v.chapters.map((c) => `<li><b>${esc(c.label)}</b><span>${esc(c.name)}</span></li>`).join('')}</ul>

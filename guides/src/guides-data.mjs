@@ -23,6 +23,17 @@ function probeVideo(mp4) {
   };
 }
 
+// The 4×2 sheet includes two search examples. Tile 2 is the extra ledger hit.
+const chapterLinks = {
+  intro: [0, 'getting-started', 1, 'Install Everyindex'],
+  'everyday-search': [1, 'searching-everything', 1, 'Try an image search'],
+  'optical-proof': [3, 'searching-everything', 2, 'Find a video frame'],
+  'agent-exchange': [4, 'agents-mcp-and-triage', 1, 'Connect an agent'],
+  'privacy-layers': [5, 'agents-mcp-and-triage', 'reference', 'Review agent permissions'],
+  'connected-world': [6, 'getting-started', 2, 'Add a source'],
+  outro: [7, 'getting-started', 1, 'Run setup'],
+};
+
 export function videoSpec(guidesDir) {
   const out = path.join(guidesDir, 'video/out');
   const mp4 = path.join(out, 'everyindex-explainer.mp4');
@@ -35,12 +46,17 @@ export function videoSpec(guidesDir) {
   let source = null;
   const manifest = readJson(path.join(out, 'chapters.json'));
   if (Array.isArray(manifest) && manifest.length) {
-    chapters = manifest.map((c) => ({
-      t: Number(c.startSec),
-      label: mmss(Number(c.startSec)),
-      name: c.title,
-      takeaway: c.takeaway || '',
-    }));
+    chapters = manifest.map((c) => {
+      const [tile, slug, step, action] = chapterLinks[c.id] || [];
+      return {
+        t: Number(c.startSec),
+        label: mmss(Number(c.startSec)),
+        name: c.title,
+        takeaway: c.takeaway || '',
+        tile, action,
+        href: slug && `${slug}/index.html#${step === 'reference' ? step : 'step-' + step}`,
+      };
+    });
     source = 'chapters.json';
   } else if (probed?.chapters?.length) {
     chapters = probed.chapters.map((c) => ({ ...c, takeaway: '' }));

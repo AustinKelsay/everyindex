@@ -200,6 +200,14 @@ async function main() {
     if (pdfText.status === 0) assertClean('PDF text layer', pdfText.stdout);
     log(`  everyindex-guides.pdf: ${total} pages, ${qa.imgs} images, 0 layout issues, ${links.uris} URIs clean (${links.via})`);
 
+    for (const chapter of video.chapters) {
+      if (!chapter.href) continue;
+      const [file, anchor] = chapter.href.split('#');
+      if (!fs.readFileSync(path.join(GUIDES_DIR, file), 'utf8').includes('id="' + anchor + '"')) {
+        throw new Error('Missing chapter destination: ' + chapter.href);
+      }
+    }
+
     // 5. Ardia desktop (1440x900) + mobile (390x844) QA on portal.
     log('[5/6] Ardia QA on guides/index.html (1440x900 & 390x844) ...');
     for (const [w, h, mobile] of [[1440, 900, false], [390, 844, true]]) {
@@ -272,9 +280,21 @@ async function main() {
           });
           const img = missing.querySelector('img');
           if (img && !img.complete) await new Promise((res) => { img.onload = img.onerror = res; });
-          return { shown: !missing.hidden, vidHidden: vid.hidden, posterOk: !img || img.naturalWidth > 0, overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 };
+          const views = new Set();
+          for (const ch of document.querySelectorAll('.ch[data-seek]')) {
+            ch.click();
+            if (ch.getAttribute('aria-current') !== 'time' ||
+                document.getElementById('chapter-caption-text').textContent !== ch.dataset.takeaway) {
+              throw new Error('Chapter selection did not update at ' + ch.dataset.seek);
+            }
+            if (document.getElementById('chapter-guide').getAttribute('href') !== ch.dataset.guide) {
+              throw new Error('Guide link did not follow the chapter at ' + ch.dataset.seek);
+            }
+            if (img) views.add(getComputedStyle(img).transform);
+          }
+          return { views: views.size, shown: !missing.hidden, vidHidden: vid.hidden, posterOk: !img || img.naturalWidth > 0, overflowX: document.documentElement.scrollWidth > window.innerWidth + 1 };
         })()`);
-        if (!fb.shown || !fb.vidHidden || !fb.posterOk || fb.overflowX || page.errors.length) {
+        if ((video.sheet && fb.views !== r.chapters) || !fb.shown || !fb.vidHidden || !fb.posterOk || fb.overflowX || page.errors.length) {
           throw new Error(`Portal fallback QA failed at ${w}x${h}: ${JSON.stringify({ ...fb, errors: page.errors })}`);
         }
       }

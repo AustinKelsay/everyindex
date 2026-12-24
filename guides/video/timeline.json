@@ -6,7 +6,7 @@
     {
       "id": "intro",
       "chapter": "Meet Everyindex",
-      "takeaway": "One private, read-only local index across your files, recordings, apps, and AI agents.",
+      "takeaway": "Remember the lighthouse but forgot the filename? Describe the picture to search for it locally.",
       "animFrames": 126,
       "solidSec": 0,
       "trans": "breath",
@@ -15,19 +15,22 @@
     },
     {
       "id": "everyday-search",
-      "chapter": "Ask the Way You Remember",
-      "takeaway": "Search Calendar meetings, text-free photos, and screen recordings from one fast local bar.",
+      "chapter": "Search by a detail",
+      "takeaway": "Try a person and a date, a description of a picture, or a few words from a slide.",
       "animFrames": 288,
       "solidSec": 0,
       "trans": "iris",
       "transFrames": 18,
-      "transOrigin": { "x": 1240, "y": 500 },
+      "transOrigin": {
+        "x": 1240,
+        "y": 500
+      },
       "sky": "night"
     },
     {
       "id": "optical-proof",
-      "chapter": "Inside Your Recordings",
-      "takeaway": "Everyindex matches slides across 15-second video segments and returns the real keyframe and OCR excerpt.",
+      "chapter": "Find a slide in a video",
+      "takeaway": "“Ledger 7742” points to a 15-second segment. The preview shows the slide at 0:22.5.",
       "animFrames": 282,
       "solidSec": 0,
       "trans": "drift",
@@ -36,8 +39,8 @@
     },
     {
       "id": "agent-exchange",
-      "chapter": "Eyes for Your AI Agent",
-      "takeaway": "Over read-only MCP, your agent gets one bounded excerpt and preview frame instead of full drive access.",
+      "chapter": "Ask your agent",
+      "takeaway": "Your agent can use Everyindex to retrieve a short excerpt and a preview frame.",
       "animFrames": 264,
       "solidSec": 0,
       "trans": "breath",
@@ -46,8 +49,8 @@
     },
     {
       "id": "privacy-layers",
-      "chapter": "Read-Only by Design",
-      "takeaway": "Indexing stays local and source files stay untouched; connected cloud agents receive returned MCP tool results.",
+      "chapter": "What an agent can see",
+      "takeaway": "Everyindex leaves your files untouched. A cloud agent receives the results it requests.",
       "animFrames": 252,
       "solidSec": 0,
       "trans": "handoff",
@@ -56,8 +59,8 @@
     },
     {
       "id": "connected-world",
-      "chapter": "Everything Connected",
-      "takeaway": "Folders, Mac apps, Executor connectors, Tailnet peers, and AI agents unified in one local SQLite catalog.",
+      "chapter": "Choose your sources",
+      "takeaway": "Connect folders and apps, or search another device on your private network.",
       "animFrames": 264,
       "solidSec": 0,
       "trans": "sunrise",
@@ -67,7 +70,7 @@
     {
       "id": "outro",
       "chapter": "Start with eidx setup",
-      "takeaway": "Local, private, read-only search for macOS, Linux, and your AI agents. Start with eidx setup.",
+      "takeaway": "After installing Everyindex on macOS or Linux, run eidx setup to choose your sources.",
       "animFrames": 168,
       "solidSec": 0,
       "fadeOutFrames": 18,
