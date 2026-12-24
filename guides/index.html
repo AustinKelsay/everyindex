@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Everyindex Guides · v0.9.0</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxNzI4MjAiIHN0cm9rZT0iIzdlYzI5NiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KICA8ZyBmaWxsPSIjN2VjMjk2Ij4KICAgIDxwYXRoIGQ9Ik0xNCAxNWgzOGwtNS41IDlIOC41em0wIDEzaDMwbC01LjUgOUg4LjV6bTAgMTNoMjFsLTUuNSA5SDguNXoiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDUuNSIgcj0iNS41Ii8+CiAgPC9nPgo8L3N2Zz4=">
+<script>
+  const themeKey = 'everyindex.guides.theme';
+  function applyTheme(v) {
+    document.documentElement.dataset.theme = ['light', 'dark', 'system'].includes(v) ? v : 'dark';
+  }
+  try { applyTheme(localStorage.getItem(themeKey) || 'dark'); } catch { applyTheme('dark'); }
+</script>
+<style>
+
+/* EveryIndex Editorial Design Tokens (Obsidian / Sage / Slate) */
+:root {
+  color-scheme: dark;
+  --sans: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --base: #0c0f10;
+  --surface: #121719;
+  --surface-raised: #171d20;
+  --toolbar: #192024;
+  --line: #232c31;
+  --edge: #303c42;
+
+  --ink: #edf2f0;
+  --body: #b8c4c0;
+  --secondary: #83938f;
+
+  --accent: #7ec296;
+  --accent-strong: #9ad4ae;
+  --on-accent: #09120d;
+  --tint: #15241c;
+  --tint-border: #254032;
+
+  --slate: #84b4d4;
+  --amber: #e2b86d;
+  --ok: #6cc997;
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.34);
+  --aura: radial-gradient(ellipse 80% 45% at 70% 0%, rgba(126, 194, 150, 0.08), transparent 65%);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --base: #f6f7f5;
+  --surface: #ffffff;
+  --surface-raised: #fbfcfa;
+  --toolbar: #eef1ed;
+  --line: #dbe2dc;
+  --edge: #c3cdc5;
+
+  --ink: #141c19;
+  --body: #35423d;
+  --secondary: #5c6c65;
+
+  --accent: #245c43;
+  --accent-strong: #1b4834;
+  --on-accent: #ffffff;
+  --tint: #e8f1ec;
+  --tint-border: #c1d8cb;
+
+  --slate: #2b5c7e;
+  --amber: #946214;
+  --ok: #1b6b45;
+  --shadow: 0 12px 32px rgba(20, 28, 25, 0.08);
+  --aura: radial-gradient(ellipse 80% 45% at 70% 0%, rgba(36, 92, 67, 0.06), transparent 65%);
+}
+
+@media (prefers-color-scheme: light) {
+  html[data-theme="system"] {
+    color-scheme: light;
+    --base: #f6f7f5;
+    --surface: #ffffff;
+    --surface-raised: #fbfcfa;
+    --toolbar: #eef1ed;
+    --line: #dbe2dc;
+    --edge: #c3cdc5;
+    --ink: #141c19;
+    --body: #35423d;
+    --secondary: #5c6c65;
+    --accent: #245c43;
+    --accent-strong: #1b4834;
+    --on-accent: #ffffff;
+    --tint: #e8f1ec;
+    --tint-border: #c1d8cb;
+    --slate: #2b5c7e;
+    --amber: #946214;
+    --ok: #1b6b45;
+    --shadow: 0 12px 32px rgba(20, 28, 25, 0.08);
+    --aura: radial-gradient(ellipse 80% 45% at 70% 0%, rgba(36, 92, 67, 0.06), transparent 65%);
+  }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html {
+  background: var(--base);
+  color: var(--ink);
+  scroll-padding-top: 84px;
+}
+
+body {
+  font-family: var(--sans);
+  color: var(--ink);
+  background: var(--aura) top center / 100% 560px no-repeat, var(--base);
+  line-height: 1.56;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-strong); }
+button { font: inherit; cursor: pointer; border: 0; background: none; color: inherit; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+code {
+  font: 0.87em var(--mono);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tint);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.panel, .win {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  background: var(--toolbar);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  color: var(--secondary);
+  flex: none;
+}
+
+.bar::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--edge);
+  box-shadow: 16px 0 0 var(--edge), 32px 0 0 var(--edge);
+}
+
+.wrap { width: min(1240px, 91%); margin-inline: auto; }
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  background: color-mix(in srgb, var(--base) 90%, transparent);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar-inner {
+  height: 68px; display: flex; align-items: center; gap: 18px; justify-content: space-between;
+}
+.brand { display: flex; align-items: center; gap: 10px; font: 700 19px var(--display); letter-spacing: -0.03em; color: var(--ink); }
+.brand img { width: 28px; height: 28px; display: block; }
+.brand-sub { font: 500 13px var(--mono); color: var(--secondary); padding-left: 10px; border-left: 1px solid var(--line); }
+.top-links { display: flex; align-items: center; gap: 20px; font-size: 14px; font-weight: 500; }
+.top-links a { color: var(--body); }
+.top-links a:hover, .top-links a[aria-current] { color: var(--accent); }
+.top-controls { display: flex; align-items: center; gap: 10px; }
+#theme {
+  font: 12.5px var(--mono); padding: 6px 10px; border-radius: 6px;
+  border: 1px solid var(--edge); background: var(--surface); color: var(--body); cursor: pointer;
+}
+.eyebrow {
+  font: 600 12.5px var(--mono); letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--accent); display: inline-flex; align-items: center; gap: 8px;
+}
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 16px; border-radius: 7px; font: 600 14px var(--sans);
+  border: 1px solid var(--edge); background: var(--surface); color: var(--ink);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--on-accent); }
+.copy {
+  font: 600 12px var(--mono); padding: 4px 10px; border-radius: 5px;
+  border: 1px solid var(--edge); background: var(--surface); color: var(--accent);
+}
+.copy:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.site-footer {
+  margin-top: 64px; padding: 26px 0 38px;
+  border-top: 1px solid var(--line);
+  font-size: 13px; color: var(--secondary);
+}
+.footer-row { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
+@media (max-width: 780px) {
+  .brand-sub, .top-links { display: none; }
+  .topbar-inner { height: 60px; }
+}
+
+.hero { padding: clamp(28px, 4vw, 52px) 0 32px; display:flex; flex-wrap:wrap; gap:24px; align-items:center; justify-content:space-between; }
+.hero h1 { font:700 clamp(36px, 4.5vw, 60px)/1.05 var(--display); letter-spacing:-.045em; text-wrap:balance; }
+.hero p { font-size:clamp(16px, 1.35vw, 19px); color:var(--body); margin-top:14px; max-width:700px; text-wrap:pretty; }
+.hero-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.capture { margin-top:24px; }
+.capture summary { cursor:pointer; color:var(--accent); font-size:14px; }
+.proof-box { margin-top:12px; padding: 20px 22px; display: grid; gap: 12px; }
+.proof-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.proof-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.proof-row span { color: var(--secondary); }
+.proof-row b { font-family: var(--mono); color: var(--ink); font-weight: 600; }
+.proof-row b.ok { color: var(--ok); }
+.section { padding: 22px 0 18px; border-top: 1px solid var(--line); }
+.sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 20px; }
+.sec-head h2 { font-family: var(--display); font-size: clamp(24px, 2.7vw, 34px); letter-spacing: -0.03em; margin-top: 6px; }
+.sec-meta { font-size: 13.5px; color: var(--secondary); }
+.video-panel { overflow: hidden; }
+.video-grid { display: grid; grid-template-columns: minmax(0, 1fr) 310px; align-items: stretch; }
+.player-wrap { min-width:0; background:var(--surface); }
+.player-wrap video, .video-missing img { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; }
+.player-wrap [hidden] { display: none; }
+#video-missing .still { aspect-ratio:16/9; overflow:hidden; }
+#video-missing .still img { width:400%; max-width:none; height:200%; aspect-ratio:auto; }
+#chapter-guide { font-weight:600; }
+#chapter-caption-text { flex-basis:100%; }
+.chapter-caption { padding: 13px 18px; background: var(--surface); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: 14.5px; line-height: 1.45; color: var(--body); }
+.chapter-caption strong { font: 600 12.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.04em; flex: 0 1 auto; }
+.chapter-rail { padding: 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
+.cr-head { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--secondary); padding: 4px 10px 8px; }
+.ch { display: flex; gap: 10px; padding: 9px 10px; border-radius: 6px; text-align: left; font-size: 15px; color: var(--body); line-height: 1.3; min-height:45px; align-items:center; }
+.ch:hover { background: var(--toolbar); color: var(--ink); }
+.ch[aria-current="time"] { background: var(--tint); color: var(--ink); }
+.ch strong { font: 600 12px var(--mono); color: var(--accent); flex: none; }
+.video-foot { justify-content:flex-end; padding: 11px 18px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--secondary); display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+#still-note { margin-right:auto; }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+.search-wrap { position: relative; flex: 1 1 320px; max-width: 520px; }
+.search-input {
+  width: 100%; padding: 11px 14px; border-radius: 8px;
+  border: 1px solid var(--edge); background: var(--surface); color: var(--ink);
+  font: 14.5px var(--sans);
+}
+.search-input::placeholder { color: var(--secondary); }
+.cat-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.cat-pill {
+  font: 500 13px var(--mono); padding: 6px 11px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--body);
+}
+.cat-pill:hover, .cat-pill[aria-pressed="true"] {
+  background: var(--tint); border-color: var(--tint-border); color: var(--accent);
+}
+.guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.guide-card { padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; transition: border-color 0.15s ease; }
+.guide-card:hover { border-color: var(--accent); }
+.guide-card[hidden] { display: none; }
+.gc-top { display: flex; align-items: center; gap: 10px; font: 600 12px var(--mono); }
+.gc-num { background: var(--tint); border: 1px solid var(--tint-border); color: var(--accent); padding: 2px 8px; border-radius: 5px; }
+.gc-cat { color: var(--slate); text-transform: uppercase; letter-spacing: 0.06em; }
+.gc-time { margin-left: auto; color: var(--secondary); font-weight: 500; }
+.guide-card h3 { font-family: var(--display); font-size: 21px; letter-spacing: -0.025em; line-height: 1.24; }
+.guide-card h3 a { color: var(--ink); }
+.guide-card h3 a:hover { color: var(--accent); }
+.guide-card p { font-size: 14.5px; color: var(--body); flex: 1; }
+.gc-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.gc-tags span { font: 12px var(--mono); color: var(--secondary); background: var(--toolbar); padding: 3px 8px; border-radius: 4px; }
+.gc-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.gc-open { font-weight: 600; color: var(--accent); }
+.gc-md { font: 12.5px var(--mono); color: var(--secondary); }
+.empty-state { padding: 28px; text-align: center; color: var(--secondary); border: 1px dashed var(--edge); border-radius: 8px; }
+.empty-state[hidden] { display: none; }
+.captured-note { margin-top: 22px; font-size: 13px; color: var(--secondary); }
+.quick-strip { margin-top: 28px; padding: 18px 22px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+.quick-cmd { font: 14px var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+.quick-cmd span { color: var(--accent); margin-right: 8px; }
+@media (max-width: 980px) {
+  .hero { gap:18px; }
+  .video-grid { grid-template-columns: minmax(0, 1fr); }
+  .chapter-rail { border-left: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cr-head { grid-column: 1 / -1; }
+}
+@media (max-width: 720px) {
+  .guide-grid, .chapter-rail { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="index.html">
+      <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxNzI4MjAiIHN0cm9rZT0iIzdlYzI5NiIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KICA8ZyBmaWxsPSIjN2VjMjk2Ij4KICAgIDxwYXRoIGQ9Ik0xNCAxNWgzOGwtNS41IDlIOC41em0wIDEzaDMwbC01LjUgOUg4LjV6bTAgMTNoMjFsLTUuNSA5SDguNXoiLz4KICAgIDxjaXJjbGUgY3g9IjQ2IiBjeT0iNDUuNSIgcj0iNS41Ii8+CiAgPC9nPgo8L3N2Zz4=" alt="">
+      <span>Everyindex</span>
+      <span class="brand-sub">Guides · v0.9.0</span>
+    </a>
+    <nav class="top-links" aria-label="Portal navigation">
+      <a href="#video">Walkthrough</a>
+      <a href="#guides">7 Guides</a>
+      <a href="README.md">Markdown</a>
+      <a href="../evals/report.md">Evals</a>
+    </nav>
+    <div class="top-controls">
+      <select id="theme" aria-label="Color theme">
+        <option value="dark">Obsidian</option>
+        <option value="light">Paper</option>
+        <option value="system">System</option>
+      </select>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>Find what you remember.</h1>
+      <p>Search by a scene, a name or a line from a slide. Everyindex builds a local index on macOS or Linux and leaves your files untouched.</p>
+    </div>
+    <div class="hero-actions">
+      <a class="btn btn-primary" href="getting-started/index.html">Get started</a>
+      <a class="btn" href="#guides">Browse all 7 guides</a>
+    </div>
+  </section>
+
+
+    <section class="section" id="video">
+      <div class="sec-head">
+        <div>
+          <h2 id="tour-title">The 55-second tour</h2>
+        </div>
+        <div class="sec-meta">7 chapters · Illustrated with real search results</div>
+      </div>
+      <div class="video-panel panel">
+        <div class="video-grid">
+          <div class="player-wrap">
+            <video id="guide-video" controls playsinline preload="metadata" poster="video/out/poster.png" src="video/out/everyindex-explainer.mp4" aria-label="Everyindex product walkthrough video"></video>
+            <div class="video-missing" id="video-missing" hidden>
+              <div class="still"><img src="video/out/contact-sheet.png" alt="" width="2560" height="720"></div>
+            </div>
+            <div class="chapter-caption" id="chapter-caption" aria-live="polite">
+              <strong id="chapter-caption-label">0:00 · Meet Everyindex</strong>
+              <span id="chapter-caption-text">Remember the lighthouse but forgot the filename? Describe the picture to search for it locally.</span>
+              <a id="chapter-guide" href="getting-started/index.html#step-1">Install Everyindex &rarr;</a>
+            </div>
+          </div>
+          <div class="chapter-rail" aria-label="Video chapters">
+            <div class="cr-head">Chapters</div>
+            <button class="ch" type="button" data-seek="0" data-tile="0" data-guide="getting-started/index.html#step-1" data-action="Install Everyindex" data-title="0:00 · Meet Everyindex" data-takeaway="Remember the lighthouse but forgot the filename? Describe the picture to search for it locally." aria-current="time"><strong>0:00</strong><span>Meet Everyindex</span></button><button class="ch" type="button" data-seek="4.8" data-tile="1" data-guide="searching-everything/index.html#step-1" data-action="Try an image search" data-title="0:05 · Search by a detail" data-takeaway="Try a person and a date, a description of a picture, or a few words from a slide."><strong>0:05</strong><span>Search by a detail</span></button><button class="ch" type="button" data-seek="14.4" data-tile="3" data-guide="searching-everything/index.html#step-2" data-action="Find a video frame" data-title="0:14 · Find a slide in a video" data-takeaway="“Ledger 7742” points to a 15-second segment. The preview shows the slide at 0:22.5."><strong>0:14</strong><span>Find a slide in a video</span></button><button class="ch" type="button" data-seek="23.8" data-tile="4" data-guide="agents-mcp-and-triage/index.html#step-1" data-action="Connect an agent" data-title="0:24 · Ask your agent" data-takeaway="Your agent can use Everyindex to retrieve a short excerpt and a preview frame."><strong>0:24</strong><span>Ask your agent</span></button><button class="ch" type="button" data-seek="32.6" data-tile="5" data-guide="agents-mcp-and-triage/index.html#reference" data-action="Review agent permissions" data-title="0:33 · What an agent can see" data-takeaway="Everyindex leaves your files untouched. A cloud agent receives the results it requests."><strong>0:33</strong><span>What an agent can see</span></button><button class="ch" type="button" data-seek="41" data-tile="6" data-guide="getting-started/index.html#step-2" data-action="Add a source" data-title="0:41 · Choose your sources" data-takeaway="Connect folders and apps, or search another device on your private network."><strong>0:41</strong><span>Choose your sources</span></button><button class="ch" type="button" data-seek="50.8" data-tile="7" data-guide="getting-started/index.html#step-1" data-action="Run setup" data-title="0:51 · Start with eidx setup" data-takeaway="After installing Everyindex on macOS or Linux, run eidx setup to choose your sources."><strong>0:51</strong><span>Start with eidx setup</span></button>
+          </div>
+        </div>
+        <div class="video-foot">
+          <span id="still-note" hidden>Showing stills from the film. Select a chapter to explore.</span>
+          <a href="https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-explainer.mp4">Download film</a>
+          <a href="https://github.com/AustinKelsay/everyindex/releases/download/v0.9.1/everyindex-guides.pdf">Download PDF</a>
+          <a href="video/production.md">Production notes</a>
+          <a href="video/out/contact-sheet.png">Contact sheet</a>
+          <a href="video/out/poster.png">Poster</a>
+        </div>
+      </div>
+    </section>
+
+  <section class="section" id="guides">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow">Modular guides</div>
+        <h2>Choose a workflow</h2>
+      </div>
+      <div class="sec-meta" id="guide-count">Showing 7 of 7 guides</div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="search-wrap">
+        <input id="guide-search" class="search-input" type="search" placeholder="Filter guides by topic, command, or source (e.g. executor, systemd, omlx, raycast)..." aria-label="Search guides">
+      </div>
+      <div class="cat-pills" role="group" aria-label="Filter by category">
+        <button class="cat-pill" type="button" data-cat="all" aria-pressed="true">All (7)</button>
+        <button class="cat-pill" type="button" data-cat="foundations" aria-pressed="false">Foundations</button><button class="cat-pill" type="button" data-cat="retrieval" aria-pressed="false">Retrieval</button><button class="cat-pill" type="button" data-cat="connectors" aria-pressed="false">Connectors</button><button class="cat-pill" type="button" data-cat="sources" aria-pressed="false">Sources</button><button class="cat-pill" type="button" data-cat="agents" aria-pressed="false">Agents</button><button class="cat-pill" type="button" data-cat="federation" aria-pressed="false">Federation</button><button class="cat-pill" type="button" data-cat="operations" aria-pressed="false">Operations</button>
+      </div>
+    </div>
+
+    <div class="guide-grid" id="guide-grid">
+      <article class="guide-card panel" data-search="getting started &amp; configuration getting started foundations install eidx on macos or linux, preview sources with eidx setup, store defaults in config.toml, and verify zero-mutation in-place indexing. install brew setup config config.toml sync doctor status compact completions read-only" data-category="foundations">
+        <div class="gc-top">
+          <span class="gc-num">01</span>
+          <span class="gc-cat">Foundations</span>
+          <span class="gc-time">4 min</span>
+        </div>
+        <h3><a href="getting-started/index.html">Getting Started &amp; Configuration</a></h3>
+        <p>Install eidx on macOS or Linux, preview Sources with eidx setup, store defaults in config.toml, and verify zero-mutation in-place indexing.</p>
+        <div class="gc-tags"><span>install</span><span>brew</span><span>setup</span><span>config</span><span>config.toml</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="getting-started/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="getting-started/GUIDE.md">Markdown</a>
+        </div>
+      </article>
+      <article class="guide-card panel" data-search="searching everything (hybrid, media &amp; raycast) searching everything retrieval fuse lexical fts5, semantic embeddings, clipstral visual search, unified qwen3-vl reranking, contacts/calendar/reminders filters, video keyframes, and raycast. search peek hybrid semantic visual clipstral rerank qwen3-vl warm helper keyframe transcript contacts calendar reminders raycast place after before" data-category="retrieval">
+        <div class="gc-top">
+          <span class="gc-num">02</span>
+          <span class="gc-cat">Retrieval</span>
+          <span class="gc-time">5 min</span>
+        </div>
+        <h3><a href="searching-everything/index.html">Searching Everything (Hybrid, Media &amp; Raycast)</a></h3>
+        <p>Fuse lexical FTS5, semantic embeddings, Clipstral visual search, unified Qwen3-VL reranking, Contacts/Calendar/Reminders filters, video keyframes, and Raycast.</p>
+        <div class="gc-tags"><span>search</span><span>peek</span><span>hybrid</span><span>semantic</span><span>visual</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="searching-everything/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="searching-everything/GUIDE.md">Markdown</a>
+        </div>
+      </article>
+      <article class="guide-card panel" data-search="connecting apps with executor executor apps connectors discover read-only executor app queries, auto-generate mappings for google drive, gmail, linear, plaid, google calendar, and github, and hand off executor_ref to agents. executor discover setup drive gmail linear plaid github google-calendar executor_ref mapping facts read-only" data-category="connectors">
+        <div class="gc-top">
+          <span class="gc-num">03</span>
+          <span class="gc-cat">Connectors</span>
+          <span class="gc-time">5 min</span>
+        </div>
+        <h3><a href="connecting-apps-with-executor/index.html">Connecting Apps with Executor</a></h3>
+        <p>Discover read-only Executor app queries, auto-generate mappings for Google Drive, Gmail, Linear, Plaid, Google Calendar, and GitHub, and hand off executor_ref to Agents.</p>
+        <div class="gc-tags"><span>executor</span><span>discover</span><span>setup</span><span>drive</span><span>gmail</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="connecting-apps-with-executor/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="connecting-apps-with-executor/GUIDE.md">Markdown</a>
+        </div>
+      </article>
+      <article class="guide-card panel" data-search="documents, archives &amp; reading docs, chats &amp; reading sources index office, iwork, opendocument, html/webarchive, scanned pdfs, obsidian vaults, mac apps, whatsapp/telegram/slack/signal exports, and kindle/apple books/bookmarks. docx xlsx pptx odt ods odp pages numbers key epub rtf html mhtml webarchive pdf ocr obsidian markdown mail thunderbird mbox maildir whatsapp telegram slack signal kindle apple-books bookmarks raindrop pocket instapaper" data-category="sources">
+        <div class="gc-top">
+          <span class="gc-num">04</span>
+          <span class="gc-cat">Sources</span>
+          <span class="gc-time">5 min</span>
+        </div>
+        <h3><a href="documents-archives-and-reading/index.html">Documents, Archives &amp; Reading</a></h3>
+        <p>Index Office, iWork, OpenDocument, HTML/webarchive, scanned PDFs, Obsidian vaults, Mac apps, WhatsApp/Telegram/Slack/Signal exports, and Kindle/Apple Books/bookmarks.</p>
+        <div class="gc-tags"><span>docx</span><span>xlsx</span><span>pptx</span><span>odt</span><span>ods</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="documents-archives-and-reading/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="documents-archives-and-reading/GUIDE.md">Markdown</a>
+        </div>
+      </article>
+      <article class="guide-card panel" data-search="agents, mcp &amp; clef triage agents, mcp &amp; triage agents connect codex, claude, or pi over stdio mcp with hard-clamped bounds, run calibrated clef triage decisions, and keep the privacy boundary explicit. mcp serve setup agent codex claude pi search peek triage mark query-log clef decision privacy" data-category="agents">
+        <div class="gc-top">
+          <span class="gc-num">05</span>
+          <span class="gc-cat">Agents</span>
+          <span class="gc-time">4 min</span>
+        </div>
+        <h3><a href="agents-mcp-and-triage/index.html">Agents, MCP &amp; Clef Triage</a></h3>
+        <p>Connect Codex, Claude, or Pi over stdio MCP with hard-clamped bounds, run calibrated Clef triage Decisions, and keep the Privacy boundary explicit.</p>
+        <div class="gc-tags"><span>mcp</span><span>serve</span><span>setup</span><span>agent</span><span>codex</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="agents-mcp-and-triage/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="agents-mcp-and-triage/GUIDE.md">Markdown</a>
+        </div>
+      </article>
+      <article class="guide-card panel" data-search="tailnet peers &amp; directory integration tailnet &amp; directory federation federate read-only search across macs and linux hosts over tailscale, serve live directory overlays from general and isolated financials.sqlite catalogs, and emit card suggestions offline. tailnet tailscale peer discover service federated directory overlay suggest financials financials.sqlite inbox directory-v1" data-category="federation">
+        <div class="gc-top">
+          <span class="gc-num">06</span>
+          <span class="gc-cat">Federation</span>
+          <span class="gc-time">5 min</span>
+        </div>
+        <h3><a href="tailnet-and-directory/index.html">Tailnet Peers &amp; Directory Integration</a></h3>
+        <p>Federate read-only search across Macs and Linux hosts over Tailscale, serve live Directory overlays from general and isolated financials.sqlite Catalogs, and emit card suggestions offline.</p>
+        <div class="gc-tags"><span>tailnet</span><span>tailscale</span><span>peer</span><span>discover</span><span>service</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="tailnet-and-directory/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="tailnet-and-directory/GUIDE.md">Markdown</a>
+        </div>
+      </article>
+      <article class="guide-card panel" data-search="linux, always-on sync &amp; local http models linux &amp; http models operations run background sync with watch, macos launchd, or linux systemd --user, configure tesseract ocr, wire all five loopback http model urls, and opt in to authenticated omlx. linux systemd launchd watch tesseract ocr http semantic-url rerank-url visual-url speech-url triage-url omlx auth=omlx loopback llama.cpp tei whisper-server" data-category="operations">
+        <div class="gc-top">
+          <span class="gc-num">07</span>
+          <span class="gc-cat">Operations</span>
+          <span class="gc-time">4 min</span>
+        </div>
+        <h3><a href="linux-and-local-http-models/index.html">Linux, Always-On Sync &amp; Local HTTP Models</a></h3>
+        <p>Run background sync with watch, macOS launchd, or Linux systemd --user, configure Tesseract OCR, wire all five loopback HTTP model URLs, and opt in to authenticated oMLX.</p>
+        <div class="gc-tags"><span>linux</span><span>systemd</span><span>launchd</span><span>watch</span><span>tesseract</span></div>
+        <div class="gc-foot">
+          <a class="gc-open" href="linux-and-local-http-models/index.html">Open guide &rarr;</a>
+          <a class="gc-md" href="linux-and-local-http-models/GUIDE.md">Markdown</a>
+        </div>
+      </article></div>
+    <div class="empty-state" id="empty-state" hidden>No guides match that filter. Clear the search box or select All.</div>
+
+    <div class="quick-strip panel">
+      <div class="quick-cmd"><span>$</span>curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash &amp;&amp; eidx setup</div>
+      <button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/AustinKelsay/everyindex/main/install.sh | bash && eidx setup">Copy install</button>
+    </div>
+
+    <details class="capture">
+      <summary>How we checked the examples</summary>
+      <p class="captured-note">Captured live with <code>eidx 0.9.0</code> on 2026-12-23 across isolated synthetic Catalogs (<code>evals/corpus/</code>, <code>evals/seed_scenarios.py</code>, loopback Tailnet peer, and offline synthetic Executor/Directory fixtures). Verified 0 source files copied and 0 modified. Clef triage probabilities carry forward the verified synthetic corpus capture from <code>guide/captures/session.json</code>.</p>
+    <aside class="proof-box panel" aria-label="Verified capture facts">
+      <div class="proof-row"><span>Binary captured</span><b>eidx 0.9.0</b></div>
+      <div class="proof-row"><span>Source files copied</span><b class="ok">0</b></div>
+      <div class="proof-row"><span>Source files modified</span><b class="ok">0 (SHA-1 verified)</b></div>
+      <div class="proof-row"><span>Idle re-sync</span><b>25 skipped in 24 ms</b></div>
+      <div class="proof-row"><span>MCP file-mutating tools</span><b class="ok">0 (search, peek, triage)</b></div>
+    </aside>
+    </details>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-row">
+    <span>Everyindex · Local, private, read-only, agent-first multimodal index</span>
+    <div class="footer-links">
+      <a href="README.md">Guides Markdown</a>
+      <a href="video/production.md">Video production</a>
+      <a href="../evals/report.md">Evals report</a>
+      <a href="../README.md">Repository README</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+
+  const themeSel = document.getElementById('theme');
+  if (themeSel) {
+    themeSel.value = document.documentElement.dataset.theme || 'dark';
+    themeSel.addEventListener('change', () => {
+      applyTheme(themeSel.value);
+      try { localStorage.setItem(themeKey, themeSel.value); } catch {}
+    });
+  }
+  document.querySelectorAll('.copy').forEach((btn) => btn.addEventListener('click', async () => {
+    const orig = btn.textContent;
+    try { await navigator.clipboard.writeText(btn.dataset.copy || ''); btn.textContent = 'Copied'; }
+    catch { btn.textContent = 'Select & copy'; }
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  }));
+
+  // Instant guide search & category filtering.
+  const searchInput = document.getElementById('guide-search');
+  const cards = [...document.querySelectorAll('.guide-card')];
+  const catButtons = [...document.querySelectorAll('.cat-pill')];
+  const countEl = document.getElementById('guide-count');
+  const emptyEl = document.getElementById('empty-state');
+  let activeCat = 'all';
+
+  function filterGuides() {
+    const q = (searchInput?.value || '').trim().toLowerCase();
+    const terms = q ? q.split(/\s+/) : [];
+    let visible = 0;
+    for (const card of cards) {
+      const catOk = activeCat === 'all' || card.dataset.category === activeCat;
+      const text = card.dataset.search || '';
+      const qOk = terms.every((t) => text.includes(t));
+      const show = catOk && qOk;
+      card.hidden = !show;
+      if (show) visible++;
+    }
+    if (countEl) countEl.textContent = 'Showing ' + visible + ' of ' + cards.length + ' guides';
+    if (emptyEl) emptyEl.hidden = visible > 0;
+  }
+  searchInput?.addEventListener('input', filterGuides);
+  catButtons.forEach((btn) => btn.addEventListener('click', () => {
+    activeCat = btn.dataset.cat || 'all';
+    catButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    filterGuides();
+  }));
+
+  // Embedded product walkthrough video with clickable chapters & missing-MP4 fallback.
+  const vid = document.getElementById('guide-video');
+  const missing = document.getElementById('video-missing');
+  let vidFailed = false;
+  if (vid) {
+    const chBtns = [...document.querySelectorAll('.ch[data-seek]')];
+    const capLabel = document.getElementById('chapter-caption-label');
+    const capText = document.getElementById('chapter-caption-text');
+    const guide = document.getElementById('chapter-guide');
+    const still = missing.querySelector('.still img');
+    let selected;
+    const syncChapter = (active) => {
+      if (!active || active === selected) return;
+      selected = active;
+      guide.href = active.dataset.guide;
+      guide.textContent = active.dataset.action + ' →';
+      if (still) {
+        const tile = Number(active.dataset.tile);
+        still.style.transform = 'translate(' + (-25 * (tile % 4)) + '%, ' + (-50 * Math.floor(tile / 4)) + '%)';
+        still.alt = active.dataset.title;
+      }
+      for (const b of chBtns) {
+        if (b === active) b.setAttribute('aria-current', 'time');
+        else b.removeAttribute('aria-current');
+      }
+      if (capLabel && active.dataset.title) capLabel.textContent = active.dataset.title;
+      if (capText && active.dataset.takeaway) capText.textContent = active.dataset.takeaway;
+    };
+    const showMissing = () => {
+      if (vidFailed) return;
+      vidFailed = true;
+      vid.hidden = true;
+      missing.hidden = false;
+      document.getElementById('tour-title').textContent = 'The illustrated tour';
+      document.getElementById('still-note').hidden = false;
+      syncChapter(selected || chBtns[0]);
+    };
+    vid.addEventListener('timeupdate', () => {
+      if (vidFailed) return;
+      const ms = Math.round(vid.currentTime * 1000);
+      const active = chBtns.filter((b) => Math.round(Number(b.dataset.seek) * 1000) <= ms).at(-1);
+      syncChapter(active);
+    });
+    vid.addEventListener('error', showMissing);
+    if (vid.error) showMissing();
+    chBtns.forEach((b) => b.addEventListener('click', () => {
+      syncChapter(b);
+      if (matchMedia('(max-width: 980px)').matches) {
+        vid.closest('.player-wrap').scrollIntoView({ block: 'start' });
+      }
+      if (vidFailed) return;
+      const t = Number(b.dataset.seek || 0);
+      const go = () => { try { vid.currentTime = t; } catch {} vid.play().catch(() => {}); };
+      if (vid.readyState >= 1) go();
+      else { vid.addEventListener('loadedmetadata', go, { once: true }); vid.load(); }
+    }));
+  }
+</script>
+</body>
+</html>

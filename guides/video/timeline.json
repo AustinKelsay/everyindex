@@ -1,0 +1,82 @@
+{
+  "fps": 30,
+  "title": "Everyindex Product Film (v0.9.0)",
+  "audioStyle": "Warm felt piano, soft cello bass, subtle muted marimba pulse, harmonic reveal chimes, and F Lydian sunrise bloom (instrumental only, zero voiceover)",
+  "scenes": [
+    {
+      "id": "intro",
+      "chapter": "Meet Everyindex",
+      "takeaway": "Remember the lighthouse but forgot the filename? Describe the picture to search for it locally.",
+      "animFrames": 126,
+      "solidSec": 0,
+      "trans": "breath",
+      "transFrames": 18,
+      "sky": "night"
+    },
+    {
+      "id": "everyday-search",
+      "chapter": "Search by a detail",
+      "takeaway": "Try a person and a date, a description of a picture, or a few words from a slide.",
+      "animFrames": 288,
+      "solidSec": 0,
+      "trans": "iris",
+      "transFrames": 18,
+      "transOrigin": {
+        "x": 1240,
+        "y": 500
+      },
+      "sky": "night"
+    },
+    {
+      "id": "optical-proof",
+      "chapter": "Find a slide in a video",
+      "takeaway": "“Ledger 7742” points to a 15-second segment. The preview shows the slide at 0:22.5.",
+      "animFrames": 282,
+      "solidSec": 0,
+      "trans": "drift",
+      "transFrames": 18,
+      "sky": "night"
+    },
+    {
+      "id": "agent-exchange",
+      "chapter": "Ask your agent",
+      "takeaway": "Your agent can use Everyindex to retrieve a short excerpt and a preview frame.",
+      "animFrames": 264,
+      "solidSec": 0,
+      "trans": "breath",
+      "transFrames": 18,
+      "sky": "night"
+    },
+    {
+      "id": "privacy-layers",
+      "chapter": "What an agent can see",
+      "takeaway": "Everyindex leaves your files untouched. A cloud agent receives the results it requests.",
+      "animFrames": 252,
+      "solidSec": 0,
+      "trans": "handoff",
+      "transFrames": 18,
+      "sky": "night"
+    },
+    {
+      "id": "connected-world",
+      "chapter": "Choose your sources",
+      "takeaway": "Connect folders and apps, or search another device on your private network.",
+      "animFrames": 264,
+      "solidSec": 0,
+      "trans": "sunrise",
+      "transFrames": 48,
+      "sky": "night"
+    },
+    {
+      "id": "outro",
+      "chapter": "Start with eidx setup",
+      "takeaway": "After installing Everyindex on macOS or Linux, run eidx setup to choose your sources.",
+      "animFrames": 168,
+      "solidSec": 0,
+      "fadeOutFrames": 18,
+      "trans": null,
+      "transFrames": 0,
+      "sky": "day"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "project": "everyindex",
+  "commit": "830c95f8af8ff5574f7143f403de588f14425559",
+  "evaluatedAt": "2026-12-24T20:52:09Z",
+  "status": "pass",
+  "summary": "Offline CI retrieval (17/23 queries) and full local Clipstral MLX + Whisper retrieval (23/23 queries) passed on synthetic corpus everyindex-synthetic-v1 with 0 sync errors, 1.000 Hit@1/Recall@5/MRR, and 0/3 negative false positives. Ollama Clef and live Pi Agent suites were not run.",
+  "environment": "everyindex-synthetic-v1-macos-apple-silicon",
+  "gates": {
+    "passed": 7,
+    "failed": 0
+  },
+  "metrics": [
+    [
+      "offline_evaluated_queries",
+      "17/23"
+    ],
+    [
+      "offline_hit@1",
+      1
+    ],
+    [
+      "offline_recall@5",
+      1
+    ],
+    [
+      "offline_p95_ms",
+      0.5
+    ],
+    [
+      "full_evaluated_queries",
+      "23/23"
+    ],
+    [
+      "full_hit@1",
+      1
+    ],
+    [
+      "full_recall@5",
+      1
+    ],
+    [
+      "full_mrr",
+      1
+    ],
+    [
+      "non_self_hit@1",
+      1
+    ],
+    [
+      "segment_match_accuracy",
+      1
+    ],
+    [
+      "segment_temporal_iou",
+      0.812
+    ],
+    [
+      "negative_false_positive_rate",
+      0
+    ],
+    [
+      "full_p50_ms",
+      6.61
+    ],
+    [
+      "full_p95_ms",
+      38.56
+    ],
+    [
+      "hillclimb_unit_tests",
+      "42/42"
+    ]
+  ],
+  "reportPath": "evals/report.md"
+}

@@ -1,0 +1,216 @@
+{
+  "capturedOn": "2026-12-23",
+  "version": "0.9.0",
+  "facts": {
+    "sources": 4,
+    "itemsIndexed": 25,
+    "filesCopied": 0,
+    "filesModified": 0,
+    "catalogMb": 4.3,
+    "sync2Ms": 24
+  },
+  "status": {
+    "display": "eidx status",
+    "out": "Catalog: ~/Demo/catalog.sqlite (schema v8, 4.3 MB)\nTotals:  4 Sources, 25 active Items (0 stale), 7 Segments, 31 Interpretations, 22 Embeddings, 0 Decisions\n\nSOURCE      KIND            ITEMS   STALE    INDEXED  SEGMENTS  INTERPRETATIONS  EMBEDDINGS  DECISIONS  LAST SYNC\nscreens     local_folder       12       0   445.2 KB         0               12          12          0  0s ago\nnotes       local_folder        6       0     5.5 KB         0                8           0          0  0s ago\nrecordings  local_folder        3       0   356.5 KB         7                7           6          0  0s ago\nart         local_folder        4       0    48.2 KB         0                4           4          0  0s ago\n\nRoots (indexed in place, never copied):\n  screens     ~/Desktop/Screens\n  notes       ~/Documents/Notes\n  recordings  ~/Movies/Recordings\n  art         ~/Pictures/Art",
+    "ms": 15
+  },
+  "searchOcr": {
+    "display": "eidx --no-semantic --no-rerank search \"ledger 7742\" --kind video --limit 2",
+    "out": "[5.7641] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#0-15000 [0ms..15000ms] - ...1(0s - 12s) | Apple Silicon Native Indexing AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot\n[5.7641] (recordings:ocr) ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 [15000ms..30000ms] - AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot EXPORT COMPLETE - ARCHIVE VERIFIED ALL RECORDS SYNCED WITH ZERO ERRORS Sc...",
+    "ms": 13
+  },
+  "searchVisual": {
+    "display": "eidx --visual search \"red and white striped lighthouse over dark ocean waves\" --limit 2",
+    "out": "[0.0246] (art:hybrid) ~/Pictures/Art/ocean_lighthouse_art.png - ocean_lighthouse_art.png\n[0.0081] (art:ocr) ~/Pictures/Art/red_sports_car_poster.png - red_sports_car_poster.png",
+    "ms": 161
+  },
+  "raycast": {
+    "display": "eidx --json search -- \"meetings with Sarah last week\"",
+    "out": "{\n  \"matches\": [\n    {\n      \"peer\": \"desk\",\n      \"item_id\": 6,\n      \"segment_id\": null,\n      \"locator\": \"peer://desk/calendar://a6ef3ebf762657b1918fd881/056f1a8484a3c68758db72b98185d5955808b2c6317c1b8d98b68fd59ae149c5\",\n      \"relative_path\": \"Calendar/056f1a8484a3c68758db72b98185d5955808b2c6317c1b8d98b68fd59ae149c5.txt\",\n      \"source_name\": \"events\",\n      \"media_kind\": \"text\",\n      \"interpretation_kind\": \"media_facts\",\n      \"score\": 1.0,\n      \"snippet\": \"text · txt · 2026-12-17 · Red Bridge Café - Calendar/056f1a8484a3c68758db72b98185d5955808b2c6317c1b8d98b68fd59ae149c5.txt\"\n    }\n  ],\n  \"confident\": true\n}",
+    "ms": 10
+  },
+  "calendarSearch": {
+    "display": "eidx search \"meetings with Sarah last week\"",
+    "out": "[1.0000] (events:media_facts) calendar://a6ef3ebf762657b1918fd881/056f1a8484a3c68758db72b98185d5955808b2c6317c1b8d98b68fd59ae149c5 - text · txt · 2026-12-17 · Red Bridge Café - Calendar/056f1a8484a3c68758db72b98185d5955808b2c6317c1b8d98b68fd59ae149c5.txt",
+    "ms": 14
+  },
+  "mailSearch": {
+    "display": "eidx search \"in my emails about the cabin\"",
+    "out": "[0.9702] (mail:text) mail://7e2b8ee9d702ff63aebd1e37/msg/tickets.eml - Mailbox: Mail Subject: Cabin reservation From: trips@example.org Message-ID: <cabin-42@example.org> Your cabin is booked for Friday.",
+    "ms": 12
+  },
+  "memoSearch": {
+    "display": "eidx search \"voice memo from yesterday\"",
+    "out": "[1.0000] (memos:media_facts) voicememos://7e74f0b4ae584465179f65a6/a13636958219a5d947f3efd74a9373f953dbb36ccdcf3f3890c7d37f292c5578 - audio · 4.5 s · sound · m4a · 2026-12-22 - Travel.m4a",
+    "ms": 8
+  },
+  "peekKeyframe": {
+    "display": "eidx peek ~/Movies/Recordings/product_demo_clip.mp4#15000-30000 --keyframe --keyframe-max-dim 960",
+    "out": "~/Movies/Recordings/product_demo_clip.mp4 [source=recordings, kind=video, status=active, bytes=156103]\nmedia: 960×600 · 36.0 s · no sound · mp4 · 2026-11-18\nsegment: id=5 index=1 range=15000ms..30000ms locator=~/Movies/Recordings/product_demo_clip.mp4#15000-30000\nkeyframe: 960x600 image/jpeg @ 22500ms (36841 bytes; pass --json for base64 payload)\n--- ocr (apple_vision_ocr@macos-vision-accurate-1+video-ocr-v3) [offset=0, total_chars=211, truncated=false] ---\nAURORA BILLING LEDGER 7742\nQUARTERLY LEDGER SYNC - REI\nScene 2(12s - 24s) | Verified Financial Snapshot\nEXPORT COMPLETE - ARCHIVE VERIFIED\nALL RECORDS SYNCED WITH ZERO ERRORS\nScene 3(24s - 36s) | Export Finished",
+    "ms": 48
+  },
+  "keyframe": {
+    "timestamp_ms": 22500,
+    "mime_type": "image/jpeg",
+    "width": 960,
+    "height": 600,
+    "byte_len": 36841,
+    "locator": "~/Movies/Recordings/product_demo_clip.mp4#15000-30000"
+  },
+  "mcpServe": {
+    "display": "eidx mcp serve <<'EOF' | \\\n  jq -c '.result.tools[]? | {name, readOnlyHint: .annotations.readOnlyHint,\n    destructiveHint: .annotations.destructiveHint}'\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\nEOF",
+    "out": "Everyindex read-only MCP server ready on stdio.\nPrivacy boundary: Everyindex is a read-only index. Your Catalog and all local Interpreters (OCR, speech-to-text, visual embeddings, and Clef Decision models) stay 100% local on this Mac - source Items are indexed in place, never modified, and never uploaded during indexing. However, connecting a non-private cloud LLM as an Agent will send the data returned by MCP tools (search Matches, peek excerpts/keyframes/transcripts/Decisions, and triage Matches/Decisions) off-host to that provider. Prefer local models or a trusted privacy-preserving provider when connecting an Agent.\n{\"name\":\"search\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"peek\",\"readOnlyHint\":true,\"destructiveHint\":false}\n{\"name\":\"triage\",\"readOnlyHint\":false,\"destructiveHint\":false}",
+    "ms": 10
+  },
+  "mcpTools": [
+    {
+      "name": "search",
+      "title": "Search Catalog",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "params": [
+        "after",
+        "before",
+        "decisions",
+        "formats",
+        "from",
+        "has_audio",
+        "image_item_id",
+        "image_path",
+        "include_self",
+        "kinds",
+        "limit",
+        "max_snippet_chars",
+        "min_height",
+        "min_visual_similarity",
+        "min_width",
+        "place",
+        "query",
+        "rerank",
+        "source",
+        "source_kinds",
+        "with"
+      ]
+    },
+    {
+      "name": "peek",
+      "title": "Peek Match",
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "params": [
+        "item_id",
+        "keyframe_max_dim",
+        "locator",
+        "max_chars",
+        "offset",
+        "segment_id",
+        "views"
+      ]
+    },
+    {
+      "name": "triage",
+      "title": "Triage with Decision Model",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "params": [
+        "all",
+        "expected_outcome",
+        "instructions",
+        "kind",
+        "limit",
+        "locators",
+        "max",
+        "messages",
+        "min",
+        "min_confidence",
+        "min_score",
+        "options",
+        "persist",
+        "query",
+        "question",
+        "schema_version",
+        "source",
+        "top_k"
+      ]
+    }
+  ],
+  "mcpSearchLedger": {
+    "applied_limit": 2,
+    "applied_max_snippet_chars": 180,
+    "clamped": false,
+    "confident": true,
+    "count": 2,
+    "matches": [
+      {
+        "end_ms": 15000,
+        "interpretation_kind": "ocr",
+        "item_id": 20,
+        "locator": "~/Movies/Recordings/product_demo_clip.mp4#0-15000",
+        "media_kind": "video",
+        "relative_path": "product_demo_clip.mp4",
+        "score": 5.764118826065999,
+        "segment_id": 4,
+        "segment_index": 0,
+        "snippet": "...1(0s - 12s) | Apple Silicon Native Indexing AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot",
+        "source_name": "recordings",
+        "start_ms": 0
+      },
+      {
+        "end_ms": 30000,
+        "interpretation_kind": "ocr",
+        "item_id": 20,
+        "locator": "~/Movies/Recordings/product_demo_clip.mp4#15000-30000",
+        "media_kind": "video",
+        "relative_path": "product_demo_clip.mp4",
+        "score": 5.764118826065999,
+        "segment_id": 5,
+        "segment_index": 1,
+        "snippet": "AURORA BILLING LEDGER 7742 QUARTERLY LEDGER SYNC - REI Scene 2(12s - 24s) | Verified Financial Snapshot EXPORT COMPLETE - ARCHIVE VERIFIED ALL RECORDS SYNCED WITH ZERO ERRORS Sc...",
+        "source_name": "recordings",
+        "start_ms": 15000
+      }
+    ]
+  },
+  "mcpPeekLedgerText": "{\n  \"applied_keyframe_max_dim\": 960,\n  \"applied_max_chars\": 260,\n  \"clamped\": false,\n  \"excerpts\": [\n    {\n      \"interpreter_name\": \"apple_vision_ocr\",\n      \"interpreter_version\": \"macos-vision-accurate-1+video-ocr-v3\",\n      \"kind\": \"ocr\",\n      \"offset\": 0,\n      \"text\": \"AURORA BILLING LEDGER 7742\\nQUARTERLY LEDGER SYNC - REI\\nScene 2(12s - 24s) | Verified Financial Snapshot\\nEXPORT COMPLETE - ARCHIVE VERIFIED\\nALL RECORDS SYNCED WITH ZERO ERRORS\\nScene 3(24s - 36s) | Export Finished\",\n      \"total_chars\": 211,\n      \"truncated\": false\n    }\n  ],\n  \"item_id\": 20,\n  \"keyframe\": {\n    \"byte_len\": 36841,\n    \"delivered_as_image_block\": true,\n    \"height\": 600,\n    \"mime_type\": \"image/jpeg\",\n    \"timestamp_ms\": 22500,\n    \"width\": 960\n  },\n  \"locator\": \"~/Movies/Recordings/product_demo_clip.mp4\",\n  \"media\": {\n    \"captured_at_ns\": 1795018976000000000,\n    \"duration_ms\": 36000,\n    \"format\": \"mp4\",\n    \"has_audio\": false,\n    \"height\": 600,\n    \"width\": 960\n  },\n  \"media_kind\": \"video\",\n  \"modified_ms\": 1798066265964,\n  \"relative_path\": \"product_demo_clip.mp4\",\n  \"segment\": {\n    \"end_ms\": 30000,\n    \"id\": 5,\n    \"segment_index\": 1,\n    \"start_ms\": 15000,\n    \"timestamp_locator\": \"~/Movies/Recordings/product_demo_clip.mp4#15000-30000\"\n  },\n  \"size_bytes\": 156103,\n  \"source_name\": \"recordings\",\n  \"status\": \"active\"\n}",
+  "executorDiscover": {
+    "display": "eidx executor discover",
+    "out": "[\n  \"ledger\",\n  \"github\",\n  \"plaid-readonly\"\n]",
+    "ms": 165
+  },
+  "executorDiscoverLedger": {
+    "display": "eidx executor discover ledger",
+    "out": "[\n  {\n    \"description\": \"List synthetic ledger accounts (read-only)\",\n    \"inputSchema\": null,\n    \"outputSchema\": null,\n    \"tool\": \"accounts\"\n  }\n]",
+    "ms": 33
+  },
+  "executorPeekJson": {
+    "display": "eidx --json peek 'executor://map/ledger/ccf08b00d7eab85697c795dddd242283cb974c1c7909dfe5d0a760c8db1a6746/app_ledger@dpl_ledger_v1/25f9d9a03ccdd541c75e834a8407958a5e30f1f619c302c51606f948e6b2f3e0' --max-chars 220",
+    "out": "{\n  \"item_id\": 1,\n  \"locator\": \"executor://map/ledger/ccf08b00d7eab85697c795dddd242283cb974c1c7909dfe5d0a760c8db1a6746/app_ledger@dpl_ledger_v1/25f9d9a03ccdd541c75e834a8407958a5e30f1f619c302c51606f948e6b2f3e0\",\n  \"relative_path\": \"Operations Ledger.txt\",\n  \"source_name\": \"ledger\",\n  \"media_kind\": \"text\",\n  \"status\": \"active\",\n  \"size_bytes\": 37,\n  \"modified_ms\": 0,\n  \"media\": {\n    \"format\": \"txt\"\n  },\n  \"executor_ref\": {\n    \"app\": \"ledger\",\n    \"id\": \"acct_ops_1\"\n  },\n  \"excerpts\": [\n    {\n      \"interpreter_name\": \"plain_text\",\n      \"interpreter_version\": \"1.0\",\n      \"kind\": \"text\",\n      \"text\": \"Operations Ledger\\nHarbor Credit Union\",\n      \"offset\": 0,\n      \"total_chars\": 37,\n      \"truncated\": false\n    }\n  ]\n}",
+    "ms": 9
+  },
+  "directoryOverlay": {
+    "display": "eidx directory overlay",
+    "out": "{\n  \"observedAt\": \"2026-12-23T22:51:30Z\",\n  \"cards\": {\n    \"financials:Checking\": {\n      \"status\": \"Synced\",\n      \"tone\": \"live\",\n      \"fields\": [\n        [\n          \"Balance\",\n          \"$1,250.00\"\n        ],\n        [\n          \"Available\",\n          \"$1,200.00\"\n        ],\n        [\n          \"Updated\",\n          \"0s ago\"\n        ]\n      ],\n      \"executorRef\": \"plaid-readonly:acct_checking\"\n    },\n    \"projects:Ledger\": {\n      \"status\": \"Synced\",\n      \"tone\": \"live\",\n      \"fields\": [\n        [\n          \"Items\",\n          \"1\"\n        ],\n        [\n          \"Updated\",\n          \"0s ago\"\n        ]\n      ]\n    },\n    \"software:Everyindex\": {\n      \"status\": \"Synced\",\n      \"tone\": \"live\",\n      \"fields\": [\n        [\n          \"Items\",\n          \"4\"\n        ],\n        [\n          \"Sources\",\n          \"3\"\n        ],\n        [\n          \"Updated\",\n          \"0s ago\"\n        ]\n      ]\n    }\n  }\n}",
+    "ms": 8
+  },
+  "directorySuggestInbox": {
+    "display": "eidx directory suggest --inventory ~/Demo/inventory.json --format inbox",
+    "out": "## Directory card suggestions (3)\n\n- **Code Review** (`skill:code-review` · `Skills / Discovered`)\n  - Discovered skill manifest in local-skills.\n  - Skill: file://~/Demo/Skills/code-review/SKILL.md\n- **sample/field-toolkit** (`repo:sample-field-toolkit` · `Projects / Repositories`)\n  - Offline CLI toolkit for synthetic fixtures.\n  - Repository: https://github.com/sample/field-toolkit\n  - Read-only handle: `github:102`\n- **Operations Ledger** (`account:ledger:acct-ops-1` · `Software / Accounts`)\n  - Observed ledger item in ledger.\n  - Read-only handle: `ledger:acct_ops_1`",
+    "ms": 8
+  },
+  "configShow": {
+    "display": "eidx config show",
+    "out": "semantic_url = \"http://127.0.0.1:8080/v1/embeddings\"\nsemantic_model = \"Qwen/Qwen3-Embedding-0.6B\"\nrerank_url = \"http://127.0.0.1:8081/v1/rerank\"\nvisual_url = \"http://127.0.0.1:8082/v1/embeddings\"\nspeech_url = \"http://127.0.0.1:8083/v1/audio/transcriptions\"\ntriage_url = \"http://127.0.0.1:8000/v1/chat/completions?auth=omlx\"",
+    "ms": 9
+  },
+  "systemdPrint": {
+    "display": "eidx systemd print --interval-secs 300",
+    "out": "# everyindex-sync.service\n[Unit]\nDescription=Everyindex incremental background Sync\n\n[Service]\nType=oneshot\nEnvironment=\"PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin\"\nExecStart=\"~/.local/bin/eidx\" \"--config\" \"~/Demo/config.toml\" \"--catalog\" \"~/Demo/catalog.sqlite\" \"--visual-url\" \"http://127.0.0.1:8082/v1/embeddings\" \"--no-rerank\" \"--rerank-url\" \"http://127.0.0.1:8081/v1/rerank\" \"--no-semantic\" \"--speech-url\" \"http://127.0.0.1:8083/v1/audio/transcriptions\" \"sync\"\nNice=10\nIOSchedulingClass=idle\n\n# everyindex-sync.timer\n[Unit]\nDescription=Run Everyindex incremental background Sync periodically\n\n[Timer]\nOnBootSec=2min\nOnUnitInactiveSec=300s\nUnit=everyindex-sync.service\n\n[Install]\nWantedBy=timers.target",
+    "ms": 8
+  }
+}

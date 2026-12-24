@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "project": "everyindex",
+  "commit": "ea4ba67bc2ddf9a46494a3f72a95a7b61dc6f308",
+  "builtAt": "2026-12-24T20:53:26Z",
+  "qaPassed": true,
+  "formats": [
+    "html",
+    "md",
+    "pdf",
+    "video"
+  ],
+  "guideCount": 7,
+  "entry": "guides/index.html",
+  "video": "guides/video/out/everyindex-explainer.mp4",
+  "summary": "7 guides · 55s product film"
+}
