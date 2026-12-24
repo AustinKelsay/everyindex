@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "project": "everyindex",
-  "commit": "562c55108074adb729aa50639c3beeb9f722c761",
-  "evaluatedAt": "2026-12-23T23:37:23Z",
+  "commit": "7e8de91192c271ffe41795bb3ce9f06c8b214c5e",
+  "evaluatedAt": "2026-12-24T20:44:02Z",
   "status": "pass",
-  "summary": "Offline CI retrieval (17/23 queries) and full local Clipstral MLX + Whisper retrieval (23/23 queries) passed on synthetic corpus everyindex-synthetic-v1 with 0 sync errors, 1.000 Hit@1/Recall@5/MRR, and 0/3 negative false positives. Ollama Clef and live Pi Agent suites were not run (Ollama unavailable locally).",
+  "summary": "Offline CI retrieval (17/23 queries) and full local Clipstral MLX + Whisper retrieval (23/23 queries) passed on synthetic corpus everyindex-synthetic-v1 with 0 sync errors, 1.000 Hit@1/Recall@5/MRR, and 0/3 negative false positives. Ollama Clef and live Pi Agent suites were not run.",
   "environment": "everyindex-synthetic-v1-macos-apple-silicon",
   "gates": {
     "passed": 7,
@@ -25,7 +25,7 @@
     ],
     [
       "offline_p95_ms",
-      0.85
+      0.47
     ],
     [
       "full_evaluated_queries",
@@ -61,11 +61,11 @@
     ],
     [
       "full_p50_ms",
-      4.17
+      5.32
     ],
     [
       "full_p95_ms",
-      34.25
+      30.8
     ],
     [
       "hillclimb_unit_tests",
