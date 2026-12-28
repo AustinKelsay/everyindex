@@ -14,7 +14,8 @@
 //! | Module | Responsibility |
 //! | --- | --- |
 //! | `types` | Public DTOs, `CatalogError`, query/peek/triage builders |
-//! | `schema` | SQLite/FTS5/sqlite-vec DDL and additive migrations |
+//! | `schema` | SQLite/FTS5/sqlite-vec DDL and migrations |
+//! | `protected` | Local path coverage, protection rules and removal of derived content |
 //! | `items` | Item/locator resolution and Source/Connector lookup |
 //! | `sync` | Source sync, change detection, `interpreter_runs` ledger |
 //! | `backfill` | Interpretation upgrades for unchanged Items |
@@ -34,6 +35,7 @@ pub(crate) mod items;
 mod maintenance;
 mod media_facts;
 mod peek;
+mod protected;
 mod schema;
 pub(crate) mod search;
 mod snippet;
@@ -52,6 +54,7 @@ pub use directory_suggest::{
     MAX_SUGGEST_LIMIT,
 };
 pub use maintenance::{CompactReport, SourceStats};
+pub use protected::ProtectionReport;
 pub use schema::CURRENT_SCHEMA_VERSION;
 pub use search::time_place::parse_date_bound;
 pub use triage::triage_texts;
@@ -1189,16 +1192,8 @@ fn validate_exclude_list(kind: SourceKind, patterns: &[String]) -> Result<Vec<St
     Ok(out)
 }
 
-pub(super) fn has_source_excludes_table(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'source_excludes')",
-        [],
-        |r| r.get(0),
-    )
-}
-
 fn load_source_excludes(conn: &Connection, source_id: i64) -> rusqlite::Result<Vec<String>> {
-    if !has_source_excludes_table(conn)? {
+    if !schema::has_table(conn, "source_excludes")? {
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare(
@@ -1213,7 +1208,7 @@ pub(super) fn load_all_source_excludes(
 ) -> rusqlite::Result<std::collections::HashMap<i64, Vec<String>>> {
     let mut by_source: std::collections::HashMap<i64, Vec<String>> =
         std::collections::HashMap::new();
-    if !has_source_excludes_table(conn)? {
+    if !schema::has_table(conn, "source_excludes")? {
         return Ok(by_source);
     }
     let mut stmt = conn.prepare(

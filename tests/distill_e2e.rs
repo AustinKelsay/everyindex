@@ -171,6 +171,50 @@ fn targeted_search_and_preview_are_scoped_and_recheck_the_revision() {
 }
 
 #[test]
+fn an_event_locator_survives_appends_but_never_falls_back_on_missing_or_changed_evidence() {
+    let p = Pilot::new();
+    let mut page = page();
+    page["matches"][0]["passage"]["revision"] = json!("event-one");
+    let search = |reply: &Value| {
+        p.set_executable(&format!("echo '{reply}'"));
+        p.ok(&[
+            "--distill-provider",
+            "local",
+            "search",
+            "--source-kind",
+            "distill",
+            "cobalt",
+        ])["matches"][0]["locator"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let saved = search(&page);
+    page["matches"][0]["revision"] = json!("appended");
+    assert_eq!(saved, search(&page));
+    let mut record = json!({"schema_version":1,"session":"lab:codex/demo","revision":"appended",
+        "event_revision":"event-one", "facts":{"harness":"codex"},
+        "scan_coverage":{"pattern_current":true,"model_details_current":true},
+        "events":[{"seq":4,"kind":"assistant","text":"cobalt fits on disk"}]});
+    p.set_executable(&format!("echo '{record}'"));
+    let args = ["--distill-provider", "local", "peek", &saved];
+    assert_eq!(p.ok(&args)["excerpts"][0]["text"], "cobalt fits on disk");
+    record["events"][0]["text"] = json!("replacement");
+    record["revision"] = json!("event-one");
+    for revision in [Value::Null, json!("different")] {
+        record["event_revision"] = revision;
+        p.set_executable(&format!("echo '{record}'"));
+        let out = p.command().args(args).output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("replacement"));
+    }
+    p.set_executable("echo 'error: refused: caller removed' >&2; exit 1");
+    let out = p.command().args(args).output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Distill refused"));
+}
+
+#[test]
 fn preview_starts_at_the_match_in_long_text_and_nested_tool_input() {
     let p = Pilot::new();
     let prefix = "é ".repeat(900);
@@ -445,6 +489,21 @@ fn generated_summaries_and_coverage_are_distinct_from_event_matches() {
     assert_eq!(peek["role"], "generated_summary");
     assert_eq!(peek["excerpts"][0]["text"], "An inferred choice");
     assert!(!peek.to_string().contains("unrelated"));
+    let args = [
+        "--distill-provider",
+        "local",
+        "peek",
+        hit["locator"].as_str().unwrap(),
+    ];
+    let mut later = record;
+    later["revision"] = json!("new-turn");
+    p.set_executable(&format!("echo '{later}'"));
+    assert_eq!(p.ok(&args)["excerpts"][0]["text"], "An inferred choice");
+    later["card"]["summary"] = json!("Different conclusion");
+    p.set_executable(&format!("echo '{later}'"));
+    let out = p.command().args(args).output().unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("Different conclusion"));
 }
 
 #[test]

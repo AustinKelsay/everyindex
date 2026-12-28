@@ -750,6 +750,38 @@ pub(crate) fn run_source(cli: &Cli, catalog: &mut Catalog, command: &SourceComma
                 }
             }
         }
+        SourceCommands::Protect { check, add, remove } => {
+            let report = if !check.is_empty() {
+                catalog.check_protected_paths(check)?
+            } else if !add.is_empty() {
+                catalog.update_protected_paths(add, true)?
+            } else if !remove.is_empty() {
+                catalog.update_protected_paths(remove, false)?
+            } else {
+                let paths = catalog.protected_paths()?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&paths)?);
+                } else {
+                    for path in paths {
+                        println!("{}", path.display());
+                    }
+                }
+                return Ok(());
+            };
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "{} of {} paths lack an explicit protection. {} overlapping Sources ({} nested). {} indexed Items remain. {} removed.",
+                    report.unprotected_paths,
+                    report.paths,
+                    report.overlapping_sources,
+                    report.nested_sources,
+                    report.indexed_items,
+                    report.removed_items
+                );
+            }
+        }
         SourceCommands::List => {
             let sources = catalog.list_sources()?;
             if cli.json {

@@ -66,9 +66,26 @@ struct Card {
     outcome: String,
 }
 
+impl Card {
+    // Both operations receive the full masked card. A new write time or
+    // an unrelated message must not invalidate the same visible summary.
+    fn revision(&self, session: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let body = json!([
+            "summary-v1",
+            session,
+            self.title,
+            self.summary,
+            self.outcome
+        ]);
+        format!("{:x}", Sha256::digest(body.to_string()))
+    }
+}
+
 #[derive(Deserialize)]
 struct Passage {
     event: u64,
+    revision: Option<String>,
     kind: String,
     text: String,
     position: Option<Position>,
@@ -91,10 +108,21 @@ enum Position {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RevisionScope {
+    Event,
+    Summary,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Reference {
     session: String,
     revision: String,
+    // A legacy locator proves the entire session only. Never reinterpret it
+    // as evidence of a particular exchange.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<RevisionScope>,
     event: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     position: Option<Position>,
@@ -118,9 +146,21 @@ impl Hit {
         {
             return Err(INVALID);
         }
+        let event_revision = self.passage.as_mut().and_then(|p| p.revision.take());
+        let (scope, revision) = match (event_revision, &self.passage, &self.card) {
+            (Some(id), _, _) => (Some(RevisionScope::Event), id),
+            (None, None, Some(card)) => {
+                (Some(RevisionScope::Summary), card.revision(&self.session))
+            }
+            _ => (None, self.revision),
+        };
+        if revision.is_empty() {
+            return Err(INVALID);
+        }
         let reference = Reference {
             session: self.session,
-            revision: self.revision,
+            scope,
+            revision,
             event: self.passage.as_ref().map(|p| p.event),
             position: self.passage.as_mut().and_then(|p| p.position.take()),
         };
@@ -360,6 +400,7 @@ struct Record {
     facts: Facts,
     session: String,
     revision: String,
+    event_revision: Option<String>,
     card: Option<Card>,
     events: Vec<Event>,
     scan_coverage: Coverage,
@@ -464,7 +505,15 @@ pub fn peek(
     {
         return Err(INVALID);
     }
-    if record.revision != reference.revision {
+    let current_revision = match (reference.scope, reference.event) {
+        (Some(RevisionScope::Event), Some(_)) => record.event_revision,
+        (Some(RevisionScope::Summary), None) => {
+            record.card.as_ref().map(|c| c.revision(&record.session))
+        }
+        (None, _) => Some(record.revision),
+        _ => return Err(INVALID),
+    };
+    if current_revision.as_ref() != Some(&reference.revision) {
         return Err("Distill session changed. Search again for current evidence.");
     }
     let (role, text) = match (reference.event, &record.card) {

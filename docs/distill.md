@@ -4,7 +4,7 @@ Use this optional feature when the same machine has Everyindex and a Distill pri
 
 ## Try it as the Owner
 
-Check that the Distill executable supports `search --format structured` and reads with a `revision`. Run the following in a private terminal. The built-in `local` provider is for a local program displaying results to you.
+Check that the Distill executable supports `search --format structured` and JSONL reads. Review the folder protections below before enabling a reader. Run the following in a private terminal. The built-in `local` provider is for a local program displaying results to you.
 
 ```sh
 distill search --format structured --provider local --placeholders all --normalize-paths -- 'sqlite'
@@ -13,18 +13,29 @@ eidx --distill-provider local search --source-kind distill --json 'sqlite'
 eidx --distill-provider local peek --max-chars 600 '<complete distill://v1/… locator>'
 ```
 
-Copy the entire locator from one result into the last command. An event Match opens the matching passage in that event, even when it is deep in a message or a tool input. Peek offsets count characters from the passage start. A Match based on a generated card opens the summary. If the session changed, search again. The old locator will not silently open a different exchange.
+Copy the entire locator from one result into the last command. An event Match opens the matching passage even when it is deep in a message or a tool input. Peek offsets count characters from the passage start.
+
+New event links survive later turns. Each Peek checks the chosen event's current masked content, identity and position through Distill. An edit, a changed mask or missing evidence can require a fresh search. Summary links check the current masked title, summary and outcome. An out-of-date card can be unavailable until Distill regenerates it. A reader that loses access cannot reopen a saved link.
+
+Older links and results without a passage revision or a card use the whole-session revision. They can expire after an append. Search again and save a new link to the passage. A new event link requires a reader that returns `event_revision` for a single event.
 
 Use `--distill-bin /absolute/path/to/distill` if Distill is outside `PATH`. Distill resolves its archive through its own `DISTILL_HOME` setting. Everyindex does not need its own archive path. For repeated interactive use you can set `EIDX_DISTILL_PROVIDER`, `EIDX_DISTILL_MODEL` and `EIDX_DISTILL_BIN` in a dedicated shell. Descendant programs that invoke `eidx search` inherit that choice. Avoid a system-wide setting. One command with `--no-distill` skips the archive.
 
-Do not run `eidx source add` on the Distill archive. That command registers an ordinary folder for Sync. Review overlapping folder Sources, including harness logs, exports and backup copies. For an existing Source called `home` whose root is your home directory, the following are example exclusions for the default layout. Adapt them to the actual roots, then Sync.
+## Keep transcripts out of ordinary file results
+
+Distill can collect all your sessions. An ordinary file Match would bypass Distill's reader checks and masking. Local folder and iCloud Drive Sync therefore skip `DISTILL_HOME`, recognizable Distill archives and standard harness storage locations, including a Source registered inside one. This works independently of the session reader. A project named `distill` alone does not identify an archive.
+
+For custom locations or exported copies, protect their paths in each Catalog. Run `distill --json harnesses --roots-only` privately to see the archive and configured harness roots. Include separate transcript exports and backups yourself. With the intended Catalog selected, inspect the counts before adding rules.
 
 ```sh
-eidx source exclude home --add 'distill/' --add '.claude/' --add '.codex/'
-eidx sync --source home
+eidx source protect --check "$HOME/distill" --check "$HOME/Exports/Sessions"
+eidx source protect --add "$HOME/distill" --add "$HOME/Exports/Sessions"
+eidx source protect --check "$HOME/distill" --check "$HOME/Exports/Sessions"
 ```
 
-Also check other Sources that point directly inside those folders. A folder exclusion affects that Source alone. It cannot erase earlier copies in backups or repair other catalogs.
+The check is read-only. It counts overlapping Sources, Sources registered at or inside the requested locations, stored Items and paths without an explicit rule. Automatic skips alone do not count as explicit rules. Adding a rule immediately removes matching local and iCloud Items and their derived content, including old entries, without changing the files. It covers future Sources and ignores glob negations. Repeat the check after changing roots.
+
+The command `eidx source protect` lists explicit paths privately. Use `--remove PATH` to withdraw an explicit rule. Eligible files return on a later Sync. Automatic skips remain. Ordinary `source exclude` patterns apply to one Source and take effect at Sync. Excluded Items retain stale metadata but lose cached content. Protected paths do not cover separate copies on other machines, remote rclone paths, backups of an old Catalog or data a reader already received. Configure those locations separately. See [ADR 0040](adr/0040-protected-local-paths.md).
 
 ## Choose the reader for an Agent
 

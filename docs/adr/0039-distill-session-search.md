@@ -9,6 +9,10 @@ Present agent sessions as an optional query-time Source on the CLI and MCP surfa
 
 Everyindex starts the configured executable directly. It asks for `search --format structured` schema 1 and opens one event with `read --format jsonl` schema 1, requesting all placeholders and project/home normalization in both cases. A generated summary is distinct from the content of an event. Each Peek verifies the session and revision against its locator after a new authorized read. Refusal or nonzero exit takes precedence over any bytes on stdout.
 
+Save the narrowest available revision. Direct evidence uses Distill's masked event revision and the original position. Card-only evidence uses the current masked title, summary and outcome. Appending a turn leaves unchanged event evidence valid. A missing or different scoped revision requires a new search. Legacy locators and results without an event revision or card still require an unchanged session revision. A legacy link cannot establish the original event contents after the session changes.
+
+[Protected local paths](0040-protected-local-paths.md) address the separate risk that a folder Source includes the same archive or a transcript export.
+
 ## Considered Options
 
 - **Register a folder or materialize transcripts in the Catalog.** A second copy could outlive Distill's permissions or masking changes. Generic Sync, peers, Query logs and reranking would each need a separate archive policy.

@@ -5,6 +5,7 @@
 //! BSD file flag) via `lstat`/`symlink_metadata` so syncing NEVER triggers bulk
 //! iCloud downloads (ADR 0002).
 
+use crate::connector::protected::ProtectedPaths;
 use crate::connector::{
     Connector, ConnectorError, EIDXIGNORE_FILE_NAME, IgnoreMatcher, LocalFolderConnector,
     MaterializedItem, ScanError, ScannedItem, SourceKind, has_valid_cachedir_tag,
@@ -23,6 +24,7 @@ pub const SF_DATALESS: u32 = 0x4000_0000;
 pub struct IcloudDriveConnector {
     root: PathBuf,
     excludes: Vec<String>,
+    protected: ProtectedPaths,
 }
 
 impl IcloudDriveConnector {
@@ -30,11 +32,19 @@ impl IcloudDriveConnector {
         Self {
             root: root.into(),
             excludes: Vec::new(),
+            protected: ProtectedPaths::automatic(),
         }
     }
 
     pub fn with_excludes(mut self, excludes: Vec<String>) -> Self {
         self.excludes = excludes;
+        self
+    }
+
+    pub(crate) fn with_protected_paths(mut self, roots: Vec<PathBuf>) -> Self {
+        for path in roots {
+            self.protected.insert(&path);
+        }
         self
     }
 
@@ -141,6 +151,9 @@ impl Connector for IcloudDriveConnector {
             return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
         }
         let canonical_root = std::fs::canonicalize(&self.root)?;
+        if self.protected.blocks_root(&canonical_root) {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let mut matcher = IgnoreMatcher::new(&self.excludes);
         let mut by_locator: HashMap<String, ScannedItem> = HashMap::new();
         let mut errors = Vec::new();
@@ -163,6 +176,16 @@ impl Connector for IcloudDriveConnector {
                     continue;
                 }
             };
+            if entry.depth() > 0
+                && self
+                    .protected
+                    .blocks_entry(entry.path(), entry.file_type().is_dir())
+            {
+                if entry.file_type().is_dir() {
+                    iter.skip_current_dir();
+                }
+                continue;
+            }
             if entry.depth() == 0 {
                 if let Err(err) = matcher.load_eidxignore_in(entry.path(), "") {
                     errors.push(ScanError {
@@ -238,6 +261,9 @@ impl Connector for IcloudDriveConnector {
                 };
                 let parent_dir = path.parent().unwrap_or(&canonical_root);
                 let logical_path = parent_dir.join(logical_name);
+                if self.protected.contains(&logical_path) {
+                    continue;
+                }
                 let rel_parent = parent_dir
                     .strip_prefix(&canonical_root)
                     .ok()
@@ -348,7 +374,7 @@ impl Connector for IcloudDriveConnector {
         if Self::is_cloud_only_path(path) {
             return Err(ConnectorError::CloudOnlyItem(locator.to_string()));
         }
-        LocalFolderConnector::new(&self.root).materialize(locator)
+        super::local::materialize_local(&self.protected, locator)
     }
 }
 

@@ -33,3 +33,7 @@ Add first-class, zero-dependency ignore rules across all tree-based **Sources** 
 - Indexing home directories, dev workspaces, and `rclone` remotes skips `node_modules`, `__pycache__`, and `CACHEDIR.TAG` build caches out of the box and supports arbitrary per-folder or per-Source exclusions.
 - Adding an exclude rule never deletes Source files (strictly read-only); the next Sync marks newly ignored Catalog Items `stale` and removes them from active search results.
 - Catalog schema advances cleanly to **v8** with zero reindexing and zero peer protocol changes.
+
+## Amendments / Current State
+
+[ADR 0040](0040-protected-local-paths.md) adds Catalog-wide protection for local and iCloud paths in v9. The next Sync still applies per-Source rules. It also discards derived content for stale tree Items so old locators cannot return a previously excluded body.

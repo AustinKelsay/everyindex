@@ -58,6 +58,12 @@ impl Catalog {
         let (mut result, mut resolved_segment) =
             self.resolve_item_and_segment(&request.locator, request.item_id, request.segment_id)?;
 
+        // Old Catalogs can still contain excerpts. Never render the original or
+        // read any cached content once the Source no longer includes this Item.
+        if result.status == ItemStatus::Stale {
+            return Ok(result);
+        }
+
         let wants_excerpts = request.views.contains(&PeekView::Excerpts);
         let wants_ocr = request.views.contains(&PeekView::Ocr);
         let wants_keyframe = request.views.contains(&PeekView::Keyframe);

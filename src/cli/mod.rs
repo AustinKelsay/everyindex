@@ -1090,6 +1090,18 @@ pub enum SourceCommands {
         #[arg(long, default_value_t = false)]
         clear: bool,
     },
+    /// Protect local paths across all folder and iCloud Sources, or list explicit protections
+    Protect {
+        /// Inspect overlaps without changing the Catalog (repeatable)
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["add", "remove"])]
+        check: Vec<PathBuf>,
+        /// Register a path and forget existing folder entries below it (repeatable)
+        #[arg(long, value_name = "PATH", conflicts_with = "remove")]
+        add: Vec<PathBuf>,
+        /// Remove an explicit protection. Files can return on the next Sync (repeatable)
+        #[arg(long, value_name = "PATH")]
+        remove: Vec<PathBuf>,
+    },
     /// List registered Sources
     List,
     /// Remove a registered Source and its Catalog entries (never touches Source files on disk)
@@ -1968,7 +1980,14 @@ pub fn run(cli: Cli) -> CliResult {
     }
 
     let catalog_path = cli.catalog_path();
-    let mut catalog = Catalog::open(&catalog_path)?;
+    let mut catalog = if matches!(&cli.command,
+        Commands::Source { command: SourceCommands::Protect { add, remove, .. } }
+        if add.is_empty() && remove.is_empty())
+    {
+        Catalog::open_readonly(&catalog_path)?
+    } else {
+        Catalog::open(&catalog_path)?
+    };
     if let Some(ref rclone_bin) = cli.rclone_bin {
         catalog.set_rclone_bin(Some(rclone_bin.clone()));
     }

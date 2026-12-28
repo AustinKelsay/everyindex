@@ -19,6 +19,7 @@ pub mod ignore;
 pub mod local;
 mod native;
 mod participants;
+pub(crate) mod protected;
 pub mod reminders;
 pub use participants::{Participant, ParticipantRole, Participants};
 pub(crate) use participants::{name_key, normalize_handle};

@@ -58,21 +58,21 @@ impl Catalog {
                 .or_insert_with(|| ApplePhotosConnector::new(root));
             return connector.materialize_preview(locator);
         }
-        self.build_connector(source).materialize_preview(locator)
+        self.connector_for_source(source)
+            .map_err(|e| crate::connector::ConnectorError::Database(e.to_string()))?
+            .materialize_preview(locator)
     }
 
     pub(super) fn connector_for_source(&self, source: &Source) -> Result<Box<dyn Connector>> {
-        Ok(self.build_connector(source))
-    }
-
-    fn build_connector(&self, source: &Source) -> Box<dyn Connector> {
-        match source.kind {
+        Ok(match source.kind {
             SourceKind::LocalFolder => Box::new(
                 LocalFolderConnector::new(&source.root_locator)
+                    .with_protected_paths(self.protected_paths()?)
                     .with_excludes(source.exclude_patterns.clone()),
             ),
             SourceKind::IcloudDrive => Box::new(
                 IcloudDriveConnector::new(&source.root_locator)
+                    .with_protected_paths(self.protected_paths()?)
                     .with_excludes(source.exclude_patterns.clone()),
             ),
             SourceKind::ApplePhotos => Box::new(ApplePhotosConnector::new(&source.root_locator)),
@@ -83,7 +83,7 @@ impl Catalog {
                 if source.root_locator == crate::connector::calendar::LIVE_ROOT
                     && let Some(provider) = &self.live_calendar
                 {
-                    return Box::new(CalendarConnector::live(provider.clone()));
+                    return Ok(Box::new(CalendarConnector::live(provider.clone())));
                 }
                 Box::new(CalendarConnector::new(&source.root_locator))
             }
@@ -91,7 +91,7 @@ impl Catalog {
                 if source.root_locator == crate::connector::reminders::LIVE_ROOT
                     && let Some(provider) = &self.live_reminders
                 {
-                    return Box::new(RemindersConnector::live(provider.clone()));
+                    return Ok(Box::new(RemindersConnector::live(provider.clone())));
                 }
                 Box::new(RemindersConnector::new(&source.root_locator))
             }
@@ -99,7 +99,7 @@ impl Catalog {
                 if source.root_locator == crate::connector::contacts::LIVE_ROOT
                     && let Some(provider) = &self.live_contacts
                 {
-                    return Box::new(ContactsConnector::live(provider.clone()));
+                    return Ok(Box::new(ContactsConnector::live(provider.clone())));
                 }
                 Box::new(ContactsConnector::new(&source.root_locator))
             }
@@ -117,7 +117,7 @@ impl Catalog {
                     .with_binary(self.rclone_bin())
                     .with_excludes(source.exclude_patterns.clone()),
             ),
-        }
+        })
     }
 
     pub(super) fn resolve_item_id(&self, locator: &str) -> Result<Option<i64>> {

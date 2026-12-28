@@ -30,6 +30,22 @@ use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+/// Keep the stale Item identity for existing references. All derived content,
+/// including the virtual tables without foreign keys, must go together.
+pub(super) fn clear_tree_item_content(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+) -> rusqlite::Result<()> {
+    invalidate_item_text_embedding(tx, item_id)?;
+    replace_item_segments(tx, item_id, &[])?;
+    clear_item_level_interpretations(tx, item_id)?;
+    clear_item_embeddings(tx, item_id)?;
+    clear_item_interpreter_runs(tx, item_id)?;
+    tx.execute("DELETE FROM media_facts WHERE item_id = ?", [item_id])?;
+    tx.execute("DELETE FROM decisions WHERE item_id = ?", [item_id])?;
+    Ok(())
+}
+
 impl Catalog {
     pub fn sync_all_sources(&mut self, interpreters: &InterpreterSuite) -> Result<Vec<SyncReport>> {
         self.sync_all_sources_with_handler(interpreters, |_, err| Err(err.into()))
@@ -510,6 +526,10 @@ impl Catalog {
             // stage marker, so a reactivated Item re-embeds) go with them.
             for &item_id in &stale_ids {
                 tx.execute("DELETE FROM item_participants WHERE item_id = ?", [item_id])?;
+                if source.kind.supports_excludes() {
+                    clear_tree_item_content(&tx, item_id)?;
+                    continue;
+                }
                 invalidate_item_text_embedding(&tx, item_id)?;
                 if matches!(source.kind, SourceKind::Calendar | SourceKind::Reminders) {
                     // A stale Peek must not reveal the old location or reminder date.

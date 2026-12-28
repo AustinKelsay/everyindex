@@ -12,7 +12,7 @@ use super::{
     TriageOptions, TriageTextInput, TriageTextItem, TriageTextsReport, now_epoch_ms,
 };
 
-use crate::connector::ItemMediaKind;
+use crate::connector::{ItemMediaKind, ItemStatus};
 use crate::interpreter::{
     DEFAULT_DECISION_IMAGE_MAX_DIM, DecisionImage, DecisionInput, DecisionInterpreter,
     DecisionQuestion, DecisionResult, InterpretationKind, InterpreterError, extract_keyframe_jpeg,
@@ -229,6 +229,9 @@ impl Catalog {
         segment_id: Option<i64>,
     ) -> Result<(i64, Option<Segment>, DecisionInput)> {
         let (item, resolved_segment) = self.resolve_item_and_segment(locator, None, segment_id)?;
+        if item.status != ItemStatus::Active {
+            return Err(CatalogError::ItemNotFound(locator.into()));
+        }
 
         let seg_filter = resolved_segment.as_ref().map(|s| s.id);
         let mut stmt = self.conn.prepare(

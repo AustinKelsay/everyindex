@@ -28,6 +28,10 @@ _Avoid_: Provider, storage, drive, backend
 
 An authorized result from an optional Distill query. It identifies a historical exchange, generated summary or opening by a private, revision-bound locator. It has no Catalog Item ID. A session Peek asks Distill for a fresh authorized read ([ADR 0039](docs/adr/0039-distill-session-search.md)).
 
+**Protected path**
+
+A local file or directory kept out of folder and iCloud Drive Sources throughout one Catalog. Explicit protection also removes any previous ordinary Items at or below that path. A per-Source exclusion has narrower scope ([ADR 0040](docs/adr/0040-protected-local-paths.md)).
+
 **Connector**:
 The read-only boundary for one **Source** that lists, inspects, and temporarily materializes **Items** in place, without ever changing them.
 _Avoid_: Adapter, plugin, integration
