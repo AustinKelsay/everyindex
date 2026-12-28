@@ -11,6 +11,23 @@ use everyindex::mcp::{McpServer, build_mcp_client_config_with_args, privacy_boun
 fn collect_mcp_setup_global_args(cli: &Cli) -> Vec<String> {
     let mut args = Vec::new();
     cli.append_config_args(&mut args);
+    if let Some(source) = cli.distill() {
+        let exe = source.executable;
+        let resolved = if !exe.is_absolute() && exe.components().count() > 1 {
+            absolutize_path(&exe)
+        } else {
+            exe
+        };
+        args.extend([
+            "--distill-provider".into(),
+            source.provider,
+            "--distill-bin".into(),
+            resolved.to_string_lossy().into_owned(),
+        ]);
+        if let Some(model) = source.model {
+            args.extend(["--distill-model".into(), model]);
+        }
+    }
     if let Some(ref catalog) = cli.catalog {
         args.push("--catalog".to_string());
         args.push(absolutize_path(catalog).to_string_lossy().into_owned());
@@ -141,6 +158,12 @@ pub(crate) fn run_mcp_with_catalog(
 
             let mut server =
                 McpServer::new(catalog).with_decision_interpreter(decision_interpreter);
+            if let Some(source) = cli.distill() {
+                eprintln!(
+                    "Distill sessions enabled for this server. Use only with the configured provider."
+                );
+                server = server.with_distill(source);
+            }
             if let Some(log) = cli.query_log() {
                 server = server.with_query_log(log);
             }

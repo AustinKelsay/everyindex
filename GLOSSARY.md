@@ -24,6 +24,10 @@ _Avoid_: Sandbox, fence, security model
 A local or cloud location where the **Owner**'s files live (such as a Mac folder, iCloud Drive, an Apple Photos library, or a Google Drive remote).
 _Avoid_: Provider, storage, drive, backend
 
+**Session Match**
+
+An authorized result from an optional Distill query. It identifies a historical exchange, generated summary or opening by a private, revision-bound locator. It has no Catalog Item ID. A session Peek asks Distill for a fresh authorized read ([ADR 0039](docs/adr/0039-distill-session-search.md)).
+
 **Connector**:
 The read-only boundary for one **Source** that lists, inspects, and temporarily materializes **Items** in place, without ever changing them.
 _Avoid_: Adapter, plugin, integration

@@ -35,6 +35,7 @@
 pub mod catalog;
 pub mod config;
 pub mod connector;
+pub mod distill;
 #[cfg(feature = "eval")]
 pub mod eval;
 pub mod interpreter;

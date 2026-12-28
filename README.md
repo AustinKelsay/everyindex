@@ -202,6 +202,19 @@ eidx search --source-kind voicememos --after "last month"
 
 The MCP `search` tool accepts the same names in `source_kinds`, such as `["mail", "notes"]`. A peer that rejects this filter contributes no Matches and returns a warning.
 
+#### Optionally include agent sessions
+
+If you also use [Distill](docs/distill.md), search your files and archived conversations together. Distill does the session search, masking and access checks. Everyindex stores no transcript in its Catalog. Both projects work independently.
+
+```sh
+# For the Owner in a private terminal
+eidx --distill-provider local search --local-only "sqlite"
+eidx --distill-provider local search --source-kind distill "sqlite"
+eidx --distill-provider local peek '<complete distill://v1/… locator>'
+```
+
+Use `--no-distill` for file-only retrieval. For an Agent, bind its actual provider and model to the MCP server. Keep raw logs and the archive outside ordinary folder Sync. The [session search guide](docs/distill.md) covers exclusions, reader setup and removal.
+
 #### Find messages and email by person
 
 ```bash
