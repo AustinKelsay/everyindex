@@ -27,7 +27,7 @@ mod visual;
 use super::snippet::{format_compact_snippet, truncate_chars};
 use super::{Catalog, CatalogError, Match, PeekRequest, Result, SearchOutcome, SearchQuery};
 
-use crate::connector::ItemMediaKind;
+use crate::connector::{ItemMediaKind, ItemStatus};
 use crate::interpreter::{
     TEXT_EMBEDDING_DIM, TextEmbeddingInterpreter, VisualEmbeddingInterpreter,
     l2_normalize_embedding, normalize_text_embedding,
@@ -472,6 +472,9 @@ impl Catalog {
 
     pub fn match_for_locator(&self, locator: &str, max_snippet_chars: usize) -> Result<Match> {
         let peeked = self.peek(&PeekRequest::new(locator).with_max_chars(max_snippet_chars))?;
+        if peeked.status != ItemStatus::Active {
+            return Err(CatalogError::ItemNotFound(locator.into()));
+        }
         let snippet = peeked
             .excerpts
             .first()

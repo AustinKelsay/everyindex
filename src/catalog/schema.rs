@@ -10,7 +10,7 @@ use rusqlite::Connection;
 /// Current SQLite Catalog schema version stored in `PRAGMA user_version`.
 /// Bump whenever additive tables, columns, or indexes are introduced so `Catalog::open`
 /// skips redundant DDL on up-to-date Catalogs.
-pub const CURRENT_SCHEMA_VERSION: i64 = 8;
+pub const CURRENT_SCHEMA_VERSION: i64 = 9;
 
 /// Connection-level PRAGMAs applied on every `Catalog::open` (cheap, read-friendly).
 pub const CONNECTION_PRAGMAS_SQL: &str = r#"
@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS source_excludes (
     position INTEGER NOT NULL,
     pattern TEXT NOT NULL,
     PRIMARY KEY (source_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS protected_paths (
+    path TEXT PRIMARY KEY NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS items (
@@ -203,7 +207,7 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE INDEX IF NOT EXISTS idx_decisions_item_question ON decisions(item_id, question_key);
 "#;
 
-/// Applies idempotent, additive column/table migrations for Catalogs created by
+/// Applies column, table and content migrations for Catalogs created by
 /// older builds. Invoked by [`initialize_schema_if_needed`] when `PRAGMA user_version`
 /// is behind [`CURRENT_SCHEMA_VERSION`] (or when core tables are absent).
 pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()> {
@@ -303,8 +307,18 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
          CREATE INDEX IF NOT EXISTS idx_media_facts_captured_at
              ON media_facts(captured_at_ns);",
     )?;
-    conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
-    Ok(())
+    let tx = conn.unchecked_transaction()?;
+    super::protected::clean_legacy_items(&tx)?;
+    tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+    tx.commit()
+}
+
+pub(super) fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        [name],
+        |r| r.get(0),
+    )
 }
 
 /// Initializes or migrates the Catalog schema only when `PRAGMA user_version` is behind
@@ -312,25 +326,11 @@ pub(super) fn ensure_schema_migrations(conn: &Connection) -> rusqlite::Result<()
 pub(super) fn initialize_schema_if_needed(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(CONNECTION_PRAGMAS_SQL)?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let has_items_table: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items')",
-        [],
-        |row| row.get(0),
-    )?;
-    let has_mail_metadata_coverage: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_metadata_coverage')",
-        [],
-        |row| row.get(0),
-    )?;
-    let has_source_excludes: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'source_excludes')",
-        [],
-        |row| row.get(0),
-    )?;
     if version >= CURRENT_SCHEMA_VERSION
-        && has_items_table
-        && has_mail_metadata_coverage
-        && has_source_excludes
+        && has_table(conn, "items")?
+        && has_table(conn, "mail_metadata_coverage")?
+        && has_table(conn, "source_excludes")?
+        && has_table(conn, "protected_paths")?
     {
         return Ok(());
     }

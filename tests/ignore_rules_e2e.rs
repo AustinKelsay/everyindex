@@ -1,14 +1,15 @@
 //! End-to-end tests for `.eidxignore`, built-in cache directory skips (`node_modules`,
 //! `__pycache__`, `CACHEDIR.TAG`), per-Source `--exclude` globs, `eidx source exclude`,
-//! iCloud/rclone tree filtering, and Catalog v7 -> v8 read-only compatibility (ADR 0028).
+//! iCloud/rclone tree filtering, and Catalog v7 read-only compatibility (ADR 0028).
 
 mod common;
 
-use everyindex::catalog::{CURRENT_SCHEMA_VERSION, Catalog, SearchQuery};
+use everyindex::catalog::{CURRENT_SCHEMA_VERSION, Catalog, PeekRequest, SearchQuery};
 #[cfg(unix)]
 use everyindex::connector::RcloneConnector;
 use everyindex::connector::{
-    CACHEDIR_TAG_SIGNATURE, Connector, EIDXIGNORE_FILE_NAME, IcloudDriveConnector, SourceKind,
+    CACHEDIR_TAG_SIGNATURE, Connector, EIDXIGNORE_FILE_NAME, IcloudDriveConnector, ItemStatus,
+    SourceKind,
 };
 use everyindex::interpreter::InterpreterSuite;
 use rusqlite::Connection;
@@ -22,6 +23,61 @@ fn write_file(path: &Path, body: &str) {
         fs::create_dir_all(parent).unwrap();
     }
     fs::write(path, body).unwrap();
+}
+
+#[test]
+fn excluding_a_folder_scrubs_old_previews_without_touching_files() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("docs");
+    let path = root.join("exports/orchid.md");
+    let db = tmp.path().join("catalog.sqlite");
+    let body = "hyacinth private transcript";
+    write_file(&path, body);
+    let mut catalog = Catalog::open(&db).unwrap();
+    let suite = InterpreterSuite::native();
+    catalog
+        .register_source(
+            SourceKind::LocalFolder,
+            root.to_str().unwrap(),
+            Some("docs"),
+        )
+        .unwrap();
+    catalog.sync_source("docs", &suite).unwrap();
+    let hit = catalog
+        .search(&SearchQuery::new("hyacinth"))
+        .unwrap()
+        .remove(0);
+    let req = PeekRequest::new(&hit.locator);
+    let preview = catalog.peek(&req).unwrap();
+    assert!(!preview.excerpts.is_empty());
+    catalog
+        .add_source_excludes("docs", &["exports/".into()])
+        .unwrap();
+    assert_eq!(catalog.sync_source("docs", &suite).unwrap().marked_stale, 1);
+    drop(catalog);
+    let mut catalog = Catalog::open(&db).unwrap();
+    for request in [req, PeekRequest::from_item_id(preview.item_id)] {
+        let stale = catalog.peek(&request).unwrap();
+        assert_eq!(stale.status, ItemStatus::Stale);
+        assert!(stale.excerpts.is_empty());
+        assert!(stale.media.is_none());
+    }
+    let conn = Connection::open(&db).unwrap();
+    for table in ["interpretations", "interpretations_fts", "interpreter_runs"] {
+        let count: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), body);
+    catalog.clear_source_excludes("docs").unwrap();
+    catalog.sync_source("docs", &suite).unwrap();
+    assert_eq!(
+        catalog.search(&SearchQuery::new("hyacinth")).unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -405,7 +461,7 @@ JSON
 }
 
 #[test]
-fn v7_catalog_is_readable_via_inspect_sources_and_upgrades_to_v8_without_reindexing() {
+fn v7_catalog_is_readable_via_inspect_sources_and_upgrades_without_reindexing() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("notes");
     let db = tmp.path().join("catalog.sqlite");
@@ -435,7 +491,7 @@ fn v7_catalog_is_readable_via_inspect_sources_and_upgrades_to_v8_without_reindex
     assert_eq!(inspected.len(), 1);
     assert!(inspected[0].exclude_patterns.is_empty());
 
-    // Normal open upgrades to v8 and an idle Sync reports zero reindexing.
+    // Normal open upgrades to the current version and an idle Sync reports zero reindexing.
     let mut upgraded = Catalog::open(&db).unwrap();
     let idle = upgraded
         .sync_source("notes", &InterpreterSuite::native())

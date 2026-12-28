@@ -65,6 +65,25 @@ pub struct Cli {
     #[arg(long, global = true, env = "EIDX_CATALOG")]
     pub catalog: Option<PathBuf>,
 
+    /// Include local Distill sessions for this provider. Use local only for a non-model reader.
+    /// For MCP pass this flag explicitly. The environment applies to direct search and peek.
+    #[arg(long, global = true, env = "EIDX_DISTILL_PROVIDER")]
+    pub distill_provider: Option<String>,
+    /// Actual model reading Distill sessions, when known
+    #[arg(long, global = true, env = "EIDX_DISTILL_MODEL")]
+    pub distill_model: Option<String>,
+    /// Distill executable (consulted only when a provider is configured)
+    #[arg(
+        long,
+        global = true,
+        env = "EIDX_DISTILL_BIN",
+        default_value = "distill"
+    )]
+    pub distill_bin: PathBuf,
+    /// Exclude sessions, overriding EIDX_DISTILL_PROVIDER
+    #[arg(long, global = true)]
+    pub no_distill: bool,
+
     /// Emit machine-readable JSON output
     #[arg(long, global = true)]
     pub json: bool,
@@ -602,6 +621,18 @@ pub enum Commands {
     },
 }
 
+// Keep the existing aliases and shell completions for registered Sources. Distill
+// is also a filter here but must never be registered as a folder through Sync.
+fn search_kind_parser()
+-> impl clap::builder::TypedValueParser<Value = everyindex::distill::SearchKind> {
+    use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+    let kinds = CliSourceKind::value_variants()
+        .iter()
+        .filter_map(ValueEnum::to_possible_value)
+        .chain([PossibleValue::new("distill")]);
+    PossibleValuesParser::new(kinds).try_map(|name: String| name.parse())
+}
+
 #[derive(Debug, Args)]
 pub struct SearchArgs {
     /// Search only this Catalog (also EIDX_LOCAL_ONLY=1)
@@ -629,8 +660,9 @@ pub struct SearchArgs {
     pub with: Option<String>,
     /// Search any of these Source kinds (e.g. mail, messages, calendar, reminders, notes, voicememos).
     /// Repeatable. With no query, lists matching Items newest first.
-    #[arg(long, value_enum, ignore_case = true, value_delimiter = ',')]
-    pub source_kind: Vec<CliSourceKind>,
+    /// Use distill for session-only text search with a configured reader.
+    #[arg(long, value_parser = search_kind_parser(), ignore_case = true, value_delimiter = ',')]
+    pub source_kind: Vec<everyindex::distill::SearchKind>,
     /// Filter matches by stored Decision (`key=outcome` or `key`); repeatable
     #[arg(long = "decision", value_name = "KEY[=OUTCOME]")]
     pub decision: Vec<String>,
@@ -1058,6 +1090,18 @@ pub enum SourceCommands {
         #[arg(long, default_value_t = false)]
         clear: bool,
     },
+    /// Protect local paths across all folder and iCloud Sources, or list explicit protections
+    Protect {
+        /// Inspect overlaps without changing the Catalog (repeatable)
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["add", "remove"])]
+        check: Vec<PathBuf>,
+        /// Register a path and forget existing folder entries below it (repeatable)
+        #[arg(long, value_name = "PATH", conflicts_with = "remove")]
+        add: Vec<PathBuf>,
+        /// Remove an explicit protection. Files can return on the next Sync (repeatable)
+        #[arg(long, value_name = "PATH")]
+        remove: Vec<PathBuf>,
+    },
     /// List registered Sources
     List,
     /// Remove a registered Source and its Catalog entries (never touches Source files on disk)
@@ -1068,6 +1112,19 @@ pub enum SourceCommands {
 }
 
 impl Cli {
+    /// Resolve the current reader, leaving the archive disconnected by default.
+    pub(crate) fn distill(&self) -> Option<everyindex::distill::SessionSource> {
+        let provider = self.distill_provider.as_deref()?.trim();
+        if self.no_distill || provider.is_empty() {
+            return None;
+        }
+        Some(everyindex::distill::SessionSource {
+            executable: self.distill_bin.clone(),
+            provider: provider.to_string(),
+            model: self.distill_model.clone(),
+        })
+    }
+
     /// The Catalog path from `--catalog` / `EIDX_CATALOG`, or the default location.
     pub(crate) fn catalog_path(&self) -> PathBuf {
         self.catalog.clone().unwrap_or_else(default_catalog_path)
@@ -1574,6 +1631,17 @@ pub fn apply_config_defaults(cli: &mut Cli, matches: &clap::ArgMatches) -> CliRe
     };
     let is_cli = |id: &str| source_of(id) == Some(ValueSource::CommandLine);
 
+    // A shell reader applies only to direct search and Peek. Never authorize an
+    // MCP server or emit a client configuration based on that ambient identity.
+    if !matches!(cli.command, Commands::Search(_) | Commands::Peek(_)) {
+        if !is_cli("distill_provider") {
+            cli.distill_provider = None;
+        }
+        if !is_cli("distill_model") {
+            cli.distill_model = None;
+        }
+    }
+
     let config_from_cli = is_cli("config");
     let no_config_enabled = cli.no_config.unwrap_or(false);
     let no_config_from_cli = is_cli("no_config") && no_config_enabled;
@@ -1912,7 +1980,14 @@ pub fn run(cli: Cli) -> CliResult {
     }
 
     let catalog_path = cli.catalog_path();
-    let mut catalog = Catalog::open(&catalog_path)?;
+    let mut catalog = if matches!(&cli.command,
+        Commands::Source { command: SourceCommands::Protect { add, remove, .. } }
+        if add.is_empty() && remove.is_empty())
+    {
+        Catalog::open_readonly(&catalog_path)?
+    } else {
+        Catalog::open(&catalog_path)?
+    };
     if let Some(ref rclone_bin) = cli.rclone_bin {
         catalog.set_rclone_bin(Some(rclone_bin.clone()));
     }

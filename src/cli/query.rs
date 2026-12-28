@@ -91,15 +91,24 @@ fn load_triage_messages(source: &str) -> CliResult<Vec<TriageTextInput>> {
     Ok(messages)
 }
 
+fn session_label(hit: &serde_json::Value) -> String {
+    let harness = hit["harness"].as_str().unwrap_or("archive");
+    let evidence = match hit["event"].as_u64() {
+        Some(event) => format!(
+            "{} event {event}",
+            hit["role"].as_str().unwrap_or("archived")
+        ),
+        None if hit["role"] == "generated_summary"
+            || hit["interpretation_kind"] == "generated_summary" =>
+        {
+            "generated summary".into()
+        }
+        None => "opening".into(),
+    };
+    format!("Agent session · {harness} · {evidence}")
+}
+
 pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) -> CliResult {
-    // Named peer searches also embed and rerank on the caller.
-    if let Some(visual) = build_visual_interpreter(cli)? {
-        catalog.set_visual_interpreter(Some(visual));
-    }
-    catalog.set_text_interpreter(build_text_interpreter(cli)?);
-    if cli.rerank_enabled() {
-        catalog.set_reranker(super::build_reranker(cli)?, true);
-    }
     let mut decision_filters = Vec::with_capacity(args.decision.len());
     for raw in &args.decision {
         decision_filters.push(parse_decision_filter_arg(
@@ -157,7 +166,7 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
             );
         }
     }
-    .with_source_kinds(args.source_kind.iter().copied().map(Into::into))
+    .with_source_kinds(args.source_kind.iter().filter_map(everyindex::distill::SearchKind::catalog))
     .with_media_filter(media_filter)
     .with_limit(args.limit)
     .with_max_snippet_chars(args.max_snippet_chars);
@@ -184,6 +193,77 @@ pub(crate) fn run_search(cli: &Cli, catalog: &mut Catalog, args: &SearchArgs) ->
         q = q.with_source(src);
     }
 
+    let requested = args
+        .source_kind
+        .contains(&everyindex::distill::SearchKind::Distill);
+    if !requested || !q.source_kinds.is_empty() {
+        // Named peer searches also embed and rerank on the caller.
+        if let Some(visual) = build_visual_interpreter(cli)? {
+            catalog.set_visual_interpreter(Some(visual));
+        }
+        catalog.set_text_interpreter(build_text_interpreter(cli)?);
+        if cli.rerank_enabled() {
+            catalog.set_reranker(super::build_reranker(cli)?, true);
+        }
+    }
+
+    if let Some(payload) = everyindex::distill::search(
+        cli.distill().as_ref(),
+        catalog,
+        &q,
+        args.local_only,
+        args.peer.as_deref(),
+        requested,
+    )? {
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        } else {
+            for warning in ["source_warnings", "peer_warnings"] {
+                for w in payload[warning].as_array().into_iter().flatten() {
+                    eprintln!(
+                        "warning: {}",
+                        w.as_str()
+                            .or_else(|| w["message"].as_str())
+                            .unwrap_or("partial results")
+                    );
+                }
+            }
+            if let Some(notice) = payload["archive_notice"].as_str() {
+                eprintln!("{notice}");
+            }
+            let coverage = &payload["distill"];
+            let withheld = coverage["withheld"].as_u64().unwrap_or_default();
+            let unindexed = coverage["unindexed"].as_u64().unwrap_or_default();
+            if withheld > 0 || unindexed > 0 {
+                eprintln!(
+                    "warning: {withheld} sessions withheld on this page, {unindexed} not yet indexed"
+                );
+            }
+            for hit in payload["matches"].as_array().into_iter().flatten() {
+                if hit["media_kind"] == "agent_session" {
+                    let title = hit["title"].as_str().unwrap_or_default();
+                    let excerpt = hit["snippet"].as_str().unwrap_or_default();
+                    println!("[{}] {title}", session_label(hit));
+                    if excerpt != title && !excerpt.is_empty() {
+                        println!("  {excerpt}");
+                    }
+                    println!("  {}", hit["locator"].as_str().unwrap_or_default());
+                    continue;
+                }
+                println!(
+                    "({}:{}) {} — {}",
+                    hit["source_name"].as_str().unwrap_or(""),
+                    hit["interpretation_kind"].as_str().unwrap_or(""),
+                    hit["locator"].as_str().unwrap_or(""),
+                    hit["snippet"].as_str().unwrap_or("")
+                );
+            }
+            if payload["matches"].as_array().is_some_and(Vec::is_empty) {
+                println!("No matches.");
+            }
+        }
+        return Ok(());
+    }
     let result = everyindex::peer::search(catalog, &q, args.local_only, args.peer.as_deref())?;
     let outcome = &result.outcome;
     if !cli.json {
@@ -252,6 +332,19 @@ pub(crate) fn run_peek(cli: &Cli, catalog: &Catalog, args: &PeekArgs) -> CliResu
         req = req.with_decisions();
     }
 
+    if let Some(payload) = everyindex::distill::peek(cli.distill().as_ref(), &req)? {
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        } else {
+            eprintln!("{}", payload["archive_notice"].as_str().unwrap_or(""));
+            println!(
+                "[{}] {}",
+                session_label(&payload),
+                payload["excerpts"][0]["text"].as_str().unwrap_or("")
+            );
+        }
+        return Ok(());
+    }
     let result = everyindex::peer::peek(catalog, &req)?;
     if !req.locator.starts_with("peer://")
         && let Some(log) = cli.query_log()

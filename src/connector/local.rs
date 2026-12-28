@@ -1,6 +1,7 @@
 //! Local folder **Connector**: walks a directory **Source**, classifies **Items** by
 //! extension, hashes content for change detection. Strictly read-only.
 
+use crate::connector::protected::ProtectedPaths;
 use crate::connector::{
     Connector, ConnectorError, DocumentFormat, EIDXIGNORE_FILE_NAME, IgnoreMatcher, ItemMediaKind,
     MaterializedItem, ScanError, ScannedItem, SourceKind, has_valid_cachedir_tag,
@@ -16,6 +17,7 @@ use walkdir::{DirEntry, WalkDir};
 pub struct LocalFolderConnector {
     root: PathBuf,
     excludes: Vec<String>,
+    protected: ProtectedPaths,
 }
 
 impl LocalFolderConnector {
@@ -23,11 +25,19 @@ impl LocalFolderConnector {
         Self {
             root: root.into(),
             excludes: Vec::new(),
+            protected: ProtectedPaths::automatic(),
         }
     }
 
     pub fn with_excludes(mut self, excludes: Vec<String>) -> Self {
         self.excludes = excludes;
+        self
+    }
+
+    pub(crate) fn with_protected_paths(mut self, roots: Vec<PathBuf>) -> Self {
+        for path in roots {
+            self.protected.insert(&path);
+        }
         self
     }
 
@@ -84,6 +94,9 @@ impl Connector for LocalFolderConnector {
             return Err(ConnectorError::InvalidRoot(self.root.display().to_string()));
         }
         let canonical_root = std::fs::canonicalize(&self.root)?;
+        if self.protected.blocks_root(&canonical_root) {
+            return Ok((Vec::new(), Vec::new()));
+        }
         let mut matcher = IgnoreMatcher::new(&self.excludes);
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -106,6 +119,16 @@ impl Connector for LocalFolderConnector {
                     continue;
                 }
             };
+            if entry.depth() > 0
+                && self
+                    .protected
+                    .blocks_entry(entry.path(), entry.file_type().is_dir())
+            {
+                if entry.file_type().is_dir() {
+                    iter.skip_current_dir();
+                }
+                continue;
+            }
             if entry.depth() == 0 {
                 if let Err(err) = matcher.load_eidxignore_in(entry.path(), "") {
                     errors.push(ScanError {
@@ -210,18 +233,34 @@ impl Connector for LocalFolderConnector {
     }
 
     fn materialize(&self, locator: &str) -> Result<MaterializedItem, ConnectorError> {
-        let path = Path::new(locator);
-        match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.file_type().is_file() => Ok(MaterializedItem::borrowed(path)),
-            Ok(_) => Err(ConnectorError::SourceMissing(format!(
-                "{} (not a regular file)",
-                path.display()
-            ))),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                Err(ConnectorError::SourceMissing(path.display().to_string()))
+        materialize_local(&self.protected, locator)
+    }
+}
+
+pub(super) fn materialize_local(
+    protected: &ProtectedPaths,
+    locator: &str,
+) -> Result<MaterializedItem, ConnectorError> {
+    let path = Path::new(locator);
+    if protected.contains(path) {
+        return Err(ConnectorError::SourceMissing("protected path".into()));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => {
+            let real = path.canonicalize()?;
+            if protected.blocks_root(&real) {
+                return Err(ConnectorError::SourceMissing("protected path".into()));
             }
-            Err(err) => Err(ConnectorError::Io(err)),
+            Ok(MaterializedItem::borrowed(path))
         }
+        Ok(_) => Err(ConnectorError::SourceMissing(format!(
+            "{} (not a regular file)",
+            path.display()
+        ))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(ConnectorError::SourceMissing(path.display().to_string()))
+        }
+        Err(err) => Err(ConnectorError::Io(err)),
     }
 }
 

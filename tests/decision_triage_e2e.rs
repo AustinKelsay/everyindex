@@ -1194,3 +1194,39 @@ fn opening_legacy_catalog_migrates_decisions_table_idempotently() {
         .unwrap();
     assert_eq!(hits.len(), 1);
 }
+
+#[test]
+fn an_excluded_locator_is_never_sent_to_a_decision_model() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("docs");
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("export.md");
+    std::fs::write(&file, "hyacinth private transcript").unwrap();
+    let mut catalog = Catalog::open(tmp.path().join("db.sqlite")).unwrap();
+    catalog.register_local_source(&root, Some("docs")).unwrap();
+    let suite = InterpreterSuite::native();
+    catalog.sync_source("docs", &suite).unwrap();
+    let locator = file.to_str().unwrap();
+    let question = DecisionQuestion::noul("relevant", "Is this relevant?");
+    let model = DeterministicDecisionStub::new("fixture", |_, q| {
+        DecisionResult::noul(&q.key, &q.schema_version, "fixture", 0.96)
+    });
+    catalog
+        .evaluate_item_decisions(locator, None, std::slice::from_ref(&question), &model)
+        .unwrap();
+    assert_eq!(catalog.list_decisions(locator, None).unwrap().len(), 1);
+    catalog
+        .add_source_excludes("docs", &["export.md".into()])
+        .unwrap();
+    catalog.sync_source("docs", &suite).unwrap();
+    assert!(catalog.list_decisions(locator, None).unwrap().is_empty());
+    let forbidden = DeterministicDecisionStub::new("fixture", |_, _| {
+        panic!("an excluded file reached the model")
+    });
+    assert!(
+        catalog
+            .evaluate_item_decisions(locator, None, &[question], &forbidden)
+            .is_err()
+    );
+    assert!(catalog.match_for_locator(locator, 50).is_err());
+}

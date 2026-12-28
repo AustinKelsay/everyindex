@@ -51,7 +51,9 @@ Choose your Sources and select Sync in the wizard, then try a phrase from a file
 
 Setup also offers background Sync (`launchd` on macOS and `systemd --user` on Linux). On macOS, terminal access to protected stores does not establish Full Disk Access for the installed `eidx` binary. The optional Tailnet peer service uses `launchd` on macOS and `systemd --user` on Linux. It serves every searchable Source, including Contacts, Calendar and Reminders, to trusted peers.
 
-**Upgrading from v0.8.0?** Version 0.9.0 keeps **Catalog schema v8** and Tailnet peer protocols unchanged with zero migration needed. Existing tree Sources automatically index newly supported `.odt`, `.ods`, `.odp`, `.html`/`.htm`, `.mhtml`/`.mht`, and `.webarchive` files on the next `eidx sync`. Check local tools and HTTP model endpoints with `eidx doctor`.
+**Upgrading an existing Catalog?** The first writable open upgrades to **schema v9**. It clears cached content for stale folder Items and removes recognized session storage from ordinary file results. Source files and the Tailnet peer protocol stay unchanged. Update every Sync process that writes this Catalog. Run `eidx source protect --check PATH` for a read-only inspection before upgrade.
+
+If upgrading from v0.8.0, existing tree Sources also index newly supported `.odt`, `.ods`, `.odp`, `.html`/`.htm`, `.mhtml`/`.mht`, and `.webarchive` files on the next `eidx sync`. Check local tools and HTTP model endpoints with `eidx doctor`.
 
 ### Quick search in Raycast
 
@@ -111,6 +113,10 @@ eidx source add ~/Downloads --name downloads
 # `node_modules`, `__pycache__`, `CACHEDIR.TAG` caches (e.g. Cargo `target/`), and `.eidxignore` files are honored automatically
 eidx source add ~/Projects --name projects --exclude 'dist/' --exclude '*.log'
 eidx source exclude projects --add 'tmp/**' --remove '*.log'
+# Check and then protect a private export across local and iCloud Sources.
+# Adding protection drops matching Catalog entries and leaves the files intact.
+eidx source protect --check ~/Exports/Sessions
+eidx source protect --add ~/Exports/Sessions
 
 # Optional app Sources. Comments show --kind aliases.
 eidx source add --kind apple-notes --name notes           # notes
@@ -201,6 +207,21 @@ eidx search --source-kind voicememos --after "last month"
 ```
 
 The MCP `search` tool accepts the same names in `source_kinds`, such as `["mail", "notes"]`. A peer that rejects this filter contributes no Matches and returns a warning.
+
+#### Optionally include agent sessions
+
+If you also use [Distill](docs/distill.md), search your files and archived conversations together. Distill handles the session search, masking and access checks. The integration stores no transcript in the Catalog. New passage links survive later messages in the conversation. Both projects work independently.
+
+Local and iCloud folders skip recognized session storage. Before enabling sessions, [check custom paths and exported copies](docs/distill.md#keep-transcripts-out-of-ordinary-file-results) in every Catalog. A regular document can contain a copied transcript.
+
+```sh
+# For the Owner in a private terminal
+eidx --distill-provider local search --local-only "sqlite"
+eidx --distill-provider local search --source-kind distill "sqlite"
+eidx --distill-provider local peek '<complete distill://v1/… locator>'
+```
+
+Use `--no-distill` for file-only retrieval. For an Agent, bind its actual provider and model to the MCP server. Keep raw logs and the archive outside ordinary folder Sync. The [session search guide](docs/distill.md) covers exclusions, reader setup and removal.
 
 #### Find messages and email by person
 
